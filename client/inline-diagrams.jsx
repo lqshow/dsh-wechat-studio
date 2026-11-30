@@ -9,6 +9,7 @@ import doodlePreview from './assets/inline-styles/tech-doodle.webp'
 import cartoonPreview from './assets/inline-styles/cartoon-infographic.webp'
 import saasPreview from './assets/inline-styles/saas-flat.webp'
 import { act, loadSettings, openCustomInlineStyleWizard, setState, useStudio } from './state.js'
+import { apiUrl } from './runtime.js'
 import { useDialogClose } from './motion.jsx'
 import { CustomInlineTestBanner } from './custom-inline-style.jsx'
 
@@ -27,7 +28,7 @@ const STATUS_NAMES = { suggested: '待生成', generating: '生成中', generate
 const IMAGE_PROVIDERS = Object.fromEntries(COVER_PROVIDERS.map(item => [item.id, item.name]))
 
 function imageUrl(article, diagram, download = false) {
-  return `wechat-studio/inline-diagrams/image?${new URLSearchParams({ id: article.id, asset: diagram.assetId, diagram: diagram.id, ...(download ? { download: '1' } : {}) })}`
+  return apiUrl(`inline-diagrams/image?${new URLSearchParams({ id: article.id, asset: diagram.assetId, diagram: diagram.id, ...(download ? { download: '1' } : {}) })}`)
 }
 
 function openDialog(mode, diagramId) {

@@ -4,6 +4,7 @@ import React from 'react'
 import { articleWindow, compareArticle, diagnoseArticle, reviewHighlights } from './article-score.js'
 import { HOOKS, HOOK_IDS } from '../src/article.js'
 import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsight, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setInsightHook, useStudio } from './state.js'
+import { apiUrl } from './runtime.js'
 import { AnimatedNumber, SlidingTabs, useDialogClose } from './motion.jsx'
 
 const ICONS = {
@@ -245,7 +246,7 @@ function HookSelect({ row }) {
 function ArticleCard({ row, drafts, details, onDetail }) {
   const [failed, setFailed] = React.useState(false)
   const cover = row.coverId && row.articleId && !failed
-    ? `wechat-studio/cover/image?${new URLSearchParams({ id: row.articleId, asset: row.coverId })}` : null
+    ? apiUrl(`cover/image?${new URLSearchParams({ id: row.articleId, asset: row.coverId })}`) : null
   return (
     <article className={`ws-ins-card${row.matched ? '' : ' is-unmatched'}`}>
       <div className="ws-ins-card-art">

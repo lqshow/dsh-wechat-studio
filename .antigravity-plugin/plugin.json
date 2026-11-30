@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "wechat-studio",
+  "displayName": "公众号成稿台",
+  "version": "0.3.2",
+  "description": "公众号全流程写作与多平台分发工作台：备稿纸条与选题袋、按段改稿、朱雀质检、公众号排版预览、SVG 动画卡、封面与插图、一稿多发（小红书/即刻/X）及草稿箱推送。",
+  "logo": "icon.svg",
+  "suggestedPrompts": [
+    "打开公众号成稿台，查看当前的备稿纸条、选题袋和草稿列表",
+    "把这篇 Markdown 文章做一次发布前体检，再排成公众号预览 HTML",
+    "把当前文章转成小红书图文卡片，先给我确认风格和配色选项"
+  ],
+  "author": {
+    "name": "lqshow",
+    "url": "https://github.com/lqshow"
+  },
+  "homepage": "https://github.com/lqshow/dsh-wechat-studio#readme",
+  "repository": "https://github.com/lqshow/dsh-wechat-studio",
+  "license": "MIT",
+  "keywords": [
+    "wechat",
+    "writing",
+    "publishing",
+    "layout",
+    "svg-cards",
+    "xiaohongshu"
+  ]
+}

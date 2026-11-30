@@ -1,6 +1,7 @@
 import { balanceXhsArtboard } from './xhs-card-balance.js'
 import { renderCardAmbientDecor } from './xhs-card-decor.js'
 import { openCardAnimation, renderCardGif, setCardAnimationFrame } from './xhs-card-gif.js'
+import { apiUrl } from './runtime.js'
 // 在 1080×1440 逻辑画布上排版，以 2 倍像素密度导出 PNG。
 // 优先使用 SVG <foreignObject> 将 HTML/CSS 画布直接光栅化，
 // 自动将外部图片内联为 DataURL 以避免 Canvas 污染；若极端环境不支持 foreignObject，则无缝回退到 Canvas 2D 指令渲染。
@@ -54,7 +55,8 @@ export function freezeOrthogonalWritingModes(artboard) {
 
 function loadExternalImage(url, timeoutMs = 2500, cache = true) {
   if (!url) return Promise.resolve(null)
-  if (cache && imageCache.has(url)) return imageCache.get(url)
+  const resolvedUrl = apiUrl(url)
+  if (cache && imageCache.has(resolvedUrl)) return imageCache.get(resolvedUrl)
 
   const promise = new Promise(resolve => {
     const img = new Image()
@@ -63,28 +65,29 @@ function loadExternalImage(url, timeoutMs = 2500, cache = true) {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (cache && !result) imageCache.delete(url)
+      if (cache && !result) imageCache.delete(resolvedUrl)
       resolve(result)
     }
     const timer = setTimeout(() => finish(null), timeoutMs)
-    if (/^https?:\/\//i.test(url)) {
+    if (/^https?:\/\//i.test(resolvedUrl)) {
       img.crossOrigin = 'anonymous'
     }
     img.onload = () => finish(img)
     img.onerror = () => finish(null)
-    img.src = url
+    img.src = resolvedUrl
   })
 
-  if (cache) imageCache.set(url, promise)
+  if (cache) imageCache.set(resolvedUrl, promise)
   return promise
 }
 
 async function inlineImageUrl(url) {
   if (!url) return ''
-  if (url.startsWith('data:')) return url
-  if (inlinedUrlCache.has(url)) return inlinedUrlCache.get(url)
+  const resolvedUrl = apiUrl(url)
+  if (resolvedUrl.startsWith('data:')) return resolvedUrl
+  if (inlinedUrlCache.has(resolvedUrl)) return inlinedUrlCache.get(resolvedUrl)
 
-  const img = await loadExternalImage(url)
+  const img = await loadExternalImage(resolvedUrl)
   if (!img) return ''
   try {
     const sourceWidth = img.naturalWidth || img.width || 800
@@ -98,7 +101,7 @@ async function inlineImageUrl(url) {
     const ctx = c.getContext('2d')
     ctx.drawImage(img, 0, 0, w, h)
     const dataUrl = c.toDataURL('image/png')
-    inlinedUrlCache.set(url, dataUrl)
+    inlinedUrlCache.set(resolvedUrl, dataUrl)
     return dataUrl
   } catch {
     return ''

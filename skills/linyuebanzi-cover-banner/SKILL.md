@@ -1,3 +1,8 @@
+---
+name: linyuebanzi-cover-banner
+description: 为公众号文章生成 21:9 分享卡片封面横幅提示词，覆盖 classic、editorial、campaign、kinetic、grunge、magenta、felt 七种视觉风格与禁用词校验。
+---
+
 # 林月半子分享卡片横幅生成
 
 ## 视觉 IP 核心定义

@@ -1,4 +1,5 @@
 import * as gifenc from 'gifenc'
+import { apiUrl } from './runtime.js'
 
 const { GIFEncoder, quantize, applyPalette } = gifenc.GIFEncoder ? gifenc : gifenc.default
 
@@ -17,7 +18,7 @@ export async function openCardAnimation(src) {
   const gifHint = /^data:image\/gif[;,]/i.test(src) || /\.gif(?:[?#]|$)/i.test(src)
   let blob
   try {
-    const response = await fetch(src, { signal: AbortSignal.timeout(10_000) })
+    const response = await fetch(apiUrl(src), { signal: AbortSignal.timeout(10_000) })
     if (!response.ok) throw new Error('Image request failed')
     blob = await response.blob()
   } catch {

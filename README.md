@@ -257,7 +257,7 @@ dsh plugin --profile desktop remove dsh-wechat-studio
 - **转成小红书图文卡片**：「把这篇 `article.md` 做成一套小红书图文，先列出可选风格让我挑一套，再导出高清卡片和配套文案。」
 - **提取个人写作风格**：「读一下我这三篇历史文章，总结出我的写作风格，以后写公众号都按这个风格来。」
 
-如果 Agent 支持导入 Skills，也可以直接把 [skills/cli-agent/SKILL.md](skills/cli-agent/SKILL.md) 放进它的 Skills 目录。
+如果 Agent 支持导入 Skills，也可以直接把 [skills/wechat-studio-cli/SKILL.md](skills/wechat-studio-cli/SKILL.md) 放进它的 Skills 目录。
 
 ### 命令行安装与运行（开发者 / 脚本）
 

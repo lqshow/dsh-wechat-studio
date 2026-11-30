@@ -5,12 +5,20 @@ import { applyOps, fixGroups, fixPlan, HOOK_IDS, numbered, setBody, snapshot, to
 import { BANNER_STYLES, bannerGuide, bannerRules, DEFAULT_BANNER, normalizeSpec } from './banner.js'
 import { checkBanner, detectionText } from './layout.js'
 import { removeInlineImages } from './inline-assets.js'
+import { acquireJobLeaseSync, createJobOwner, readActiveJobLeaseSync } from './job-lease.js'
 import { applyReport, markBlocks } from './report.js'
+import {
+  SECTION_SUBTITLE_RULES,
+  applyH2Subtitles,
+  buildSectionSubtitlePrompt,
+  extractH2Sections,
+  extractSubtitleMap,
+} from './section-subtitles.js'
 import { detect, mapSegments } from './zhuque.js'
 
 const DRAFT_RULES = `# 本次输出要求
 - 只输出文章本身的 Markdown，不要任何解释、前言或结语说明。
-- 第一行是 \`# 标题\`，小节用 \`## 小标题\`。
+- 第一行是 \`# 标题\`，小节用 \`## 小标题 | 英文关键词\`：竖线后按该节实际内容提炼 1～2 个简短全大写英文词组（用 \` · \` 连接，如 \`LAUNCH · DISTRIBUTION\`、\`COST · CREATIVE ITERATION\`），贴合具体内容且各节不重复，不要写 \`PART 01\`、\`SUMMARY\`、\`OVERVIEW\` 这类固定编号或空泛套话。
 - 只用素材里出现过的事实、数字和经历。缺真实细节的地方写 \`[可补：需要什么]\` 占位，不要编造。
 - 需要截图的地方写 \`[截图：内容]\` 占位。`
 
@@ -33,7 +41,7 @@ const CHAT_RULES = `# 你现在的工作：按作者的一句话改稿
 规则：
 - 只动作者点名的段落。没点名、但意见明显只针对某几段时，只改那几段。其余段落一个字都不要动。
 - 段号用文章里【】中的数字，指的是修改前的位置。
-- 改写时保留这一段原有的 Markdown 记号（加粗、引用、列表、代码块）。
+- 改写时保留这一段原有的 Markdown 记号（加粗、引用、列表、代码块、二级标题的 \`| 英文关键词\` 副标题）。
 - 改标题时给 hook 标注钩子：A 自我打脸、B 反转、C 被求助、D 技术发现，都不像填 other。
 - 不编造作者没提供的经历、数字和原话。缺细节就写 [可补：需要什么]。
 - 作者只是提问、没让你改时，ops 留空数组，在 reply 里回答。`
@@ -55,18 +63,34 @@ const BATCH_RULES = `# 本次输出要求
 const BATCH_CONCURRENCY = 3
 
 export class Pipeline {
-  constructor({ ctx, store, skillsDir, fetchImpl }) {
+  constructor({ ctx, store, skillsDir, fetchImpl, hostLabel = 'dsh', ownerId = createJobOwner() }) {
     this.ctx = ctx
     this.store = store
     this.skillsDir = skillsDir
     this.fetchImpl = fetchImpl
+    this.hostLabel = hostLabel
+    this.ownerId = ownerId
     this.jobs = new Map()
   }
 
   job(articleId) {
     const job = this.jobs.get(articleId)
-    if (!job) return null
-    return { kind: job.kind, label: job.label, text: job.text, target: job.target ?? null, targets: job.targets ? [...job.targets] : [], progress: job.progress ?? null, stopping: Boolean(job.stopping) }
+    if (job) {
+      return { kind: job.kind, label: job.label, text: job.text, target: job.target ?? null, targets: job.targets ? [...job.targets] : [], progress: job.progress ?? null, stopping: Boolean(job.stopping) }
+    }
+    const remote = readActiveJobLeaseSync(this.store?.root, articleId, 'pipeline', this.ownerId)
+    if (!remote) return null
+    return {
+      kind: remote.kind || 'pipeline',
+      label: remote.label || '后台任务',
+      text: '',
+      target: null,
+      targets: [],
+      progress: null,
+      stopping: false,
+      remote: true,
+      host: remote.host || 'other',
+    }
   }
 
   /** 让正在跑的一键处理在当前这几组改完后停下。已经改好的段保留。 */
@@ -77,9 +101,17 @@ export class Pipeline {
     return true
   }
 
-  /** 起一个后台任务。同一篇文章已经有任务在跑时拒绝。 */
+  /** 起一个后台任务。同一篇文章已经有任务在跑（本进程或其他宿主）时拒绝。 */
   start(articleId, kind, label, work, extra = {}) {
     if (this.jobs.has(articleId)) throw Object.assign(new Error('这篇文章还有任务在跑，等它结束再试。'), { status: 409 })
+    const leaseHandle = this.store?.root
+      ? acquireJobLeaseSync(this.store.root, articleId, 'pipeline', {
+        ownerId: this.ownerId,
+        host: this.hostLabel,
+        label,
+        kind,
+      })
+      : null
     const job = { kind, label, text: '', ...extra }
     this.jobs.set(articleId, job)
     const done = work(job)
@@ -87,7 +119,10 @@ export class Pipeline {
         const article = state.articles.find(a => a.id === articleId)
         if (article) article.notice = { error: true, text: `${label}失败：${err.message}`, at: new Date().toISOString() }
       }))
-      .finally(() => this.jobs.delete(articleId))
+      .finally(() => {
+        this.jobs.delete(articleId)
+        leaseHandle?.release()
+      })
     job.done = done
     return done
   }
@@ -125,6 +160,33 @@ export class Pipeline {
 
   titles(articleId) {
     return this.start(articleId, 'titles', '出标题', () => this.writeTitles(articleId))
+  }
+
+  /** 根据各小节正文内容，为文章全部二级标题（##）批量生成或刷新英文副标题（| KEYWORD · KEYWORD）。 */
+  sectionSubtitles(articleId) {
+    return this.start(articleId, 'subtitles', '生成小节副标题', async () => {
+      const article = await this.article(articleId)
+      const sections = extractH2Sections(article)
+      if (!sections.length) throw new Error('正文里还没有二级标题（##），先分好小节再生成。')
+      const user = buildSectionSubtitlePrompt(article, sections)
+      const raw = await callModel(this.ctx, { system: SECTION_SUBTITLE_RULES, user, task: 'subtitles', maxTokens: 2000 })
+      const parsed = extractJson(raw)
+      const subtitleMap = extractSubtitleMap(parsed, sections)
+      if (!subtitleMap.size) throw new Error('模型没有给出可用的小节英文副标题')
+      await this.store.update(state => {
+        const target = state.articles.find(a => a.id === articleId)
+        if (!target) return
+        snapshot(target, '生成小节英文副标题')
+        const { total, updated } = applyH2Subtitles(target, subtitleMap, sections)
+        if (!updated) {
+          target.history.pop()
+          target.notice = { text: '小节英文副标题已是最新，没有需要更新的标题。', at: new Date().toISOString() }
+          return
+        }
+        target.notice = { text: `已为 ${updated}/${total} 个小节生成英文副标题，可撤销。`, at: new Date().toISOString() }
+        touch(target)
+      })
+    })
   }
 
   async writeTitles(articleId) {

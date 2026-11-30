@@ -5,6 +5,7 @@
 // 3. 实时样式/文本/配图修改并反序列化回干净的 card.html
 
 import { sanitizeCardImageUrl, sanitizeXhsCardHtml } from '../src/derive-shared.js'
+import { normalizeApiUrl, normalizeHtmlAssetUrls } from './runtime.js'
 
 const SKIP_TAGS = new Set(['STYLE', 'SCRIPT', 'DEFS', 'LINEARGRADIENT', 'RADIALGRADIENT', 'STOP', 'CLIPPATH', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'G'])
 
@@ -211,7 +212,7 @@ export function readElementInspectorState(rootEl, targetId) {
   const heightMode = rawHeight === '100%' ? 'fill' : rawHeight === 'fit-content' || rawHeight === 'auto' || !rawHeight ? 'hug' : 'fixed'
 
   const imgEl = (kind === 'image' ? el : el.querySelector?.('img')) || rootEl.querySelector?.('img')
-  const imageSrc = imgEl ? imgEl.getAttribute('src') || '' : ''
+  const imageSrc = imgEl ? normalizeApiUrl(imgEl.getAttribute('src') || '') : ''
   const imageFraming = imgEl ? readDomImageFraming(imgEl) : null
 
   return {
@@ -268,7 +269,7 @@ export function serializeArtboardHtml(rootEl) {
     }
   }
   stripAttrs(clone)
-  return sanitizeXhsCardHtml(clone.innerHTML)
+  return normalizeHtmlAssetUrls(sanitizeXhsCardHtml(clone.innerHTML))
 }
 
 export function applyElementMutation(rootEl, targetId, mutation) {

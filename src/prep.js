@@ -1099,6 +1099,7 @@ export async function promoteBag({
   markdown,
   operationId,
   scheduleTime,
+  preserveCurrentId = false,
   testHooks,
 } = {}) {
   if (!PROMOTE_MODES.has(mode)) {
@@ -1308,7 +1309,7 @@ export async function promoteBag({
     const prepAssetRefs = extractArticlePrepAssetRefs(article)
 
     state.articles.push(article)
-    state.currentId = article.id
+    if (!preserveCurrentId || !state.currentId) state.currentId = article.id
 
     return {
       articleId: article.id,

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "studio": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/antigravity/mcp-server.mjs"],
+      "tools": {
+        "open_studio": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

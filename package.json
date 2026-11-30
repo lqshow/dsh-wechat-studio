@@ -44,6 +44,7 @@
   "icon": "./icon.svg",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:antigravity": "node scripts/build-antigravity.mjs",
     "watch": "node scripts/build.mjs --watch",
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/test.mjs",
@@ -52,6 +53,7 @@
     "smoke:package": "node scripts/smoke-package.mjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "esbuild": "^0.25.10",
     "gifenc": "^1.0.3",
     "jpeg-js": "^0.4.4",

@@ -218,7 +218,13 @@ async function buildUserContent(ctx, user, images, attachmentCache = null) {
  */
 export async function callModel(ctx, { system, user, images = [], strictImages = false, task, maxTokens = 8000, signal, onText, onFinish, onImageFallback, visionSupport, attachmentCache }) {
   const info = modelInfo(ctx)
-  if (!info) throw new Error('当前没有可用模型，请先在 DeepSeek Harness 里配置好模型')
+  if (!info) {
+    const isAntigravity = ctx.get?.('hostLabel') === 'antigravity'
+    const message = isAntigravity
+      ? '当前使用 Antigravity 对话协作模式，尚未配置面板直连 API Key。可点击交给 Antigravity 对话执行（免 Key），或在右上角配置自有 API Key。'
+      : '当前没有可用模型，请先在 DeepSeek Harness 里配置好模型'
+    throw Object.assign(new Error(message), { status: 400, code: 'NO_MODEL' })
+  }
   const llm = ctx.get('llm')
   const validImages = (Array.isArray(images) ? images : []).filter(image => {
     const dataUrl = typeof image === 'string' ? image : image?.dataUrl

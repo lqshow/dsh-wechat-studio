@@ -1,6 +1,7 @@
 import React from 'react'
 import { dayKey } from '../src/schedule-time.js'
 import { act, setState } from './state.js'
+import { apiUrl } from './runtime.js'
 
 const ICONS = {
   check: 'M3 8.5l3.2 3.2L13 5',
@@ -21,7 +22,7 @@ export const timeLabel = iso => { const d = new Date(iso); return `${pad(d.getHo
 export const dateLabel = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()}` }
 export const inputTime = date => `${dayKey(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 export const pubSlot = draft => draft.scheduledFor ?? draft.publishedAt
-export const coverUrl = draft => `wechat-studio/cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`
+export const coverUrl = draft => apiUrl(`cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`)
 
 export async function openDraft(draft, view) {
   if (!await act('articles/select', { id: draft.id })) return

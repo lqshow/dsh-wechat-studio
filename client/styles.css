@@ -300,7 +300,7 @@ body[data-ds-dark-theme] .ws-root {
 .ws-images-panel > .ws-sec + .ws-sec { margin-top: 2px; padding-top: 18px; border-top: 1px solid var(--line); }
 .ws-images-panel > .ws-sec > .ws-sec-head > .ws-pane-title { color: var(--ink); font-size: 14px; font-weight: 650; }
 .ws-side-title { font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
-.ws-side-candidates, .ws-side-placeholder { padding-top: 12px; border-top: 1px solid var(--line); }
+.ws-side-candidates, .ws-side-subtitles, .ws-side-placeholder { padding-top: 12px; border-top: 1px solid var(--line); }
 .ws-sec { display: flex; flex-direction: column; gap: 8px; }
 .ws-sec-head { display: flex; align-items: center; justify-content: space-between; }
 .ws-choice { min-height: 40px; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); overflow-wrap: anywhere; }
@@ -1375,6 +1375,7 @@ button.ws-preflight-item:hover { background: var(--hover); border-color: var(--a
 .ws-endmark-picker { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .ws-endmark-label { font-size: 12px; font-weight: 600; color: var(--ink2); white-space: nowrap; }
 .ws-endmark-picker .ws-tabs button { padding: 0 10px; font-size: 12px; }
+.ws-subtitles-btn { min-height: 36px; padding: 0 11px; font-size: 12px; gap: 5px; }
 .ws-layout-article:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 .ws-feed { flex: 1; min-height: 0; display: flex; flex-direction: column; }

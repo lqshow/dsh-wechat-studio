@@ -2,6 +2,7 @@ import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
+import { apiUrl, resolveHtmlAssetUrls } from './runtime.js'
 import { animateValues, SlidingTabs, useDirection, usePresence, usePresenceValue } from './motion.jsx'
 import {
   DERIVE_LIMITS,
@@ -970,7 +971,7 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
     }
     const combinedHtml = decorSvg ? `${decorSvg}${html}` : html
     if (rootEl.dataset.renderedHtml !== combinedHtml) {
-      rootEl.innerHTML = combinedHtml
+      rootEl.innerHTML = resolveHtmlAssetUrls(combinedHtml)
       rootEl.dataset.renderedHtml = combinedHtml
       rootEl.dataset.fallbackApplied = '0'
     }
@@ -986,7 +987,7 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
         rootEl.dataset.fallbackApplied = '1'
         if (fallbackStyleText) styleEl.textContent = fallbackStyleText
         const combinedFallback = decorSvg ? `${decorSvg}${fallbackHtml}` : fallbackHtml
-        rootEl.innerHTML = combinedFallback
+        rootEl.innerHTML = resolveHtmlAssetUrls(combinedFallback)
         finalReport = balanceXhsArtboard(rootEl, balanceSheet)
       }
       if (finalReport) {
@@ -1429,7 +1430,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       expectedDraftCardHash,
       runId: activeRunId,
     })
-    if (res.ok) {
+    if (res.ok && !res.collab) {
       setSelectedIndex(index)
       setSelectedElId('root')
       setCardPrompt('')
@@ -3814,7 +3815,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               title={img.caption || img.url}
                               onClick={() => applyImageToCard(active ? '' : img.url, img.caption)}
                             >
-                              <img src={img.url} alt={img.caption || '文章配图'} />
+                              <img src={apiUrl(img.url)} alt={img.caption || '文章配图'} />
                               <span>{img.caption || (img.kind === 'cover' ? '文章封面' : '文内配图')}</span>
                             </button>
                           )
@@ -3857,7 +3858,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                   type="button"
                                   className="ws-btn is-primary"
                                   style={{ fontSize: '11px', padding: '2px 9px', minHeight: '24px' }}
-                                  onClick={() => setCropImageSrc(activeImageSrc)}
+                                  onClick={() => setCropImageSrc(apiUrl(activeImageSrc))}
                                 >
                                   ✂️ 剪裁图片
                                 </button>

@@ -1,6 +1,7 @@
 // 信息流卡片预览的纯函数数据模型。
 // 摘要与封面回退直接复用 src/wechat-meta.js，确保预览与真实草稿推送同源。
 import { deriveDigest, latestCover, MAX_MP_TITLE, MAX_TITLE } from '../src/wechat-meta.js'
+import { apiUrl } from './runtime.js'
 
 export const MAX_FEED_TITLE_CHARS = MAX_TITLE
 export const MAX_FEED_DRAFT_TITLE_CHARS = MAX_TITLE
@@ -45,7 +46,7 @@ export function buildFeedCardModel({ article, brand, mp } = {}) {
 
   const cover = latestCover(article)
   const coverUrl = article?.id && cover?.id
-    ? `wechat-studio/cover/image?${new URLSearchParams({ id: article.id, asset: cover.id })}`
+    ? apiUrl(`cover/image?${new URLSearchParams({ id: article.id, asset: cover.id })}`)
     : null
 
   return {

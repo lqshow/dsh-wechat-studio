@@ -5,6 +5,7 @@ import { parseDay } from '../src/schedule-time.js'
 import { AnimatedNumber, SlidingTabs, useDialogClose, usePresence } from './motion.jsx'
 import { formatDueCountdown, isEditableTarget, summarizePrep } from './prep-model.js'
 import { act, copyText, getState, importPrepBriefFile, loadPrep, openPrepBag, prepAct, refresh, setQuickCaptureOpen, setState, toast, uploadPrepAsset, useStudio } from './state.js'
+import { apiUrl, getHostKind } from './runtime.js'
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_MD_BYTES = 2 * 1024 * 1024
@@ -74,7 +75,7 @@ function quickShortcutLabel() {
 
 function prepAssetUrl(image) {
   if (!image?.assetId || !image?.ext) return ''
-  return `wechat-studio/prep/assets?${new URLSearchParams({ id: image.assetId, ext: image.ext })}`
+  return apiUrl(`prep/assets?${new URLSearchParams({ id: image.assetId, ext: image.ext })}`)
 }
 
 const PROMOTION_STORAGE_KEY = 'wechat-studio.pending-promotion'
@@ -1361,7 +1362,11 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
                 type="button"
                 className="ws-btn ws-prep-ai-btn ws-prep-mini-btn"
                 disabled={!hasModel}
-                title={hasModel ? '粘贴微信聊天记录或 Brief 原文，自动提炼结构化字段' : '未配置可用模型，请先在 DeepSeek Harness 配置模型后再使用 AI 提炼'}
+                title={hasModel
+                  ? '粘贴微信聊天记录或 Brief 原文，自动提炼结构化字段'
+                  : getHostKind() === 'antigravity'
+                    ? '当前为 Antigravity 对话协作模式，如需面板内 AI 提炼请在右上角「Antigravity 对话」中配置自有 API Key'
+                    : '未配置可用模型，请先在 DeepSeek Harness 配置模型后再使用 AI 提炼'}
                 onClick={onOpenExtract}
               >
                 <PrepIcon name="spark" size={13} />贴甲方原文提炼
@@ -2634,7 +2639,11 @@ export function PrepView({ data }) {
                   type="button"
                   className="ws-btn ws-prep-ai-btn ws-prep-mini-btn"
                   disabled={!hasModel}
-                  title={hasModel ? '从当前自由纸条中按需提炼 1～3 组可写选题角度' : '未配置可用模型，请先在 DeepSeek Harness 配置模型'}
+                  title={hasModel
+                    ? '从当前自由纸条中按需提炼 1～3 组可写选题角度'
+                    : getHostKind() === 'antigravity'
+                      ? '当前为 Antigravity 对话协作模式，如需面板内 AI 提炼请在右上角「Antigravity 对话」中配置自有 API Key'
+                      : '未配置可用模型，请先在 DeepSeek Harness 配置模型'}
                   onClick={() => setClusterOpen(true)}
                 >
                   <PrepIcon name="spark" size={13} />理出可写角度
