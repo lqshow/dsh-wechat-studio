@@ -133,6 +133,10 @@ export class Store {
     this.writtenIndex = null
   }
 
+  articleRevision() {
+    return fileSig(this.indexFile)
+  }
+
   async read({ bypassWriting = false } = {}) {
     if (this.loading) return this.loading
     if (this.cache) {

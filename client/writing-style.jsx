@@ -1,6 +1,7 @@
 import React from 'react'
 import { pickableStyleArticles } from '../src/writing-style-shared.js'
 import { useDialogClose, useDirection } from './motion.jsx'
+import { getHostKind } from './runtime.js'
 import {
   analyzeStyle,
   applyStyle,
@@ -376,7 +377,7 @@ export function WritingStyleWizard() {
       setTestResultStale(false)
       setStep(2)
     } catch (err) {
-      if (err?.name !== 'AbortError') setError(err.message)
+      if (err?.name !== 'AbortError' && !err?.cancelled) setError(err.message)
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null
@@ -405,7 +406,7 @@ export function WritingStyleWizard() {
         setPreviewStale(false)
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') setError(err.message)
+      if (err?.name !== 'AbortError' && !err?.cancelled) setError(err.message)
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null
@@ -470,7 +471,7 @@ export function WritingStyleWizard() {
                   <path d="M6 12.5h4M6.7 14.3h2.6M8 1.8a4.5 4.5 0 0 0-2.6 8.15c.42.3.6.68.6 1.05v.2h4v-.2c0-.37.18-.75.6-1.05A4.5 4.5 0 0 0 8 1.8z" />
                 </svg>
                 <span>
-                  本次分析使用当前模型 <code>{data?.model || '默认模型'}</code>。风格文件启用后会一直保留；日常写稿可随时切换模型，实际效果仍取决于所选模型。
+                  本次分析使用当前模型 <code>{data?.model || (getHostKind() === 'antigravity' ? 'Antigravity 订阅模型' : '默认模型')}</code>。风格文件启用后会一直保留；日常写稿可随时切换模型，实际效果仍取决于所选模型。
                 </span>
               </div>
 

@@ -463,21 +463,30 @@ export function buildAnalyzePrompt(samples, { userNote = '', fixedLines = [] } =
 }
 
 /**
+ * 解析并校验风格分析结果（供服务端与 Antigravity 协作模式复用）。
+ */
+export function parseWritingStyleAnalyzeResult(rawOutput, { bundleItems = [], userNote = '' } = {}) {
+  const parsed = rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput)
+    ? rawOutput
+    : extractJson(String(rawOutput ?? ''))
+  const hasSummary = typeof parsed?.summary === 'string' && parsed.summary.trim().length > 0
+  const hasVoice = Array.isArray(parsed?.voice) && parsed.voice.some(item => typeof item === 'string' && item.trim())
+  if (!parsed || typeof parsed !== 'object' || (!hasSummary && !hasVoice)) {
+    throw Object.assign(new Error('模型没有返回可用的风格分析结果，请重试。'), { status: 502 })
+  }
+  const noteLine = String(userNote ?? '').trim()
+  const merged = noteLine ? { ...parsed, userNote: noteLine } : parsed
+  return normalizeStyleProfile(merged, bundleItems)
+}
+
+/**
  * 分析用户提供的参考文章，提炼结构化的个人写作风格档案。
  */
 export async function analyzeWritingStyle(ctx, samples, { userNote = '', fixedLines = [], signal } = {}) {
   const { system, user, bundle, noteLine, meta } = buildAnalyzePrompt(samples, { userNote, fixedLines })
 
   const rawText = await callModel(ctx, { system, user, task: 'style-analyze', maxTokens: 3000, signal })
-  const parsed = extractJson(rawText)
-  const hasSummary = typeof parsed?.summary === 'string' && parsed.summary.trim().length > 0
-  const hasVoice = Array.isArray(parsed?.voice) && parsed.voice.some(item => typeof item === 'string' && item.trim())
-  if (!parsed || typeof parsed !== 'object' || (!hasSummary && !hasVoice)) {
-    throw Object.assign(new Error('模型没有返回可用的风格分析结果，请重试。'), { status: 502 })
-  }
-
-  const merged = noteLine ? { ...parsed, userNote: noteLine } : parsed
-  const profile = normalizeStyleProfile(merged, bundle.items)
+  const profile = parseWritingStyleAnalyzeResult(rawText, { bundleItems: bundle.items, userNote: noteLine })
   return { profile, meta }
 }
 
@@ -503,12 +512,12 @@ export function buildPreviewPrompt(rawProfile, rawTopic = '') {
 }
 
 /**
- * 现场试写：按当前风格档案针对指定选题试写一段 120-180 字的开头和 3 个标题。
+ * 解析并校验现场试写结果（供服务端与 Antigravity 协作模式复用）。
  */
-export async function previewWritingStyle(ctx, rawProfile, rawTopic = '', { signal } = {}) {
-  const { topic, system, user } = buildPreviewPrompt(rawProfile, rawTopic)
-  const rawText = await callModel(ctx, { system, user, task: 'style-preview', maxTokens: 1500, signal })
-  const parsed = extractJson(rawText)
+export function parseWritingStylePreviewResult(rawOutput, topic = DEFAULT_PREVIEW_TOPIC) {
+  const parsed = rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput)
+    ? rawOutput
+    : extractJson(String(rawOutput ?? ''))
   const opening = typeof parsed?.opening === 'string' ? parsed.opening.replace(/\r\n?/g, '\n').trim().slice(0, 600) : ''
   const titles = []
   const seen = new Set()
@@ -522,5 +531,15 @@ export async function previewWritingStyle(ctx, rawProfile, rawTopic = '', { sign
   if (!opening || titles.length < 3) {
     throw Object.assign(new Error('模型没有给出 3 个可用标题，请重试。'), { status: 502 })
   }
-  return { topic, opening, titles }
+  const cleanTopic = String(topic ?? '').trim().slice(0, 120) || DEFAULT_PREVIEW_TOPIC
+  return { topic: cleanTopic, opening, titles }
+}
+
+/**
+ * 现场试写：按当前风格档案针对指定选题试写一段 120-180 字的开头和 3 个标题。
+ */
+export async function previewWritingStyle(ctx, rawProfile, rawTopic = '', { signal } = {}) {
+  const { topic, system, user } = buildPreviewPrompt(rawProfile, rawTopic)
+  const rawText = await callModel(ctx, { system, user, task: 'style-preview', maxTokens: 1500, signal })
+  return parseWritingStylePreviewResult(rawText, topic)
 }

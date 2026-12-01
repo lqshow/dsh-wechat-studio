@@ -12,12 +12,15 @@
 //    - ui://wechat-studio/studio.html  打包好的单文件 React 工作台界面，附精确 CSP 白名单
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, extname, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import { clearXhsCollabJob } from '../src/derive.js'
 import { createHandler } from '../src/host.js'
 import { PREP_EMPTY } from '../src/prep.js'
 import { dshHome, JsonStore, Store } from '../src/store.js'
@@ -25,9 +28,19 @@ import {
   clearAntigravityLlmConfig,
   createAntigravityHostContext,
   publicAntigravityLlmState,
+  saveAntigravityAgyModel,
   saveAntigravityLlmConfig,
 } from './llm-config.mjs'
-import { applyCollabResult, COLLAB_TASKS, getCollabPrompt } from './collab.mjs'
+import { createAgyRunner } from './agy-runner.mjs'
+import {
+  applyCollabResult,
+  COLLAB_TASKS,
+  getCollabPrompt,
+  readCollabStyleResult,
+  stageCollabReferenceImages,
+  stageCollabStyleRequest,
+  validateCollabStagedRequest,
+} from './collab.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const STUDIO_URI = 'ui://wechat-studio/studio.html'
@@ -77,7 +90,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'studio_get_prompt',
     title: '获取公众号成稿台协作任务提示词',
-    description: '零额外 Key 协作核心工具：读取目标稿件、写作/排版/小红书技能规范与输出格式要求，供当前 Antigravity 对话模型直接生成内容（支持 draft / chat / titles / banner / subtitles / fix_block / fix_all / thread / xhs / xhs_redesign_card），生成后再调用 studio_apply_result 写回工作区。',
+    description: '零额外 Key 协作核心工具：读取目标稿件、写作/排版/封面/插图/动画卡片/小红书技能规范与输出格式要求，供当前 Antigravity 对话模型直接生成内容（支持 draft / chat / titles / banner / subtitles / fix_block / fix_all / cover / cover_image / inline_diagrams / svg_card / thread / xhs / xhs_redesign_card），生成后再调用 studio_apply_result 写回工作区。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -95,7 +108,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'studio_apply_result',
     title: '写回公众号成稿台协作生成结果',
-    description: '零额外 Key 协作写回工具：将 Antigravity 对话模型按 studio_get_prompt 生成的结果（小红书卡片画布、单页重设计、串推、标题候选、开头横幅、英文副标题、去 AI 味、对话改稿或新稿件）校验后直接写回共享工作区，画布与稿面会自动同步更新。',
+    description: '零额外 Key 协作写回工具：将 Antigravity 对话模型按 studio_get_prompt 生成的结果（封面提示词并自动触发已配生图 Key 出图、本地封面图片裁切入库、正文插图建议、SMIL 动画卡片候选、小红书卡片画布、单页重设计、串推、标题候选、开头横幅、英文副标题、去 AI 味、对话改稿或新稿件）校验后直接写回共享工作区，画布与稿面会自动同步更新。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -123,7 +136,7 @@ const TOOL_DEFINITIONS = [
         action: { type: 'string', enum: ['new', 'update_block', 'pick_title'] },
         articleId: { type: 'string', description: '目标稿件 ID（update_block / pick_title 必填）' },
         blockId: { type: 'string', description: '目标段落 ID（update_block 必填）' },
-        text: { type: 'string', description: '新段落正文或新标题' },
+        text: { type: 'string', description: '新段落正文或新标题（update_block / pick_title 必填且不能为空）' },
         expectedText: { type: 'string', description: '修改前段落原文（可选，传入后自动开启冲突检测）' },
         markdown: { type: 'string', description: '新建稿件时的完整 Markdown（action: "new" 必填）' },
       },
@@ -142,17 +155,39 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'studio_llm_config',
-    title: 'Manage Antigravity direct LLM API configuration',
-    description: 'Internal UI-only tool for managing the optional user-supplied API key used inside the Antigravity Studio panel. Do NOT call directly from chat or CLI.',
+    title: 'Manage Antigravity LLM and agy CLI configuration',
+    description: 'Internal UI-only tool for managing optional user-supplied direct API key and Antigravity subscription CLI model selection inside the Studio panel. Do NOT call directly from chat or CLI.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['get', 'set', 'clear'] },
+        action: { type: 'string', enum: ['get', 'set', 'clear', 'set_agy_model', 'list_agy_models'] },
         baseUrl: { type: 'string' },
         model: { type: 'string' },
         apiKey: { type: 'string' },
+        agyModel: { type: 'string' },
+        force: { type: 'boolean' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'studio_agy_run',
+    title: 'Run official Antigravity CLI headless task',
+    description: 'Internal UI-only tool that launches unmodified `agy -p` headless turns for Studio tasks when agy CLI is installed locally. Do NOT call directly from chat or CLI.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: { type: 'string', enum: ['start', 'status', 'cancel'] },
+        jobId: { type: 'string' },
+        prompt: { type: 'string' },
+        label: { type: 'string' },
+        task: { type: 'string' },
+        articleId: { type: 'string' },
+        model: { type: 'string' },
       },
     },
     _meta: { ui: { visibility: ['app'] } },
@@ -273,13 +308,116 @@ export async function invokeHandler(handler, { method = 'GET', path = '', body }
   }
 }
 
-export async function startBridgeServer(getHandler) {
+const MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
+
+function truncateUtf8(str, maxBytes) {
+  if (Buffer.byteLength(str, 'utf8') <= maxBytes) return str
+  let out = ''
+  let used = 0
+  for (const ch of str) {
+    const size = Buffer.byteLength(ch, 'utf8')
+    if (used + size > maxBytes) break
+    out += ch
+    used += size
+  }
+  return out
+}
+
+export function sanitizeDownloadFilename(rawName, fallback = 'wechat-studio-export') {
+  const parts = String(rawName ?? '').split(/[/\\]/).filter(Boolean)
+  let base = parts.length ? parts[parts.length - 1] : ''
+  base = base
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/[<>:"|?*]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .replace(/\.+$/, '')
+    .trim()
+  if (!base || base === '.' || base === '..') return fallback
+  const extRaw = extname(base)
+  const ext = extRaw && extRaw.length <= 16 && extRaw !== base ? extRaw : ''
+  const rawStem = ext ? base.slice(0, base.length - ext.length).trim() : base
+  const stem = truncateUtf8(rawStem || fallback, 180).trim() || fallback
+  return `${stem}${ext}`
+}
+
+export function resolveDownloadsDir({ downloadsDir, env = process.env } = {}) {
+  const explicit = normalizeDirCandidate(downloadsDir) || normalizeDirCandidate(env.WECHAT_STUDIO_DOWNLOADS_DIR)
+  if (explicit) return resolve(explicit)
+  return join(homedir(), 'Downloads')
+}
+
+function formatDisplayPath(filePath) {
+  const home = resolve(homedir())
+  const resolved = resolve(filePath)
+  if (resolved === home) return '~'
+  if (resolved.startsWith(`${home}${sep}`)) return `~${resolved.slice(home.length)}`
+  return resolved
+}
+
+export async function saveDownloadBuffer(buffer, rawFilename, { downloadsDir } = {}) {
+  const dir = resolve(downloadsDir || resolveDownloadsDir())
+  mkdirSync(dir, { recursive: true })
+  const safeName = sanitizeDownloadFilename(rawFilename)
+  const extRaw = extname(safeName)
+  const ext = extRaw && extRaw.length <= 16 && extRaw !== safeName ? extRaw : ''
+  const stem = ext ? safeName.slice(0, safeName.length - ext.length) : safeName
+
+  for (let i = 0; i <= 999; i += 1) {
+    const candidateName = i === 0 ? `${stem}${ext}` : `${stem} (${i})${ext}`
+    const candidatePath = resolve(dir, candidateName)
+    if (dirname(candidatePath) !== dir) throw new Error('非法文件名')
+    try {
+      await writeFile(candidatePath, buffer, { flag: 'wx' })
+      return {
+        filename: candidateName,
+        path: candidatePath,
+        displayPath: formatDisplayPath(candidatePath),
+        bytes: buffer.length,
+      }
+    } catch (err) {
+      if (err?.code === 'EEXIST') continue
+      throw err
+    }
+  }
+  const fallbackName = `${stem}-${Date.now()}${ext}`
+  const fallbackPath = resolve(dir, fallbackName)
+  if (dirname(fallbackPath) !== dir) throw new Error('非法文件名')
+  await writeFile(fallbackPath, buffer, { flag: 'wx' })
+  return {
+    filename: fallbackName,
+    path: fallbackPath,
+    displayPath: formatDisplayPath(fallbackPath),
+    bytes: buffer.length,
+  }
+}
+
+async function readRawRequestBody(req, maxBytes = MAX_DOWNLOAD_BYTES) {
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) {
+      const err = new Error(`导出文件过大（超过 ${Math.round(maxBytes / (1024 * 1024))}MB）`)
+      err.status = 413
+      throw err
+    }
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks)
+}
+
+export async function startBridgeServer(getHandler, { downloadsDir } = {}) {
   const token = randomBytes(12).toString('hex')
   const prefix = `/${token}`
+  const resolvedDownloadsDir = downloadsDir ? resolve(downloadsDir) : null
   const server = createServer((req, res) => {
     res.setHeader('access-control-allow-origin', '*')
     res.setHeader('access-control-allow-methods', 'GET, HEAD, POST, PATCH, OPTIONS')
     res.setHeader('access-control-allow-headers', 'content-type')
+    res.setHeader('access-control-expose-headers', 'content-disposition')
     if (req.method === 'OPTIONS') {
       res.writeHead(204)
       return res.end()
@@ -290,7 +428,26 @@ export async function startBridgeServer(getHandler) {
       res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' })
       return res.end(JSON.stringify({ error: 'not found' }))
     }
-    req.url = `${parsed.pathname.slice(prefix.length)}${parsed.search}`
+    const innerPath = parsed.pathname.slice(prefix.length)
+    if (req.method === 'POST' && innerPath === '/wechat-studio/antigravity/save-download') {
+      Promise.resolve()
+        .then(async () => {
+          const filename = parsed.searchParams.get('filename') || ''
+          const body = await readRawRequestBody(req, MAX_DOWNLOAD_BYTES)
+          const saved = await saveDownloadBuffer(body, filename, {
+            downloadsDir: resolvedDownloadsDir || resolveDownloadsDir(),
+          })
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ ok: true, ...saved }))
+        })
+        .catch(err => {
+          if (res.headersSent) return res.end()
+          res.writeHead(err?.status || 500, { 'content-type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ error: err?.message || '保存下载文件失败' }))
+        })
+      return
+    }
+    req.url = `${innerPath}${parsed.search}`
     const handler = typeof getHandler === 'function' ? getHandler() : getHandler
     Promise.resolve(handler(req, res)).catch(err => {
       if (res.headersSent) return res.end()
@@ -389,8 +546,35 @@ export function detectLegacyIsolatedData(activeDataDir, env = process.env) {
   return found
 }
 
-export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtmlPath, env = process.env } = {}) {
+function resolveSelectedArticleId(state, selectionFile) {
+  if (selectionFile) {
+    try {
+      const saved = JSON.parse(readFileSync(selectionFile, 'utf8'))
+      const selectedId = typeof saved?.currentId === 'string' && saved.currentId.trim() ? saved.currentId.trim() : ''
+      if (selectedId && Array.isArray(state?.articles) && state.articles.some(a => a.id === selectedId && !a.archivedAt)) {
+        return selectedId
+      }
+    } catch {}
+  }
+  return state?.currentId ?? null
+}
+
+function toMcpImageContent(dataUrls) {
+  if (!Array.isArray(dataUrls) || !dataUrls.length) return []
+  const out = []
+  for (const item of dataUrls) {
+    const raw = typeof item === 'string' ? item.trim() : ''
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(raw)
+    if (!match) continue
+    const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase()
+    out.push({ type: 'image', mimeType, data: match[2] })
+  }
+  return out
+}
+
+export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetchImpl, appHtmlPath, agyRunnerOptions, env = process.env } = {}) {
   const resolvedDataDir = resolveAntigravityDataDir({ dataDir, cliDataDir, env })
+  const resolvedDownloadsDir = resolveDownloadsDir({ downloadsDir, env })
   const pluginDataDir = normalizeDirCandidate(env.PLUGIN_DATA)
   const selectionFile = pluginDataDir
     ? join(pluginDataDir, 'antigravity-selection.json')
@@ -401,6 +585,24 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
   const store = new Store(resolvedDataDir)
   const prepStore = new JsonStore(store.root, { file: 'prep.json', empty: PREP_EMPTY })
   const ctx = createAntigravityHostContext({ configFile: llmConfigFile, env, fetchImpl })
+  const pendingCleanups = new Set()
+  const scheduleXhsCleanup = articleId => {
+    if (!articleId) return Promise.resolve()
+    const task = clearXhsCollabJob(store, articleId).finally(() => pendingCleanups.delete(task))
+    pendingCleanups.add(task)
+    return task
+  }
+  const agyRunner = createAgyRunner({
+    dataDir: store.root,
+    env,
+    getDefaultModel: () => publicAntigravityLlmState(llmConfigFile, env).agyModel || '',
+    onJobEnd: job => {
+      if (job?.task === 'xhs' && job?.articleId) {
+        void scheduleXhsCleanup(job.articleId)
+      }
+    },
+    ...(agyRunnerOptions || {}),
+  })
   let handler = null
   const getHandler = () => {
     if (!handler) {
@@ -416,7 +618,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
     }
     return handler
   }
-  const bridge = await startBridgeServer(getHandler)
+  const bridge = await startBridgeServer(getHandler, { downloadsDir: resolvedDownloadsDir })
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 
   const studioResourceMeta = () => ({
@@ -474,26 +676,34 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
     if (name === 'studio_get_prompt') {
       const data = await getCollabPrompt({
         store,
+        prepStore,
         root: store.root,
         skillsDir: join(store.root, 'skills'),
         task: args.task,
         articleId: args.articleId,
         params: args.params || {},
+        resolveArticleId: state => resolveSelectedArticleId(state, selectionFile),
       })
       const header = [
         `任务：${data.task}`,
         data.articleId ? `稿件：《${data.articleTitle || '未命名'}》（${data.articleId}）` : '',
         data.applyHint ? `写回指引：${data.applyHint}` : '',
       ].filter(Boolean).join('\n')
+      const imageBlocks = toMcpImageContent(data.referenceImages)
+      const { referenceImages: _omitImages, ...structured } = data
       return {
-        content: [{ type: 'text', text: `${header}\n\n=== SYSTEM ===\n${data.system}\n\n=== USER ===\n${data.user}` }],
-        structuredContent: data,
+        content: [
+          { type: 'text', text: `${header}\n\n=== SYSTEM ===\n${data.system}\n\n=== USER ===\n${data.user}` },
+          ...imageBlocks,
+        ],
+        structuredContent: structured,
       }
     }
 
     if (name === 'studio_apply_result') {
       const data = await applyCollabResult({
         store,
+        prepStore,
         root: store.root,
         invokeHandler,
         getHandler,
@@ -501,7 +711,31 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
         articleId: args.articleId,
         result: args.result,
         params: args.params || {},
+        resolveArticleId: state => resolveSelectedArticleId(state, selectionFile),
+        fetchImpl,
       })
+      if (data?.nextCardPrompt) {
+        const nextPrompt = data.nextCardPrompt
+        const nextImages = toMcpImageContent(nextPrompt.referenceImages)
+        const { referenceImages: _omitNextImgs, ...cleanNext } = nextPrompt
+        const structured = { ...data, nextCardPrompt: cleanNext }
+        const text = [
+          data.summary || '已写回公众号成稿台工作区。',
+          '',
+          `=== 阶段 2 · 第 ${nextPrompt.page} / ${nextPrompt.totalCards} 页精绘提示词 ===`,
+          nextPrompt.applyHint ? `写回指引：${nextPrompt.applyHint}` : '',
+          '',
+          '=== SYSTEM ===',
+          nextPrompt.system,
+          '',
+          '=== USER ===',
+          nextPrompt.user,
+        ].filter(line => line !== undefined).join('\n')
+        return {
+          content: [{ type: 'text', text }, ...nextImages],
+          structuredContent: structured,
+        }
+      }
       return {
         content: [{ type: 'text', text: data.summary || '已写回公众号成稿台工作区。' }],
         structuredContent: data,
@@ -521,13 +755,16 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
         })
       } else if (action === 'update_block') {
         if (!args.articleId || !args.blockId) throw new Error('action="update_block" 需要 articleId 与 blockId')
+        if (typeof args.text !== 'string' || !args.text.trim()) {
+          throw new Error('action="update_block" 需要提供非空字符串 text（为防误删，不支持空文本删段）')
+        }
         result = await invokeHandler(getHandler(), {
           method: 'POST',
           path: 'block/update',
           body: {
             id: args.articleId,
             blockId: args.blockId,
-            text: String(args.text ?? ''),
+            text: args.text,
             ...(typeof args.expectedText === 'string' ? { expectedText: args.expectedText } : {}),
           },
         })
@@ -562,26 +799,73 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
 
     if (name === 'studio_llm_config') {
       const action = args.action
+      if (action === 'list_agy_models') {
+        const llm = publicAntigravityLlmState(llmConfigFile, env)
+        const list = await agyRunner.listModels({ force: Boolean(args.force) })
+        const payload = { ...list, agyModel: llm.agyModel || '' }
+        return {
+          content: [{ type: 'text', text: JSON.stringify(payload) }],
+          structuredContent: payload,
+        }
+      }
       let state
       if (action === 'get') state = publicAntigravityLlmState(llmConfigFile, env)
       else if (action === 'set') state = saveAntigravityLlmConfig(llmConfigFile, args, env)
       else if (action === 'clear') state = clearAntigravityLlmConfig(llmConfigFile, env)
+      else if (action === 'set_agy_model') state = saveAntigravityAgyModel(llmConfigFile, args.agyModel || '', env)
       else throw new Error(`未知 action：${action}`)
+      const agy = agyRunner.detect()
+      const enriched = { ...state, agyAvailable: Boolean(agy.available) }
       return {
-        content: [{ type: 'text', text: JSON.stringify(state) }],
-        structuredContent: state,
+        content: [{ type: 'text', text: JSON.stringify(enriched) }],
+        structuredContent: enriched,
+      }
+    }
+
+    if (name === 'studio_agy_run') {
+      const action = args.action
+      let job = null
+      if (action === 'start') {
+        job = agyRunner.startJob({
+          prompt: args.prompt,
+          label: args.label,
+          task: args.task,
+          articleId: args.articleId,
+          model: args.model,
+        })
+      } else if (action === 'status') {
+        job = agyRunner.getJob(args.jobId)
+        if (!job) throw new Error('未找到对应的后台任务')
+      } else if (action === 'cancel') {
+        job = agyRunner.cancelJob(args.jobId)
+        if (!job) throw new Error('未找到对应的后台任务')
+        if (job.task === 'xhs' && job.articleId) {
+          await scheduleXhsCleanup(job.articleId)
+        }
+      } else {
+        throw new Error(`未知 action：${action}`)
+      }
+      const payload = { job }
+      return {
+        content: [{ type: 'text', text: JSON.stringify(payload) }],
+        structuredContent: payload,
       }
     }
 
     if (name === 'studio_bootstrap') {
       const legacyIsolatedData = detectLegacyIsolatedData(store.root, env)
       const llm = publicAntigravityLlmState(llmConfigFile, env)
+      const agy = agyRunner.detect()
       const payload = {
         previewBaseUrl: bridge.baseUrl,
         version: pkg.version,
         dataDir: store.root,
         legacyIsolatedData,
         llm,
+        agy: {
+          available: Boolean(agy.available),
+          model: llm.agyModel || '',
+        },
       }
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
@@ -590,8 +874,53 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
     }
 
     if (name === 'studio_api') {
+      const cleanPath = String(args.path || '').replace(/^\/?wechat-studio\//, '').replace(/^\/+/, '')
+      const method = String(args.method || 'GET').toUpperCase()
+      if (method === 'POST' && cleanPath === 'collab/refs') {
+        const staged = stageCollabReferenceImages(store.root, args.body?.referenceImages, {
+          maxCount: args.body?.maxCount,
+        })
+        const result = { status: 200, ok: true, body: staged }
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+          structuredContent: result,
+        }
+      }
+      if (method === 'POST' && cleanPath === 'collab/style-request') {
+        try {
+          const body = args.body || {}
+          await validateCollabStagedRequest({
+            store,
+            prepStore,
+            root: store.root,
+            kind: body.kind,
+            payload: body.payload || {},
+          })
+          const staged = stageCollabStyleRequest(store.root, body)
+          const result = { status: 200, ok: true, body: staged }
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          }
+        } catch (err) {
+          const result = { status: err?.status || 400, ok: false, body: { error: err?.message || '暂存协作请求失败' } }
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          }
+        }
+      }
+      if (method === 'GET' && cleanPath.startsWith('collab/style-result')) {
+        const parsedQuery = new URL(`http://127.0.0.1/${cleanPath}`).searchParams
+        const out = readCollabStyleResult(store.root, parsedQuery.get('requestId') || '')
+        const result = { status: 200, ok: true, body: out }
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+          structuredContent: result,
+        }
+      }
       const result = await invokeHandler(getHandler(), {
-        method: args.method || 'GET',
+        method,
         path: args.path,
         body: args.body,
       })
@@ -670,6 +999,10 @@ export async function createMcpRuntime({ dataDir, cliDataDir, fetchImpl, appHtml
     prepStore,
     handleRequest,
     close: async () => {
+      agyRunner.dispose()
+      if (pendingCleanups.size) {
+        await Promise.allSettled([...pendingCleanups])
+      }
       handler?.dispose?.()
       await bridge.close()
     },
@@ -682,14 +1015,19 @@ async function runStdio() {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
 
   let closed = false
-  const shutdown = async () => {
+  const inflight = new Set()
+  const shutdown = async ({ waitInflight = false } = {}) => {
     if (closed) return
     closed = true
+    if (waitInflight && inflight.size) {
+      await Promise.allSettled([...inflight])
+    }
+    await new Promise(resolve => process.stdout.write('', resolve))
     await runtime.close().catch(() => {})
     process.exit(0)
   }
 
-  rl.on('line', async line => {
+  rl.on('line', line => {
     const trimmed = line.trim()
     if (!trimmed) return
     let msg
@@ -701,22 +1039,26 @@ async function runStdio() {
     }
     // JSON-RPC notifications have no id
     if (msg.id === undefined || msg.id === null) return
-    try {
-      const result = await runtime.handleRequest(msg)
-      send({ jsonrpc: '2.0', id: msg.id, result })
-    } catch (err) {
-      send({
-        jsonrpc: '2.0',
-        id: msg.id,
-        error: {
-          code: typeof err?.code === 'number' ? err.code : -32603,
-          message: err?.message || String(err),
-        },
-      })
-    }
+    const task = (async () => {
+      try {
+        const result = await runtime.handleRequest(msg)
+        send({ jsonrpc: '2.0', id: msg.id, result })
+      } catch (err) {
+        send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: {
+            code: typeof err?.code === 'number' ? err.code : -32603,
+            message: err?.message || String(err),
+          },
+        })
+      }
+    })()
+    inflight.add(task)
+    task.finally(() => inflight.delete(task))
   })
 
-  rl.on('close', () => { void shutdown() })
+  rl.on('close', () => { void shutdown({ waitInflight: true }) })
   process.on('SIGINT', () => { void shutdown() })
   process.on('SIGTERM', () => { void shutdown() })
 }

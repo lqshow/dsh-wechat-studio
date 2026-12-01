@@ -227,11 +227,17 @@ function MarkdownPanel({ article }) {
 
   const exportable = canExportMarkdown({ loading, error, result })
 
-  const exportFile = () => {
+  const exportFile = async () => {
     if (!exportable) return
-    const blob = new Blob([result.markdown], { type: 'text/markdown;charset=utf-8' })
-    downloadBlob(blob, `${safeFileBase(result.title || article.title)}-${target}.md`)
-    toast('已开始下载 Markdown')
+    try {
+      const blob = new Blob([result.markdown], { type: 'text/markdown;charset=utf-8' })
+      const saved = await downloadBlob(blob, `${safeFileBase(result.title || article.title)}-${target}.md`)
+      if (saved?.displayPath) toast(`已保存到 ${saved.displayPath}`)
+      else if (saved?.cancelled) toast('已取消保存')
+      else toast('已开始下载 Markdown')
+    } catch (err) {
+      toast(err.message || '导出 Markdown 失败', true)
+    }
   }
 
   return (
@@ -1014,6 +1020,7 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
 function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const deriveDrafts = useStudio(s => s.deriveDrafts)
   const dismissedXhsErrors = useStudio(s => s.dismissedXhsErrors)
+  const collabWatch = useStudio(s => s.collabWatch)
   const modelSupportsImages = useStudio(s => s.data?.modelSupportsImages ?? null)
   const record = article.derivatives?.find(item => item.platform === 'xhs') ?? null
   const xhsHistorySupported = Array.isArray(article.xhsRuns)
@@ -1342,7 +1349,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     setInspector(readElementInspectorState(rootEl, selectedElId))
   }, [safeSelected, selectedElId, selectedCardHtml, selectedCard?.pageCss, draft?.customCss, zoom, stageMode, themeVars])
 
-  const xhsJob = article.xhsJob ?? null
+  const collabXhsActive = Boolean(
+    collabWatch
+    && collabWatch.task === 'xhs'
+    && (!collabWatch.articleId || collabWatch.articleId === article.id),
+  )
+  const xhsJob = article.xhsJob ?? (collabXhsActive ? {
+    stage: 'planning',
+    totalCards: 0,
+    completedCards: [],
+    activeCardIndex: 0,
+    message: collabWatch.phase || '正在策划整套小红书笔记文案与每页版式蓝图…',
+    collab: true,
+  } : null)
   const xhsError = visibleXhsError(article, dismissedXhsErrors)
   const busy = pending === 'derive/xhs'
     || Boolean(xhsJob)
@@ -1729,7 +1748,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       })
       const num = String(index + 1).padStart(2, '0')
       const styleSuffix = xhsRuns.length > 1 && targetRun?.styleLabel ? `-${safeFileBase(targetRun.styleLabel)}` : ''
-      downloadBlob(blob, `${safeFileBase(targetPayload.title || article.title)}${styleSuffix}-${num}.${extension}`)
+      const saved = await downloadBlob(blob, `${safeFileBase(targetPayload.title || article.title)}${styleSuffix}-${num}.${extension}`)
+      if (saved?.displayPath) toast(`已保存到 ${saved.displayPath}`)
+      else if (saved?.cancelled) toast('已取消保存')
+      else if (saved?.method === 'host') toast(`已导出 ${saved.filename}`)
     } catch (err) {
       toast(err.message || '导出图片失败', true)
     } finally {
@@ -1771,8 +1793,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         }
       }))
       const zipBytes = createZip(files)
-      downloadBlob(new Blob([zipBytes], { type: 'application/zip' }), `${base}${styleSuffix}-小红书卡片.zip`)
-      toast(`已打包 ${files.length} 张卡片`)
+      const saved = await downloadBlob(new Blob([zipBytes], { type: 'application/zip' }), `${base}${styleSuffix}-小红书卡片.zip`)
+      if (saved?.displayPath) toast(`已打包 ${files.length} 张卡片并保存到 ${saved.displayPath}`)
+      else if (saved?.cancelled) toast('已取消保存')
+      else toast(`已打包 ${files.length} 张卡片`)
     } catch (err) {
       toast(err.message || '打包卡片失败', true)
     } finally {
@@ -1933,16 +1957,24 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     }, animate)
   }, [animateCanvasTo])
 
-  // 首次加载卡片、切换稿件/版本或变更对比集时自动适配画布居中
+  // 首次加载卡片、切换稿件/版本、进入阶段 1 规划或变更对比集时自动适配画布居中
+  const isPlanningStage = xhsJob?.stage === 'planning'
   const compareKey = stageMode === 'compare' ? comparedRuns.map(r => r.id).join(',') : activeRunId
-  const fitKey = `${article.id}:${compareKey}:${cards.length > 0 ? cards.length : (xhsJob ? 'job' : 'empty')}`
+  const fitKey = `${article.id}:${isPlanningStage ? 'planning' : `${compareKey}:${cards.length > 0 ? cards.length : (xhsJob ? 'job' : 'empty')}`}`
+  React.useEffect(() => {
+    if (xhsJob && stageMode === 'compare') {
+      setStageMode('row')
+    }
+  }, [Boolean(xhsJob), stageMode])
   React.useLayoutEffect(() => {
     if (!cards.length && !xhsJob) return
     const raf = window.requestAnimationFrame(() => {
-      fitCanvas(stageModeRef.current, cards.length || 3, { animate: false })
+      const targetMode = isPlanningStage ? 'row' : stageModeRef.current
+      const targetCount = isPlanningStage ? 3 : (cards.length || 3)
+      fitCanvas(targetMode, targetCount, { animate: false })
     })
     return () => window.cancelAnimationFrame(raf)
-  }, [fitKey, fitCanvas])
+  }, [fitKey, fitCanvas, isPlanningStage])
 
   // 绑定非 passive 滚轮事件：双指滑动直接 rAF 跟手平移，双指捏合 / Ctrl(Cmd)+滚轮 围绕光标平滑缩放
   React.useEffect(() => {
@@ -2535,7 +2567,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
             </div>
           ) : null}
 
-          {!record || !draft ? (
+          {!record || !draft || isPlanningStage ? (
             xhsJob ? (
               <div
                 ref={worldRef}

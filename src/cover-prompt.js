@@ -62,6 +62,37 @@ export async function buildCoverPromptRequest(title, markdown, style = 'classic'
   return { style, title, system, user, slots, template: body, terms, fragments, personSegments: PERSON_SEGMENTS }
 }
 
+export function finalizeCoverPrompt(values, { slots, template, terms, fragments, referenceKind = null, customStyle = null }) {
+  const cleaned = Array.isArray(values)
+    ? values.map(value => (typeof value === 'string' ? value.trim() : value))
+    : null
+  if (!Array.isArray(cleaned) || cleaned.length !== slots.length ||
+      cleaned.some(value => typeof value !== 'string' || value.length > 1600 || /\{\{|\}\}/.test(value))) {
+    return { ok: false, fatal: false, issue: '模板字段数量或格式不正确。' }
+  }
+  if (!customStyle && slots.some((name, i) => isPersonSegmentSlot(name) && !Object.hasOwn(PERSON_SEGMENTS, cleaned[i]))) {
+    return { ok: false, fatal: false, issue: `人物段只能填${Object.keys(PERSON_SEGMENTS).map(key => `「${key}」`).join('或')}。` }
+  }
+  let index = 0
+  const filled = template.replace(/\{\{([^{}]+)\}\}/g, (full, raw) => {
+    if (customStyle && !raw.trim()) return full
+    const i = index++
+    return (!customStyle && isPersonSegmentSlot(slots[i])) ? PERSON_SEGMENTS[cleaned[i]] : cleaned[i]
+  })
+  // 用户写的描述有问题时重试 LLM 没用，直接让用户去设置里改
+  const personaBlocked = usedPersonaKeys(filled).map(key => findBlocked(terms, fragments[key])).find(Boolean)
+  if (personaBlocked) {
+    return { ok: false, fatal: true, issue: `设置里的人物描述含禁用词「${personaBlocked}」，请到「设置 · 封面生成」修改。` }
+  }
+  const basePrompt = fillPersona(filled, fragments)
+  const prompt = referenceKind === 'style' ? `${STYLE_REFERENCE_DIRECTIVE}\n\n${basePrompt}` : basePrompt
+  const blocked = findBlocked(terms, prompt)
+  if (blocked) {
+    return { ok: false, fatal: false, issue: `成稿含禁用词：${blocked}。` }
+  }
+  return { ok: true, prompt }
+}
+
 export async function coverPrompt(ctx, title, markdown, style = 'classic', persona = {}, { hasReference = false, referenceKind = null, customStyle = null } = {}) {
   const personaHasReference = referenceKind === 'style' ? false : hasReference
   const { system, user, slots, template: body, terms, fragments } = await buildCoverPromptRequest(title, markdown, style, persona, { hasReference: personaHasReference, customStyle })
@@ -71,30 +102,10 @@ export async function coverPrompt(ctx, title, markdown, style = 'classic', perso
       task: 'cover', maxTokens: 3600, signal: AbortSignal.timeout(60_000), system,
       user: issue ? user + '\n请修正上次输出：' + issue : user,
     }))
-    const values = output?.values?.map?.(value => (typeof value === 'string' ? value.trim() : value))
-    if (!Array.isArray(values) || values.length !== slots.length ||
-        values.some(value => typeof value !== 'string' || value.length > 1600 || /\{\{|\}\}/.test(value))) {
-      issue = '模板字段数量或格式不正确。'
-      continue
-    }
-    if (!customStyle && slots.some((name, i) => isPersonSegmentSlot(name) && !Object.hasOwn(PERSON_SEGMENTS, values[i]))) {
-      issue = `人物段只能填${Object.keys(PERSON_SEGMENTS).map(key => `「${key}」`).join('或')}。`
-      continue
-    }
-    let index = 0
-    const filled = body.replace(/\{\{([^{}]+)\}\}/g, (full, raw) => {
-      if (customStyle && !raw.trim()) return full
-      const i = index++
-      return (!customStyle && isPersonSegmentSlot(slots[i])) ? PERSON_SEGMENTS[values[i]] : values[i]
-    })
-    // 用户写的描述有问题时重试 LLM 没用，直接让用户去设置里改
-    const personaBlocked = usedPersonaKeys(filled).map(key => findBlocked(terms, fragments[key])).find(Boolean)
-    if (personaBlocked) throw new Error(`设置里的人物描述含禁用词「${personaBlocked}」，请到「设置 · 封面生成」修改。`)
-    const basePrompt = fillPersona(filled, fragments)
-    const prompt = referenceKind === 'style' ? `${STYLE_REFERENCE_DIRECTIVE}\n\n${basePrompt}` : basePrompt
-    const blocked = findBlocked(terms, prompt)
-    if (!blocked) return prompt
-    issue = `成稿含禁用词：${blocked}。`
+    const finalized = finalizeCoverPrompt(output?.values, { slots, template: body, terms, fragments, referenceKind, customStyle })
+    if (finalized.ok) return finalized.prompt
+    if (finalized.fatal) throw new Error(finalized.issue)
+    issue = finalized.issue
   }
   throw new Error(`封面提示词校验失败：${issue}`)
 }

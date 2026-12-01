@@ -1998,7 +1998,7 @@ export function PrepView({ data }) {
   const retryPromotion = useStudio(s => s.pendingPromotion === undefined ? pendingPromotion : s.pendingPromotion)
   const retryBusy = useStudio(s => Boolean(s.promotionInFlight))
   const dialog = useStudio(s => s.dialog)
-  const hasModel = Boolean(data?.model)
+  const hasModel = Boolean(data?.model) || getHostKind() === 'antigravity'
 
   // Initial load + refresh on window focus so CLI-added notes/bags show up automatically
   React.useEffect(() => {

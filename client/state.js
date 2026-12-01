@@ -11,35 +11,124 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false }
 const listeners = new Set()
 let timer = null
 let collabTimer = null
 let stateRequest = 0
+let lastSyncedSvgDraftId = null
 
 function collabBaseline() {
   return {
-    articleId: snap.data?.current?.id ?? null,
-    updatedAt: snap.data?.current?.updatedAt ?? null,
-    articleCount: snap.data?.articles?.length ?? 0,
+    lastCollabId: snap.data?.lastCollab?.id ?? null,
   }
 }
 
-export function stopCollabWatch() {
+export function stopCollabWatch({ cancelJob = true } = {}) {
   clearTimeout(collabTimer)
   collabTimer = null
-  if (snap.collabWatch) setState({ collabWatch: null })
+  const active = snap.collabWatch
+  if (cancelJob && active?.jobId) {
+    const hostBridge = getHostBridge()
+    if (typeof hostBridge?.cancelHeadlessJob === 'function') {
+      void hostBridge.cancelHeadlessJob(active.jobId).catch(() => {})
+    }
+  }
+  if (active) setState({ collabWatch: null })
 }
 
-export function startCollabWatch(label) {
+export function startCollabWatch(label, { task = null, articleId = '', jobId = '', phase = '', model = '', prompt = '', summary = '', params = {} } = {}) {
   clearTimeout(collabTimer)
   const watch = {
     label: String(label || '协作任务'),
+    task: typeof task === 'string' && task ? task : null,
+    articleId: typeof articleId === 'string' ? articleId : '',
+    jobId: typeof jobId === 'string' ? jobId : '',
+    phase: typeof phase === 'string' ? phase : '',
+    model: typeof model === 'string' ? model : '',
     startedAt: Date.now(),
     baseline: collabBaseline(),
     ticks: 0,
   }
   setState({ collabWatch: watch })
+
+  if (watch.jobId) {
+    const maxHeadlessTicks = watch.task === 'xhs' ? 750 : 270
+    const tickHeadless = async () => {
+      const active = snap.collabWatch
+      if (!active || active.startedAt !== watch.startedAt) return
+      if (active.ticks >= maxHeadlessTicks) {
+        stopCollabWatch({ cancelJob: true })
+        toast(`Antigravity 执行「${watch.label}」超时，请重试或改用对话模式`, true)
+        return
+      }
+      const hostBridge = getHostBridge()
+      let job = null
+      try {
+        job = await hostBridge?.getHeadlessJob?.(watch.jobId)
+      } catch {
+        // 短暂通信异常继续下一轮轮询
+      }
+      const latest = snap.collabWatch
+      if (!latest || latest.startedAt !== watch.startedAt) return
+
+      if (job?.status === 'succeeded') {
+        clearTimeout(collabTimer)
+        collabTimer = null
+        await refresh()
+        if (snap.collabWatch?.startedAt === watch.startedAt) {
+          setState({ collabWatch: null })
+          toast(`Antigravity 已完成「${watch.label}」`)
+        }
+        return
+      }
+      if (job?.status === 'cancelled') {
+        clearTimeout(collabTimer)
+        collabTimer = null
+        setState({ collabWatch: null })
+        toast(`已取消「${watch.label}」`)
+        return
+      }
+      if (job?.status === 'failed') {
+        clearTimeout(collabTimer)
+        collabTimer = null
+        const errMsg = job.error || `Antigravity 执行「${watch.label}」失败`
+        setState({
+          collabWatch: null,
+          ...(prompt ? {
+            collabDialog: {
+              task,
+              label: watch.label,
+              summary: summary || `将「${watch.label}」交给 Antigravity 对话执行（免费使用你的订阅套餐模型），生成后自动写回工作区。`,
+              prompt,
+              articleId: watch.articleId,
+              params,
+              canDirectSend: Boolean(hostBridge?.canSendMessage?.()),
+              canRunHeadless: Boolean(hostBridge?.canRunHeadless?.()),
+              headlessError: errMsg,
+            },
+          } : {}),
+        })
+        toast(errMsg, true)
+        return
+      }
+
+      const nextTicks = latest.ticks + 1
+      setState({
+        collabWatch: {
+          ...latest,
+          phase: job?.phase || latest.phase,
+          model: job?.model || latest.model,
+          ticks: nextTicks,
+        },
+      })
+      if (watch.task === 'xhs' || nextTicks % 2 === 0) void refresh()
+      collabTimer = setTimeout(() => { void tickHeadless() }, 1200)
+    }
+    collabTimer = setTimeout(() => { void tickHeadless() }, 1200)
+    return
+  }
+
   const tick = () => {
     const active = snap.collabWatch
     if (!active || active.startedAt !== watch.startedAt) return
@@ -65,6 +154,27 @@ export function buildAntigravityCollabPrompt({ task, label, articleId, articleTi
       '你可以先调用 MCP 工具 `studio_workspace` 查看工作区目录，或直接调用 `studio_get_prompt` / `studio_apply_result` 完成并写回工作区。',
     ].filter(Boolean).join('\n\n')
   }
+  if (task === 'xhs') {
+    const planArgs = {
+      task: 'xhs_plan',
+      ...(articleId ? { articleId } : {}),
+      ...(Object.keys(cleanParams).length ? { params: cleanParams } : {}),
+    }
+    const planApplyHint = {
+      task: 'xhs_plan',
+      ...(articleId ? { articleId } : {}),
+      ...(Object.keys(cleanParams).length ? { params: cleanParams } : {}),
+      result: '<阶段 1 的 <xhs-meta>{合法JSON}</xhs-meta> + 可选 <xhs-style>...</xhs-style>>',
+    }
+    return [
+      `请用当前 Antigravity 账户模型按「两阶段渐进精绘」帮我完成「${label}」，并实时写回小红书画布（零额外 API Key 模式）：`,
+      articleId ? `目标稿件：《${articleTitle || '未命名'}》（ID：${articleId}）` : '',
+      `1. 【阶段 1 · 蓝图策划】先调用 MCP 工具 \`studio_get_prompt\`，参数：\`${JSON.stringify(planArgs)}\``,
+      '2. 严格按返回的 system / user 规则只生成阶段 1 蓝图（`<xhs-meta>{合法JSON}</xhs-meta>` 与可选 `<xhs-style>...</xhs-style>`，cards 中不要写 html），然后立即调用 `studio_apply_result` 落盘骨架：`' + JSON.stringify(planApplyHint) + '`',
+      '3. 【阶段 2 · 逐页精绘亮起】上一步会直接返回第 1 页的阶段 2 精绘提示词与 `runId`。请严格按每次返回的提示词逐页生成 `<xhs-page-style page="N">`（可选）与 `<xhs-card page="N">`，每完成一页就立即调用 `studio_apply_result({ task: "xhs_card", articleId, params: { runId, cardIndex }, result })` 写回画布（返回值会紧接着给出下一页提示词），直到返回 `done: true` 全部页面精绘完成。',
+      '全部写回完成后用两三句话简要汇报即可，画布会在每页写回时实时亮起。',
+    ].filter(Boolean).join('\n')
+  }
   const getArgs = {
     task,
     ...(articleId ? { articleId } : {}),
@@ -86,24 +196,87 @@ export function buildAntigravityCollabPrompt({ task, label, articleId, articleTi
   ].filter(Boolean).join('\n')
 }
 
-export async function dispatchAntigravityCollab({ task, label, articleId, params = {}, summary = '' }) {
+async function stageAntigravityCollabRefs(referenceImages, maxCount) {
+  const cleanRefs = Array.isArray(referenceImages)
+    ? referenceImages.filter(Boolean).slice(0, maxCount)
+    : []
+  if (!cleanRefs.length) return { refToken: '', count: 0, images: [] }
+  try {
+    const res = await postJson('collab/refs', { referenceImages: cleanRefs, maxCount })
+    if (res?.refToken) {
+      return { refToken: String(res.refToken), count: Number(res.count) || cleanRefs.length, images: cleanRefs }
+    }
+  } catch {
+    // 暂存失败时仍通过 sendMessage 图片块携带参考图
+  }
+  return { refToken: '', count: cleanRefs.length, images: cleanRefs }
+}
+
+const STAGED_COLLAB_TASKS = new Set([
+  'cover_style',
+  'inline_style',
+  'cover_style_test',
+  'inline_style_test',
+  'writing_style_analyze',
+  'writing_style_preview',
+  'prep_extract_brief',
+  'prep_cluster_notes',
+])
+
+export async function dispatchAntigravityCollab({ task, label, articleId, params = {}, summary = '', images = [] }) {
   const hostBridge = getHostBridge()
   const targetId = articleId ?? snap.data?.current?.id ?? ''
   const articleTitle = snap.data?.articles?.find(a => a.id === targetId)?.title
     || snap.data?.current?.title
     || '未命名'
+  const isStagedCollabTask = STAGED_COLLAB_TASKS.has(task)
+  const explicitDraftTarget = task === 'draft' && typeof articleId === 'string' && articleId.trim() ? articleId.trim() : ''
+  const isArticlelessTask = isStagedCollabTask || (task === 'draft' && !explicitDraftTarget)
+  const effectiveArticleId = isStagedCollabTask
+    ? ''
+    : (task === 'draft' ? explicitDraftTarget : targetId)
+  const watchArticleId = isStagedCollabTask
+    ? String(params?.requestId || '')
+    : effectiveArticleId
   const prompt = buildAntigravityCollabPrompt({
     task,
     label,
-    articleId: task === 'draft' ? '' : targetId,
-    articleTitle,
+    articleId: effectiveArticleId,
+    articleTitle: isArticlelessTask ? '' : articleTitle,
     params,
   })
   if (hostBridge?.canSendMessage?.()) {
-    const res = await hostBridge.sendMessage(prompt)
+    const res = await hostBridge.sendMessage(prompt, { images })
     if (res?.sent) {
-      startCollabWatch(label)
+      startCollabWatch(label, { task, articleId: watchArticleId })
       return { ok: true, dispatched: 'sent' }
+    }
+  }
+  let headlessError = ''
+  if (hostBridge?.canRunHeadless?.() && typeof hostBridge?.startHeadlessJob === 'function') {
+    try {
+      const job = await hostBridge.startHeadlessJob({
+        prompt,
+        label,
+        ...(task ? { task } : {}),
+        ...(watchArticleId ? { articleId: watchArticleId } : {}),
+      })
+      if (job?.id) {
+        startCollabWatch(label, {
+          task,
+          articleId: watchArticleId,
+          jobId: job.id,
+          phase: job.phase || '正在启动 Antigravity 订阅模型…',
+          model: job.model || '',
+          prompt,
+          summary,
+          params,
+        })
+        toast(`已使用 Antigravity 订阅模型开始「${label}」`)
+        return { ok: true, dispatched: 'headless', jobId: job.id }
+      }
+    } catch (err) {
+      headlessError = err?.message || '启动 Antigravity 后台执行失败'
     }
   }
   setState({
@@ -112,9 +285,11 @@ export async function dispatchAntigravityCollab({ task, label, articleId, params
       label,
       summary: summary || `将「${label}」交给 Antigravity 对话执行（免费使用你的订阅套餐模型），生成后自动写回工作区。`,
       prompt,
-      articleId: targetId,
+      articleId: watchArticleId,
       params,
       canDirectSend: Boolean(hostBridge?.canSendMessage?.()),
+      canRunHeadless: Boolean(hostBridge?.canRunHeadless?.()),
+      ...(headlessError ? { headlessError } : {}),
     },
   })
   return { ok: true, dispatched: 'dialog' }
@@ -131,6 +306,21 @@ const ANTIGRAVITY_ACT_TASKS = {
   'block/fix': body => ({ task: 'fix_block', label: '单段去 AI 味', params: { blockId: body.blockId } }),
   'block/fix-all': () => ({ task: 'fix_all', label: '一键处理全部标红段', params: {} }),
   chat: body => ({ task: 'chat', label: '对话改稿', params: { message: body.message } }),
+  'cover/generate': body => ({
+    task: 'cover',
+    label: '生成公众号封面',
+    params: {
+      style: body.style || 'classic',
+      resolution: body.resolution || '2K',
+      count: body.count || 1,
+      format: body.format || 'png',
+    },
+  }),
+  'inline-diagrams/analyze': body => ({
+    task: 'inline_diagrams',
+    label: body.blockId ? '指定段落分析插图' : '分析正文插图建议',
+    params: body.blockId ? { blockId: body.blockId } : {},
+  }),
 }
 
 export function getState() {
@@ -171,6 +361,24 @@ export function toast(text, error = false) {
   const item = { text, error, at: Date.now() }
   setState({ toast: item })
   setTimeout(() => { if (snap.toast === item) setState({ toast: null }) }, error ? 6000 : 2600)
+}
+
+export function confirmAction(message, { title = '请确认', confirmText = '确定', cancelText = '取消', danger = false } = {}) {
+  const text = String(message || '')
+  if (getHostKind() !== 'antigravity' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    return Promise.resolve(window.confirm(text))
+  }
+  return new Promise(resolve => {
+    const prev = snap.confirmDialog
+    if (prev?.resolve) prev.resolve(false)
+    const finish = accepted => {
+      if (snap.confirmDialog?.resolve === finish) setState({ confirmDialog: null })
+      resolve(Boolean(accepted))
+    }
+    setState({
+      confirmDialog: { title, message: text, confirmText, cancelText, danger, resolve: finish },
+    })
+  })
 }
 
 async function request(path, options) {
@@ -227,19 +435,31 @@ function accept(data) {
   let collabCompletedLabel = null
   if (watch) {
     const base = watch.baseline || {}
-    const changedArticle = current?.id === base.articleId && current?.updatedAt && current.updatedAt !== base.updatedAt
-    const changedCount = (data.articles?.length ?? 0) !== (base.articleCount ?? 0)
-    if (changedArticle || changedCount) {
+    const collab = data.lastCollab
+    const isNewCollab = Boolean(collab?.id && collab.id !== base.lastCollabId)
+    const matchesTask = !watch.task || collab?.task === watch.task
+    const matchesArticle = watch.task === 'draft' || !watch.articleId || collab?.articleId === watch.articleId
+    if (isNewCollab && matchesTask && matchesArticle) {
       collabCompletedLabel = watch.label
       clearTimeout(collabTimer)
       collabTimer = null
     }
+  }
+  const incomingSvgDraft = current?.svgCardDraft
+  let nextSvgCardCandidate
+  if (incomingSvgDraft?.draftId && incomingSvgDraft.draftId !== lastSyncedSvgDraftId) {
+    lastSyncedSvgDraftId = incomingSvgDraft.draftId
+    const operationId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `svg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    nextSvgCardCandidate = { ...incomingSvgDraft, operationId }
   }
   setState({
     data,
     error: null,
     layout,
     deriveDrafts,
+    ...(nextSvgCardCandidate ? { svgCardCandidate: nextSvgCardCandidate } : {}),
     ...(collabCompletedLabel ? { collabWatch: null } : {}),
   })
   if (collabCompletedLabel) toast(`已同步 Antigravity 完成的「${collabCompletedLabel}」`)
@@ -278,6 +498,16 @@ export async function replaceArticleText(body) {
   }
 }
 
+// 后台同步让正在进行的主动刷新和面板操作优先，旧响应不推进版本。
+export async function syncArticleChanges(revision, isActive) {
+  const sequence = stateRequest
+  const query = revision === undefined ? '' : `?since=${encodeURIComponent(revision)}`
+  const result = await request(`state/changes${query}`)
+  if (!isActive() || sequence !== stateRequest) return revision
+  if (result.data) accept(result.data)
+  return result.revision
+}
+
 export async function refresh() {
   const sequence = ++stateRequest
   try {
@@ -293,7 +523,8 @@ export async function refresh() {
 
 /** 发一个修改请求，返回是否成功。失败时弹提示，不抛出。 */
 export async function act(path, body = {}, { quiet = false } = {}) {
-  if (getHostKind() === 'antigravity' && !snap.data?.model) {
+  const isAntigravityZeroKey = getHostKind() === 'antigravity' && !snap.data?.model
+  if (isAntigravityZeroKey) {
     const collabFactory = ANTIGRAVITY_ACT_TASKS[path]
     if (collabFactory) {
       if (quiet) return false
@@ -305,12 +536,33 @@ export async function act(path, body = {}, { quiet = false } = {}) {
       return true
     }
   }
+  const requestBody = isAntigravityZeroKey && path === 'banner/style'
+    ? { id: snap.data?.current?.id, ...body, autoGenerate: false }
+    : { id: snap.data?.current?.id, ...body }
   setState({ pending: path })
   try {
-    const data = await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: snap.data?.current?.id, ...body }) })
+    const data = await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(requestBody) })
     // 推送草稿箱这类操作会带非致命提醒（比如封面没生成用了占位图），成功后也要让用户看到
     if (Array.isArray(data.warnings) && data.warnings.length) toast(data.warnings.join('\n'))
     accept(data)
+    if (
+      isAntigravityZeroKey
+      && path === 'banner/style'
+      && !quiet
+      && body.style !== 'none'
+      && data?.current?.id
+      && data.current.banner?.ready === false
+      && Array.isArray(data.current.blocks)
+      && data.current.blocks.length > 0
+    ) {
+      void dispatchAntigravityCollab({
+        task: 'banner',
+        label: '生成开头横幅',
+        articleId: data.current.id,
+        params: { style: body.style },
+        summary: '已切换横幅风格，正在使用你的 Antigravity 订阅模型为该风格生成开头横幅。',
+      })
+    }
     return true
   } catch (err) {
     if (!quiet && getHostKind() === 'antigravity' && err?.code === 'NO_MODEL') {
@@ -498,13 +750,21 @@ export async function generateDerivative({
   if (getHostKind() === 'antigravity' && !snap.data?.model) {
     const isXhs = platform === 'xhs'
     const resolvedVariant = variant || 'jike'
+    const stagedRefs = isXhs
+      ? await stageAntigravityCollabRefs(referenceImages, DERIVE_LIMITS.xhs.referenceImages)
+      : { refToken: '', count: 0, images: [] }
     await dispatchAntigravityCollab({
       task: isXhs ? 'xhs' : 'thread',
       label: isXhs ? '生成小红书图文' : (resolvedVariant === 'x' ? '生成 X 串推' : '生成即刻串推'),
       articleId: targetId,
       params: isXhs
-        ? { designPrompt: String(designPrompt ?? '').trim() }
+        ? {
+          designPrompt: String(designPrompt ?? '').trim(),
+          ...(stagedRefs.refToken ? { refToken: stagedRefs.refToken } : {}),
+          ...(stagedRefs.count ? { referenceImageCount: stagedRefs.count } : {}),
+        }
         : { variant: resolvedVariant },
+      images: stagedRefs.images,
       summary: isXhs
         ? '使用你当前的 Antigravity 订阅模型生成整套小红书自由设计卡片（HTML/CSS + 发布文案），生成后自动写回画布。'
         : `使用你当前的 Antigravity 订阅模型生成${resolvedVariant === 'x' ? ' X ' : '即刻'}串推并写回工作区。`,
@@ -558,15 +818,21 @@ export async function redesignXhsCard({
 }) {
   const targetId = id ?? snap.data?.current?.id
   if (getHostKind() === 'antigravity' && !snap.data?.model) {
+    const targetRunId = runId || (snap.data?.current?.derivatives?.find(item => item.platform === 'xhs')?.id ?? '')
+    const stagedRefs = await stageAntigravityCollabRefs(referenceImages, 2)
     await dispatchAntigravityCollab({
       task: 'xhs_redesign_card',
       label: `重设计小红书第 ${cardIndex + 1} 页`,
       articleId: targetId,
       params: {
         cardIndex,
+        ...(targetRunId ? { runId: targetRunId } : {}),
         cardPrompt: String(cardPrompt ?? '').trim(),
         baseCardHash: String(baseCardHash ?? '').trim(),
+        ...(stagedRefs.refToken ? { refToken: stagedRefs.refToken } : {}),
+        ...(stagedRefs.count ? { referenceImageCount: stagedRefs.count } : {}),
       },
+      images: stagedRefs.images,
       summary: `使用你当前的 Antigravity 订阅模型重新设计第 ${cardIndex + 1} 页小红书卡片，并直接写回画布。`,
     })
     return { ok: true, collab: true }
@@ -643,7 +909,11 @@ export async function deleteXhsRun({ id, runId }) {
   return ok
 }
 
-export function downloadBlob(blob, filename) {
+export async function downloadBlob(blob, filename) {
+  const bridge = getHostBridge()
+  if (getHostKind() === 'antigravity' && typeof bridge?.downloadBlob === 'function') {
+    return bridge.downloadBlob(blob, filename)
+  }
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -652,6 +922,7 @@ export function downloadBlob(blob, filename) {
   link.click()
   link.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return { method: 'browser', filename }
 }
 
 export async function loadLayout() {
@@ -690,10 +961,28 @@ export function openStyleWizard(step = 1, { returnTo = null } = {}) {
 }
 
 export function analyzeStyle(payload, signal) {
+  if (getHostKind() === 'antigravity' && !snap.data?.model) {
+    return runAntigravityStagedTask('writing_style_analyze', '分析我的写作风格', payload, {
+      summary: '使用你的 Antigravity 订阅模型分析参考文章并提炼个人写作风格档案，完成后自动进入第 2 步。',
+      signal,
+      extractResult: res => (res?.data?.profile ? res.data : null),
+      cancelMessage: '已取消写作风格分析',
+      timeoutMessage: '写作风格分析等待超时，请重试。',
+    })
+  }
   return postJson('style/analyze', payload, signal ? { signal } : undefined)
 }
 
 export function previewStyle(payload, signal) {
+  if (getHostKind() === 'antigravity' && !snap.data?.model) {
+    return runAntigravityStagedTask('writing_style_preview', '写作风格现场试写', payload, {
+      summary: '使用你的 Antigravity 订阅模型按当前风格档案试写一段开头与 3 个标题。',
+      signal,
+      extractResult: res => (res?.data?.opening ? res.data : null),
+      cancelMessage: '已取消风格试写',
+      timeoutMessage: '风格试写等待超时，请重试。',
+    })
+  }
   return postJson('style/preview', payload, signal ? { signal } : undefined)
 }
 
@@ -960,11 +1249,15 @@ export async function loadCoverStyles() {
       const serverJob = rawJob && rawJob.jobId === dismissedTestJobId && rawJob.status !== 'running' ? null : rawJob
       const prevJob = s.coverStyles?.activeTestJob ?? null
       const sessionJobId = s.customCoverWizard?.draftSession?.testJobId ?? null
+      const keepLocalCollab = !serverJob
+        && Boolean(prevJob?.collab)
+        && prevJob.status === 'running'
+        && prevJob.jobId !== dismissedTestJobId
       const keepLocalFailed = !serverJob
         && prevJob?.status === 'failed'
         && prevJob.jobId !== dismissedTestJobId
         && Boolean(sessionJobId && prevJob.jobId === sessionJobId)
-      nextActiveJob = serverJob ?? (keepLocalFailed ? prevJob : null)
+      nextActiveJob = serverJob ?? ((keepLocalCollab || keepLocalFailed) ? prevJob : null)
       return {
         coverStyles: {
           styles: Array.isArray(res.styles) ? res.styles : [],
@@ -1004,11 +1297,208 @@ export async function loadCustomCoverStyle(id) {
   return res.style
 }
 
+async function runAntigravityStagedTask(task, label, payload, {
+  summary = '',
+  images = [],
+  signal = null,
+  extractResult = res => res?.data ?? null,
+  cancelMessage = '已取消当前任务',
+  timeoutMessage = '协作任务等待超时，请重试。',
+} = {}) {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  const staged = await postJson('collab/style-request', { kind: task, payload })
+  const requestId = staged?.requestId
+  if (!requestId) throw new Error('暂存协作请求失败，请重试。')
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+
+  const onAbort = () => {
+    if (snap.collabWatch?.task === task && snap.collabWatch?.articleId === requestId) {
+      stopCollabWatch({ cancelJob: true })
+    }
+  }
+  signal?.addEventListener('abort', onAbort, { once: true })
+
+  try {
+    await dispatchAntigravityCollab({
+      task,
+      label,
+      params: { requestId },
+      summary: summary || `使用你的 Antigravity 订阅模型完成「${label}」。`,
+      images,
+    })
+
+    const deadline = Date.now() + 6 * 60 * 1000
+    while (Date.now() < deadline) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 1000)
+        if (signal) {
+          const finishEarly = () => { clearTimeout(timer); resolve() }
+          if (signal.aborted) finishEarly()
+          else signal.addEventListener('abort', finishEarly, { once: true })
+        }
+      })
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      try {
+        const res = await request(`collab/style-result?${new URLSearchParams({ requestId })}`)
+        if (res?.status === 'done') {
+          const extracted = extractResult(res)
+          if (extracted !== null && extracted !== undefined) {
+            stopCollabWatch({ cancelJob: false })
+            return extracted
+          }
+        }
+      } catch {
+        // 短暂通信抖动继续轮询
+      }
+      const stillWatching = snap.collabWatch?.task === task && snap.collabWatch?.articleId === requestId
+      const stillDialog = snap.collabDialog?.task === task && snap.collabDialog?.articleId === requestId
+      if (!stillWatching && !stillDialog) {
+        try {
+          const finalCheck = await request(`collab/style-result?${new URLSearchParams({ requestId })}`)
+          if (finalCheck?.status === 'done') {
+            const extracted = extractResult(finalCheck)
+            if (extracted !== null && extracted !== undefined) return extracted
+          }
+        } catch {}
+        throw Object.assign(new Error(cancelMessage), { cancelled: true })
+      }
+    }
+    stopCollabWatch({ cancelJob: true })
+    throw new Error(timeoutMessage)
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+async function runAntigravityStyleAnalyze(task, label, payload) {
+  return runAntigravityStagedTask(task, label, payload, {
+    summary: `使用你的 Antigravity 订阅模型完成「${label}」，完成后向导会自动进入第 2 步。`,
+    images: Array.isArray(payload?.referenceImages) ? payload.referenceImages : [],
+    extractResult: res => (res?.draft ? { draft: res.draft } : null),
+    cancelMessage: '已取消风格拆解',
+    timeoutMessage: '风格拆解等待超时，请重试。',
+  })
+}
+
+async function startAntigravityStyleTest(kind, label, payload) {
+  const isInline = kind === 'inline_style_test'
+  const activeJob = isInline ? snap.inlineStyles?.activeTestJob : snap.coverStyles?.activeTestJob
+  if (activeJob?.status === 'running') {
+    toast(isInline ? '已有插图样图正在后台试生成，请等待当前任务完成后再试。' : '已有样图正在后台试生成，请等待当前任务完成后再试。')
+    return null
+  }
+  const staged = await postJson('collab/style-request', { kind, payload })
+  const requestId = staged?.requestId
+  if (!requestId) throw new Error('暂存试生成样图请求失败，请重试。')
+
+  const updateJob = isInline ? updateActiveInlineTestJob : updateActiveTestJob
+  if (isInline) {
+    dismissedInlineTestJobId = null
+    stopInlineStyleTestPoll()
+  } else {
+    dismissedTestJobId = null
+    stopCoverStyleTestPoll()
+  }
+
+  const runningJob = {
+    jobId: requestId,
+    status: 'running',
+    stage: isInline ? 'analyzing' : 'prompt',
+    createdAt: Date.now(),
+    finishedAt: null,
+    result: null,
+    error: null,
+    collab: true,
+  }
+  updateJob(runningJob)
+
+  try {
+    await dispatchAntigravityCollab({
+      task: kind,
+      label,
+      params: { requestId },
+      summary: `使用你的 Antigravity 订阅模型构思样图提示词，再自动调用已配置的生图接口生成样图并回传向导。`,
+    })
+  } catch (err) {
+    updateJob(null)
+    throw err
+  }
+
+  void (async () => {
+    const deadline = Date.now() + 8 * 60 * 1000
+    let currentStage = runningJob.stage
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      try {
+        const res = await request(`collab/style-result?${new URLSearchParams({ requestId })}`)
+        if (res?.status === 'done' && res?.job) {
+          stopCollabWatch({ cancelJob: false })
+          updateJob({ ...res.job, collab: true })
+          const wizard = isInline ? snap.customInlineWizard : snap.customCoverWizard
+          if (!wizard?.open && wizard?.draftSession?.testJobId === res.job.jobId) {
+            toast(isInline ? '自定义插图样图已试生成，可返回继续编辑' : '自定义封面样图已试生成，可返回继续编辑')
+          }
+          return
+        }
+        if (res?.status === 'failed' && res?.job) {
+          stopCollabWatch({ cancelJob: false })
+          updateJob({ ...res.job, collab: true })
+          if (res.job.error) toast(res.job.error, true)
+          return
+        }
+      } catch {
+        // 短暂通信抖动继续轮询
+      }
+      const watch = snap.collabWatch
+      const stillWatching = watch?.task === kind && watch?.articleId === requestId
+      const stillDialog = snap.collabDialog?.task === kind && snap.collabDialog?.articleId === requestId
+      if (stillWatching && currentStage !== 'generating' && String(watch?.phase || '').includes('生图接口')) {
+        currentStage = 'generating'
+        updateJob({ ...runningJob, stage: 'generating' })
+      }
+      if (!stillWatching && !stillDialog) {
+        try {
+          const finalCheck = await request(`collab/style-result?${new URLSearchParams({ requestId })}`)
+          if (finalCheck?.status === 'done' && finalCheck?.job) {
+            updateJob({ ...finalCheck.job, collab: true })
+            return
+          }
+          if (finalCheck?.status === 'failed' && finalCheck?.job) {
+            updateJob({ ...finalCheck.job, collab: true })
+            if (finalCheck.job.error) toast(finalCheck.job.error, true)
+            return
+          }
+        } catch {}
+        updateJob({
+          ...runningJob,
+          status: 'failed',
+          finishedAt: Date.now(),
+          error: '试生成样图已取消或中断，请重试。',
+        })
+        return
+      }
+    }
+    stopCollabWatch({ cancelJob: true })
+    const timeoutMsg = '试生成样图等待超时，请重试。'
+    updateJob({ ...runningJob, status: 'failed', finishedAt: Date.now(), error: timeoutMsg })
+    toast(timeoutMsg, true)
+  })()
+
+  return runningJob
+}
+
 export async function analyzeCustomCoverStyle(payload) {
+  if (getHostKind() === 'antigravity' && !snap.data?.model) {
+    const label = payload?.draft ? '微调自定义封面风格' : '拆解自定义封面风格'
+    return runAntigravityStyleAnalyze('cover_style', label, payload)
+  }
   return postJson('cover-styles/analyze', payload)
 }
 
 export async function startCustomCoverStyleTest(payload) {
+  if (getHostKind() === 'antigravity' && !snap.data?.model) {
+    return startAntigravityStyleTest('cover_style_test', '试生成自定义封面样图', payload)
+  }
   try {
     const job = await postJson('cover-styles/test-generate', payload)
     dismissedTestJobId = null
@@ -1234,11 +1724,15 @@ export async function loadInlineStyles() {
       const serverJob = rawJob && rawJob.jobId === dismissedInlineTestJobId && rawJob.status !== 'running' ? null : rawJob
       const prevJob = s.inlineStyles?.activeTestJob ?? null
       const sessionJobId = s.customInlineWizard?.draftSession?.testJobId ?? null
+      const keepLocalCollab = !serverJob
+        && Boolean(prevJob?.collab)
+        && prevJob.status === 'running'
+        && prevJob.jobId !== dismissedInlineTestJobId
       const keepLocalFailed = !serverJob
         && prevJob?.status === 'failed'
         && prevJob.jobId !== dismissedInlineTestJobId
         && Boolean(sessionJobId && prevJob.jobId === sessionJobId)
-      nextActiveJob = serverJob ?? (keepLocalFailed ? prevJob : null)
+      nextActiveJob = serverJob ?? ((keepLocalCollab || keepLocalFailed) ? prevJob : null)
       return {
         ...currentInlineStylesPatch(s, styles, warnings),
         inlineStyles: {
@@ -1280,10 +1774,17 @@ export async function loadCustomInlineStyle(id) {
 }
 
 export async function analyzeCustomInlineStyle(payload) {
+  if (getHostKind() === 'antigravity' && !snap.data?.model) {
+    const label = payload?.draft ? '微调自定义插图风格' : '拆解自定义插图风格'
+    return runAntigravityStyleAnalyze('inline_style', label, payload)
+  }
   return postJson('inline-styles/analyze', payload)
 }
 
 export async function startCustomInlineStyleTest(payload) {
+  if (getHostKind() === 'antigravity' && !snap.data?.model) {
+    return startAntigravityStyleTest('inline_style_test', '试生成自定义插图样图', payload)
+  }
   try {
     const job = await postJson('inline-styles/test-generate', payload)
     dismissedInlineTestJobId = null
@@ -1448,6 +1949,39 @@ export async function loadPrep() {
 }
 
 export async function prepAct(path, body = {}, { method, refreshState, quiet = false, onError } = {}) {
+  if (getHostKind() === 'antigravity' && !snap.data?.model && (path === 'prep/ai/extract-brief' || path === 'prep/ai/cluster-notes')) {
+    setState({ pending: path })
+    try {
+      if (path === 'prep/ai/extract-brief') {
+        return await runAntigravityStagedTask('prep_extract_brief', '提炼商单要点', body ?? {}, {
+          summary: '使用你的 Antigravity 订阅模型从甲方原文提炼商单要点并回填表单。',
+          extractResult: res => res?.data?.brief ?? null,
+          cancelMessage: '已取消商单要点提炼',
+          timeoutMessage: '商单要点提炼等待超时，请重试。',
+        })
+      }
+      return await runAntigravityStagedTask('prep_cluster_notes', '自由纸条角度聚拢', body ?? {}, {
+        summary: '使用你的 Antigravity 订阅模型从自由纸条中聚拢可写选题角度。',
+        extractResult: res => (Array.isArray(res?.data?.clusters) ? { clusters: res.data.clusters } : null),
+        cancelMessage: '已取消纸条角度聚拢',
+        timeoutMessage: '纸条角度聚拢等待超时，请重试。',
+      })
+    } catch (err) {
+      if (typeof onError === 'function') onError(err)
+      if (!quiet && !err?.cancelled) toast(err.message, true)
+      return null
+    } finally {
+      setState({ pending: null })
+    }
+  }
+  const isAntigravityZeroKey = getHostKind() === 'antigravity' && !snap.data?.model
+  const effectiveBody = isAntigravityZeroKey && path === 'prep/bags/promote'
+    ? {
+      ...(body ?? {}),
+      ...(body?.mode === 'import' ? { titles: false } : {}),
+      ...(body?.mode === 'ai' ? { skipPipeline: true } : {}),
+    }
+    : (body ?? {})
   const sequence = refreshState === false ? null : ++prepRequest
   const stateAtStart = stateRequest
   const resolvedMethod = method ?? (PREP_PATCH_PATHS.has(path) ? 'PATCH' : 'POST')
@@ -1456,7 +1990,7 @@ export async function prepAct(path, body = {}, { method, refreshState, quiet = f
     const result = await request(path, {
       method: resolvedMethod,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body ?? {}),
+      body: JSON.stringify(effectiveBody),
     })
     if (Array.isArray(result?.warnings) && result.warnings.length) {
       toast(result.warnings.join('\n'))
@@ -1474,6 +2008,21 @@ export async function prepAct(path, body = {}, { method, refreshState, quiet = f
       accept(result)
     } else if (hasFullState || refreshState === true || (refreshState !== false && PREP_REFRESH_STATE_PATHS.has(path))) {
       await refresh()
+    }
+    if (
+      isAntigravityZeroKey
+      && path === 'prep/bags/promote'
+      && body?.mode === 'ai'
+      && result?.articleId
+      && (!result.current || !Array.isArray(result.current.blocks) || result.current.blocks.length === 0)
+    ) {
+      void dispatchAntigravityCollab({
+        task: 'draft',
+        label: '根据选题袋起草初稿',
+        articleId: result.articleId,
+        params: {},
+        summary: '使用你的 Antigravity 订阅模型按当前写作风格与选题袋素材起草完整初稿，直接写入已关联的稿件中。',
+      })
     }
     return result
   } catch (err) {

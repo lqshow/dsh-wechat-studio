@@ -1,5 +1,6 @@
 import React from 'react'
-import { act, copyRichText, getState, postJson, setState, toast, useStudio } from './state.js'
+import { act, copyRichText, dispatchAntigravityCollab, getState, postJson, setState, toast, useStudio } from './state.js'
+import { getHostKind } from './runtime.js'
 import { useDialogClose } from './motion.jsx'
 import conceptPreview from './assets/svg-card-types/concept.webp'
 import stepsPreview from './assets/svg-card-types/steps.webp'
@@ -190,10 +191,26 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
   React.useEffect(() => {
     if (!targets.some(block => block.id === blockId)) setBlockId(targets[0]?.id ?? '')
   }, [targetKey, blockId])
+  React.useEffect(() => {
+    if (!candidate?.draftId) return
+    if (targets.some(block => block.id === candidate.blockId)) setBlockId(candidate.blockId)
+    if (SVG_CARD_KINDS.includes(candidate.card?.kind)) setKind(candidate.card.kind)
+  }, [candidate?.draftId])
   const previewKey = JSON.stringify([card, article.effectiveLayoutPreferences?.style, article.effectiveLayoutPreferences?.theme])
   React.useEffect(() => { previewVersion.current += 1; setPreview(null); setReplay(0) }, [previewKey])
   const generate = async () => {
     if (!blockId || busy) return
+    if (getHostKind() === 'antigravity' && !getState().data?.model) {
+      setError(null)
+      await dispatchAntigravityCollab({
+        task: 'svg_card',
+        label: `生成动画卡片（${SVG_CARD_NAMES[kind] || kind}）`,
+        articleId: article.id,
+        params: { blockId, kind },
+        summary: `使用你当前的 Antigravity 订阅模型为所选段落生成「${SVG_CARD_NAMES[kind] || kind}」动画卡片候选，写回后可在面板直接预览、微调并插入正文。`,
+      })
+      return
+    }
     setBusy('draft')
     setError(null)
     try {

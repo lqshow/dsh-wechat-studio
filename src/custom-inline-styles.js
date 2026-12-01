@@ -720,6 +720,68 @@ function buildAnalyzeSystemPrompt(isRefine, imageCount) {
   ].filter(Boolean).join('\n\n')
 }
 
+export function buildCustomInlineStyleAnalyzeRequest({ referenceImages = [], requirement = '', draft = null, adjustment = '' } = {}) {
+  const images = validateInlineReferenceImages(referenceImages)
+  const cleanRequirement = typeof requirement === 'string' ? requirement.trim() : ''
+  const cleanAdjustment = typeof adjustment === 'string' ? adjustment.trim() : ''
+  const isRefine = Boolean(draft && typeof draft === 'object' && !Array.isArray(draft))
+  if (cleanRequirement.length > CUSTOM_INLINE_STYLE_LIMITS.maxRequirement) {
+    throw httpError(400, `风格诉求不能超过 ${CUSTOM_INLINE_STYLE_LIMITS.maxRequirement} 字。`)
+  }
+  if (cleanAdjustment.length > CUSTOM_INLINE_STYLE_LIMITS.maxRequirement) {
+    throw httpError(400, `微调要求不能超过 ${CUSTOM_INLINE_STYLE_LIMITS.maxRequirement} 字。`)
+  }
+  if (isRefine && !cleanAdjustment) throw httpError(400, '请填写想要调整的具体要求。')
+  if (!isRefine && !images.length && !cleanRequirement) throw httpError(400, '请至少上传 1 张参考插图，或填写风格诉求。')
+
+  const system = buildAnalyzeSystemPrompt(isRefine, images.length)
+  const userPayload = isRefine
+    ? {
+      mode: 'refine',
+      currentDraft: {
+        name: typeof draft.name === 'string' ? draft.name.trim() : '',
+        description: typeof draft.description === 'string' ? draft.description.trim() : '',
+        template: normalizeMultiline(draft.template),
+        guidance: normalizeMultiline(draft.guidance),
+      },
+      adjustment: cleanAdjustment,
+      originalRequirement: cleanRequirement,
+      referenceImageIds: images.map(item => item.id),
+    }
+    : { mode: 'create', requirement: cleanRequirement, referenceImageIds: images.map(item => item.id) }
+  if (images.length > 1) Object.assign(userPayload, { referenceImageCount: images.length, multiImagePolicy: 'synthesize-all' })
+  return {
+    system,
+    user: JSON.stringify(userPayload),
+    images,
+    isRefine,
+    cleanRequirement,
+  }
+}
+
+export function parseCustomInlineStyleAnalyzeResult(raw, { requirement = '' } = {}) {
+  const parsed = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : extractJson(raw)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw httpError(400, '未能解析出有效的 JSON 对象。')
+  }
+  const cleanRequirement = typeof requirement === 'string' ? requirement.trim() : ''
+  const candidate = validateCustomInlineStyleInput({
+    name: typeof parsed.name === 'string' ? parsed.name.trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxName) : '',
+    description: typeof parsed.description === 'string' ? parsed.description.trim().slice(0, CUSTOM_INLINE_STYLE_LIMITS.maxDescription) : '',
+    userRequirement: cleanRequirement,
+    template: parsed.template,
+    guidance: typeof parsed.guidance === 'string' ? parsed.guidance : '',
+  })
+  return {
+    draft: {
+      name: candidate.name,
+      description: candidate.description,
+      template: candidate.template,
+      guidance: candidate.guidance,
+    },
+  }
+}
+
 export async function analyzeCustomInlineStyle(ctx, { referenceImages = [], requirement = '', draft = null, adjustment = '', signal } = {}) {
   const images = validateInlineReferenceImages(referenceImages)
   const cleanRequirement = typeof requirement === 'string' ? requirement.trim() : ''

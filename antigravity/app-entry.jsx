@@ -5,8 +5,9 @@ import { createRoot } from 'react-dom/client'
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 import { Studio } from '../client/app.jsx'
 import { apiUrl, setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
-import { act, copyText, refresh, setState, toast } from '../client/state.js'
+import { act, copyText, refresh, setState, syncArticleChanges, toast } from '../client/state.js'
 import css from '../client/styles.css'
+import { createAntigravityDownloader } from './download.mjs'
 import { rewritePreviewFields } from './rewrite.mjs'
 
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
@@ -21,6 +22,19 @@ function applyHostTheme(hostContext) {
   const isDark = hostContext.theme === 'dark'
   if (isDark) document.body.dataset.dsDarkTheme = 'true'
   else delete document.body.dataset.dsDarkTheme
+}
+
+function toMcpImageBlocks(images) {
+  if (!Array.isArray(images) || !images.length) return []
+  const out = []
+  for (const item of images) {
+    const raw = typeof item === 'string' ? item.trim() : ''
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(raw)
+    if (!match) continue
+    const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase()
+    out.push({ type: 'image', mimeType, data: match[2] })
+  }
+  return out
 }
 
 function isBinaryBody(body) {
@@ -107,11 +121,29 @@ function AntigravityShell({ app }) {
   const [ready, setReady] = React.useState(false)
   const [legacyNotice, setLegacyNotice] = React.useState(null)
   const pendingLaunchRef = React.useRef(null)
+  const downloaderRef = React.useRef(null)
 
   React.useEffect(() => {
     let active = true
     let isReady = false
     let assetBase = 'wechat-studio/'
+    let revision
+    let syncing = false
+    let syncTimer
+
+    const syncWhenVisible = async () => {
+      clearTimeout(syncTimer)
+      if (!active || !isReady || document.hidden || syncing) return
+      syncing = true
+      try {
+        revision = await syncArticleChanges(revision, () => active && !document.hidden)
+      } catch {
+        // 临时断线保留当前画面和版本，下次继续检查。
+      } finally {
+        syncing = false
+        if (active && !document.hidden) syncTimer = setTimeout(syncWhenVisible, 2500)
+      }
+    }
 
     const applyLaunchTarget = async target => {
       if (!target || typeof target !== 'object') return
@@ -148,39 +180,111 @@ function AntigravityShell({ app }) {
           return parseToolPayload(res)
         }
 
+        const callAgyRun = async args => {
+          const res = await app.callServerTool({ name: 'studio_agy_run', arguments: args })
+          if (res?.isError) {
+            const msg = res.content?.find(item => item?.type === 'text')?.text || '调用 Antigravity 后台执行失败'
+            throw new Error(msg)
+          }
+          return parseToolPayload(res)
+        }
+
+        const agyState = { available: false, model: '' }
+        const downloader = createAntigravityDownloader({
+          app,
+          hostCaps,
+          getApiUrl: apiUrl,
+        })
+        downloaderRef.current = downloader
+
         setHostKind('antigravity')
         setHostBridge({
           canSendMessage: () => Boolean(hostCaps?.message),
-          async sendMessage(text, { target = 'current' } = {}) {
+          canRunHeadless: () => Boolean(agyState.available),
+          getAgyModel: () => agyState.model,
+          downloadBlob: (blob, filename) => downloader.downloadBlob(blob, filename),
+          downloadUrl: (url, filename) => downloader.downloadUrl(url, filename),
+          async sendMessage(text, { target = 'current', images = [] } = {}) {
             const content = String(text ?? '').trim()
             if (!content) return { sent: false, copied: false }
             if (hostCaps?.message) {
+              const imageBlocks = toMcpImageBlocks(images)
+              const meta = target === 'new' ? { _meta: { 'com.google.antigravity/message': { target: 'new' } } } : {}
               try {
                 const res = await app.sendMessage({
                   role: 'user',
-                  content: [{ type: 'text', text: content }],
-                  ...(target === 'new' ? { _meta: { 'com.google.antigravity/message': { target: 'new' } } } : {}),
+                  content: [{ type: 'text', text: content }, ...imageBlocks],
+                  ...meta,
                 })
                 if (!res?.isError) {
                   toast(target === 'new' ? '已在新 Antigravity 对话中发起，将由你当前账户模型执行' : '已发送到当前 Antigravity 对话，将由你当前账户模型执行')
                   return { sent: true, copied: false }
                 }
               } catch {
-                // 回退复制到剪贴板，保证全屏/受限视图也能顺畅协作
+                // 若宿主不支持在 sendMessage 中附带图片块，回退为纯文本（参考图仍会通过 studio_get_prompt 传给模型）
+              }
+              if (imageBlocks.length) {
+                try {
+                  const res = await app.sendMessage({
+                    role: 'user',
+                    content: [{ type: 'text', text: content }],
+                    ...meta,
+                  })
+                  if (!res?.isError) {
+                    toast(target === 'new' ? '已在新 Antigravity 对话中发起，将由你当前账户模型执行' : '已发送到当前 Antigravity 对话，将由你当前账户模型执行')
+                    return { sent: true, copied: false }
+                  }
+                } catch {
+                  // 继续回退到剪贴板
+                }
               }
             }
             const copied = await copyText(content, '全屏视图不绑定对话，已复制协作指令，请粘贴到任意 Antigravity 对话中发送')
             return { sent: false, copied }
           },
-          loadLlmConfig: () => callLlmConfig({ action: 'get' }),
+          startHeadlessJob: async payload => {
+            const out = await callAgyRun({ action: 'start', ...payload })
+            return out?.job || null
+          },
+          getHeadlessJob: async jobId => {
+            const out = await callAgyRun({ action: 'status', jobId })
+            return out?.job || null
+          },
+          cancelHeadlessJob: async jobId => {
+            const out = await callAgyRun({ action: 'cancel', jobId })
+            return out?.job || null
+          },
+          loadLlmConfig: async () => {
+            const data = await callLlmConfig({ action: 'get' })
+            if (data) {
+              if (typeof data.agyAvailable === 'boolean') agyState.available = data.agyAvailable
+              if (typeof data.agyModel === 'string') agyState.model = data.agyModel
+            }
+            return data
+          },
           saveLlmConfig: patch => callLlmConfig({ action: 'set', ...patch }),
           clearLlmConfig: () => callLlmConfig({ action: 'clear' }),
+          saveAgyModel: async agyModel => {
+            const data = await callLlmConfig({ action: 'set_agy_model', agyModel: String(agyModel ?? '').trim() })
+            if (data) {
+              if (typeof data.agyAvailable === 'boolean') agyState.available = data.agyAvailable
+              agyState.model = String(data.agyModel || '')
+            }
+            return data
+          },
+          listAgyModels: async ({ force = false } = {}) => {
+            const data = await callLlmConfig({ action: 'list_agy_models', force })
+            if (data && typeof data.available === 'boolean') agyState.available = data.available
+            return data
+          },
         })
 
         const bootRes = await app.callServerTool({ name: 'studio_bootstrap', arguments: {} })
         if (!active) return
         const boot = parseToolPayload(bootRes)
         if (!boot?.previewBaseUrl) throw new Error('未能初始化工作台本地媒体桥接地址')
+        agyState.available = Boolean(boot.agy?.available)
+        agyState.model = String(boot.agy?.model || '')
         if (Array.isArray(boot.legacyIsolatedData) && boot.legacyIsolatedData.length > 0) {
           setLegacyNotice(boot.legacyIsolatedData)
         }
@@ -190,27 +294,55 @@ function AntigravityShell({ app }) {
         isReady = true
         setReady(true)
 
-        await refresh()
+        try {
+          revision = await syncArticleChanges(revision, () => active)
+        } catch {
+          await refresh()
+        }
         if (pendingLaunchRef.current) {
           const target = pendingLaunchRef.current
           pendingLaunchRef.current = null
           await applyLaunchTarget(target)
+        }
+        if (active) {
+          document.addEventListener('visibilitychange', syncWhenVisible)
+          void syncWhenVisible()
         }
       } catch (err) {
         if (active) setBootError(err?.message || String(err))
       }
     })()
 
-    return () => { active = false }
+    return () => {
+      active = false
+      clearTimeout(syncTimer)
+      document.removeEventListener('visibilitychange', syncWhenVisible)
+    }
   }, [app])
 
-  // 在隔离 iframe 中拦截外链，改用 MCP Apps host openLink 在系统浏览器打开
+  // 在隔离 iframe 中拦截外链与下载链接：
+  // - 带 download 属性的链接走 Antigravity 下载通道（优先 ui/download-file，兜底写入 ~/Downloads）
+  // - 普通外链改用 MCP Apps host openLink 在系统浏览器打开
   const onLinkClick = React.useCallback(event => {
     const anchor = event.target?.closest?.('a[href]')
     if (!anchor) return
     const href = anchor.getAttribute('href') || ''
+    if (anchor.hasAttribute('download')) {
+      if (!/^(https?:|blob:|data:)/i.test(href)) return
+      const downloader = downloaderRef.current
+      if (!downloader) return
+      event.preventDefault()
+      const explicitName = anchor.getAttribute('download') || ''
+      void downloader.downloadUrl(href, explicitName).then(saved => {
+        if (saved?.displayPath) toast(`已保存到 ${saved.displayPath}`)
+        else if (saved?.cancelled) toast('已取消保存')
+        else if (saved?.filename) toast(`已导出 ${saved.filename}`)
+      }).catch(err => {
+        toast(err?.message || '下载失败', true)
+      })
+      return
+    }
     if (!/^https?:\/\//i.test(href)) return
-    if (anchor.hasAttribute('download')) return
     event.preventDefault()
     void app.openLink({ url: href }).catch(() => {})
   }, [app])

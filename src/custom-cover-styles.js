@@ -422,7 +422,7 @@ export async function resolveCoverReferenceImage(root, resolvedStyle, settings) 
   return { referenceImage: null, referenceKind: null }
 }
 
-function prepareStyleReferenceImage(dataUrl) {
+export function prepareStyleReferenceImage(dataUrl) {
   const parsed = parseDataImageUri(dataUrl)
   if (!parsed) throw httpError(400, '风格参考图不是有效的图片 Data URL。')
   const raw = Buffer.from(parsed.data, 'base64')
@@ -752,7 +752,7 @@ export async function deleteCustomCoverStyle(root, id) {
   return listCoverStyles(root)
 }
 
-const DEFAULT_TEST_TITLE = '我用 AI 搭了一套自动化写作流'
+export const DEFAULT_TEST_TITLE = '我用 AI 搭了一套自动化写作流'
 const ANY_PERSONA_MARKER_RE = /\[\[(?:SUBJECT|OUTFIT|人物|服装|玩偶)\]\]/
 
 const ALLOWED_REF_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
@@ -825,6 +825,86 @@ function buildAnalyzeSystemPrompt(blocklistTerms, isRefine, imageCount = 0) {
     '5. 当 usePortrait 为 false 时，template 中不得包含 [[SUBJECT]]、[[OUTFIT]]、[[人物]]、[[服装]]、[[玩偶]] 或真人肖像参考图描述。',
     `6. template 中严禁出现以下封面禁用词（含否定写法）：${blocklistTerms.join(', ')}`,
   ].join('\n\n')
+}
+
+export async function buildCustomCoverStyleAnalyzeRequest({ referenceImages = [], requirement = '', draft = null, adjustment = '' } = {}) {
+  const images = validateReferenceImages(referenceImages)
+  const cleanRequirement = typeof requirement === 'string' ? requirement.trim() : ''
+  const cleanAdjustment = typeof adjustment === 'string' ? adjustment.trim() : ''
+  const isRefine = Boolean(draft && typeof draft === 'object' && !Array.isArray(draft))
+
+  if (cleanRequirement.length > CUSTOM_COVER_STYLE_LIMITS.maxRequirement) {
+    throw httpError(400, `风格诉求不能超过 ${CUSTOM_COVER_STYLE_LIMITS.maxRequirement} 字。`)
+  }
+  if (cleanAdjustment.length > CUSTOM_COVER_STYLE_LIMITS.maxRequirement) {
+    throw httpError(400, `微调要求不能超过 ${CUSTOM_COVER_STYLE_LIMITS.maxRequirement} 字。`)
+  }
+  if (isRefine) {
+    if (!cleanAdjustment) throw httpError(400, '请填写想要调整的具体要求。')
+  } else if (!images.length && !cleanRequirement) {
+    throw httpError(400, '请至少上传 1 张参考封面图，或填写风格诉求。')
+  }
+
+  const terms = await loadCoverBlocklist()
+  const system = buildAnalyzeSystemPrompt(terms, isRefine, images.length)
+  const multiImageFields = images.length > 1
+    ? { referenceImageCount: images.length, multiImagePolicy: 'synthesize-all' }
+    : {}
+  const user = isRefine
+    ? JSON.stringify({
+      mode: 'refine',
+      currentDraft: {
+        name: typeof draft.name === 'string' ? draft.name.trim() : '',
+        description: typeof draft.description === 'string' ? draft.description.trim() : '',
+        usePortrait: Boolean(draft.usePortrait),
+        template: normalizeMultiline(draft.template),
+        guidance: normalizeMultiline(draft.guidance),
+      },
+      adjustment: cleanAdjustment,
+      originalRequirement: cleanRequirement,
+      referenceImageIds: images.map(item => item.id),
+      ...multiImageFields,
+    })
+    : JSON.stringify({
+      mode: 'create',
+      requirement: cleanRequirement,
+      referenceImageIds: images.map(item => item.id),
+      ...multiImageFields,
+    })
+  return { system, user, images, isRefine, cleanRequirement, terms }
+}
+
+export async function parseCustomCoverStyleAnalyzeResult(raw, { requirement = '', terms = null } = {}) {
+  const parsed = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : extractJson(raw)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw httpError(400, '未能解析出有效的 JSON 对象。')
+  }
+  const blocklist = Array.isArray(terms) ? terms : await loadCoverBlocklist()
+  const cleanRequirement = typeof requirement === 'string' ? requirement.trim() : ''
+  const candidate = validateCustomStyleInput({
+    name: typeof parsed.name === 'string' ? parsed.name.trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxName) : '',
+    description: typeof parsed.description === 'string' ? parsed.description.trim().slice(0, CUSTOM_COVER_STYLE_LIMITS.maxDescription) : '',
+    usePortrait: Boolean(parsed.usePortrait),
+    userRequirement: cleanRequirement,
+    template: parsed.template,
+    guidance: typeof parsed.guidance === 'string' ? parsed.guidance : '',
+  }, blocklist)
+  if (candidate.usePortrait && !hasPortraitMarkers(candidate.template)) {
+    throw httpError(400, 'usePortrait 为 true 时，template 必须包含 [[SUBJECT]]（或 [[人物]]）人物占位符。')
+  }
+  if (!candidate.usePortrait && ANY_PERSONA_MARKER_RE.test(candidate.template)) {
+    throw httpError(400, 'usePortrait 为 false 时，template 不能包含 [[SUBJECT]] / [[OUTFIT]] / [[人物]] / [[服装]] / [[玩偶]] 占位符。')
+  }
+  return {
+    draft: {
+      name: candidate.name,
+      description: candidate.description,
+      usePortrait: candidate.usePortrait,
+      template: candidate.template,
+      guidance: candidate.guidance,
+      slots: candidate.slots,
+    },
+  }
 }
 
 export async function analyzeCustomCoverStyle(ctx, { referenceImages = [], requirement = '', draft = null, adjustment = '', signal } = {}) {
@@ -929,7 +1009,7 @@ export async function analyzeCustomCoverStyle(ctx, { referenceImages = [], requi
   throw httpError(502, `模型未生成合格的风格模板：${issue}`)
 }
 
-export async function previewCustomCoverStyle(ctx, root, settings, { draft, testTitle, testMarkdown = '', resolution = '1K', styleReferenceImage = null, onStage } = {}, fetchImpl = fetch) {
+export async function previewCustomCoverStyle(ctx, root, settings, { draft, testTitle, testMarkdown = '', resolution = '1K', styleReferenceImage = null, prebuiltPrompt = '', onStage } = {}, fetchImpl = fetch) {
   if (!COVER_RESOLUTIONS.includes(resolution)) {
     throw httpError(400, '请选择有效的试生成分辨率（1K、1.5K 或 2K）。')
   }
@@ -979,17 +1059,25 @@ export async function previewCustomCoverStyle(ctx, root, settings, { draft, test
   const markdown = (typeof testMarkdown === 'string' ? testMarkdown.trim().slice(0, 1200) : '') || `# ${title}\n\n${title}`
 
   onStage?.('prompt')
-  const prompt = await coverPrompt(ctx, title, markdown, 'custom-preview', settings?.persona ?? {}, {
-    hasReference: referenceKind === 'portrait',
-    referenceKind,
-    customStyle: {
-      id: 'custom-preview',
-      name: typeof draft?.name === 'string' ? draft.name.trim() : '自定义风格',
-      template,
-      guidance,
-      usePortrait,
-    },
-  })
+  let prompt
+  const cleanPrebuilt = typeof prebuiltPrompt === 'string' ? prebuiltPrompt.trim() : ''
+  if (cleanPrebuilt) {
+    const blockedPrebuilt = findBlocked(terms, cleanPrebuilt)
+    if (blockedPrebuilt) throw httpError(400, `封面提示词包含禁用词「${blockedPrebuilt}」，请重试。`)
+    prompt = cleanPrebuilt
+  } else {
+    prompt = await coverPrompt(ctx, title, markdown, 'custom-preview', settings?.persona ?? {}, {
+      hasReference: referenceKind === 'portrait',
+      referenceKind,
+      customStyle: {
+        id: 'custom-preview',
+        name: typeof draft?.name === 'string' ? draft.name.trim() : '自定义风格',
+        template,
+        guidance,
+        usePortrait,
+      },
+    })
+  }
 
   onStage?.('generating')
   const rawImage = await generateCoverImage(provider, prompt, {

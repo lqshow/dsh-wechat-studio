@@ -44,6 +44,7 @@ function readSavedConfig(configFile) {
       baseUrl: trimSlash(parsed.baseUrl || ''),
       model: String(parsed.model ?? '').trim(),
       apiKey: String(parsed.apiKey ?? '').trim(),
+      agyModel: String(parsed.agyModel ?? '').trim(),
     }
   } catch {
     return null
@@ -61,6 +62,7 @@ export function resolveAntigravityLlmState(configFile, env = process.env) {
       baseUrl: saved.baseUrl || envCfg.baseUrl || DEFAULT_BASE_URL,
       model: saved.model || envCfg.model || DEFAULT_MODEL,
       apiKey: saved.apiKey,
+      agyModel: saved.agyModel || '',
       hasSavedKey: true,
       hasEnvKey: Boolean(envCfg.apiKey),
     }
@@ -72,6 +74,7 @@ export function resolveAntigravityLlmState(configFile, env = process.env) {
       baseUrl: saved?.baseUrl || envCfg.baseUrl || DEFAULT_BASE_URL,
       model: saved?.model || envCfg.model || DEFAULT_MODEL,
       apiKey: envCfg.apiKey,
+      agyModel: saved?.agyModel || '',
       hasSavedKey: false,
       hasEnvKey: true,
     }
@@ -82,6 +85,7 @@ export function resolveAntigravityLlmState(configFile, env = process.env) {
     baseUrl: saved?.baseUrl || envCfg.baseUrl || DEFAULT_BASE_URL,
     model: saved?.model || envCfg.model || DEFAULT_MODEL,
     apiKey: '',
+    agyModel: saved?.agyModel || '',
     hasSavedKey: false,
     hasEnvKey: false,
   }
@@ -94,11 +98,46 @@ export function publicAntigravityLlmState(configFile, env = process.env) {
     source: state.source,
     baseUrl: state.baseUrl,
     model: state.model,
+    agyModel: state.agyModel,
     hasApiKey: Boolean(state.apiKey),
     hasSavedKey: state.hasSavedKey,
     hasEnvKey: state.hasEnvKey,
     apiKeyHint: maskKey(state.apiKey),
   }
+}
+
+function writeSavedConfig(configFile, data) {
+  const dir = dirname(configFile)
+  mkdirSync(dir, { recursive: true })
+  const tmp = join(dir, `.antigravity-llm-${process.pid}-${randomUUID()}.tmp`)
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
+  try {
+    renameSync(tmp, configFile)
+  } catch (err) {
+    try { unlinkSync(tmp) } catch {}
+    throw err
+  }
+}
+
+export function saveAntigravityAgyModel(configFile, agyModel = '', env = process.env) {
+  if (!configFile) throw Object.assign(new Error('未指定 Antigravity 模型配置文件路径。'), { status: 500 })
+  const prev = readSavedConfig(configFile)
+  const cleanAgyModel = String(agyModel ?? '').trim()
+  if (cleanAgyModel && !/^[A-Za-z0-9._:/-]{1,120}$/.test(cleanAgyModel)) {
+    throw Object.assign(new Error('无效的 Antigravity 模型标识。'), { status: 400 })
+  }
+  const hasDirect = Boolean(prev?.apiKey)
+  if (!hasDirect && !cleanAgyModel) {
+    if (existsSync(configFile)) {
+      try { unlinkSync(configFile) } catch {}
+    }
+    return publicAntigravityLlmState(configFile, env)
+  }
+  writeSavedConfig(configFile, {
+    ...(hasDirect ? { baseUrl: prev.baseUrl, model: prev.model, apiKey: prev.apiKey } : {}),
+    ...(cleanAgyModel ? { agyModel: cleanAgyModel } : {}),
+  })
+  return publicAntigravityLlmState(configFile, env)
 }
 
 export function saveAntigravityLlmConfig(configFile, patch = {}, env = process.env) {
@@ -115,22 +154,23 @@ export function saveAntigravityLlmConfig(configFile, patch = {}, env = process.e
     throw Object.assign(new Error('请填写你自己的 API Key，或关闭面板直连、使用 Antigravity 对话协作模式。'), { status: 400 })
   }
 
-  const dir = dirname(configFile)
-  mkdirSync(dir, { recursive: true })
-  const tmp = join(dir, `.antigravity-llm-${process.pid}-${randomUUID()}.tmp`)
-  writeFileSync(tmp, JSON.stringify({ baseUrl, model, apiKey: nextKey }, null, 2) + '\n', { mode: 0o600 })
-  try {
-    renameSync(tmp, configFile)
-  } catch (err) {
-    try { unlinkSync(tmp) } catch {}
-    throw err
-  }
+  writeSavedConfig(configFile, {
+    baseUrl,
+    model,
+    apiKey: nextKey,
+    ...(prev?.agyModel ? { agyModel: prev.agyModel } : {}),
+  })
   return publicAntigravityLlmState(configFile, env)
 }
 
 export function clearAntigravityLlmConfig(configFile, env = process.env) {
   if (configFile && existsSync(configFile)) {
-    try { unlinkSync(configFile) } catch {}
+    const prev = readSavedConfig(configFile)
+    if (prev?.agyModel) {
+      writeSavedConfig(configFile, { agyModel: prev.agyModel })
+    } else {
+      try { unlinkSync(configFile) } catch {}
+    }
   }
   return publicAntigravityLlmState(configFile, env)
 }

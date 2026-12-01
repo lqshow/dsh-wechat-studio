@@ -17,7 +17,9 @@ import { useDialogClose, useDirection } from './motion.jsx'
 import {
   analyzeCustomInlineStyle,
   closeCustomInlineStyleWizard,
+  confirmAction,
   deleteCustomInlineStyle,
+  getState,
   loadCustomInlineStyle,
   loadInlineStyles,
   loadSettings,
@@ -25,6 +27,7 @@ import {
   saveCustomInlineStyle,
   setState,
   startCustomInlineStyleTest,
+  stopCollabWatch,
   toast,
   updateCustomInlineWizardSession,
   useStudio,
@@ -80,7 +83,7 @@ export function CustomInlineStyleCard() {
 
   const onDelete = async item => {
     if (deletingId) return
-    if (!window.confirm(`确定删除自定义插图风格「${item.name}」吗？\n删除后不影响已生成的文章插图，但后续无法再用此风格。`)) return
+    if (!(await confirmAction(`确定删除自定义插图风格「${item.name}」吗？\n删除后不影响已生成的文章插图，但后续无法再用此风格。`, { title: '删除自定义插图风格', confirmText: '删除', danger: true }))) return
     setDeletingId(item.id)
     try {
       await deleteCustomInlineStyle(item.id)
@@ -213,14 +216,18 @@ export function CustomInlineStyleWizard() {
   const stepDir = useDirection(step)
   const stepClass = stepDir > 0 ? 'ws-slide-next' : stepDir < 0 ? 'ws-slide-prev' : 'ws-view-enter'
 
-  const handleClose = () => {
-    if (busy) return
-    if (dirty || ownTestRunning) {
-      const msg = ownTestRunning
-        ? '当前样图仍在后台试生成且草稿尚未保存，确认先关闭弹窗？（后台任务会继续完成，稍后可点「返回查看」恢复）'
-        : '当前自定义风格尚未保存，确认放弃修改？'
-      if (!window.confirm(msg)) return
+  const handleClose = async () => {
+    const canAbortCollab = (busy === 'analyze' || busy === 'refine') && Boolean(getState().collabWatch)
+    if ((busy && !canAbortCollab) || getState().confirmDialog) return
+    if (dirty || ownTestRunning || canAbortCollab) {
+      const msg = canAbortCollab
+        ? '当前正在拆解插图风格，确认取消并关闭弹窗？'
+        : ownTestRunning
+          ? '当前样图仍在后台试生成且草稿尚未保存，确认先关闭弹窗？（后台任务会继续完成，稍后可点「返回查看」恢复）'
+          : '当前自定义风格尚未保存，确认放弃修改？'
+      if (!(await confirmAction(msg, { title: '关闭向导', confirmText: canAbortCollab ? '取消并关闭' : ownTestRunning ? '先关闭' : '放弃修改', danger: !ownTestRunning }))) return
     }
+    if (canAbortCollab) stopCollabWatch()
     preserveCloseRef.current = ownTestRunning
     setPreserveClose(ownTestRunning)
     requestClose()
@@ -228,9 +235,9 @@ export function CustomInlineStyleWizard() {
   closeRef.current = handleClose
   React.useEffect(() => {
     const onKey = event => {
-      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !getState().confirmDialog) {
         event.preventDefault()
-        closeRef.current?.()
+        void closeRef.current?.()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -292,7 +299,7 @@ export function CustomInlineStyleWizard() {
       })
       setStep(2)
     } catch (err) {
-      toast(err.message, true)
+      if (!err?.cancelled) toast(err.message, true)
     } finally {
       setBusy(null)
     }
@@ -318,7 +325,7 @@ export function CustomInlineStyleWizard() {
       setAdjustment('')
       toast('已按要求微调模板，可重新试生成样图验证效果')
     } catch (err) {
-      toast(err.message, true)
+      if (!err?.cancelled) toast(err.message, true)
     } finally {
       setBusy(null)
     }
@@ -405,7 +412,7 @@ export function CustomInlineStyleWizard() {
             <h2 className="ws-dialog-title">{mode === 'edit' ? '编辑自定义插图风格' : '新建自定义插图风格'}</h2>
             <p className="ws-muted ws-small">{step === 1 ? '第 1 / 2 步 · 上传参考插图或描述风格诉求' : '第 2 / 2 步 · 试生成样图、微调并保存'}</p>
           </div>
-          <button type="button" className="ws-icon-btn" disabled={Boolean(busy)} aria-label="关闭" onClick={handleClose}>✕</button>
+          <button type="button" className="ws-icon-btn" disabled={Boolean(busy) && !((busy === 'analyze' || busy === 'refine') && Boolean(getState().collabWatch))} aria-label="关闭" onClick={handleClose}>✕</button>
         </div>
 
         {loading ? (

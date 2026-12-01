@@ -1584,31 +1584,23 @@ const EXTRACT_BRIEF_SYSTEM = [
   '- targetDate: 仅当原文明确给出具体公历年月日（YYYY-MM-DD，年份 2000–2100）时填写，否则一律填 null；禁止输出“下周四”“本月底”等相对日期。',
 ].join('\n')
 
-/**
- * 按需调用模型从甲方原文提炼商单要点；所有模型输出视为不可信，经严格校验与截断后返回建议值。
- * @param {object} ctx - Cordis 上下文。
- * @param {string} rawText - 甲方原文（非空且不超过 20000 字）。
- * @param {{ signal?: AbortSignal, callModelImpl?: typeof callModel }} [options] - 可选取消信号或测试注入函数。
- * @returns {Promise<{ partner: string, sellingPoints: string, mustInclude: string[], taboo: string[], targetDate: string | null }>}
- */
-export async function extractBriefFromRaw(ctx, rawText, { signal, callModelImpl = callModel } = {}) {
+export function buildExtractBriefPrompt(rawText) {
   if (typeof rawText !== 'string' || !rawText.trim()) {
     throw fail('甲方原文不能为空。', 400)
   }
   if (rawText.length > PREP_LIMITS.maxRawText) {
     throw fail(`甲方原文不能超过 ${PREP_LIMITS.maxRawText} 字。`, 400)
   }
-
-  const user = `请从以下甲方原文中提炼商单要点，仅输出 JSON：\n\n<raw_brief>\n${rawText}\n</raw_brief>`
-  const output = await callModelImpl(ctx, {
+  return {
     system: EXTRACT_BRIEF_SYSTEM,
-    user,
-    task: 'prep-extract-brief',
-    maxTokens: 1200,
-    signal,
-  })
+    user: `请从以下甲方原文中提炼商单要点，仅输出 JSON：\n\n<raw_brief>\n${rawText}\n</raw_brief>`,
+  }
+}
 
-  const parsed = extractJson(output)
+export function parseExtractBriefResult(output) {
+  const parsed = output && typeof output === 'object' && !Array.isArray(output)
+    ? output
+    : extractJson(String(output ?? ''))
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw fail('模型未返回有效的 JSON 提炼结果，请重试。', 502)
   }
@@ -1632,6 +1624,25 @@ export async function extractBriefFromRaw(ctx, rawText, { signal, callModelImpl 
   }
 }
 
+/**
+ * 按需调用模型从甲方原文提炼商单要点；所有模型输出视为不可信，经严格校验与截断后返回建议值。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {string} rawText - 甲方原文（非空且不超过 20000 字）。
+ * @param {{ signal?: AbortSignal, callModelImpl?: typeof callModel }} [options] - 可选取消信号或测试注入函数。
+ * @returns {Promise<{ partner: string, sellingPoints: string, mustInclude: string[], taboo: string[], targetDate: string | null }>}
+ */
+export async function extractBriefFromRaw(ctx, rawText, { signal, callModelImpl = callModel } = {}) {
+  const { system, user } = buildExtractBriefPrompt(rawText)
+  const output = await callModelImpl(ctx, {
+    system,
+    user,
+    task: 'prep-extract-brief',
+    maxTokens: 1200,
+    signal,
+  })
+  return parseExtractBriefResult(output)
+}
+
 const CLUSTER_NOTES_SYSTEM = [
   '你是公众号选题编辑助手。请从用户提供的自由灵感纸条中，提炼 1 到 3 组可写的公众号选题角度建议。',
   '只输出一个合法 JSON 对象，不要输出任何额外解释或前后缀文字，格式严格为：',
@@ -1648,24 +1659,13 @@ const MAX_CLUSTERS = 3
 const MIN_FREE_NOTES_FOR_CLUSTER = 5
 const MAX_CLUSTER_PROMPT_NOTES = 80
 
-/**
- * 按需调用模型从自由纸条池（bagId === null）提炼 1～3 组可写选题建议。
- * 对模型返回的 noteIds 做去重、白名单过滤（剔除不存在/已归袋 ID）、丢弃 <2 条的组，并上限 3 组。
- * @param {object} ctx - Cordis 上下文。
- * @param {Array<object>} notes - 当前纸条列表。
- * @param {{ signal?: AbortSignal, callModelImpl?: typeof callModel }} [options] - 可选取消信号或测试注入函数。
- * @returns {Promise<Array<{ title: string, angle: string, noteIds: string[] }>>}
- */
-export async function clusterFreeNotes(ctx, notes, { signal, callModelImpl = callModel } = {}) {
+export function buildClusterFreeNotesPrompt(notes) {
   const freeNotes = (Array.isArray(notes) ? notes : []).filter(
     note => note && typeof note.id === 'string' && note.id && note.bagId === null,
   )
   if (freeNotes.length < MIN_FREE_NOTES_FOR_CLUSTER) {
     throw fail(`至少需要 ${MIN_FREE_NOTES_FOR_CLUSTER} 条自由纸条才能进行角度聚拢。`, 400)
   }
-
-  const allowedIds = new Set(freeNotes.map(n => n.id))
-  const noteById = new Map(freeNotes.map(n => [n.id, n]))
 
   const promptNotes = freeNotes.length > MAX_CLUSTER_PROMPT_NOTES
     ? freeNotes
@@ -1681,16 +1681,23 @@ export async function clusterFreeNotes(ctx, notes, { signal, callModelImpl = cal
     return `- id=${note.id} | ${label.slice(0, 300)}`
   })
 
-  const user = `以下是当前自由纸条列表（共 ${promptNotes.length} 条），请提炼 1～3 组可写选题建议，仅输出 JSON：\n\n${noteLines.join('\n')}`
-  const output = await callModelImpl(ctx, {
+  return {
     system: CLUSTER_NOTES_SYSTEM,
-    user,
-    task: 'prep-cluster-notes',
-    maxTokens: 1600,
-    signal,
-  })
+    user: `以下是当前自由纸条列表（共 ${promptNotes.length} 条），请提炼 1～3 组可写选题建议，仅输出 JSON：\n\n${noteLines.join('\n')}`,
+    freeNotes,
+  }
+}
 
-  const parsed = extractJson(output)
+export function parseClusterFreeNotesResult(output, notes) {
+  const freeNotes = (Array.isArray(notes) ? notes : []).filter(
+    note => note && typeof note.id === 'string' && note.id && note.bagId === null,
+  )
+  const allowedIds = new Set(freeNotes.map(n => n.id))
+  const noteById = new Map(freeNotes.map(n => [n.id, n]))
+
+  const parsed = output && typeof output === 'object'
+    ? output
+    : extractJson(String(output ?? ''))
   const rawClusters = Array.isArray(parsed)
     ? parsed
     : (parsed && typeof parsed === 'object' && Array.isArray(parsed.clusters) ? parsed.clusters : null)
@@ -1726,4 +1733,24 @@ export async function clusterFreeNotes(ctx, notes, { signal, callModelImpl = cal
   }
 
   return clusters
+}
+
+/**
+ * 按需调用模型从自由纸条池（bagId === null）提炼 1～3 组可写选题建议。
+ * 对模型返回的 noteIds 做去重、白名单过滤（剔除不存在/已归袋 ID）、丢弃 <2 条的组，并上限 3 组。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {Array<object>} notes - 当前纸条列表。
+ * @param {{ signal?: AbortSignal, callModelImpl?: typeof callModel }} [options] - 可选取消信号或测试注入函数。
+ * @returns {Promise<Array<{ title: string, angle: string, noteIds: string[] }>>}
+ */
+export async function clusterFreeNotes(ctx, notes, { signal, callModelImpl = callModel } = {}) {
+  const { system, user, freeNotes } = buildClusterFreeNotesPrompt(notes)
+  const output = await callModelImpl(ctx, {
+    system,
+    user,
+    task: 'prep-cluster-notes',
+    maxTokens: 1600,
+    signal,
+  })
+  return parseClusterFreeNotesResult(output, freeNotes)
 }

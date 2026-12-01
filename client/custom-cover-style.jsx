@@ -16,12 +16,15 @@ import { SlidingTabs, useDialogClose, useDirection } from './motion.jsx'
 import {
   analyzeCustomCoverStyle,
   closeCustomCoverStyleWizard,
+  confirmAction,
   deleteCustomCoverStyle,
+  getState,
   loadCoverStyles,
   loadCustomCoverStyle,
   openCustomCoverStyleWizard,
   saveCustomCoverStyle,
   startCustomCoverStyleTest,
+  stopCollabWatch,
   toast,
   updateCustomCoverWizardSession,
   useStudio,
@@ -81,7 +84,7 @@ export function CustomCoverStyleCard() {
 
   const onDelete = async item => {
     if (deletingId) return
-    if (!window.confirm(`确定删除自定义封面风格「${item.name}」吗？\n删除后不影响已生成的文章封面，但后续无法再用此风格。`)) return
+    if (!(await confirmAction(`确定删除自定义封面风格「${item.name}」吗？\n删除后不影响已生成的文章封面，但后续无法再用此风格。`, { title: '删除自定义封面风格', confirmText: '删除', danger: true }))) return
     setDeletingId(item.id)
     try {
       await deleteCustomCoverStyle(item.id)
@@ -277,14 +280,18 @@ export function CustomCoverStyleWizard() {
   const stepDir = useDirection(step)
   const stepClass = stepDir > 0 ? 'ws-slide-next' : stepDir < 0 ? 'ws-slide-prev' : 'ws-view-enter'
 
-  const handleClose = () => {
-    if (busy) return
-    if (dirty || ownTestRunning) {
-      const msg = ownTestRunning
-        ? '当前样图仍在后台试生成且草稿尚未保存，确认先关闭弹窗？（后台任务会继续完成，稍后可点「返回查看」恢复）'
-        : '当前自定义风格尚未保存，确认放弃修改？'
-      if (!window.confirm(msg)) return
+  const handleClose = async () => {
+    const canAbortCollab = (busy === 'analyze' || busy === 'refine') && Boolean(getState().collabWatch)
+    if ((busy && !canAbortCollab) || getState().confirmDialog) return
+    if (dirty || ownTestRunning || canAbortCollab) {
+      const msg = canAbortCollab
+        ? '当前正在拆解封面风格，确认取消并关闭弹窗？'
+        : ownTestRunning
+          ? '当前样图仍在后台试生成且草稿尚未保存，确认先关闭弹窗？（后台任务会继续完成，稍后可点「返回查看」恢复）'
+          : '当前自定义风格尚未保存，确认放弃修改？'
+      if (!(await confirmAction(msg, { title: '关闭向导', confirmText: canAbortCollab ? '取消并关闭' : ownTestRunning ? '先关闭' : '放弃修改', danger: !ownTestRunning }))) return
     }
+    if (canAbortCollab) stopCollabWatch()
     preserveCloseRef.current = ownTestRunning
     setPreserveClose(ownTestRunning)
     requestClose()
@@ -293,9 +300,9 @@ export function CustomCoverStyleWizard() {
 
   React.useEffect(() => {
     const onKey = event => {
-      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !getState().confirmDialog) {
         event.preventDefault()
-        closeRef.current?.()
+        void closeRef.current?.()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -363,7 +370,7 @@ export function CustomCoverStyleWizard() {
       }))
       setStep(2)
     } catch (err) {
-      toast(err.message, true)
+      if (!err?.cancelled) toast(err.message, true)
     } finally {
       setBusy(null)
     }
@@ -390,7 +397,7 @@ export function CustomCoverStyleWizard() {
       setAdjustment('')
       toast('已按要求微调模板，可重新试生成样图验证效果')
     } catch (err) {
-      toast(err.message, true)
+      if (!err?.cancelled) toast(err.message, true)
     } finally {
       setBusy(null)
     }
@@ -478,7 +485,7 @@ export function CustomCoverStyleWizard() {
               {step === 1 ? '第 1 / 2 步 · 上传参考封面图或描述风格诉求' : '第 2 / 2 步 · 试生成样图、微调并保存'}
             </p>
           </div>
-          <button type="button" className="ws-icon-btn" disabled={Boolean(busy)} aria-label="关闭" onClick={handleClose}>
+          <button type="button" className="ws-icon-btn" disabled={Boolean(busy) && !((busy === 'analyze' || busy === 'refine') && Boolean(getState().collabWatch))} aria-label="关闭" onClick={handleClose}>
             ✕
           </button>
         </div>

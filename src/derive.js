@@ -1024,7 +1024,7 @@ export function xhsRunsOf(article) {
   return []
 }
 
-function ensureXhsRuns(article) {
+export function ensureXhsRuns(article) {
   const normalized = xhsRunsOf(article).map(run => structuredClone(run))
   if (normalized.length > 0) {
     article.xhsRuns = normalized
@@ -1604,12 +1604,18 @@ export async function applyXhsDerivative(store, {
   designPrompt = '',
   tweaks = null,
   root,
+  sourceHash = '',
+  referenceImageCount = 0,
+  beforeUpdate = null,
 } = {}) {
   const dataDir = root ?? store.root
   const settings = dataDir ? await readSettings(dataDir) : { fixedLines: [] }
+  const cleanSourceHash = typeof sourceHash === 'string' && sourceHash.trim() ? sourceHash.trim() : ''
+  const cleanRefCount = Number.isInteger(referenceImageCount) && referenceImageCount > 0 ? referenceImageCount : 0
 
   return store.update(state => {
     const article = findArticle(state, id)
+    if (typeof beforeUpdate === 'function') beforeUpdate(article, state)
     const { blocks } = portableBlocks(article, { target: 'blog', fixedLines: settings.fixedLines })
     const blockIds = blocks.map(block => block.id)
     const sourceText = blocks.map(block => block.text).join('\n')
@@ -1645,17 +1651,294 @@ export async function applyXhsDerivative(store, {
       id: newId('xr'),
       createdAt: now,
       editedAt: null,
-      sourceHash: articleSourceHash(article),
+      sourceHash: cleanSourceHash || articleSourceHash(article),
       styleId: styleMeta.styleId,
       styleLabel: styleMeta.styleLabel,
-      referenceImageCount: 0,
+      referenceImageCount: cleanRefCount,
       payload: cleanPayload,
       warnings,
     }, { setActive: true })
     article.derivatives.xhs.generatedAt = now
+    delete article.xhsCollabJob
     touch(article)
     return article.derivatives.xhs ?? record
   })
+}
+
+export async function prepareXhsCardStagePrompt(article, {
+  runId = '',
+  cardIndex = 0,
+  referenceImages = [],
+  root,
+} = {}) {
+  const runs = xhsRunsOf(article)
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
+  const run = (cleanRunId ? runs.find(r => r.id === cleanRunId) : null)
+    || article.derivatives?.xhs
+    || runs.at(-1)
+  if (!run?.payload?.cards?.length) {
+    throw fail('找不到待精绘的小红书蓝图，请先执行阶段 1（xhs_plan）。', 404)
+  }
+  const idx = Number(cardIndex)
+  if (!Number.isInteger(idx) || idx < 0 || idx >= run.payload.cards.length) {
+    throw fail(`cardIndex 超出范围（应为 0 至 ${run.payload.cards.length - 1}）。`, 400)
+  }
+  const prepared = await prepareDerivePrompt(article, {
+    platform: 'xhs',
+    designPrompt: run.payload.designPrompt || '',
+    referenceImages,
+    root,
+  })
+  const prompt = buildXhsBatchCardsPrompt({
+    article,
+    prepared,
+    deck: run.payload,
+    batchIndices: [idx],
+  })
+  return {
+    runId: run.id,
+    cardIndex: idx,
+    page: idx + 1,
+    totalCards: run.payload.cards.length,
+    system: prompt.system,
+    user: prompt.user,
+    referenceImages: prompt.images.map(image => image.dataUrl),
+  }
+}
+
+export async function applyXhsPlanDerivative(store, {
+  id,
+  rawResult,
+  designPrompt = '',
+  referenceImages = [],
+  sourceHash = '',
+  root,
+  beforeUpdate = null,
+} = {}) {
+  const dataDir = root ?? store.root
+  const settings = dataDir ? await readSettings(dataDir) : { fixedLines: [] }
+  const cleanDesignPrompt = String(designPrompt ?? '').trim().slice(0, DERIVE_LIMITS.xhs.designPrompt)
+  const cleanSourceHash = typeof sourceHash === 'string' && sourceHash.trim() ? sourceHash.trim() : ''
+  const cleanRefs = Array.isArray(referenceImages) ? referenceImages.filter(Boolean) : []
+  const referenceImageIds = cleanRefs.map((_, idx) => `ref-${idx + 1}`)
+
+  let parsed = null
+  if (typeof rawResult === 'string') {
+    parsed = parseXhsStage1Output(rawResult).parsed
+  } else if (rawResult && typeof rawResult === 'object') {
+    parsed = rawResult
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw fail('task="xhs_plan" 需要阶段 1 的 <xhs-meta>{合法JSON}</xhs-meta>（含可选 <xhs-style>）或合法 JSON 对象。', 400)
+  }
+
+  return store.update(state => {
+    const article = findArticle(state, id)
+    if (typeof beforeUpdate === 'function') beforeUpdate(article, state)
+    const { blocks } = portableBlocks(article, { target: 'blog', fixedLines: settings.fixedLines })
+    const blockIds = blocks.map(block => block.id)
+    const sourceText = blocks.map(block => block.text).join('\n')
+
+    const clamped = clampOverlongXhsTitle(parsed)
+    const normalized = normalizeXhs(clamped.parsed, {
+      blockIds,
+      sourceText,
+      status: 400,
+      strictCardLength: false,
+      referenceImageIds,
+    })
+
+    const effectiveDesignPrompt = cleanDesignPrompt || normalized.designPrompt || ''
+    const activeStyleKit = resolveXhsStyleKit(effectiveDesignPrompt, normalized.artDirection)
+    const styleDefaultTweaks = effectiveDesignPrompt
+      ? resolveStyleDefaultTweaks(effectiveDesignPrompt, normalized.artDirection)
+      : null
+    const mergedTweaks = styleDefaultTweaks
+      ? { ...(normalized.tweaks || {}), ...styleDefaultTweaks }
+      : normalized.tweaks
+    const skeletonCards = normalized.cards.map(c => (
+      activeStyleKit?.id === 'alpine' && c?.kind === 'cover'
+        ? { ...c, imageUrl: '' }
+        : c
+    ))
+    const renormalized = normalizeXhs({
+      ...normalized,
+      ...(mergedTweaks ? { tweaks: mergedTweaks } : {}),
+      ...(effectiveDesignPrompt ? { designPrompt: effectiveDesignPrompt } : {}),
+      cards: skeletonCards,
+    }, {
+      blockIds,
+      sourceText,
+      status: 400,
+      strictCardLength: false,
+      referenceImageIds,
+    })
+    const { payload: cleanPayload, warnings: baseWarnings } = splitPayloadAndWarnings(renormalized)
+    const warnings = clamped.warning ? [clamped.warning, ...baseWarnings] : baseWarnings
+
+    const now = new Date().toISOString()
+    const runId = newId('xr')
+    const styleMeta = resolveXhsRunStyleMeta({
+      designPrompt: cleanPayload.designPrompt || effectiveDesignPrompt,
+      artDirection: cleanPayload.artDirection || null,
+    })
+    const record = upsertXhsRun(article, {
+      id: runId,
+      createdAt: now,
+      editedAt: null,
+      sourceHash: cleanSourceHash || articleSourceHash(article),
+      styleId: styleMeta.styleId,
+      styleLabel: styleMeta.styleLabel,
+      referenceImageCount: cleanRefs.length,
+      payload: cleanPayload,
+      warnings,
+    }, { setActive: true })
+    article.derivatives.xhs.generatedAt = now
+    article.xhsError = null
+
+    const totalCards = cleanPayload.cards.length
+    const completedCards = cleanPayload.cards
+      .map((c, idx) => (c?.html ? idx : -1))
+      .filter(idx => idx >= 0)
+    const nextCardIndex = cleanPayload.cards.findIndex(c => !c?.html)
+    if (nextCardIndex >= 0) {
+      article.xhsCollabJob = {
+        runId,
+        stage: 'designing',
+        totalCards,
+        completedCards,
+        activeCardIndex: nextCardIndex,
+        activeCardIndices: [nextCardIndex],
+        message: `已完成策划，正在精绘第 ${nextCardIndex + 1} / ${totalCards} 页…`,
+        updatedAt: Date.now(),
+      }
+    } else {
+      delete article.xhsCollabJob
+    }
+    touch(article)
+    return {
+      record: article.derivatives.xhs ?? record,
+      runId,
+      totalCards,
+      completedCards,
+      nextCardIndex,
+      warnings,
+    }
+  })
+}
+
+export async function applyXhsCardDerivative(store, {
+  id,
+  runId = '',
+  cardIndex = 0,
+  rawResult,
+  root,
+  beforeUpdate = null,
+} = {}) {
+  const dataDir = root ?? store.root
+  const settings = dataDir ? await readSettings(dataDir) : { fixedLines: [] }
+  const idx = Number(cardIndex)
+  if (!Number.isInteger(idx) || idx < 0) {
+    throw fail('task="xhs_card" 需要合法的非负整数 cardIndex。', 400)
+  }
+
+  let parsed = null
+  if (typeof rawResult === 'string') {
+    const map = parseXhsBatchCardsMarkup(rawResult, [idx])
+    parsed = map.get(idx) ?? parseSingleCardModelOutput(rawResult)
+  } else if (rawResult && typeof rawResult === 'object') {
+    const html = typeof rawResult.html === 'string' ? sanitizeXhsHtml(rawResult.html) : ''
+    const pageCss = typeof rawResult.pageCss === 'string'
+      ? sanitizeXhsCss(rawResult.pageCss, { maxChars: DERIVE_LIMITS.xhs.pageCss })
+      : ''
+    const layoutArchetype = typeof rawResult.layoutArchetype === 'string' ? rawResult.layoutArchetype.trim() : ''
+    if (html) parsed = { html, ...(pageCss ? { pageCss } : {}), ...(layoutArchetype ? { layoutArchetype } : {}) }
+  }
+  if (!parsed?.html) {
+    const diag = typeof rawResult === 'string' ? diagnoseCardParseFailure(rawResult) : null
+    throw fail(`第 ${idx + 1} 页卡片精绘结果无效：${diag?.label || '未提取到合法卡片 HTML'}。请输出 <xhs-card page="${idx + 1}">…</xhs-card>（可选 <xhs-page-style page="${idx + 1}">…</xhs-page-style>）或含 html 字段的 JSON。`, 400)
+  }
+
+  return store.update(state => {
+    const article = findArticle(state, id)
+    if (typeof beforeUpdate === 'function') beforeUpdate(article, state)
+    const runs = ensureXhsRuns(article)
+    const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
+    const targetRun = (cleanRunId ? runs.find(r => r.id === cleanRunId) : null)
+      || (article.derivatives?.xhs?.id ? runs.find(r => r.id === article.derivatives.xhs.id) : null)
+      || runs.at(-1)
+    if (!targetRun?.payload?.cards?.length || idx >= targetRun.payload.cards.length) {
+      throw fail('找不到对应的小红书版本或页码，请确认 runId 与 cardIndex。', 404)
+    }
+
+    const { blocks } = portableBlocks(article, { target: 'blog', fixedLines: settings.fixedLines })
+    const blockIds = blocks.map(block => block.id)
+    const sourceText = blocks.map(block => block.text).join('\n')
+
+    const nextCards = targetRun.payload.cards.map((card, i) => (
+      i === idx
+        ? {
+          ...card,
+          html: parsed.html,
+          ...(parsed.pageCss ? { pageCss: parsed.pageCss } : {}),
+          ...(parsed.layoutArchetype ? { layoutArchetype: parsed.layoutArchetype } : {}),
+        }
+        : card
+    ))
+    const normalized = normalizeXhs(
+      { ...targetRun.payload, cards: nextCards },
+      { blockIds, sourceText, status: 400, strictCardLength: false },
+    )
+    const { payload: cleanPayload, warnings } = splitPayloadAndWarnings(normalized)
+    targetRun.payload = cleanPayload
+    targetRun.warnings = warnings
+    if (article.derivatives?.xhs?.id === targetRun.id) {
+      article.derivatives.xhs = structuredClone(targetRun)
+    }
+    article.xhsError = null
+
+    const totalCards = cleanPayload.cards.length
+    const completedCards = cleanPayload.cards
+      .map((c, i) => (c?.html ? i : -1))
+      .filter(i => i >= 0)
+    const nextCardIndex = cleanPayload.cards.findIndex(c => !c?.html)
+    const done = nextCardIndex === -1
+    if (done) {
+      delete article.xhsCollabJob
+    } else {
+      article.xhsCollabJob = {
+        runId: targetRun.id,
+        stage: 'designing',
+        totalCards,
+        completedCards,
+        activeCardIndex: nextCardIndex,
+        activeCardIndices: [nextCardIndex],
+        message: `已精绘 ${completedCards.length} / ${totalCards} 页，正在精绘第 ${nextCardIndex + 1} 页…`,
+        updatedAt: Date.now(),
+      }
+    }
+    touch(article)
+    return {
+      record: targetRun,
+      runId: targetRun.id,
+      cardIndex: idx,
+      totalCards,
+      completedCards,
+      nextCardIndex,
+      done,
+      warnings,
+    }
+  })
+}
+
+export async function clearXhsCollabJob(store, articleId) {
+  if (!articleId) return
+  await store.update(state => {
+    const article = state.articles.find(item => item.id === articleId)
+    if (article && Object.hasOwn(article, 'xhsCollabJob')) {
+      delete article.xhsCollabJob
+    }
+  }).catch(() => {})
 }
 
 export async function selectXhsRun(store, { id, runId } = {}) {

@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "studio": {
+    "app": {
       "command": "node",
       "args": ["${PLUGIN_ROOT}/antigravity/mcp-server.mjs"],
       "tools": {

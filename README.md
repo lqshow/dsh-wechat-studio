@@ -13,6 +13,7 @@
   </p>
   <p>
     <img alt="DeepSeek Harness 0.2.x" src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-111?style=flat-square">
+    <img alt="Antigravity Plugin" src="https://img.shields.io/badge/Antigravity-MCP%20App-111?style=flat-square">
     <img alt="桌面版与网页版" src="https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%89%88-%E7%BD%91%E9%A1%B5%E7%89%88-111?style=flat-square">
     <a href="LICENSE"><img alt="MIT 开源" src="https://img.shields.io/badge/MIT-%E5%BC%80%E6%BA%90-111?style=flat-square"></a>
   </p>
@@ -37,6 +38,10 @@
 </p>
 
 ## 快速开始
+
+同时支持 **DeepSeek Harness（DSH）**、**Antigravity（MCP App 插件）** 以及独立 **CLI** 三种入口，默认共享同一份本地数据目录 `~/.dsh/wechat-studio/`（支持跨进程互斥锁，切换入口无缝衔接）。
+
+### 方式一：DeepSeek Harness
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的「插件」→「添加插件」中输入 **`dsh-wechat-studio`**，点击安装。完成后，从宿主侧栏打开「公众号成稿台」。
 
@@ -75,6 +80,22 @@ dsh plugin --profile web add dsh-wechat-studio
 
 需要 DeepSeek Harness `>=0.2.1-rc.5 <0.3.0`。排版引擎和封面裁切都是内置的纯 JS 实现，不需要另装 Python 等运行环境，Windows / macOS / Linux 均可用。终端里没有 `dsh` 时，可先在桌面版菜单中选择「管理 dsh 命令」。
 
+### 方式二：Antigravity（原生 MCP App，免额外文本 API Key）
+
+已内置 Antigravity 插件清单（`.antigravity-plugin/plugin.json`）与零外部依赖的 MCP App 服务（`wechat-studio_app`），支持在 Antigravity 侧边栏与全屏画布中完整运行工作台。直接运行一条命令即可从 GitHub 安装（需要 Node.js 20+）：
+
+```bash
+agy plugin install https://github.com/lqshow/dsh-wechat-studio
+```
+
+如从本地开发目录调试，也可以运行 `agy plugin install "$PWD"` 或把仓库软链到 `~/.gemini/config/plugins/wechat-studio`。安装并重启 Antigravity 后，在对话里直接说：
+
+> 打开公众号成稿台
+
+- **零额外文本 API Key（默认）**：直接复用你 Antigravity 订阅账号里的模型完成写稿、改段、标题、横幅、副标题、去 AI 味、个人写作风格分析/试写、自定义封面/插图风格拆解与样图构思、备稿提炼/聚拢、SVG 动画卡、串推以及小红书两阶段渐进出图，生成结果自动写回画布。检测到本机已装 `agy` CLI 时，全屏视图点按钮自动一键后台直跑，免复制粘贴，并支持在右上角切换订阅模型。
+- **可选面板直连 API**：如需在画布内使用自有 OpenAI 兼容 API（Gemini / DeepSeek / OpenRouter / OpenAI），可在面板右上角单独配置，仅保存在 Antigravity 专属目录，不读取也不影响 DSH 的模型设置。
+- **数据共享与按需隔离**：默认与 DSH / CLI 实时共享 `~/.dsh/wechat-studio/`（选稿焦点独立，不互相覆盖）；如需独立目录，设置环境变量 `WECHAT_STUDIO_DATA_DIR` 即可。
+
 <details>
 <summary><strong>从源码安装、独立预览与卸载</strong></summary>
 
@@ -87,10 +108,11 @@ git clone https://github.com/lqshow/dsh-wechat-studio.git
 cd dsh-wechat-studio
 npm ci
 npm run build
+npm run build:antigravity
 dsh plugin --profile desktop add "$PWD"
 ```
 
-网页版把最后一条命令中的 `desktop` 换成 `web`。
+网页版把最后一条命令中的 `desktop` 换成 `web`；Antigravity 则运行 `agy plugin install "$PWD"`。
 
 ### 独立预览
 
@@ -104,10 +126,12 @@ npm run dev
 
 ### 卸载
 
-桌面版插件可运行：
-
 ```bash
+# DeepSeek Harness 桌面版
 dsh plugin --profile desktop remove dsh-wechat-studio
+
+# Antigravity
+agy plugin uninstall wechat-studio
 ```
 
 </details>
@@ -349,7 +373,8 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 
 | 服务 | 用途 | 配置入口 |
 | --- | --- | --- |
-| DeepSeek Harness 模型 | 改稿、标题、横幅、封面提示词、正文插图建议和 SVG 动画卡内容 | 在宿主配置模型，然后在插件里选择。 |
+| DeepSeek Harness 模型 | 改稿、标题、横幅、封面提示词、正文插图建议、风格分析与一稿多发 | 在 DSH 宿主配置模型，然后在插件里选择。 |
+| Antigravity 订阅模型 / 自有直连 API | Antigravity 中所有文本协作、风格拆解、小红书与串推 | 默认免额外 Key 直接复用 Antigravity 订阅模型；也可在面板右上角配置自有 OpenAI 兼容 API（与 DSH 隔离）。 |
 | 朱雀 API | 在线检测正文 | 在 EdgeOne Makers 的 Models → API Key 创建密钥，在插件「设置 → 朱雀质检」测试并保存。也可直接上传报告 PDF。 |
 | 火山方舟 | 生成封面图和正文插图（Doubao Seedream） | 在「设置 → 封面生成」选择提供方为火山方舟，填写 API Key 并选择生图模型。 |
 | 阿里云百炼 | 生成封面图和正文插图（通义万相 / 千问图像，仅 PNG） | 在「设置 → 封面生成」选择阿里云百炼，填写中国内地（北京）的 API Key 并选择生图模型。 |
@@ -416,11 +441,12 @@ an OVERSIZED, RELAXED-FIT heavyweight waffle-knit short-sleeve polo shirt in Mid
 
 ```bash
 npm ci
-npm run build    # 构建 dist/client.js
-npm run watch    # 监听客户端并重新构建
-npm run dev      # 启动本地预览
-npm test         # 运行自动化测试
-npm pack         # 构建并打包可安装的 tgz
+npm run build             # 构建 DSH 客户端 dist/client.js
+npm run build:antigravity # 构建 Antigravity MCP App 单文件产物 antigravity/studio-app.html
+npm run watch             # 监听客户端并重新构建
+npm run dev               # 启动本地预览
+npm test                  # 运行自动化测试
+npm pack                  # 构建并打包可安装的 tgz
 ```
 
 修改 `src/` 后重启宿主。PDF 用例是否运行取决于本机的 Chrome 和 PDF 工具。
@@ -430,7 +456,8 @@ npm pack         # 构建并打包可安装的 tgz
 <td width="33%" valign="top">
 <strong>界面</strong><br>
 <code>client/</code>：稿面、编辑器、排版预览、设置与复盘界面<br><br>
-<code>dist/</code>：宿主加载的客户端构建产物
+<code>dist/</code>：DSH 宿主加载的客户端构建产物<br><br>
+<code>antigravity/</code>：Antigravity MCP 服务、协作层与单文件面板产物
 </td>
 <td width="33%" valign="top">
 <strong>能力</strong><br>
@@ -456,20 +483,12 @@ Host 接口通过宿主鉴权。页面只读取凭证是否已配置，密钥由
 
 我是**林月半子**，平时在公众号和小红书分享 AI 工程实践与内容工具。这个「公众号成稿台」最初就是为我自己每天写稿做的——备稿灵感散落、改稿来回搬运、排版和小红书一稿多发太费时间，踩过的坑都一点点做进了这套工作台里。
 
-用得顺手或不顺手，欢迎直接提 [Issue](https://github.com/lqshow/dsh-wechat-studio/issues)，也欢迎加微信或进群一起交流玩法和需求（加好友请备注「**成稿台**」）：
+用得顺手或不顺手，欢迎直接提 [Issue](https://github.com/lqshow/dsh-wechat-studio/issues)，也欢迎加微信一起交流玩法和需求（加好友请备注「**成稿台**」）：
 
-<table>
-<tr>
-<td align="center" width="240">
+<p align="center">
   <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/wechat-author.jpg" width="180" alt="作者微信：林月半子" /><br />
   <sub><b>作者微信 · 林月半子</b><br />加好友请备注「成稿台」</sub>
-</td>
-<td align="center" width="240">
-  <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/wechat-group.jpg" width="180" alt="交流群：林月半子的 AI 写作工作台" /><br />
-  <sub><b>林月半子的 AI 写作工作台</b><br />群码若过期请加左侧微信拉群</sub>
-</td>
-</tr>
-</table>
+</p>
 
 ## 许可证与致谢
 

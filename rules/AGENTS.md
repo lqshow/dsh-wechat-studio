@@ -1,6 +1,6 @@
 # 公众号成稿台插件规则（Antigravity）
 
-本规则随 `wechat-studio` 插件启用，用于配合本插件自带的 `wechat-studio_studio` MCP 服务器、内置 CLI（`bin/wechat-studio.js`）与相关 Skills。
+本规则随 `wechat-studio` 插件启用，用于配合本插件自带的 `wechat-studio_app` MCP 服务器、内置 CLI（`bin/wechat-studio.js`）与相关 Skills。
 
 ## 使用约定
 

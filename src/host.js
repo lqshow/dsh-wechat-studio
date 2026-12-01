@@ -458,6 +458,25 @@ function activeImageJob(store, articleId, ownerId = null) {
   return { total: 1, done: 0, remote: true, host: remote.host }
 }
 
+const COLLAB_XHS_JOB_TTL_MS = 6 * 60 * 1000
+
+function activeCollabXhsJob(article) {
+  const job = article?.xhsCollabJob
+  if (!job || typeof job !== 'object') return null
+  const updatedAt = Number(job.updatedAt) || 0
+  if (!updatedAt || Date.now() - updatedAt > COLLAB_XHS_JOB_TTL_MS) return null
+  return {
+    stage: job.stage || 'designing',
+    runId: job.runId || '',
+    totalCards: Number(job.totalCards) || 0,
+    completedCards: Array.isArray(job.completedCards) ? job.completedCards : [],
+    activeCardIndex: Number.isInteger(job.activeCardIndex) ? job.activeCardIndex : 0,
+    activeCardIndices: Array.isArray(job.activeCardIndices) ? job.activeCardIndices : [],
+    message: String(job.message || ''),
+    collab: true,
+  }
+}
+
 function activeXhsJob(store, articleId, ownerId = null) {
   const local = xhsJobMap(store).get(articleId)
   if (local) return local
@@ -472,7 +491,8 @@ function startCover(deps, article, apiKey, options) {
   if (jobs.has(article.id)) return
   const title = article.title
   const markdown = toMarkdown(article)
-  const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', ...persisted } = options
+  const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', prebuiltPrompt = null, ...persisted } = options
+  const cleanPrebuilt = typeof prebuiltPrompt === 'string' && prebuiltPrompt.trim() ? prebuiltPrompt.trim() : null
   const { count, style } = persisted
   const record = {
     id: randomUUID(), title, ...persisted, createdAt: new Date().toISOString(),
@@ -481,7 +501,7 @@ function startCover(deps, article, apiKey, options) {
   const leaseHandle = store?.root
     ? acquireJobLeaseSync(store.root, article.id, 'cover', { ownerId, host: hostLabel, label: '封面生成', kind: 'cover', jobId: record.id })
     : null
-  const job = { id: record.id, stage: 'prompt', count, index: 1 }
+  const job = { id: record.id, stage: cleanPrebuilt ? 'generating' : 'prompt', count, index: 1 }
   jobs.set(article.id, job)
   const run = async () => {
     await store.update(() => {
@@ -490,7 +510,7 @@ function startCover(deps, article, apiKey, options) {
       article.coverError = null
     })
     try {
-      const prompt = await coverPrompt(ctx, title, markdown, style, persisted.persona, {
+      const prompt = cleanPrebuilt ?? await coverPrompt(ctx, title, markdown, style, persisted.persona, {
         hasReference: Boolean(persisted.referenceImage),
         referenceKind: referenceKind ?? (persisted.referenceImage ? 'portrait' : null),
         customStyle,
@@ -526,10 +546,11 @@ function startCover(deps, article, apiKey, options) {
       article.coverError = record.errors[0] ?? null
     })
   }
-  void run().catch(() => { article.coverError = '保存封面状态失败，请重试。' }).finally(() => {
+  const done = run().catch(() => { article.coverError = '保存封面状态失败，请重试。' }).finally(() => {
     jobs.delete(article.id)
     leaseHandle?.release()
   })
+  return { record, done }
 }
 
 function diagramJobMap(store) {
@@ -799,7 +820,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
   const activeCover = activeCoverJob(store, article.id, ownerId)
   const activeDiagram = activeDiagramJob(store, article.id, ownerId)
   const activeImage = activeImageJob(store, article.id, ownerId)
-  const activeXhs = activeXhsJob(store, article.id, ownerId)
+  const activeXhs = activeXhsJob(store, article.id, ownerId) ?? activeCollabXhsJob(article)
   return {
     id: article.id, topic: article.topic, title: article.title, titles: article.titles, summary: article.summary,
     publishedAt: article.publishedAt ?? null,
@@ -839,6 +860,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     inlineDiagramMessage: article.inlineMessage ?? null,
     inlineDiagramStyles: inlineStyles,
     inlineDiagramStyleWarnings: inlineStyleWarnings,
+    svgCardDraft: article.svgCardDraft ?? null,
     sourceBag: buildSourceBagView(article, prepState, articles),
     preflight: runPreflight(
       { title: article.title, blocks: article.blocks },
@@ -885,6 +907,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     prepPlaceholders: buildPrepPlaceholders(prepState),
     model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
     storageProblems: [...store.problems, ...(prepStore?.problems ?? [])].map(p => p.message),
+    lastCollab: state.lastCollab ?? null,
   }
 }
 
@@ -959,6 +982,12 @@ export async function route(deps, req, res) {
   }
 
   if (get) {
+    if (hostLabel === 'antigravity' && path === 'state/changes') {
+      // 先取版本再读快照。读取期间的新写入最迟会在下次检查时被发现。
+      const revision = await store.articleRevision() ?? ''
+      if (revision === url.searchParams.get('since')) return json(res, 200, { revision })
+      return json(res, 200, { revision, data: await snap() })
+    }
     if (path === 'state') return ok()
     if (path === 'prep') {
       if (!store.problems.length && !prepStore.problems.length) {
@@ -1504,6 +1533,7 @@ export async function route(deps, req, res) {
       const resolved = await resolveCoverStyle(store.root, body.style)
       if (!resolved) return json(res, 400, { error: '请先选择封面风格。' })
       const article = mustFind(await store.read(), body.id, selection)
+      mustActive(article, '归档稿件不能生成封面，请先恢复。')
       const remoteCover = readActiveJobLeaseSync(store.root, article.id, 'cover', ownerId)
       if (remoteCover) return json(res, 409, { error: busyLeaseMessage(remoteCover, '封面生成'), code: 'CROSS_HOST_JOB_BUSY' })
       if (!article.title?.trim() || !article.blocks.length) return json(res, 400, { error: '请先选定标题并填写正文。' })
@@ -1521,7 +1551,10 @@ export async function route(deps, req, res) {
       const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
       if (!apiKey) return json(res, 400, { error: meta.missingKeyError })
       const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(store.root, resolved, settings)
-      startCover(deps, article, apiKey, {
+      const prebuiltPrompt = hostLabel === 'antigravity' && typeof body.prompt === 'string' && body.prompt.trim()
+        ? body.prompt.trim()
+        : null
+      const started = startCover(deps, article, apiKey, {
         style: resolved.id,
         styleName: resolved.name,
         resolution,
@@ -1535,7 +1568,15 @@ export async function route(deps, req, res) {
         referenceKind,
         persona: settings.persona,
         customStyle: resolved.source === 'custom' ? resolved : null,
+        prebuiltPrompt,
       })
+      if (hostLabel === 'antigravity' && body.wait === true && started?.done) {
+        await started.done
+        return json(res, 200, {
+          ...(await snap()),
+          coverRun: started.record,
+        })
+      }
       return ok()
     }
     case 'cover-styles/analyze': {
@@ -2039,7 +2080,7 @@ export async function route(deps, req, res) {
         touch(target)
         return target
       })
-      if (body.style !== 'none' && !article.banners?.[body.style] && !pipeline.job(article.id)) pipeline.banner(article.id)
+      if (body.autoGenerate !== false && body.style !== 'none' && !article.banners?.[body.style] && !pipeline.job(article.id)) pipeline.banner(article.id)
       return ok()
     }
     case 'banner/generate': {
@@ -2299,7 +2340,10 @@ export async function route(deps, req, res) {
         try {
           await store.update(s => {
             const target = s.articles.find(a => a.id === article.id)
-            if (target) target.xhsError = null
+            if (target) {
+              target.xhsError = null
+              delete target.xhsCollabJob
+            }
           })
         } catch (err) {
           releaseAsyncXhs()
@@ -2321,7 +2365,10 @@ export async function route(deps, req, res) {
             })
             await store.update(s => {
               const target = s.articles.find(a => a.id === article.id)
-              if (target) target.xhsError = null
+              if (target) {
+              target.xhsError = null
+              delete target.xhsCollabJob
+            }
             })
           } catch (err) {
             await store.update(s => {
@@ -2629,7 +2676,7 @@ export async function route(deps, req, res) {
           pipeline.titles?.(promoted.articleId)
         }
       } else if (promoted.mode === 'ai') {
-        if (article && article.blocks.length === 0 && !pipeline.job(promoted.articleId)) {
+        if (body.skipPipeline !== true && article && article.blocks.length === 0 && !pipeline.job(promoted.articleId)) {
           pipeline.draft?.(promoted.articleId)
         }
       }

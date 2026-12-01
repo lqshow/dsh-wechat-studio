@@ -345,8 +345,9 @@ body[data-ds-dark-theme] .ws-root {
 .ws-model-group h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink2); }
 .ws-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .ws-chips button { min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; }
-.ws-chips button:hover:not(:disabled) { background: var(--hover); }
+.ws-chips button:hover:not(:disabled):not(.is-on) { background: var(--hover); }
 .ws-chips button.is-on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.ws-chips button.is-on:hover:not(:disabled) { background: var(--primary); border-color: var(--primary); color: var(--on-primary); opacity: .9; }
 
 /* 设置 */
 .ws-dialog-title { font-size: 17px; font-weight: 700; }
