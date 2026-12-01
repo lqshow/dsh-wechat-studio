@@ -10,7 +10,7 @@ import { blockKind, clearSchedule, correctPublishedAt, createArticle, fixPlan, H
 import { MAX_LOCAL_IMAGE, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './cloudinary.js'
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
 import { applyMarkdownReimport, planMarkdownReimport } from './markdown-reimport.js'
-import { generateInlineImage, readInlineAsset, readInlineImage, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
+import { generateInlineImage, readInlineAsset, readInlineImage, removeInlineImageFiles, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
 import { THEMES as THEME_COLORS } from '../vendor/layout/layout.js'
 import { deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, generateDerivative, redesignXhsCard, selectXhsRun, updateDerivative, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
@@ -18,7 +18,7 @@ import { DERIVE_PLATFORMS } from './derive-shared.js'
 import { coverRuns, duplicateArticle } from './duplicate-article.js'
 import { analyzeInlineDiagrams, DIAGRAM_KINDS, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
 import { loadInlineStyle, readInlineStyleCatalog } from './inline-skill.js'
-import { coverDownloadName, coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
+import { coverDownloadName, coverPrompt, generateCoverImage, readCover, removeCoverFiles, saveCover } from './cover.js'
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, isCustomStyleId } from './cover-styles.js'
 import {
@@ -61,6 +61,7 @@ import {
   deleteNotes,
   deriveLinkedArticleStatus,
   extractBriefFromRaw,
+  extractPrepAssetRefs,
   formatBriefMarkdown,
   isPrepAssetReferenced,
   PREP_EMPTY,
@@ -249,11 +250,14 @@ function buildSourceBagView(article, prepState, articles) {
 }
 
 async function cleanupUnreferencedPrepAssets(store, prepStore, candidateImages) {
-  if (!candidateImages?.length) return
+  if (!candidateImages?.length) return { ok: true, failed: [] }
   const [prepState, articleState] = await Promise.all([prepStore.read(), store.read()])
-  if (store.problems.length || prepStore.problems.length) return
+  if (store.problems.length || prepStore.problems.length) {
+    return { ok: false, failed: candidateImages.map(img => ({ assetId: String(img?.assetId ?? '').toLowerCase(), ext: String(img?.ext ?? '').toLowerCase() })).filter(img => PREP_ASSET_UUID_RE.test(img.assetId) && PREP_ASSET_EXT_SET.has(img.ext)) }
+  }
   const seen = new Set()
   const dir = resolve(store.root, 'prep-assets')
+  const failed = []
   for (const img of candidateImages) {
     const assetId = typeof img?.assetId === 'string' ? img.assetId.toLowerCase() : ''
     const ext = typeof img?.ext === 'string' ? img.ext.toLowerCase() : ''
@@ -264,8 +268,13 @@ async function cleanupUnreferencedPrepAssets(store, prepStore, candidateImages) 
     if (isPrepAssetReferenced(assetId, prepState, articleState.articles)) continue
     const target = resolve(dir, key)
     if (!target.startsWith(dir + sep)) continue
-    await rm(target, { force: true }).catch(() => {})
+    try {
+      await rm(target, { force: true })
+    } catch {
+      failed.push({ assetId, ext })
+    }
   }
+  return { ok: failed.length === 0, failed }
 }
 
 function createTestJobStore(ttlMs, maxHistory) {
@@ -388,6 +397,137 @@ function withInlineStylePreviewUrl(style) {
 function deriveJobSet(store) {
   if (!deriveJobs.has(store)) deriveJobs.set(store, new Set())
   return deriveJobs.get(store)
+}
+
+function hasDeriveJob(store, articleId) {
+  const prefix = `${articleId}:`
+  for (const key of deriveJobSet(store)) {
+    if (key.startsWith(prefix)) return true
+  }
+  return false
+}
+
+function coverAssetEntries(article) {
+  const entries = []
+  for (const run of coverRuns(article)) {
+    const format = run?.format ?? 'png'
+    for (const image of run?.images ?? []) {
+      if (image?.id) entries.push({ id: image.id, format })
+    }
+  }
+  if (article?.cover?.id) {
+    entries.push({ id: article.cover.id, format: article.cover.format ?? 'png' })
+  }
+  return entries
+}
+
+function articlePrepAssetRefs(article) {
+  const refs = []
+  const blockSets = [article?.blocks, ...(article?.history ?? []).map(entry => entry?.blocks)]
+  for (const blocks of blockSets) {
+    for (const block of blocks ?? []) {
+      if (block?.text) refs.push(...extractPrepAssetRefs(block.text))
+      if (block?.prev) refs.push(...extractPrepAssetRefs(block.prev))
+    }
+  }
+  return refs
+}
+
+function normalizePendingAssetItem(item) {
+  if (!item || typeof item !== 'object') return null
+  if (item.kind === 'cover') {
+    const id = typeof item.id === 'string' ? item.id.toLowerCase() : ''
+    const format = item.format === 'jpeg' ? 'jpeg' : item.format === 'png' ? 'png' : ''
+    if (!/^[a-f0-9-]{36}$/.test(id) || !format) return null
+    return { kind: 'cover', id, format }
+  }
+  if (item.kind === 'inline-image') {
+    const assetId = typeof item.assetId === 'string' ? item.assetId.toLowerCase() : ''
+    if (!/^[a-f0-9-]{36}$/.test(assetId)) return null
+    return { kind: 'inline-image', assetId, format: 'png' }
+  }
+  if (item.kind === 'prep-asset') {
+    const assetId = typeof item.assetId === 'string' ? item.assetId.toLowerCase() : ''
+    const ext = typeof item.ext === 'string' ? item.ext.toLowerCase() : ''
+    if (!PREP_ASSET_UUID_RE.test(assetId) || !PREP_ASSET_EXT_SET.has(ext)) return null
+    return { kind: 'prep-asset', assetId, ext }
+  }
+  return null
+}
+
+function pendingAssetKey(item) {
+  if (item.kind === 'cover') return `cover:${item.id}.${item.format}`
+  if (item.kind === 'inline-image') return `inline-image:${item.assetId}.${item.format}`
+  return `prep-asset:${item.assetId}.${item.ext}`
+}
+
+function mergePendingAssets(existing, additions) {
+  const seen = new Set()
+  const out = []
+  for (const raw of [...(Array.isArray(existing) ? existing : []), ...(additions ?? [])]) {
+    const item = normalizePendingAssetItem(raw)
+    if (!item) continue
+    const key = pendingAssetKey(item)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}
+
+async function flushPendingAssetCleanup(store, prepStore) {
+  const state = await store.read()
+  const queue = mergePendingAssets(state.pendingAssetCleanup)
+  if (!queue.length) return { ok: true, remaining: [] }
+  if (store.problems.length) return { ok: false, remaining: queue }
+
+  const remainingCoverKeys = new Set(
+    state.articles.flatMap(a => coverAssetEntries(a).map(item => `${item.id}.${item.format}`)),
+  )
+  const remainingDiagramIds = new Set(
+    state.articles.flatMap(a => (a.inlineDiagrams ?? []).map(item => item?.assetId).filter(Boolean)),
+  )
+
+  const coversToRemove = []
+  const diagramsToRemove = []
+  const prepToRemove = []
+  for (const item of queue) {
+    if (item.kind === 'cover') {
+      if (!remainingCoverKeys.has(`${item.id}.${item.format}`)) coversToRemove.push(item)
+    } else if (item.kind === 'inline-image') {
+      if (!remainingDiagramIds.has(item.assetId)) diagramsToRemove.push(item)
+    } else if (item.kind === 'prep-asset') {
+      prepToRemove.push(item)
+    }
+  }
+
+  const [coverResult, diagramResult, prepResult] = await Promise.all([
+    coversToRemove.length ? removeCoverFiles(store.root, coversToRemove) : Promise.resolve({ ok: true, failed: [] }),
+    diagramsToRemove.length ? removeInlineImageFiles(store.root, diagramsToRemove) : Promise.resolve({ ok: true, failed: [] }),
+    prepToRemove.length && prepStore
+      ? cleanupUnreferencedPrepAssets(store, prepStore, prepToRemove)
+      : Promise.resolve({ ok: true, failed: [] }),
+  ])
+
+  const attemptedKeys = new Set(queue.map(pendingAssetKey))
+  const stillFailedKeys = new Set([
+    ...coverResult.failed.map(item => pendingAssetKey({ kind: 'cover', id: item.id, format: item.format })),
+    ...diagramResult.failed.map(item => pendingAssetKey({ kind: 'inline-image', assetId: item.assetId, format: 'png' })),
+    ...prepResult.failed.map(item => pendingAssetKey({ kind: 'prep-asset', assetId: item.assetId, ext: item.ext })),
+  ])
+
+  const remaining = await store.update(latest => {
+    const current = mergePendingAssets(latest.pendingAssetCleanup)
+    const next = current.filter(item => {
+      const key = pendingAssetKey(item)
+      return !attemptedKeys.has(key) || stillFailedKeys.has(key)
+    })
+    if (next.length) latest.pendingAssetCleanup = next
+    else delete latest.pendingAssetCleanup
+    return next
+  })
+
+  return { ok: remaining.length === 0, remaining }
 }
 
 function xhsJobMap(store) {
@@ -908,6 +1048,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
     storageProblems: [...store.problems, ...(prepStore?.problems ?? [])].map(p => p.message),
     lastCollab: state.lastCollab ?? null,
+    pendingAssetCleanupCount: mergePendingAssets(state.pendingAssetCleanup).length,
   }
 }
 
@@ -942,6 +1083,10 @@ function scheduleTime(value) {
 
 function mustActive(article, message) {
   if (article.archivedAt) throw Object.assign(new Error(message), { status: 409 })
+}
+
+function mustArchived(article, message) {
+  if (!article.archivedAt) throw Object.assign(new Error(message), { status: 409 })
 }
 
 function importConflict(message) {
@@ -1843,8 +1988,14 @@ export async function route(deps, req, res) {
           return
         }
         notBusy(pipeline, article.id)
-        if (activeCoverJob(store, article.id, ownerId) || activeImageJob(store, article.id, ownerId) || activeDiagramJob(store, article.id, ownerId)) {
-          throw Object.assign(new Error('请等封面生成、图片转存或插图任务完成后再归档。'), { status: 409 })
+        if (
+          activeCoverJob(store, article.id, ownerId)
+          || activeImageJob(store, article.id, ownerId)
+          || activeDiagramJob(store, article.id, ownerId)
+          || activeXhsJob(store, article.id, ownerId)
+          || hasDeriveJob(store, article.id)
+        ) {
+          throw Object.assign(new Error('请等封面生成、图片转存、插图或派生任务完成后再归档。'), { status: 409 })
         }
         article.archivedAt ??= new Date().toISOString()
         selection?.clearIf(article.id)
@@ -1867,19 +2018,64 @@ export async function route(deps, req, res) {
       }
       return ok()
     case 'articles/delete': {
-      notBusy(pipeline, body.id)
-      if (activeCoverJob(store, body.id, ownerId) || activeDiagramJob(store, body.id, ownerId) || activeImageJob(store, body.id, ownerId) || activeXhsJob(store, body.id, ownerId)) {
-        return json(res, 409, { error: '封面生成、插图、图片转存或小红书任务完成后再删除这篇文章。' })
-      }
-      const discarded = await store.update(state => {
+      const queued = await store.update(state => {
         const article = mustFind(state, body.id, selection)
-        state.articles = state.articles.filter(a => a.id !== article.id)
+        mustArchived(article, '未归档稿件不能直接删除，请先归档后再删除。')
+        notBusy(pipeline, article.id)
+        if (
+          activeCoverJob(store, article.id, ownerId)
+          || activeImageJob(store, article.id, ownerId)
+          || activeDiagramJob(store, article.id, ownerId)
+          || activeXhsJob(store, article.id, ownerId)
+          || hasDeriveJob(store, article.id)
+        ) {
+          throw Object.assign(new Error('请等封面生成、图片转存、插图或派生任务完成后再删除这篇文章。'), { status: 409 })
+        }
+        const remaining = state.articles.filter(a => a.id !== article.id)
+        state.articles = remaining
         selection?.clearIf(article.id)
-        if (state.currentId === article.id) state.currentId = state.articles.findLast(a => !a.archivedAt)?.id ?? null
-        return article.inlineDiagrams ?? []
+        if (state.currentId === article.id) state.currentId = remaining.findLast(a => !a.archivedAt)?.id ?? null
+        const remainingDiagramIds = new Set(
+          remaining.flatMap(a => (a.inlineDiagrams ?? []).map(item => item?.assetId).filter(Boolean)),
+        )
+        const remainingCoverKeys = new Set(
+          remaining.flatMap(a => coverAssetEntries(a).map(item => `${item.id}.${item.format}`)),
+        )
+        const additions = mergePendingAssets([], [
+          ...(article.inlineDiagrams ?? [])
+            .filter(item => item?.assetId && !remainingDiagramIds.has(item.assetId))
+            .map(item => ({ kind: 'inline-image', assetId: item.assetId, format: item.format ?? 'png' })),
+          ...coverAssetEntries(article)
+            .filter(item => !remainingCoverKeys.has(`${item.id}.${item.format}`))
+            .map(item => ({ kind: 'cover', id: item.id, format: item.format })),
+          ...articlePrepAssetRefs(article)
+            .map(item => ({ kind: 'prep-asset', assetId: item.assetId, ext: item.ext })),
+        ])
+        if (additions.length) {
+          state.pendingAssetCleanup = mergePendingAssets(state.pendingAssetCleanup, additions)
+        }
+        return additions
       })
-      await removeInlineImages(store.root, discarded).catch(() => {})
-      return ok()
+      const flush = await flushPendingAssetCleanup(store, prepStore)
+      const queuedKeys = new Set(queued.map(pendingAssetKey))
+      const failedCount = flush.remaining.filter(item => queuedKeys.has(pendingAssetKey(item))).length
+      const snapshot = await snap()
+      const assetCleanup = { ok: failedCount === 0, failedCount, pendingCount: flush.remaining.length }
+      return json(res, 200, {
+        ...snapshot,
+        assetCleanup,
+        ...(failedCount > 0 ? { warnings: [`稿件已删除，但有 ${failedCount} 个附件文件未能清理，已记录以便稍后重试。`] } : {}),
+      })
+    }
+    case 'assets/cleanup': {
+      const flush = await flushPendingAssetCleanup(store, prepStore)
+      const snapshot = await snap()
+      const remainingCount = flush.remaining.length
+      return json(res, 200, {
+        ...snapshot,
+        assetCleanup: { ok: remainingCount === 0, remainingCount, pendingCount: remainingCount },
+        ...(remainingCount > 0 ? { warnings: [`仍有 ${remainingCount} 个残留附件未能清理，请检查目录权限后再重试。`] } : {}),
+      })
     }
     case 'chat': {
       const message = String(body.message ?? '').trim().slice(0, 4000)
@@ -2814,6 +3010,7 @@ export function createHandler(ctx, {
     // 有稿件没加载出来时，无法判断哪些插图是孤儿，宁可不清。
     if (!store.problems.length) {
       await removeOrphanInlineImages(store.root, state.articles)
+      await flushPendingAssetCleanup(store, prepStore)
     }
     if (!store.problems.length && !prepStore.problems.length) {
       await reconcilePrep(prepStore, store)

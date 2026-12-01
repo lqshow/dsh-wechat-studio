@@ -11,6 +11,11 @@ export function isDraftReady(draft) {
   return Boolean(r && r.total > 0 && r.done >= r.total)
 }
 
+/** 仅已归档的稿件允许永久删除；未归档稿件严禁直接删除。 */
+export function canDeleteDraft(draft) {
+  return Boolean(draft?.archivedAt)
+}
+
 function padIssue(num) {
   return String(Math.max(1, num)).padStart(2, '0')
 }

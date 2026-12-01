@@ -12,7 +12,7 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
+import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
@@ -20,7 +20,7 @@ import { CustomCoverStyleCard, CustomCoverStyleWizard, CustomCoverTestBanner } f
 import { CustomInlineStyleCard, CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
-import { isDraftReady, readMinutes, summarizeDraftHome } from './draft-home-model.js'
+import { canDeleteDraft, isDraftReady, readMinutes, summarizeDraftHome } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
@@ -247,6 +247,16 @@ function openParagraph(articleId, blockId) {
 
 function lastParagraph(articleId) {
   try { return localStorage.getItem(`wechat-studio:last-paragraph:${articleId}`) } catch { return null }
+}
+
+function clearArticleLocalState(articleId) {
+  const hadDrafts = Boolean(paragraphDrafts.get(articleId)?.size)
+  paragraphDrafts.delete(articleId)
+  try {
+    localStorage.removeItem(`wechat-studio:paragraph-drafts:v1:${articleId}`)
+    localStorage.removeItem(`wechat-studio:last-paragraph:${articleId}`)
+  } catch {}
+  if (hadDrafts) setState(s => ({ draftVersion: (s.draftVersion ?? 0) + 1 }))
 }
 
 function PaperNavigation({ article, target, onJump }) {
@@ -3840,12 +3850,28 @@ const DRAFT_HOME_TABS = [
 function DraftHome({ data }) {
   const [query, setQuery] = React.useState('')
   const [filter, setFilter] = React.useState('all')
+  const [deleteTarget, setDeleteTarget] = React.useState(null)
   const pending = useStudio(s => s.pending)
+  const deleting = pending === 'articles/delete'
+  const { mounted: deleteMounted, closing: deleteClosing, value: activeDeleteTarget } = usePresenceValue(deleteTarget)
   const { stats, filterCounts, nextScheduled, featured, items: matches, hasQuery } = React.useMemo(
     () => summarizeDraftHome(data.articles, { currentId: data.current?.id, filter, query }),
     [data.articles, data.current?.id, filter, query],
   )
   const showArchived = filter === 'archived'
+  React.useEffect(() => {
+    if (!deleteTarget) return
+    const latest = data.articles.find(item => item.id === deleteTarget.id)
+    if (!latest || !canDeleteDraft(latest)) setDeleteTarget(null)
+  }, [data.articles, deleteTarget])
+  React.useEffect(() => {
+    if (!deleteTarget) return
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !deleting) setDeleteTarget(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [deleteTarget, deleting])
   const open = async (draft, targetView = null) => {
     if (pending) return
     if (draft.id !== data.current?.id && !await act('articles/select', { id: draft.id })) return
@@ -3856,7 +3882,7 @@ function DraftHome({ data }) {
     if (pending) return
     const restore = Boolean(draft.archivedAt)
     if (await act(restore ? 'articles/restore' : 'articles/archive', { id: draft.id })) {
-      toast(restore ? '已恢复到全部稿件' : '已归档，可在「已归档」中恢复')
+      toast(restore ? '已恢复到全部稿件' : '已归档，可在「已归档」中恢复或删除')
     }
   }
   const duplicate = async draft => {
@@ -3866,6 +3892,27 @@ function DraftHome({ data }) {
       setState({ paperHome: false, view: 'paper', editing: null })
       toast(hasUnsaved ? '已创建副本（原稿有未保存的段落修改，未包含在副本中）' : '已创建副本')
     }
+  }
+  const confirmDelete = async () => {
+    const target = deleteTarget
+    if (!target || pending || !canDeleteDraft(target)) return
+    const result = await deleteArticle(target.id)
+    if (result.ok) {
+      clearArticleLocalState(target.id)
+      setDeleteTarget(null)
+      if (result.assetCleanup?.ok === false) {
+        toast(result.warnings[0] || '稿件已删除，但部分附件未能清理，已记录以便稍后重试。', true)
+      } else {
+        toast('已永久删除归档稿件')
+      }
+    }
+  }
+  const handleRetryCleanup = async () => {
+    if (pending) return
+    const result = await retryAssetCleanup()
+    if (!result.ok) return
+    if (result.assetCleanup?.ok) toast('残留附件已全部清理完成')
+    else toast(result.warnings[0] || '仍有残留附件未能清理，请检查目录权限后再重试。', true)
   }
   const edited = draft => {
     const date = new Date(draft.updatedAt)
@@ -4006,9 +4053,17 @@ function DraftHome({ data }) {
               ))}
             </SlidingTabs>
             <span className="ws-muted ws-small">
-              {hasQuery ? `找到 ${matches.length} 篇` : showArchived ? '按归档时间排序' : '按最近编辑排序 · 悬浮卡片可复制或归档'}
+              {hasQuery ? `找到 ${matches.length} 篇` : showArchived ? '按归档时间排序 · 悬浮卡片可复制、恢复或删除' : '按最近编辑排序 · 悬浮卡片可复制或归档'}
             </span>
           </div>
+          {data.pendingAssetCleanupCount > 0 ? (
+            <div className="ws-dh-cleanup-banner" role="status">
+              <span>有 {data.pendingAssetCleanupCount} 个已删稿件的附件文件此前未能清理，可检查权限后重试。</span>
+              <button type="button" className="ws-btn" disabled={Boolean(pending)} onClick={() => void handleRetryCleanup()}>
+                {pending === 'assets/cleanup' ? '正在清理…' : '重试清理'}
+              </button>
+            </div>
+          ) : null}
           {matches.length ? (
             <div key={filter} className="ws-draft-grid ws-view-enter">
               {matches.map(draft => (
@@ -4018,6 +4073,10 @@ function DraftHome({ data }) {
                       aria-label={`创建副本：${draft.title}`}>创建副本</button>
                     <button type="button" className="ws-dh-action-chip" disabled={Boolean(pending)} onClick={() => move(draft)}
                       aria-label={`${showArchived ? '恢复' : '归档'}：${draft.title}`}>{showArchived ? '恢复稿件' : '归档'}</button>
+                    {showArchived && canDeleteDraft(draft) ? (
+                      <button type="button" className="ws-dh-action-chip is-danger" disabled={Boolean(pending)} onClick={() => setDeleteTarget(draft)}
+                        aria-label={`删除：${draft.title}`}>删除</button>
+                    ) : null}
                   </div>
                   <div className="ws-draft-card-main">
                     <DraftArtwork key={draft.coverId || draft.id} draft={draft} />
@@ -4037,6 +4096,32 @@ function DraftHome({ data }) {
           ) : <p className="ws-draft-home-empty ws-muted">{emptyText}</p>}
         </section>
       </div>
+      {deleteMounted && activeDeleteTarget ? (
+        <div
+          className={`ws-scrim${deleteClosing ? ' is-closing' : ''}`}
+          role="presentation"
+          onClick={event => { if (event.target === event.currentTarget && !deleting) setDeleteTarget(null) }}
+        >
+          <div className="ws-dialog ws-delete-article-dialog" role="dialog" aria-modal="true" aria-label="永久删除归档稿件">
+            <div className="ws-dialog-head">
+              <h2 className="ws-dialog-title">永久删除归档稿件</h2>
+              <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={deleting} onClick={() => setDeleteTarget(null)}><Icon name="close" /></button>
+            </div>
+            <p className="ws-delete-article-lead">
+              确定永久删除<strong>「{activeDeleteTarget.title || '未命名文章'}」</strong>吗？
+            </p>
+            <p className="ws-muted ws-small">
+              删除后将移除这篇稿件的正文、修订记录、封面、插图与派生内容，且无法恢复。如需继续保留，请取消或先恢复稿件。
+            </p>
+            <div className="ws-dialog-foot">
+              <button type="button" className="ws-btn" disabled={deleting} onClick={() => setDeleteTarget(null)}>取消</button>
+              <button type="button" className="ws-btn is-danger-solid" disabled={deleting} onClick={() => void confirmDelete()}>
+                {deleting ? '正在删除…' : '永久删除'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   )
 }

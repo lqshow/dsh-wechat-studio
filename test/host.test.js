@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -658,6 +658,201 @@ test('归档当前稿件后可跨重启恢复，正文和续写状态保留', as
   assert.equal(restored.articles[0].lastView, 'layout')
   assert.equal(restored.articles[0].updatedAt, updatedAt)
   assert.equal(toMarkdown((await deps.store.read()).articles[0]).trim(), MD.trim())
+})
+
+test('articles/delete：严禁未归档直接删除，归档后可永久删除并清理专属封面资产', async () => {
+  const { route } = await import('../src/host.js')
+  const root = mkdtempSync(join(tmpdir(), 'ws-delete-archived-'))
+  const store = new Store(root)
+  const target = createArticle({ markdown: MD })
+  const keeper = createArticle({ markdown: '# 保留稿\n\n保留正文内容。' })
+  const targetCoverId = '11111111-1111-4111-8111-111111111111'
+  const keeperCoverId = '22222222-2222-4222-8222-222222222222'
+  target.cover = { id: targetCoverId, format: 'png' }
+  target.coverRuns = [{ id: 'run-1', format: 'png', status: 'succeeded', images: [{ id: targetCoverId }] }]
+  keeper.cover = { id: keeperCoverId, format: 'png' }
+  keeper.coverRuns = [{ id: 'run-2', format: 'png', status: 'succeeded', images: [{ id: keeperCoverId }] }]
+  mkdirSync(join(root, 'covers'), { recursive: true })
+  writeFileSync(join(root, 'covers', `${targetCoverId}.png`), Buffer.from('target-cover'))
+  writeFileSync(join(root, 'covers', `${keeperCoverId}.png`), Buffer.from('keeper-cover'))
+
+  await store.update(state => {
+    state.articles.push(target, keeper)
+    state.currentId = target.id
+  })
+
+  let busyId = null
+  const deps = { ctx: { get: () => null }, store, pipeline: { job: id => (id === busyId ? { step: 'running' } : null) } }
+  async function request(path, payload = {}) {
+    const req = {
+      url: '/wechat-studio/' + path,
+      method: 'POST',
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(payload)) },
+    }
+    let status = 200
+    let result = null
+    await route(deps, req, {
+      setHeader() {},
+      get statusCode() { return status },
+      set statusCode(code) { status = code },
+      end(value) { result = JSON.parse(value) },
+    })
+    return { status, body: result }
+  }
+
+  // 1. 未归档稿件严禁直接删除（包括已排期、已发布但未归档的稿件）
+  await assert.rejects(request('articles/delete', { id: target.id }), err => err.status === 409 && /归档/.test(err.message))
+  assert.equal((await store.read()).articles.length, 2)
+  assert.equal((await store.read()).currentId, target.id)
+  assert.equal(existsSync(join(root, 'articles', target.id)), true)
+  assert.equal(existsSync(join(root, 'covers', `${targetCoverId}.png`)), true)
+
+  await store.update(state => {
+    const item = state.articles.find(a => a.id === target.id)
+    item.publishedAt = new Date().toISOString()
+  })
+  await assert.rejects(request('articles/delete', { id: target.id }), err => err.status === 409 && /归档/.test(err.message))
+
+  // 2. 不存在的稿件返回 404
+  await assert.rejects(request('articles/delete', { id: 'a_nonexistent' }), { status: 404 })
+
+  // 3. 归档后如果恢复，仍然严禁删除
+  await request('articles/archive', { id: target.id })
+  await request('articles/restore', { id: target.id })
+  await assert.rejects(request('articles/delete', { id: target.id }), err => err.status === 409 && /归档/.test(err.message))
+
+  // 4. 归档后有进行中任务时拒绝删除
+  await request('articles/archive', { id: target.id })
+  busyId = target.id
+  await assert.rejects(request('articles/delete', { id: target.id }), { status: 409 })
+  busyId = null
+
+  // 5. 归档且空闲时允许永久删除，移除目录与专属封面，不波及其他稿件
+  const deleted = await request('articles/delete', { id: target.id })
+  assert.equal(deleted.status, 200)
+  assert.deepEqual(deleted.body.articles.map(a => a.id), [keeper.id])
+  assert.equal(deleted.body.assetCleanup?.ok, true)
+  assert.equal(deleted.body.assetCleanup?.failedCount, 0)
+  assert.equal(deleted.body.pendingAssetCleanupCount, 0)
+  assert.equal(existsSync(join(root, 'articles', target.id)), false)
+  assert.equal(existsSync(join(root, 'covers', `${targetCoverId}.png`)), false)
+  assert.equal(existsSync(join(root, 'covers', `${keeperCoverId}.png`)), true)
+})
+
+test('articles/delete：封面清理失败时保留待清理记录、区分提醒并支持重试与重启自愈', async t => {
+  if (process.platform === 'win32') return t.skip('Windows chmod 不支持移除目录写权限')
+  if (process.getuid?.() === 0) return t.skip('root 不受文件权限限制')
+
+  const { createHandler, route } = await import('../src/host.js')
+  const root = mkdtempSync(join(tmpdir(), 'ws-delete-cleanup-retry-'))
+  t.after(() => {
+    try { chmodSync(join(root, 'covers'), 0o700) } catch {}
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const store = new Store(root)
+  const coversDir = join(root, 'covers')
+  mkdirSync(coversDir, { recursive: true })
+
+  const first = createArticle({ markdown: '# 失败重试测试一\n\n第一篇归档稿。' })
+  const second = createArticle({ markdown: '# 失败重试测试二\n\n第二篇归档稿。' })
+  const coverId1 = '33333333-3333-4333-8333-333333333333'
+  const coverId2 = '44444444-4444-4444-8444-444444444444'
+  first.archivedAt = new Date().toISOString()
+  first.cover = { id: coverId1, format: 'png' }
+  first.coverRuns = [{ id: 'run-a', format: 'png', status: 'succeeded', images: [{ id: coverId1 }] }]
+  second.archivedAt = new Date().toISOString()
+  second.cover = { id: coverId2, format: 'png' }
+  second.coverRuns = [{ id: 'run-b', format: 'png', status: 'succeeded', images: [{ id: coverId2 }] }]
+  writeFileSync(join(coversDir, `${coverId1}.png`), Buffer.from('cover-1'))
+  writeFileSync(join(coversDir, `${coverId2}.png`), Buffer.from('cover-2'))
+
+  await store.update(state => {
+    state.articles.push(first, second)
+  })
+
+  const deps = { ctx: { get: () => null }, store, pipeline: { job: () => null } }
+  async function request(path, payload = {}) {
+    const req = {
+      url: '/wechat-studio/' + path,
+      method: 'POST',
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(payload)) },
+    }
+    let status = 200
+    let result = null
+    await route(deps, req, {
+      setHeader() {},
+      get statusCode() { return status },
+      set statusCode(code) { status = code },
+      end(value) { result = JSON.parse(value) },
+    })
+    return { status, body: result }
+  }
+
+  // 1. 使 covers 目录只读，删除第一篇归档稿：稿件被删，但封面清理失败并被持久化记录
+  chmodSync(coversDir, 0o500)
+  try {
+    const res1 = await request('articles/delete', { id: first.id })
+    assert.equal(res1.status, 200)
+    assert.deepEqual(res1.body.articles.map(a => a.id), [second.id])
+    assert.equal(res1.body.assetCleanup?.ok, false)
+    assert.equal(res1.body.assetCleanup?.failedCount, 1)
+    assert.equal(res1.body.pendingAssetCleanupCount, 1)
+    assert.match(res1.body.warnings?.[0] ?? '', /稿件已删除.*未能清理/)
+    assert.equal(existsSync(join(coversDir, `${coverId1}.png`)), true)
+
+    // 跨 Store 实例重启后，待清理记录依然保留在索引中
+    const reloaded = await new Store(root).read()
+    assert.equal(reloaded.pendingAssetCleanup?.length, 1)
+    assert.equal(reloaded.pendingAssetCleanup[0].id, coverId1)
+  } finally {
+    chmodSync(coversDir, 0o700)
+  }
+
+  // 2. 恢复权限后通过 assets/cleanup 重试，残留封面被清理、队列清空
+  const retry = await request('assets/cleanup')
+  assert.equal(retry.status, 200)
+  assert.equal(retry.body.assetCleanup?.ok, true)
+  assert.equal(retry.body.pendingAssetCleanupCount, 0)
+  assert.equal(existsSync(join(coversDir, `${coverId1}.png`)), false)
+  assert.equal((await new Store(root).read()).pendingAssetCleanup, undefined)
+
+  // 3. 再次制造封面清理失败，随后恢复权限并通过 createHandler 启动流程自动清理
+  chmodSync(coversDir, 0o500)
+  try {
+    const res2 = await request('articles/delete', { id: second.id })
+    assert.equal(res2.body.assetCleanup?.ok, false)
+    assert.equal(res2.body.pendingAssetCleanupCount, 1)
+    assert.equal(existsSync(join(coversDir, `${coverId2}.png`)), true)
+  } finally {
+    chmodSync(coversDir, 0o700)
+  }
+
+  const handler = createHandler(
+    { get: () => null },
+    {
+      store: new Store(root),
+      getAuthCtx: () => ({ get: name => (name === 'connection' ? { admit: () => true } : null) }),
+    },
+  )
+  let stateBody = null
+  await handler(
+    {
+      url: '/wechat-studio/state',
+      method: 'GET',
+      headers: { host: '127.0.0.1' },
+      socket: { remoteAddress: '127.0.0.1' },
+      async *[Symbol.asyncIterator]() {},
+    },
+    {
+      statusCode: 200,
+      headersSent: false,
+      setHeader() {},
+      end(value) { stateBody = JSON.parse(value) },
+    },
+  )
+  assert.equal(stateBody.pendingAssetCleanupCount, 0)
+  assert.equal(existsSync(join(coversDir, `${coverId2}.png`)), false)
 })
 
 test('稿件分片损坏时 state 返回 storageProblems', async () => {

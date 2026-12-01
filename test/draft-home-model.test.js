@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isDraftReady, readMinutes, summarizeDraftHome } from '../client/draft-home-model.js'
+import { canDeleteDraft, isDraftReady, readMinutes, summarizeDraftHome } from '../client/draft-home-model.js'
 
 const makeReadiness = doneCount => ({
   done: doneCount,
@@ -15,6 +15,14 @@ test('readMinutes 与 isDraftReady 计算边界', () => {
   assert.equal(isDraftReady({ readiness: makeReadiness(5) }), true)
   assert.equal(isDraftReady({ readiness: makeReadiness(4) }), false)
   assert.equal(isDraftReady({}), false)
+})
+
+test('canDeleteDraft 仅允许已归档稿件删除', () => {
+  assert.equal(canDeleteDraft(null), false)
+  assert.equal(canDeleteDraft({ id: 'a1', archivedAt: null }), false)
+  assert.equal(canDeleteDraft({ id: 'a2', publishedAt: '2026-11-20T12:00:00Z' }), false)
+  assert.equal(canDeleteDraft({ id: 'a3', scheduledFor: '2026-11-23T12:00:00Z' }), false)
+  assert.equal(canDeleteDraft({ id: 'a4', archivedAt: '2026-11-19T08:00:00Z' }), true)
 })
 
 test('summarizeDraftHome 准确统计 KPI、刊号、精选稿与下一班排期', () => {

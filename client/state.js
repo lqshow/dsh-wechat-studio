@@ -582,6 +582,52 @@ export async function act(path, body = {}, { quiet = false } = {}) {
   }
 }
 
+/** 永久删除已归档稿件，并区分稿件删除与附件清理结果。 */
+export async function deleteArticle(id) {
+  setState({ pending: 'articles/delete' })
+  try {
+    const data = await request('articles/delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
+    accept(data)
+    return {
+      ok: true,
+      assetCleanup: data.assetCleanup ?? { ok: true, failedCount: 0, pendingCount: data.pendingAssetCleanupCount ?? 0 },
+      warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    }
+  } catch (err) {
+    toast(err.message, true)
+    return { ok: false, assetCleanup: null, warnings: [] }
+  } finally {
+    setState({ pending: null })
+  }
+}
+
+/** 重试清理此前删除稿件时残留的附件文件。 */
+export async function retryAssetCleanup() {
+  setState({ pending: 'assets/cleanup' })
+  try {
+    const data = await request('assets/cleanup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    accept(data)
+    return {
+      ok: true,
+      assetCleanup: data.assetCleanup ?? { ok: true, remainingCount: 0, pendingCount: 0 },
+      warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    }
+  } catch (err) {
+    toast(err.message, true)
+    return { ok: false, assetCleanup: null, warnings: [] }
+  } finally {
+    setState({ pending: null })
+  }
+}
+
 let viewWrite = Promise.resolve()
 
 export function rememberArticleView(id, view) {

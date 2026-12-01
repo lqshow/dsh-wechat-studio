@@ -286,9 +286,18 @@ test('删除失效或已忽略记录不改正文，并清理本机资产', async
   assert.deepEqual(await readdir(join(store.root, 'inline-images')), [])
 })
 
-test('删除稿件时清理只属于该稿的插图资产', async () => {
+test('删除稿件时清理只属于该稿的插图资产（且必须先归档）', async () => {
   const { store, article, request } = await setup({ fetchImpl: arkSuccess })
   await seedGenerated(store, article)
+  await assert.rejects(
+    request('articles/delete', { id: article.id }),
+    err => err.status === 409 && /归档/.test(err.message),
+  )
+  assert.ok((await store.read()).articles.some(item => item.id === article.id))
+  assert.equal((await readdir(join(store.root, 'inline-images'))).length, 1)
+
+  const archived = await request('articles/archive', { id: article.id })
+  assert.ok(!archived.error, archived.error)
   const response = await request('articles/delete', { id: article.id })
   assert.ok(!response.error, response.error)
   assert.ok(!(await store.read()).articles.some(item => item.id === article.id))

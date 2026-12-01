@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BAILIAN_SIZES, GEMINI_DEFAULT_BASE_URL, MINIMAX_SIZES, OPENAI_DEFAULT_BASE_URL, OPENAI_LEGACY_LANDSCAPE_SIZE, OPENAI_SIZES } from './cover-options.js'
 import { resolveCoverStyleName } from './cover-styles.js'
@@ -566,6 +566,35 @@ export async function saveCover(root, image, format) {
 export function readCover(root, id, format = 'png') {
   if (!/^[a-f0-9-]{36}$/.test(id ?? '')) throw new Error('无效的封面 ID。')
   return readFile(join(root, 'covers', `${id}.${format}`))
+}
+
+export async function removeCoverFiles(root, entries) {
+  const seen = new Set()
+  const items = []
+  for (const entry of entries ?? []) {
+    const id = entry?.id
+    const format = entry?.format ?? 'png'
+    if (!/^[a-f0-9-]{36}$/.test(id ?? '') || !/^(?:png|jpeg)$/.test(format)) continue
+    const key = `${id}.${format}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    items.push({ id, format, file: join(root, 'covers', key) })
+  }
+  const results = await Promise.allSettled(items.map(item => rm(item.file, { force: true })))
+  const removed = []
+  const failed = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const result = results[i]
+    if (result.status === 'fulfilled') removed.push({ id: item.id, format: item.format })
+    else failed.push({ id: item.id, format: item.format, error: result.reason?.message || '删除失败' })
+  }
+  return { ok: failed.length === 0, removed, failed }
+}
+
+export async function removeCovers(root, entries) {
+  const { ok } = await removeCoverFiles(root, entries)
+  return ok
 }
 
 export function coverDownloadName(article, run, imageId, styleNameOverride = '') {

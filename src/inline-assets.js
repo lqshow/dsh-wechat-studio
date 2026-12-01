@@ -87,10 +87,23 @@ function inlineAssetIds(diagrams) {
   return new Set((diagrams ?? []).filter(item => /^[a-f0-9-]{36}$/.test(item?.assetId ?? '') && (item.format ?? 'png') === 'png').map(item => item.assetId))
 }
 
+export async function removeInlineImageFiles(root, diagrams) {
+  const ids = [...inlineAssetIds(diagrams)]
+  const results = await Promise.allSettled(ids.map(id => rm(join(root, 'inline-images', `${id}.png`), { force: true })))
+  const removed = []
+  const failed = []
+  for (let i = 0; i < ids.length; i++) {
+    const assetId = ids[i]
+    const result = results[i]
+    if (result.status === 'fulfilled') removed.push({ assetId, format: 'png' })
+    else failed.push({ assetId, format: 'png', error: result.reason?.message || '删除失败' })
+  }
+  return { ok: failed.length === 0, removed, failed }
+}
+
 export async function removeInlineImages(root, diagrams) {
-  const ids = inlineAssetIds(diagrams)
-  const results = await Promise.allSettled([...ids].map(id => rm(join(root, 'inline-images', `${id}.png`), { force: true })))
-  return results.every(result => result.status === 'fulfilled')
+  const { ok } = await removeInlineImageFiles(root, diagrams)
+  return ok
 }
 
 export async function removeOrphanInlineImages(root, articles) {
