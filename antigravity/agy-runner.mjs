@@ -6,7 +6,7 @@ import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const DEFAULT_TIMEOUT_SECONDS = 900
@@ -44,20 +44,25 @@ export function detectAgyBinary({ env = process.env, home = homedir(), platform 
       : { available: false, bin: null }
   }
 
+  const pathMod = platform === 'win32' ? win32 : posix
+  const pathDelim = platform === 'win32' ? ';' : ':'
   const names = platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy'] : ['agy']
   const candidates = []
-  const pathEnv = String(env.PATH || '')
-  for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
-    for (const name of names) candidates.push(join(dir, name))
+  const pathEnv = String(env.PATH || env.Path || '')
+  for (const dir of pathEnv.split(pathDelim).filter(Boolean)) {
+    for (const name of names) candidates.push(pathMod.join(dir, name))
   }
 
   if (platform === 'win32') {
-    if (home) candidates.push(join(home, '.local', 'bin', 'agy.exe'))
-    if (env.LOCALAPPDATA) candidates.push(join(env.LOCALAPPDATA, 'Programs', 'agy', 'agy.exe'))
+    if (home) {
+      candidates.push(pathMod.join(home, '.local', 'bin', 'agy.exe'))
+      candidates.push(pathMod.join(home, '.local', 'bin', 'agy.cmd'))
+    }
+    if (env.LOCALAPPDATA) candidates.push(pathMod.join(env.LOCALAPPDATA, 'Programs', 'agy', 'agy.exe'))
   } else {
     if (home) {
-      candidates.push(join(home, '.local', 'bin', 'agy'))
-      candidates.push(join(home, 'bin', 'agy'))
+      candidates.push(pathMod.join(home, '.local', 'bin', 'agy'))
+      candidates.push(pathMod.join(home, 'bin', 'agy'))
     }
     candidates.push('/opt/homebrew/bin/agy', '/usr/local/bin/agy')
   }

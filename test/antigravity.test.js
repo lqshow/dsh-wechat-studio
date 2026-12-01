@@ -2457,6 +2457,14 @@ test('detectAgyBinary、parseAgyModelsOutput 与 parseAgyStreamLine 覆盖常见
   })
   assert.deepEqual(foundInLocalBin, { available: true, bin: '/Users/tester/.local/bin/agy' })
 
+  const foundOnWin32 = detectAgyBinary({
+    env: { Path: 'C:\\Windows\\System32;C:\\Tools' },
+    home: 'C:\\Users\\tester',
+    platform: 'win32',
+    checkExecutable: p => p === 'C:\\Users\\tester\\.local\\bin\\agy.exe',
+  })
+  assert.deepEqual(foundOnWin32, { available: true, bin: 'C:\\Users\\tester\\.local\\bin\\agy.exe' })
+
   const disabled = detectAgyBinary({
     env: { WECHAT_STUDIO_AGY_BIN: 'none', PATH: '/usr/bin' },
     home: fakeHome,
