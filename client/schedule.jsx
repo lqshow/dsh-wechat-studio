@@ -451,7 +451,7 @@ export function ScheduleView({ data }) {
             {flipDir ? <span className={`ws-sched-flip-hint${flipDir > 0 ? ' is-next' : ''}`} role="status">{flipDir > 0 ? '停一下翻到下周' : '停一下翻到上周'}</span> : null}
           </nav>
         </header>
-        <section className="ws-sched-summary" aria-label="本周概况">
+        <section className="ws-sched-summary" aria-label="周概况">
           <span className="ws-sched-dateline">{monday.getMonth() + 1} 月 {monday.getDate()} 日 – {sunday.getMonth() + 1} 月 {sunday.getDate()} 日{relation ? ` · ${relation}` : ''} · {zoneLabel(today)}</span>
           <h1 className="ws-sched-headline">{week.isPast
             ? <>{weekWord}发了 <AnimatedNumber value={counts.published} /> 篇{counts.overdue ? <>，还有 <AnimatedNumber value={counts.overdue} /> 篇没确认。</> : '。'}</>
@@ -461,7 +461,7 @@ export function ScheduleView({ data }) {
           {elsewhere ? <p className="ws-sched-elsewhere">另有 {elsewhere.count} 篇过点稿在之前的周 · <button type="button" onClick={() => { setScheduleNotice(null); setWeekKey(elsewhere.targetWeekKey); setLocateId(elsewhere.firstId) }}>去看看</button></p> : null}
         </section>
         <div className="ws-sched-body">
-          <section className="ws-sched-main" aria-label="本周日程">
+          <section className="ws-sched-main" aria-label="周日程">
             {scheduleNotice ? <div className="ws-sched-notice" role="status">{scheduleNotice.text}<button type="button" className="ws-link" onClick={() => { setWeekKey(scheduleNotice.targetWeek); setScheduleNotice(null) }}>查看当周</button></div> : null}
             <div key={weekKey} className={weekSlideClass}>
               <WeekList week={week} now={now} reads={reads} draggingId={draggingId} overDay={overDay} dropTime={dropTime}

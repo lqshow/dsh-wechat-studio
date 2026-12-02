@@ -120,7 +120,7 @@ body[data-ds-dark-theme] .ws-root {
 .ws-switch-btn { display: flex; align-items: center; gap: 6px; max-width: min(340px, 100%); min-height: 34px; padding: 0 8px; border-radius: var(--r-sm); font-size: 15px; font-weight: 600; color: var(--ink); }
 .ws-switch-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-switch-btn:hover { background: var(--hover); }
-.ws-menu { position: absolute; z-index: 40; left: 0; top: calc(100% + 6px); width: 320px; max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .14); display: flex; flex-direction: column; gap: 2px; }
+.ws-menu { position: absolute; z-index: 40; left: 0; top: calc(100% + 6px); width: 320px; max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .14); display: flex; flex-direction: column; gap: 2px; }
 .ws-menu button { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; padding: 0 10px; border-radius: var(--r-sm); }
 .ws-menu button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-menu button small { color: var(--ink2); flex: none; }
@@ -1169,11 +1169,12 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-dock-content { display: flex; flex-direction: column; gap: 14px; }
 .ws-sched-dock-tools { display: flex; align-items: center; gap: 8px; }
 .ws-sched-dock-search { flex: 1 1 auto; min-width: 0; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--calm-r-row); background: var(--hover); color: var(--ink2); }
-.ws-sched-dock-search > input { flex: 1; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
+.ws-sched-dock-search > input { align-self: stretch; flex: 1; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
 .ws-sched-dock-search:focus-within { box-shadow: 0 0 0 1.5px var(--ink); }
 .ws-sched-dock-filters { flex: none; display: flex; padding: 3px; border-radius: var(--calm-r-row); background: var(--hover); }
 .ws-sched-dock-filters button { position: relative; z-index: 1; height: 38px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--ink2); font-size: 12px; font-weight: 500; }
 .ws-sched-dock-filters button.is-on { background: var(--card); color: var(--ink); }
+.ws-sched-dock-filters button::after { content: ""; position: absolute; inset: -3px 0; }
 .ws-sched-dock-list { list-style: none; margin: 0 -10px; padding: 0; display: flex; flex-direction: column; }
 .ws-sched-dock-row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 10px; cursor: grab; }
 .ws-sched-dock-row:active { cursor: grabbing; }
@@ -1181,7 +1182,7 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-dock-row > .ws-sched-ring { flex: none; }
 .ws-sched-dock-row .ws-sched-ring path.is-done { stroke: var(--ink); }
 .ws-sched-dock-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-.ws-sched-dock-title { padding: 0; border: 0; background: transparent; text-align: left; font-size: 14px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-sched-dock-title { padding: 11px 0; margin: -11px 0; border: 0; background: transparent; text-align: left; font-size: 14px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-sched-dock-meta { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .ws-sched-dock-pick { opacity: 0; transition: opacity .15s ease; }
 .ws-sched-dock-row:hover .ws-sched-dock-pick, .ws-sched-dock-row:focus-within .ws-sched-dock-pick, .ws-sched-dock.is-touch .ws-sched-dock-pick { opacity: 1; }
@@ -1194,17 +1195,17 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-ring path { stroke: var(--line); }
 .ws-sched-ring path.is-done { stroke: var(--ok); }
 .ws-sched-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); font-size: 12px; }
-.ws-sched-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 20px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); color: var(--ink); box-shadow: 0 18px 48px rgb(0 0 0 / .22); }
+.ws-sched-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: var(--calm-r-card); background: var(--card); color: var(--ink); box-shadow: 0 18px 48px rgb(0 0 0 / .22); }
 .ws-sched-picker:not([open]) { display: none; }
 .ws-sched-picker::backdrop { background: rgb(0 0 0 / .35); }
 .ws-sched-picker > form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .ws-sched-picker-head { display: flex; align-items: center; justify-content: space-between; }
-.ws-sched-picker-head h2 { font-size: 16px; font-weight: 700; }
+.ws-sched-picker-head h2 { font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .ws-sched-picker-title { font-weight: 600; overflow-wrap: anywhere; }
 .ws-sched-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 12px; color: var(--ink2); }
-.ws-sched-field input { width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); color: var(--ink); font-size: 13px; }
+.ws-sched-field input { width: 100%; min-width: 0; min-height: 44px; padding: 7px 12px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--panel); color: var(--ink); font-size: 13px; }
 .ws-sched-choose { position: relative; display: flex; align-items: center; }
-.ws-sched-choose-input { width: 100%; min-width: 0; padding: 8px 30px 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); color: var(--ink); font-size: 13px; }
+.ws-sched-choose-input { width: 100%; min-width: 0; min-height: 44px; padding: 8px 32px 8px 12px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--panel); color: var(--ink); font-size: 13px; }
 .ws-sched-choose-input:focus { border-color: var(--accent); outline: 2px solid var(--accent-soft); }
 .ws-sched-choose-input:disabled { color: var(--ink2); }
 .ws-sched-choose > svg { position: absolute; right: 10px; color: var(--ink2); pointer-events: none; }
@@ -1216,16 +1217,18 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-choose-list::-webkit-scrollbar-track { background: transparent; }
 .ws-sched-choose-list::-webkit-scrollbar-thumb { border-radius: 8px; background: var(--line); }
 .ws-sched-choose-list::-webkit-scrollbar-thumb:hover { background: var(--ink2); }
-.ws-sched-choose-opt { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: var(--r-sm); font-size: 13px; color: var(--ink); cursor: pointer; }
+.ws-sched-choose-opt { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 7px 10px; border-radius: var(--calm-r-row); font-size: 13px; color: var(--ink); cursor: pointer; }
 .ws-sched-choose-opt[data-active="true"] { background: var(--panel); }
 .ws-sched-choose-opt.is-on { color: var(--accent); font-weight: 600; }
 .ws-sched-choose-opt.is-on[data-active="true"] { background: var(--accent-soft); }
 .ws-sched-choose-mark { flex: none; display: grid; place-items: center; width: 14px; color: var(--accent); }
 .ws-sched-slots { display: flex; gap: 6px; flex-wrap: wrap; }
-.ws-sched-slots button { padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--ink2); }
+.ws-sched-slots button { min-height: 44px; padding: 5px 16px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--ink2); }
 .ws-sched-slots button.is-on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
-.ws-sched-selection { padding: 8px 10px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; }
+.ws-sched-selection { padding: 10px 12px; border-radius: var(--calm-r-row); background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; }
 .ws-sched-picker-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ws-sched-picker .ws-icon-btn { min-width: 44px; min-height: 44px; }
+.ws-sched-picker-actions .ws-btn { min-height: 44px; }
 /* 排期页头：衬线字标、周导航、日期线和一句话概括（与稿面首页同一套安静样式） */
 .ws-sched-shell { width: 100%; max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; }
 .ws-sched-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
@@ -2686,6 +2689,13 @@ dialog.ws-dialog.is-closing::backdrop {
   .ws-cd-progress-fill.is-indeterminate,
   .ws-cd-skeleton-card::after {
     animation: none !important;
+  }
+  .ws-sched-row-actions,
+  .ws-sched-dock-pick,
+  .ws-sched-day,
+  .ws-sched-dock-toggle > span,
+  .ws-sched-dock-collapse {
+    transition: none !important;
   }
   .ws-home-month-head > svg,
   .ws-home-copies-toggle > svg {

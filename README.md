@@ -216,9 +216,9 @@ agy plugin uninstall wechat-studio
 
 **让每一篇稿子，在日历里有明确的位置。**
 
-<img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/schedule.webp" alt="排期页：待排稿件、今日待办、过点确认和一周日历" width="100%">
+<img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/schedule.webp" alt="排期页：待排稿件和按天排开的一周清单" width="100%">
 
-待排稿件支持搜索和就绪筛选，可以拖拽或按日期、时段排期。今日待办与过点待确认分开，周历随窗口宽度调整；标记已发时可补记真实发表时间，重复确认不会覆盖首次记录，也可以更正或撤销。
+待排稿件支持搜索和就绪筛选，可以拖拽或按日期、时段排期。一周按天排成清单，今天高亮，过点未确认的稿件留在原位并标红，可拖到翻页箭头上翻周，窄屏时待排坞收成可展开的切换条；标记已发时可补记真实发表时间，重复确认不会覆盖首次记录，也可以更正或撤销。
 
 ### 05 · 复盘
 
