@@ -4005,11 +4005,12 @@ function DraftStatusBadge({ draft }) {
   )
 }
 
-/** 发车就绪度圆环：按 done/total 画弧，全部完成时整圆实心；label 为真时中间写 done/total。 */
+/** 发车就绪度圆环：按 done/total 画弧，全部完成时整圆实心；label 为真时中间写 done/total 并带读屏标签，否则只是装饰。 */
 function ReadyRing({ done = 0, total = 0, size = 18, label = false }) {
   const p = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0
   return (
-    <span className={`ws-home-ring${label ? '' : ' is-small'}${p === 100 ? ' is-full' : ''}`} role="img" aria-label={`发车就绪 ${done}/${total}`}
+    <span className={`ws-home-ring${label ? '' : ' is-small'}${p === 100 ? ' is-full' : ''}`}
+      {...(label ? { role: 'img', 'aria-label': `发车就绪 ${done}/${total}` } : { 'aria-hidden': 'true' })}
       style={{ '--p': p, width: size, height: size }}>
       <span>{label ? <>{done}<small>/{total}</small></> : null}</span>
     </span>
@@ -4178,10 +4179,12 @@ function DraftHome({ data }) {
                     <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(draft)}>
                       <ReadyRing done={draft.readiness?.done ?? 0} total={draft.readiness?.total ?? 0} size={18} />
                       <span className="ws-home-title">{draft.title}</span>
-                      <span className={`ws-home-status is-${status.tone}`}>
-                        {status.tone !== 'none' ? <i className={`ws-home-dot is-${status.tone}`} aria-hidden="true" /> : null}{status.text}
+                      <span className="ws-home-meta">
+                        <span className={`ws-home-status is-${status.tone}`}>
+                          {status.tone !== 'none' ? <i className={`ws-home-dot is-${status.tone}`} aria-hidden="true" /> : null}{status.text}
+                        </span>
+                        <span className="ws-home-when">{formatShortDate(draft.updatedAt)}</span>
                       </span>
-                      <span className="ws-home-when">{formatShortDate(draft.updatedAt)}</span>
                     </button>
                     {rowActions(draft)}
                   </li>
@@ -4194,7 +4197,7 @@ function DraftHome({ data }) {
             return (
               <div className="ws-home-month" key={month.id}>
                 <button type="button" className="ws-home-month-head ws-calm-row" aria-expanded={isOpen}
-                  onClick={() => setOpenMonths(prev => ({ ...prev, [month.id]: !isOpen }))}>
+                  onClick={() => { if (!home.hasQuery) setOpenMonths(prev => ({ ...prev, [month.id]: !isOpen })) }}>
                   <span><strong>{month.label}</strong><span>{month.count} 篇{month.readsText ? ` · ${month.readsText}` : ''}</span></span>
                   <Icon name="down" size={16} />
                 </button>
@@ -4205,12 +4208,14 @@ function DraftHome({ data }) {
                         <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(row.draft)}>
                           <span className="ws-home-date">{row.date}</span>
                           <span className="ws-home-title">{row.draft.title}</span>
-                          {row.ratio == null ? <span className="ws-home-bar-gap" aria-hidden="true" /> : (
-                            <span className="ws-home-bar-track" aria-hidden="true">
-                              <span className={row.top ? 'is-top' : ''} style={{ width: `${Math.round(row.ratio * 100)}%` }} />
-                            </span>
-                          )}
-                          <span className={`ws-home-reads${row.top ? ' is-top' : ''}`}>{row.reads == null ? '' : row.reads.toLocaleString('zh-CN')}</span>
+                          <span className="ws-home-meta">
+                            {row.ratio == null ? <span className="ws-home-bar-gap" aria-hidden="true" /> : (
+                              <span className="ws-home-bar-track" aria-hidden="true">
+                                <span className={row.top ? 'is-top' : ''} style={{ width: `${Math.round(row.ratio * 100)}%` }} />
+                              </span>
+                            )}
+                            <span className={`ws-home-reads${row.top ? ' is-top' : ''}`}>{row.reads == null ? '' : row.reads.toLocaleString('zh-CN')}</span>
+                          </span>
                         </button>
                         {rowActions(row.draft)}
                       </li>
