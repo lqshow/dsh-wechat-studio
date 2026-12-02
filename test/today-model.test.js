@@ -76,3 +76,55 @@ test('超过上限时截断并保留总数', () => {
 test('缺省参数可用', () => {
   assert.deepEqual(buildToday({}), { items: [], total: 0 })
 })
+
+const days = (from, n) => Array.from({ length: n }, (_, i) => {
+  const d = new Date(`${from}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + i)
+  return { date: d.toISOString().slice(0, 10), channel: '全部', reads: 100, shares: 5 }
+})
+const detail = (key, draftId, publishedAt, n = 7) => ({ key, draftId, publishedAt, daily: days(publishedAt, n) })
+
+test('发布满 7 天且趋势表认得、又没有明细的稿件提醒导数据', () => {
+  const articles = [
+    draft('old', { publishedAt: at(-8) }),               // 11-22，满 7 天
+    draft('fresh', { publishedAt: at(1) }),              // 12-01，不满 7 天
+    draft('has', { publishedAt: at(-8) }),               // 已有明细
+    draft('unknown', { publishedAt: at(-8) }),           // 趋势表没对上
+    draft('ancient', { publishedAt: new Date(2026, 9, 1).toISOString() }), // 超过 30 天
+  ]
+  const insights = {
+    articles: [{ key: 'k-old', articleId: 'old' }, { key: 'k-fresh', articleId: 'fresh' }, { key: 'k-has', articleId: 'has' }, { key: 'k-anc', articleId: 'ancient' }],
+    details: [detail('d-has', 'has', '2026-11-22')],
+    experiments: [],
+  }
+  const { items } = buildToday({ now, articles, insights })
+  assert.deepEqual(items.map(i => i.id), ['needs-data:old'])
+  assert.equal(items[0].label, '待导数据')
+  assert.equal(items[0].note, '发布满 7 天，还没导入单篇明细')
+  assert.deepEqual(items[0].action, { type: 'insights' })
+})
+
+test('写作尝试：两边 7 天数据都齐且未下结论才提醒', () => {
+  const insights = {
+    articles: [],
+    details: [detail('src', 'a1', '2026-11-01'), detail('next', 'a2', '2026-11-10'), detail('short', 'a3', '2026-11-20', 3)],
+    experiments: [
+      { id: 'e1', sourceKey: 'src', action: '首屏先放结果截图', draftId: 'a2', result: null },
+      { id: 'e2', sourceKey: 'src', action: '已下结论', draftId: 'a2', result: 'repeat' },
+      { id: 'e3', sourceKey: 'src', action: '新稿数据不齐', draftId: 'a3', result: null },
+      { id: 'e4', sourceKey: 'src', action: '还没关联新稿', draftId: null, result: null },
+      { id: 'e5', sourceKey: 'gone', action: '来源明细已删', draftId: 'a2', result: null },
+    ],
+  }
+  const { items } = buildToday({ now, articles: [], insights })
+  assert.deepEqual(items.map(i => i.id), ['experiment:e1'])
+  assert.equal(items[0].label, '尝试待结论')
+  assert.equal(items[0].title, '首屏先放结果截图')
+  assert.equal(items[0].note, '新稿数据齐了，可以下结论')
+  assert.deepEqual(items[0].action, { type: 'insights-detail', key: 'src', experimentId: 'e1' })
+})
+
+test('复盘视图缺字段时不抛错', () => {
+  assert.deepEqual(buildToday({ now, articles: [], insights: { hasData: false } }).items, [])
+  const broken = { details: [{ key: 'src', draftId: 'a1' }, null], experiments: [{ id: 'e', sourceKey: 'src', action: 'x', draftId: 'a2', result: null }, null], articles: [null] }
+  assert.deepEqual(buildToday({ now, articles: [], insights: broken }).items, [])
+})

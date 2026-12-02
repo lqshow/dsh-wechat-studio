@@ -1,13 +1,17 @@
 // 稿面首页「今日台」的纯函数模型：把排期、质检、备稿、复盘四处的待办收成一个有序列表。
 import { dayKey } from '../src/schedule-time.js'
+import { articleWindow } from './article-score.js'
 import { isDraftReady } from './draft-home-model.js'
 
 export const TODAY_LIMIT = 6
 
 const DAY_MS = 86400000
 const BAG_WINDOW_DAYS = 3
+const DATA_MIN_DAYS = 7
+const DATA_MAX_DAYS = 30
 const pad = value => String(value).padStart(2, '0')
 const time = value => (value ? Date.parse(value) : Number.NaN)
+const week = detail => (Array.isArray(detail?.daily) ? articleWindow(detail, 7) : null)
 
 /** 'YYYY-MM-DD' 的本地零点；格式不对或日期不存在时返回 NaN。 */
 function localDay(key) {
@@ -23,7 +27,8 @@ function bagNote(days, sponsored) {
 }
 
 /**
- * 汇总今日台条目。优先级：过点 → 今日要发 → 备稿临期 → 标红 → 就绪未排期。
+ * 汇总今日台条目。优先级：过点 → 今日要发 → 备稿临期 → 标红 → 就绪未排期 → 待导数据 → 尝试待结论。
+ * 复盘视图为空或缺字段时，只是没有后两类。
  * @param {{ articles?: Array<object>, placeholders?: Array<object>, insights?: object | null, now?: number }} input
  * @returns {{ items: Array<{ id: string, kind: string, label: string, title: string, note: string, action: object }>, total: number }}
  */
@@ -64,6 +69,33 @@ export function buildToday({ articles, placeholders, insights = null, now = Date
   const ready = open.filter(draft => !draft.scheduledFor && isDraftReady(draft))
   if (ready.length) {
     all.push({ id: 'ready', kind: 'ready', label: '就绪未排期', title: ready.length === 1 ? ready[0].title : `${ready.length} 篇已就绪`, note: '还没排期', action: { type: 'schedule' } })
+  }
+
+  const rows = Array.isArray(insights?.articles) ? insights.articles : []
+  const details = Array.isArray(insights?.details) ? insights.details : []
+  const experiments = Array.isArray(insights?.experiments) ? insights.experiments : []
+
+  // 只催趋势表里认得的稿件：标题没对上时用户无从补齐，宁可漏报。
+  const known = new Set(rows.map(row => row?.articleId).filter(Boolean))
+  const detailed = new Set(details.map(item => item?.draftId).filter(Boolean))
+  const stale = active
+    .map(draft => ({ draft, at: time(draft.publishedAt) }))
+    .filter(({ draft, at }) => Number.isFinite(at) && now - at >= DATA_MIN_DAYS * DAY_MS && now - at <= DATA_MAX_DAYS * DAY_MS
+      && known.has(draft.id) && !detailed.has(draft.id))
+    .sort((a, b) => a.at - b.at)
+  for (const { draft } of stale) {
+    all.push({ id: `needs-data:${draft.id}`, kind: 'needs-data', label: '待导数据', title: draft.title, note: '发布满 7 天，还没导入单篇明细', action: { type: 'insights' } })
+  }
+
+  // 新稿明细的挑选规则与 client/insights.jsx 的 ExperimentCard 保持一致。
+  for (const item of experiments) {
+    if (!item || item.result || !item.draftId) continue
+    const source = details.find(row => row?.key === item.sourceKey)
+    if (!source || !week(source)) continue
+    const next = details.some(row => row?.draftId === item.draftId && row.key !== source.key
+      && (!source.publishedAt || row.publishedAt >= source.publishedAt) && week(row))
+    if (!next) continue
+    all.push({ id: `experiment:${item.id}`, kind: 'experiment', label: '尝试待结论', title: item.action, note: '新稿数据齐了，可以下结论', action: { type: 'insights-detail', key: source.key, experimentId: item.id } })
   }
 
   return { items: all.slice(0, TODAY_LIMIT), total: all.length }
