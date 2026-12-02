@@ -91,7 +91,7 @@ function PlaceholderRow({ placeholder, day, pulseId, pending, onOpen, onReschedu
         <button type="button" className="ws-sched-act" onClick={() => onOpen(placeholder.id)}>打开备料</button>
         <button type="button" className="ws-sched-act" disabled={Boolean(pending)} onClick={() => onReschedule(placeholder)}>改日期</button>
         <CardMenu>
-          <button type="button" className="ws-sched-act" disabled={Boolean(pending)} onClick={() => onClear(placeholder)}>{day.isPast ? '移除占位' : '取消占位'}</button>
+          <button type="button" className="ws-sched-act" disabled={Boolean(pending)} onClick={() => onClear(placeholder)}>{day.isPast ? '取消占位' : '移除占位'}</button>
         </CardMenu>
       </>} />
   )
