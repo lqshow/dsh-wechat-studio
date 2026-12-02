@@ -20,7 +20,7 @@ import { CustomCoverStyleCard, CustomCoverStyleWizard, CustomCoverTestBanner } f
 import { CustomInlineStyleCard, CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
-import { buildDraftHome, canDeleteDraft, HOME_TABS, isDraftReady, readinessHint, readMinutes, readsByDraft } from './draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, HOME_TABS, readinessHint, readMinutes, readsByDraft } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
@@ -3944,65 +3944,10 @@ const shortScheduleDate = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
 })
 
-const mastheadWeekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short' })
-
 function formatShortDate(value) {
   if (!value) return ''
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '' : shortScheduleDate.format(date)
-}
-
-function formatMastheadDateline(now = new Date()) {
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}.${m}.${d} · ${mastheadWeekday.format(now)}`
-}
-
-function DraftArtwork({ draft }) {
-  const [failed, setFailed] = React.useState(false)
-  const issueNo = draft.issueNo ?? '01'
-  const stamp = draft.archivedAt ? '已归档'
-    : draft.publishedAt ? '已发表'
-      : (draft.review ?? 0) > 0 ? '改稿打磨中'
-        : '待配封面'
-  const tone = draft.archivedAt ? 'is-archived'
-    : (draft.review ?? 0) > 0 ? 'is-review'
-      : 'is-pending'
-  return (
-    <div className="ws-draft-art">
-      {draft.coverId && !failed ? (
-        <img src={apiUrl(`cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`)}
-          alt="" loading="lazy" onError={() => setFailed(true)} />
-      ) : (
-        <div className={`ws-draft-typo ${tone}`} aria-hidden="true">
-          <div className="ws-draft-typo-top">
-            <span>{draft.archivedAt ? 'ARCHIVED' : 'DRAFT'} · NO.{issueNo}</span>
-            <span>约 {readMinutes(draft.chars)} MIN</span>
-          </div>
-          <div className="ws-draft-typo-mid">
-            <span className="ws-draft-typo-num">{issueNo}</span>
-            <span className="ws-draft-typo-stamp">{stamp}</span>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function DraftStatusBadge({ draft }) {
-  if (draft.archivedAt) return <span className="ws-dh-badge is-muted">已归档</span>
-  if (draft.publishedAt) return <span className="ws-dh-badge is-ready">已发表</span>
-  if ((draft.review ?? 0) > 0) return <span className="ws-dh-badge is-review">{draft.review} 段待检查</span>
-  if (draft.scheduledFor) return <span className="ws-dh-badge is-sched">排期 · {formatShortDate(draft.scheduledFor)}</span>
-  if (isDraftReady(draft)) return <span className="ws-dh-badge is-ready">已就绪</span>
-  const items = draft.readiness?.items
-  if (!items?.length) return null
-  return (
-    <span className="ws-dh-dots" title={`发车就绪度 ${draft.readiness.done}/${draft.readiness.total}`}>
-      {items.map(item => <i key={item.id} className={`ws-dh-dot ${item.done ? 'is-done' : ''}`} title={item.label} />)}
-    </span>
-  )
 }
 
 /** 发车就绪度圆环：按 done/total 画弧，全部完成时整圆实心；label 为真时中间写 done/total 并带读屏标签，否则只是装饰。 */
