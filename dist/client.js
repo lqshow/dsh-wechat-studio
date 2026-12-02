@@ -2632,7 +2632,7 @@ body[data-ds-dark-theme] .ws-root {
 .ws-switch-btn { display: flex; align-items: center; gap: 6px; max-width: min(340px, 100%); min-height: 34px; padding: 0 8px; border-radius: var(--r-sm); font-size: 15px; font-weight: 600; color: var(--ink); }
 .ws-switch-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-switch-btn:hover { background: var(--hover); }
-.ws-menu { position: absolute; z-index: 40; left: 0; top: calc(100% + 6px); width: 320px; max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .14); display: flex; flex-direction: column; gap: 2px; }
+.ws-menu { position: absolute; z-index: 40; left: 0; top: calc(100% + 6px); width: 320px; max-height: 60vh; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .14); display: flex; flex-direction: column; gap: 2px; }
 .ws-menu button { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; padding: 0 10px; border-radius: var(--r-sm); }
 .ws-menu button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-menu button small { color: var(--ink2); flex: none; }
@@ -3724,7 +3724,7 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-choose-input[aria-expanded="true"] + svg { transform: rotate(180deg); }
 .ws-sched-choose-text { flex: 1; min-width: 0; overflow-wrap: break-word; }
 .ws-sched-choose-empty { padding: 12px 8px; color: var(--ink2); font-size: 12px; text-align: center; }
-.ws-sched-choose-list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: 264px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .18); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.ws-sched-choose-list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: 264px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .18); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .ws-sched-choose-list::-webkit-scrollbar { width: 8px; }
 .ws-sched-choose-list::-webkit-scrollbar-track { background: transparent; }
 .ws-sched-choose-list::-webkit-scrollbar-thumb { border-radius: 8px; background: var(--line); }
