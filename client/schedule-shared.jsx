@@ -11,6 +11,7 @@ const ICONS = {
   chevronLeft: 'M10 4L6 8l4 4',
   chevronRight: 'M6 4l4 4-4 4',
   doc: 'M4 2h5.5L12.5 5v9H4zM6.5 8h4M6.5 10.5h4',
+  search: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.4 10.4L13.5 13.5',
 }
 
 export function Icon({ name, size = 16 }) {
@@ -46,9 +47,3 @@ export function ReadinessRing({ readiness, size = 22 }) {
   )
 }
 
-export function CoverThumb({ draft }) {
-  const [failed, setFailed] = React.useState(false)
-  return <div className="ws-sched-thumb">{draft.coverId && !failed
-    ? <img src={coverUrl(draft)} alt="" loading="lazy" onError={() => setFailed(true)} />
-    : <Icon name="doc" size={18} />}</div>
-}

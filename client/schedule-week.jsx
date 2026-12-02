@@ -3,17 +3,17 @@ import React from 'react'
 import { countdown, safeDayKey } from './schedule-week-model.js'
 import { coverUrl, dateLabel, Icon, openDraft, ReadinessRing, timeLabel, weekdayName } from './schedule-shared.jsx'
 
-// 点了菜单里的任一项就收起菜单。
-function CardMenu({ children }) {
+// 点了菜单里的任一项就收起菜单。窄屏时整行操作都收进一个常显的「更多」（ws-sched-row-narrow），宽屏时它隐藏。
+function CardMenu({ className = '', children }) {
   return (
-    <details className="ws-sched-card-menu" onClick={event => { if (event.target.closest('button, a')) event.currentTarget.removeAttribute('open') }}>
+    <details className={`ws-sched-card-menu ${className}`} onClick={event => { if (event.target.closest('button, a')) event.currentTarget.removeAttribute('open') }}>
       <summary>更多</summary>
       <div>{children}</div>
     </details>
   )
 }
 
-function Row({ id, className = '', pulseId, draggable, onDragStart, onDragEnd, time, title, muted, onOpen, status, actions }) {
+function Row({ id, className = '', pulseId, draggable, onDragStart, onDragEnd, time, title, muted, onOpen, status, actions, more }) {
   return (
     <li id={`ws-sched-entry-${id}`} tabIndex={-1}
       className={`ws-sched-row ws-calm-row ${className}${pulseId === id ? ' is-locate-pulse' : ''}`}
@@ -21,7 +21,8 @@ function Row({ id, className = '', pulseId, draggable, onDragStart, onDragEnd, t
       <span className="ws-sched-row-time">{time}</span>
       <button type="button" className={`ws-sched-row-title${muted ? ' is-muted' : ''}`} title={title} onClick={onOpen}>{title}</button>
       <span className="ws-sched-row-status">{status}</span>
-      <span className="ws-sched-row-actions">{actions}</span>
+      <span className="ws-sched-row-actions">{actions}<CardMenu>{more}</CardMenu></span>
+      <CardMenu className="ws-sched-row-narrow">{actions}{more}</CardMenu>
     </li>
   )
 }
@@ -42,8 +43,8 @@ function EntryRow({ entry, day, now, reads, draggingId, pulseId, onPublish, onCo
         </>}
         actions={<>
           <button type="button" className="ws-sched-act" onClick={() => onCorrect(draft)}>改发表时间</button>
-          <CardMenu><button type="button" className="ws-sched-act" onClick={() => onUnpublish(draft)}>撤销标记</button></CardMenu>
-        </>} />
+        </>}
+        more={<button type="button" className="ws-sched-act" onClick={() => onUnpublish(draft)}>撤销标记</button>} />
     )
   }
   const drag = { draggable: true, onDragStart: event => onDragStart(event, draft), onDragEnd }
@@ -56,8 +57,8 @@ function EntryRow({ entry, day, now, reads, draggingId, pulseId, onPublish, onCo
         actions={<>
           <button type="button" className="ws-sched-act is-primary" onClick={() => onPublish(draft)}>标记已发</button>
           <button type="button" className="ws-sched-act" onClick={() => onPick(draft)}>改期</button>
-          <CardMenu><button type="button" className="ws-sched-act" onClick={() => onUnschedule(draft)}>取消排期</button></CardMenu>
-        </>} />
+        </>}
+        more={<button type="button" className="ws-sched-act" onClick={() => onUnschedule(draft)}>取消排期</button>} />
     )
   }
   const missing = draft.readiness.total - draft.readiness.done
@@ -70,10 +71,10 @@ function EntryRow({ entry, day, now, reads, draggingId, pulseId, onPublish, onCo
         <button type="button" className="ws-sched-act" onClick={() => openDraft(draft, 'layout')}>去排版复制</button>
         <button type="button" className="ws-sched-act" onClick={() => onPublish(draft)}>标记已发</button>
         <button type="button" className="ws-sched-act" onClick={() => onPick(draft)}>改期</button>
-        <CardMenu>
-          {draft.coverId ? <a className="ws-sched-act" href={`${coverUrl(draft)}&download=1`} download>下载封面</a> : null}
-          <button type="button" className="ws-sched-act" onClick={() => onUnschedule(draft)}>取消排期</button>
-        </CardMenu>
+      </>}
+      more={<>
+        {draft.coverId ? <a className="ws-sched-act" href={`${coverUrl(draft)}&download=1`} download>下载封面</a> : null}
+        <button type="button" className="ws-sched-act" onClick={() => onUnschedule(draft)}>取消排期</button>
       </>} />
   )
 }
@@ -90,10 +91,8 @@ function PlaceholderRow({ placeholder, day, pulseId, pending, onOpen, onReschedu
       actions={<>
         <button type="button" className="ws-sched-act" onClick={() => onOpen(placeholder.id)}>打开备料</button>
         <button type="button" className="ws-sched-act" disabled={Boolean(pending)} onClick={() => onReschedule(placeholder)}>改日期</button>
-        <CardMenu>
-          <button type="button" className="ws-sched-act" disabled={Boolean(pending)} onClick={() => onClear(placeholder)}>{day.isPast ? '取消占位' : '移除占位'}</button>
-        </CardMenu>
-      </>} />
+      </>}
+      more={<button type="button" className="ws-sched-act" disabled={Boolean(pending)} onClick={() => onClear(placeholder)}>{day.isPast ? '取消占位' : '移除占位'}</button>} />
   )
 }
 

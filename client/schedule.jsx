@@ -2,10 +2,11 @@
 import React from 'react'
 import { act, openPrepBag, prepAct, setState, toast, useAllTimeReads, useStudio } from './state.js'
 import { addDays, atOn, dayKey, mondayOf, parseDay } from '../src/schedule-time.js'
-import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, useDirection, usePresence } from './motion.jsx'
+import { AnimatedNumber, scrollBehavior, useDialogClose, useDirection, usePresence } from './motion.jsx'
 import { WeekList } from './schedule-week.jsx'
-import { buildWeek, overdueElsewhere } from './schedule-week-model.js'
-import { CoverThumb, dateLabel, Icon, inputTime, openDraft, pad, pubSlot, ReadinessRing, timeLabel, weekdayName } from './schedule-shared.jsx'
+import { buildWeek, firstOpenDay, overdueElsewhere } from './schedule-week-model.js'
+import { Dock } from './schedule-dock.jsx'
+import { dateLabel, Icon, inputTime, pad, pubSlot, timeLabel, weekdayName } from './schedule-shared.jsx'
 
 const SLOTS = [
   { id: 'morning', label: '早 8 点', hour: 8 },
@@ -20,26 +21,6 @@ const zoneLabel = date => {
   return `${Intl.DateTimeFormat().resolvedOptions().timeZone}（UTC${sign}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}）`
 }
 const slotOf = iso => { const d = new Date(iso); return SLOTS.find(s => s.hour === d.getHours() && d.getMinutes() === 0) ?? SLOTS[3] }
-function DockCard({ draft, dragging, onPick, onDragStart, onDragEnd }) {
-  const missing = draft.readiness.total - draft.readiness.done
-  return (
-    <article className={`ws-sched-card${dragging ? ' is-dragging' : ''}`} draggable onDragStart={e => onDragStart(e, draft)} onDragEnd={onDragEnd}>
-      <div className="ws-sched-card-top">
-        <CoverThumb draft={draft} />
-        <div className="ws-sched-card-copy">
-          <button type="button" className="ws-sched-card-title" onClick={() => openDraft(draft)}>{draft.title}</button>
-          <span className="ws-muted ws-small">{draft.chars} 字</span>
-        </div>
-        <ReadinessRing readiness={draft.readiness} />
-      </div>
-      <div className="ws-sched-card-foot">
-        <span className="ws-muted ws-small">{missing ? `还差 ${missing} 项` : '就绪'}</span>
-        <button type="button" className="ws-link" onClick={() => onPick(draft)}>排期</button>
-      </div>
-    </article>
-  )
-}
-
 function PlaceholderDateDialog({ placeholder, onClose, onSave }) {
   const [day, setDay] = React.useState(placeholder.targetDate || dayKey(new Date()))
   const pending = useStudio(s => s.pending)
@@ -289,6 +270,7 @@ export function ScheduleView({ data }) {
   const [dockExpanded, setDockExpanded] = React.useState(false)
   const [dockQuery, setDockQuery] = React.useState('')
   const [dockFilter, setDockFilter] = React.useState('all')
+  const [touch] = React.useState(() => window.matchMedia('(pointer: coarse)').matches)
   const [scheduleNotice, setScheduleNotice] = React.useState(null)
   const [locateId, setLocateId] = React.useState(null)
   const [pulseId, setPulseId] = React.useState(null)
@@ -326,9 +308,6 @@ export function ScheduleView({ data }) {
   const sunday = addDays(monday, 6)
   const active = data.articles.filter(a => !a.archivedAt)
   const dock = active.filter(a => !a.scheduledFor && !a.publishedAt)
-  const readyDock = dock.filter(a => a.readiness.done === a.readiness.total)
-  const normalizedDockQuery = dockQuery.trim().toLocaleLowerCase()
-  const visibleDock = dock.filter(a => (dockFilter === 'all' || a.readiness.done === a.readiness.total) && (!normalizedDockQuery || a.title.toLocaleLowerCase().includes(normalizedDockQuery)))
   const scheduled = active.filter(a => a.scheduledFor && !a.publishedAt)
   const placeholders = Array.isArray(data.prepPlaceholders) ? data.prepPlaceholders : []
   const week = buildWeek({ articles: data.articles, placeholders, weekKey, now })
@@ -446,35 +425,15 @@ export function ScheduleView({ data }) {
                 onDayDrop={(key, id) => dropOnDay(id, key)} onPickDay={key => setPicker({ id: null, day: key })}
                 onPublish={publish} onCorrect={publish} onUnpublish={unpublishDraft} onPick={pickFor} onUnschedule={unschedule}
                 onOpenPlaceholder={openPrepBag} onReschedulePlaceholder={setPlaceholderPicker} onClearPlaceholder={clearPlaceholderDate}
-                onDragStart={dragStart} onDragEnd={dragEnd} pulseId={pulseId} pending={pending} touch={false} />
+                onDragStart={dragStart} onDragEnd={dragEnd} pulseId={pulseId} pending={pending} touch={touch} />
             </div>
           </section>
-          <aside className={`ws-sched-dock ${dockExpanded ? 'is-expanded' : ''} ${dockOver ? 'is-over' : ''}`} aria-label="待排稿件"
-            onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDockOver(true) }}
-            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDockOver(false) }}
-            onDrop={e => { e.preventDefault(); dropOnDock(e.dataTransfer.getData('text/plain')) }}>
-            <h2 className="ws-pane-title">待排 <span><AnimatedNumber value={dock.length} /></span><small>就绪 {readyDock.length}</small></h2>
-            <button type="button" className="ws-sched-dock-toggle" aria-expanded={dockExpanded} aria-controls="ws-sched-dock-content" onClick={() => setDockExpanded(value => !value)}>待排 {dock.length} 篇 · 就绪 {readyDock.length} 篇<Icon name="chevron" size={14} /></button>
-            <div className="ws-sched-dock-collapse">
-              <div className="ws-sched-dock-content" id="ws-sched-dock-content">
-                {dock.length ? <div className="ws-sched-dock-tools">
-                  <input type="search" aria-label="搜索待排稿件" placeholder="搜索稿件" value={dockQuery} onChange={event => setDockQuery(event.target.value)} />
-                  <SlidingTabs activeKey={dockFilter} className="ws-sched-dock-filters" role="group" aria-label="待排就绪筛选">
-                    <button type="button" aria-pressed={dockFilter === 'all'} className={dockFilter === 'all' ? 'is-on' : ''} onClick={() => setDockFilter('all')}>全部</button>
-                    <button type="button" aria-pressed={dockFilter === 'ready'} className={dockFilter === 'ready' ? 'is-on' : ''} onClick={() => setDockFilter('ready')}>就绪</button>
-                  </SlidingTabs>
-                  <span className="ws-muted ws-small" role="status">显示 {visibleDock.length} / {dock.length} 篇</span>
-                </div> : null}
-                {visibleDock.map(d => <DockCard key={d.id} draft={d} dragging={draggingId === d.id} onPick={pickFor} onDragStart={dragStart} onDragEnd={dragEnd} />)}
-                {dock.length && !visibleDock.length ? <div className="ws-muted ws-small"><p>没有匹配的待排稿件。</p><button type="button" className="ws-link" onClick={() => { setDockQuery(''); setDockFilter('all') }}>清空搜索与筛选</button></div> : null}
-                {!dock.length ? <div className="ws-muted ws-small">
-                  <p>{!active.length ? '还没有稿件，先写一篇再来排期。' : scheduled.length ? '没有待排稿件，可从日历改期或取消。' : '当前没有待排稿件。'}</p>
-                  {!active.length ? <button type="button" className="ws-link" onClick={() => setState({ module: 'paper', paperHome: true })}>去写第一篇</button> : null}
-                </div> : null}
-                <p className="ws-muted ws-small ws-sched-dock-hint">拖到某天默认排到晚 20:00；已排稿件改期保留原时分。</p>
-              </div>
-            </div>
-          </aside>
+          <Dock dock={dock} readyCount={dock.filter(a => a.readiness.done === a.readiness.total).length}
+            query={dockQuery} setQuery={setDockQuery} filter={dockFilter} setFilter={setDockFilter}
+            expanded={dockExpanded} setExpanded={setDockExpanded} draggingId={draggingId} over={dockOver}
+            onDragOver={() => setDockOver(true)} onDragLeave={() => setDockOver(false)} onDrop={dropOnDock}
+            onPick={draft => setPicker({ id: draft.id, day: firstOpenDay(week, todayKey) })}
+            onDragStart={dragStart} onDragEnd={dragEnd} touch={touch} hasDrafts={active.length > 0} hasScheduled={scheduled.length > 0} />
         </div>
       </div>
       {picker ? <SchedulePicker data={data} picker={picker} onClose={() => setPicker(null)} onSave={saveSchedule} onSaved={notifySchedule} /> : null}
