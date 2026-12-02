@@ -1,7 +1,7 @@
 // 稿面首页「今日台」：把排期、质检、备稿、复盘四处的待办收成最多 6 张卡片，点一下直达。
 import React from 'react'
 import { act, getState, loadInsights, openPrepBag, setState, useStudio } from './state.js'
-import { buildToday, todayJump } from './today-model.js'
+import { buildToday, todayHeadline, todayJump, todayTone } from './today-model.js'
 
 export function TodayStrip({ data }) {
   const insights = useStudio(s => s.insights)
@@ -20,7 +20,6 @@ export function TodayStrip({ data }) {
     () => buildToday({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }),
     [data.articles, data.prepPlaceholders, insights, now],
   )
-  if (!items.length) return null
   const run = async ({ action }) => {
     if (pending) return
     const patch = todayJump(action)
@@ -31,26 +30,26 @@ export function TodayStrip({ data }) {
     if (id !== data.current?.id && !await act('articles/select', { id })) return
     setState({ module: 'paper', paperHome: false, view: 'paper', editing: null, sideTabSeed: { articleId: id, tab: 'quality' } })
   }
+  const date = new Date(now)
+  const dateText = `${date.getMonth() + 1} 月 ${date.getDate()} 日 · ${new Intl.DateTimeFormat('zh-CN', { weekday: 'long' }).format(date)}`
+  const { lead, rest } = todayHeadline({ items, total })
   return (
-    <section className="ws-today" aria-label="今日台">
-      <div className="ws-today-head">
-        <div>
-          <h2>今日台</h2>
-          <span>现在最该处理的事，点一下直达</span>
-        </div>
-        {total > items.length ? <span>另有 {total - items.length} 项</span> : null}
-      </div>
-      <ul className="ws-today-list">
-        {items.map(item => (
-          <li key={item.id}>
-            <button type="button" className={`ws-today-item is-${item.kind}`} title={item.title} disabled={Boolean(pending)} onClick={() => void run(item)}>
-              <span className="ws-today-label">{item.label}</span>
-              <strong>{item.title}</strong>
-              <span>{item.note}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+    <section className="ws-today" aria-label="今日">
+      <span className="ws-today-date">{dateText}</span>
+      <h1 className="ws-today-headline">{lead}{rest ? <><br /><span>{rest}</span></> : null}</h1>
+      {items.length ? (
+        <ul className="ws-today-list">
+          {items.map(item => (
+            <li key={item.id}>
+              <button type="button" className="ws-today-item ws-calm-row" title={item.title} disabled={Boolean(pending)} onClick={() => void run(item)}>
+                <span className="ws-today-meta"><i className={`ws-today-dot is-${todayTone(item.kind)}`} aria-hidden="true" />{item.label} · {item.note}</span>
+                <strong>{item.title}</strong>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {total > items.length ? <span className="ws-today-more">另有 {total - items.length} 项</span> : null}
     </section>
   )
 }
