@@ -4,7 +4,7 @@ import { act, openPrepBag, prepAct, setState, toast, useAllTimeReads, useStudio 
 import { addDays, atOn, dayKey, mondayOf, parseDay } from '../src/schedule-time.js'
 import { AnimatedNumber, scrollBehavior, useDialogClose, useDirection, usePresence } from './motion.jsx'
 import { WeekList } from './schedule-week.jsx'
-import { buildWeek, firstOpenDay, overdueElsewhere } from './schedule-week-model.js'
+import { buildWeek, firstOpenDay, overdueElsewhere, safeDayKey } from './schedule-week-model.js'
 import { Dock } from './schedule-dock.jsx'
 import { dateLabel, Icon, inputTime, pad, pubSlot, timeLabel, weekdayName } from './schedule-shared.jsx'
 
@@ -393,13 +393,28 @@ export function ScheduleView({ data }) {
     if (draggingId == null) return undefined
     document.addEventListener('dragend', dragEnd)
     document.addEventListener('drop', dragEnd)
+    // 被拖的行卸载后，Esc 或在非落点松手时 dragend 到不了 document。原生拖拽进行中浏览器不发指针事件，
+    // 所以见过 dragover（拖拽已在进行）之后的第一次 pointermove / pointerdown，就说明拖拽已经结束。
+    let live = false
+    const seen = () => { live = true }
+    const ended = () => { if (live) dragEnd() }
+    const escape = event => { if (event.key === 'Escape') dragEnd() }
+    document.addEventListener('dragover', seen, true)
+    document.addEventListener('pointermove', ended)
+    document.addEventListener('pointerdown', ended)
+    document.addEventListener('keydown', escape)
     return () => {
       document.removeEventListener('dragend', dragEnd)
       document.removeEventListener('drop', dragEnd)
+      document.removeEventListener('dragover', seen, true)
+      document.removeEventListener('pointermove', ended)
+      document.removeEventListener('pointerdown', ended)
+      document.removeEventListener('keydown', escape)
     }
   }, [draggingId])
   const draggingDraft = draggingId ? active.find(a => a.id === draggingId) : null
   const dropTime = draggingDraft?.scheduledFor ? timeLabel(draggingDraft.scheduledFor) : '20:00'
+  const dragOrigin = draggingDraft?.scheduledFor ? safeDayKey(draggingDraft.scheduledFor) : null
   const dropOnDay = async (id, key) => {
     dragEnd()
     const draft = active.find(a => a.id === id)
@@ -450,7 +465,7 @@ export function ScheduleView({ data }) {
             {scheduleNotice ? <div className="ws-sched-notice" role="status">{scheduleNotice.text}<button type="button" className="ws-link" onClick={() => { setWeekKey(scheduleNotice.targetWeek); setScheduleNotice(null) }}>查看当周</button></div> : null}
             <div key={weekKey} className={weekSlideClass}>
               <WeekList week={week} now={now} reads={reads} draggingId={draggingId} overDay={overDay} dropTime={dropTime}
-                onDayDragOver={setOverDay} onDayDragLeave={key => setOverDay(current => current === key ? null : current)}
+                onDayDragOver={key => setOverDay(key === dragOrigin ? null : key)} onDayDragLeave={key => setOverDay(current => current === key ? null : current)}
                 onDayDrop={(key, id) => dropOnDay(id, key)} onPickDay={key => setPicker({ id: null, day: key })}
                 onPublish={publish} onCorrect={publish} onUnpublish={unpublishDraft} onPick={pickFor} onUnschedule={unschedule}
                 onOpenPlaceholder={openPrepBag} onReschedulePlaceholder={setPlaceholderPicker} onClearPlaceholder={clearPlaceholderDate}
