@@ -31,6 +31,7 @@ import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
+import { TodayStrip } from './today.jsx'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
 import { WritingStyleCard, WritingStyleWizard } from './writing-style.jsx'
@@ -4203,6 +4204,8 @@ function DraftHome({ data }) {
             </aside>
           </section>
         ) : null}
+
+        {filter === 'all' && !hasQuery ? <TodayStrip data={data} /> : null}
 
         <section className="ws-draft-shelf" aria-label={DRAFT_HOME_TABS.find(([id]) => id === filter)?.[1] ?? '全部稿件'}>
           <div className="ws-dh-shelf-head">
