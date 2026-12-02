@@ -127,7 +127,7 @@ test('DraftHome 归档稿件删除交互：仅归档页显示删除，点击弹�
     createRoot(document.getElementById('root')).render(React.createElement(Studio, {}));
 
     // 1. 全部稿件视图不应出现任何删除按钮
-    await waitFor(() => document.querySelector('.ws-draft-card'), '活跃稿件卡片');
+    await waitFor(() => document.querySelector('.ws-home-row'), '活跃稿件卡片');
     const activeDeleteButtons = document.querySelectorAll('button[aria-label^="删除："]').length;
 
     // 2. 切到已归档标签页
