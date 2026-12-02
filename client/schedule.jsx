@@ -274,6 +274,8 @@ export function ScheduleView({ data }) {
   const [scheduleNotice, setScheduleNotice] = React.useState(null)
   const [locateId, setLocateId] = React.useState(null)
   const [pulseId, setPulseId] = React.useState(null)
+  const [flipDir, setFlipDir] = React.useState(0)
+  const flipTimer = React.useRef(null)
   const weekDir = useDirection(weekKey)
   const weekSlideClass = weekDir > 0 ? 'ws-slide-next' : weekDir < 0 ? 'ws-slide-prev' : ''
   const cardLocks = React.useRef(new Set())
@@ -367,11 +369,39 @@ export function ScheduleView({ data }) {
     e.dataTransfer.effectAllowed = 'move'
     setDraggingId(draft.id)
   }
-  const dragEnd = () => { setOverDay(null); setDockOver(false); setDraggingId(null) }
+  const stopFlip = () => { clearTimeout(flipTimer.current); flipTimer.current = null; setFlipDir(0) }
+  const dragEnd = () => { stopFlip(); setOverDay(null); setDockOver(false); setDraggingId(null) }
+  // 拖到箭头上停 500ms 翻一周，继续停每 700ms 再翻一周；离开箭头、松手或拖拽结束就停。
+  const startFlip = dir => {
+    if (flipDir === dir) return
+    clearTimeout(flipTimer.current)
+    setFlipDir(dir)
+    const tick = delay => {
+      flipTimer.current = setTimeout(() => { setWeekKey(key => dayKey(addDays(parseDay(key), 7 * dir))); tick(700) }, delay)
+    }
+    tick(500)
+  }
+  const flipZone = dir => draggingId ? {
+    onDragEnter: () => startFlip(dir),
+    onDragOver: event => { event.preventDefault(); startFlip(dir) },
+    onDragLeave: event => { if (!event.currentTarget.contains(event.relatedTarget)) stopFlip() },
+    onDrop: event => { event.preventDefault(); dragEnd() },
+  } : {}
+  React.useEffect(() => () => clearTimeout(flipTimer.current), [])
+  // 翻周后被拖的那行可能已卸载，它的 dragend 不一定还会触发，所以在 document 上兜底清理。
+  React.useEffect(() => {
+    if (draggingId == null) return undefined
+    document.addEventListener('dragend', dragEnd)
+    document.addEventListener('drop', dragEnd)
+    return () => {
+      document.removeEventListener('dragend', dragEnd)
+      document.removeEventListener('drop', dragEnd)
+    }
+  }, [draggingId])
+  const draggingDraft = draggingId ? active.find(a => a.id === draggingId) : null
+  const dropTime = draggingDraft?.scheduledFor ? timeLabel(draggingDraft.scheduledFor) : '20:00'
   const dropOnDay = async (id, key) => {
-    setOverDay(null)
-    setDockOver(false)
-    setDraggingId(null)
+    dragEnd()
     const draft = active.find(a => a.id === id)
     if (!draft || draft.publishedAt || pending) return
     if (draft.scheduledFor && dayKey(new Date(draft.scheduledFor)) === key) return
@@ -385,9 +415,7 @@ export function ScheduleView({ data }) {
     if (await saveSchedule(id, at)) notifySchedule(id, at)
   }
   const dropOnDock = async id => {
-    setOverDay(null)
-    setDockOver(false)
-    setDraggingId(null)
+    dragEnd()
     const draft = active.find(a => a.id === id)
     if (!draft?.scheduledFor || pending) return
     if (await withCardLock(id, () => act('schedule/clear', { id }))) toast('已移回待排')
@@ -402,9 +430,10 @@ export function ScheduleView({ data }) {
         <header className="ws-sched-bar">
           <span className="ws-sched-wordmark">排期</span>
           <nav className="ws-sched-weeknav" aria-label="切换周">
-            <button type="button" className="ws-sched-navbtn" aria-label="上一周" onClick={() => setWeekKey(dayKey(addDays(monday, -7)))}><Icon name="chevronLeft" /></button>
+            <button type="button" className={`ws-sched-navbtn${flipDir < 0 ? ' is-drag-hover' : ''}`} aria-label="上一周" onClick={() => setWeekKey(dayKey(addDays(monday, -7)))} {...flipZone(-1)}><Icon name="chevronLeft" /></button>
             <button type="button" className="ws-sched-navbtn is-label" aria-current={week.isCurrent ? 'true' : undefined} onClick={() => setWeekKey(currentWeekKey)}>{week.isCurrent ? '本周' : '回到本周'}</button>
-            <button type="button" className="ws-sched-navbtn" aria-label="下一周" onClick={() => setWeekKey(dayKey(addDays(monday, 7)))}><Icon name="chevronRight" /></button>
+            <button type="button" className={`ws-sched-navbtn${flipDir > 0 ? ' is-drag-hover' : ''}`} aria-label="下一周" onClick={() => setWeekKey(dayKey(addDays(monday, 7)))} {...flipZone(1)}><Icon name="chevronRight" /></button>
+            {flipDir ? <span className={`ws-sched-flip-hint${flipDir > 0 ? ' is-next' : ''}`} role="status">{flipDir > 0 ? '停一下翻到下周' : '停一下翻到上周'}</span> : null}
           </nav>
         </header>
         <section className="ws-sched-summary" aria-label="本周概况">
@@ -420,7 +449,7 @@ export function ScheduleView({ data }) {
           <section className="ws-sched-main" aria-label="本周日程">
             {scheduleNotice ? <div className="ws-sched-notice" role="status">{scheduleNotice.text}<button type="button" className="ws-link" onClick={() => { setWeekKey(scheduleNotice.targetWeek); setScheduleNotice(null) }}>查看当周</button></div> : null}
             <div key={weekKey} className={weekSlideClass}>
-              <WeekList week={week} now={now} reads={reads} draggingId={draggingId} overDay={overDay}
+              <WeekList week={week} now={now} reads={reads} draggingId={draggingId} overDay={overDay} dropTime={dropTime}
                 onDayDragOver={setOverDay} onDayDragLeave={key => setOverDay(current => current === key ? null : current)}
                 onDayDrop={(key, id) => dropOnDay(id, key)} onPickDay={key => setPicker({ id: null, day: key })}
                 onPublish={publish} onCorrect={publish} onUnpublish={unpublishDraft} onPick={pickFor} onUnschedule={unschedule}

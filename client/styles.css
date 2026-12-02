@@ -1234,6 +1234,10 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-navbtn { min-width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--calm-r-row); background: transparent; color: var(--ink2); }
 .ws-sched-navbtn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .ws-sched-navbtn.is-label { padding: 0 14px; background: var(--hover); font-size: 13px; font-weight: 500; color: var(--ink); }
+.ws-sched-weeknav { position: relative; }
+.ws-sched-navbtn.is-drag-hover { background: var(--ink); color: var(--bg); }
+.ws-sched-flip-hint { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 12px; color: var(--ink); white-space: nowrap; pointer-events: none; animation: ws-pop-up-in var(--dur-fast) var(--ease-out); }
+.ws-sched-flip-hint.is-next { left: auto; right: 0; }
 .ws-sched-summary { display: flex; flex-direction: column; gap: 14px; padding: var(--calm-space) 0 48px; }
 .ws-sched-dateline { font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .ws-sched-headline { margin: 0; max-width: 720px; font-family: var(--dh-serif); font-size: clamp(28px, 4.2cqw, 40px); line-height: 1.3; font-weight: 500; letter-spacing: -.01em; text-wrap: pretty; }
@@ -1250,7 +1254,11 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-day.is-today { margin: 0 -14px; padding: 18px 14px; border-radius: var(--calm-r-card); border-top-color: transparent; background: color-mix(in srgb, var(--hover) 60%, transparent); }
 .ws-sched-day.is-today + .ws-sched-day { border-top-color: transparent; }
 .ws-sched-day.is-today:last-child { border-bottom-color: transparent; }
-.ws-sched-day.is-over > .ws-sched-day-list, .ws-sched-day.is-over > .ws-sched-empty { outline: 1.5px dashed var(--ink); outline-offset: -1.5px; background: var(--hover); }
+/* 落点预览：整行虚线框，向外扩 14px（内容不动），空白处写「松手排到周五 20:00」 */
+.ws-sched-day { position: relative; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-sched-day.is-over { margin: 0 -14px; padding: 18px 14px; border-radius: var(--calm-r-card); outline: 1.5px dashed var(--ink); outline-offset: -1.5px; background: var(--hover); }
+.ws-sched-day.is-over > .ws-sched-empty { color: var(--ink); }
+.ws-sched-drop-hint { position: absolute; right: 14px; bottom: 4px; font-size: 12px; line-height: 14px; color: var(--ink); pointer-events: none; }
 .ws-sched-day-label { display: flex; flex-direction: column; padding-top: 12px; font-size: 14px; font-weight: 500; }
 .ws-sched-day-label > span:first-child { display: flex; align-items: center; gap: 8px; }
 .ws-sched-day-label > span:last-child { font-size: 12px; font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }

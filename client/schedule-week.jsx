@@ -96,7 +96,8 @@ function PlaceholderRow({ placeholder, day, pulseId, pending, onOpen, onReschedu
   )
 }
 
-function DayRow({ day, over, touch, onDragOver, onDragLeave, onDrop, onPickDay, children }) {
+function DayRow({ day, over, dropTime, touch, onDragOver, onDragLeave, onDrop, onPickDay, children }) {
+  const hint = `松手排到${weekdayName(day.date)} ${dropTime}`
   return (
     <div className={`ws-sched-day${day.isToday ? ' is-today' : ''}${day.isPast ? ' is-past' : ''}${over ? ' is-over' : ''}`}
       onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; onDragOver(day.key) }}
@@ -108,23 +109,24 @@ function DayRow({ day, over, touch, onDragOver, onDragLeave, onDrop, onPickDay, 
       </div>
       {day.empty ? (
         <button type="button" className="ws-sched-empty ws-calm-row" onClick={() => onPickDay(day.key)}>
-          {day.isPast || touch ? '空着 · 点这里选一篇' : '空着 · 把待排稿拖过来，或点这里选一篇'}
+          {over ? hint : day.isPast || touch ? '空着 · 点这里选一篇' : '空着 · 把待排稿拖过来，或点这里选一篇'}
           <Icon name="plus" size={14} />
         </button>
       ) : <ul className="ws-sched-day-list">{children}</ul>}
+      {over && !day.empty ? <span className="ws-sched-drop-hint">{hint}</span> : null}
     </div>
   )
 }
 
 export function WeekList({
-  week, now, reads, draggingId, overDay, onDayDragOver, onDayDragLeave, onDayDrop, onPickDay,
+  week, now, reads, draggingId, overDay, dropTime, onDayDragOver, onDayDragLeave, onDayDrop, onPickDay,
   onPublish, onCorrect, onUnpublish, onPick, onUnschedule, onOpenPlaceholder, onReschedulePlaceholder, onClearPlaceholder,
   onDragStart, onDragEnd, pulseId, pending, touch,
 }) {
   return (
     <div className="ws-sched-weeklist">
       {week.days.map(day => (
-        <DayRow key={day.key} day={day} over={overDay === day.key} touch={touch}
+        <DayRow key={day.key} day={day} over={overDay === day.key} dropTime={dropTime} touch={touch}
           onDragOver={onDayDragOver} onDragLeave={onDayDragLeave} onDrop={onDayDrop} onPickDay={onPickDay}>
           {day.entries.map(entry => (
             <EntryRow key={entry.draft.id} entry={entry} day={day} now={now} reads={reads} draggingId={draggingId} pulseId={pulseId}
