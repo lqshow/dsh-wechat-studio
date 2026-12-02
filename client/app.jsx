@@ -12,7 +12,7 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, fetchInsights, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useStudio } from './state.js'
+import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadModels, loadRevisions, loadSettings, loadSkills, loadStyleProfile, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, saveSettings, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, testWechat, testZhuque, toast, uploadImage, uploadPortrait, uploadReport, useAllTimeReads, useStudio } from './state.js'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
@@ -20,7 +20,7 @@ import { CustomCoverStyleCard, CustomCoverStyleWizard, CustomCoverTestBanner } f
 import { CustomInlineStyleCard, CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
-import { buildDraftHome, canDeleteDraft, HOME_TABS, homeInsightsSource, readinessHint, readMinutes, readsByDraft } from './draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, HOME_TABS, readinessHint, readMinutes } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
@@ -3970,21 +3970,11 @@ function DraftHome({ data }) {
   const [openFamilies, setOpenFamilies] = React.useState({})
   const [deleteTarget, setDeleteTarget] = React.useState(null)
   const pending = useStudio(s => s.pending)
-  const insights = useStudio(s => s.insights)
-  const insightsRange = useStudio(s => s.insightsRange)
-  const [allInsights, setAllInsights] = React.useState(null)
   const now = useMinuteNow()
   const deleting = pending === 'articles/delete'
   const { mounted: deleteMounted, closing: deleteClosing, value: activeDeleteTarget } = usePresenceValue(deleteTarget)
-  // 阅读数始终按全时段：复盘页选了近 7/30 天时，首页自己另取一份 all，不动共享状态；取不到就不显示阅读数。
-  const insightsSource = homeInsightsSource(insights, insightsRange)
-  React.useEffect(() => {
-    if (insightsSource !== 'fetch') return
-    let live = true
-    fetchInsights('all').then(next => { if (live) setAllInsights(next) }, () => { if (live) setAllInsights(null) })
-    return () => { live = false }
-  }, [insightsSource, insights])
-  const reads = React.useMemo(() => readsByDraft(insightsSource === 'store' ? insights : allInsights), [insightsSource, insights, allInsights])
+  // 阅读数始终按全时段，取不到就不显示。
+  const reads = useAllTimeReads()
   const home = React.useMemo(
     () => buildDraftHome(data.articles, { currentId: data.current?.id, tab, query, reads, now }),
     [data.articles, data.current?.id, tab, query, reads, now],

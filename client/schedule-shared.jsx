@@ -8,6 +8,8 @@ const ICONS = {
   close: 'M4 4l8 8M12 4l-8 8',
   plus: 'M8 3v10M3 8h10',
   chevron: 'M4 6l4 4 4-4',
+  chevronLeft: 'M10 4L6 8l4 4',
+  chevronRight: 'M6 4l4 4-4 4',
   doc: 'M4 2h5.5L12.5 5v9H4zM6.5 8h4M6.5 10.5h4',
 }
 

@@ -2,6 +2,7 @@
 import React from 'react'
 import { DERIVE_LIMITS } from '../src/derive-shared.js'
 import { isNewerRelease } from '../src/version.js'
+import { homeInsightsSource, readsByDraft } from './draft-home-model.js'
 import { deriveDraftKey, mergeRedesignedXhsCardDraft, xhsCardDraftSignature } from './derive-draft-model.js'
 import { applyTestJobToDraft } from './custom-cover-style-model.js'
 import { applyInlineTestJobToDraft } from './custom-inline-style-model.js'
@@ -1144,6 +1145,21 @@ function acceptInsights(data) {
 
 /** 只取复盘数据、不写入共享状态（首页要全时段阅读数，不能改动复盘页选中的时间范围）。 */
 export const fetchInsights = range => request(`insights/data?${new URLSearchParams({ range })}`)
+
+/** 全时段阅读数（首页、排期页共用）：复盘页选了近 7/30 天时另取一份 all，不动共享状态；取不到就是空 Map。 */
+export function useAllTimeReads() {
+  const insights = useStudio(s => s.insights)
+  const insightsRange = useStudio(s => s.insightsRange)
+  const [allInsights, setAllInsights] = React.useState(null)
+  const insightsSource = homeInsightsSource(insights, insightsRange)
+  React.useEffect(() => {
+    if (insightsSource !== 'fetch') return
+    let live = true
+    fetchInsights('all').then(next => { if (live) setAllInsights(next) }, () => { if (live) setAllInsights(null) })
+    return () => { live = false }
+  }, [insightsSource, insights])
+  return React.useMemo(() => readsByDraft(insightsSource === 'store' ? insights : allInsights), [insightsSource, insights, allInsights])
+}
 
 export async function loadInsights(range) {
   const target = range ?? snap.insightsRange ?? 'all'
