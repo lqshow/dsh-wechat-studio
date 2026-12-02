@@ -1859,6 +1859,11 @@ test('回归 Bug 8 & 9：collabWatch 不因无关编辑误报完成，仅在对�
   assert.ok(getState().collabWatch, '新建另一篇稿件不应误报协作已完成')
 
   // 切回原稿并真正通过 studio_apply_result 完成 subtitles，此时才应结束等待并提示完成
+  // 写回必须有版本基线，所以和真实流程一样先读提示词
+  await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_get_prompt', arguments: { task: 'subtitles', articleId } },
+  })
   await runtime.handleRequest({
     method: 'tools/call',
     params: {

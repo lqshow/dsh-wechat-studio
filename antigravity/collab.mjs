@@ -169,6 +169,9 @@ const COLLAB_REF_TTL_MS = 30 * 60 * 1000
 const COLLAB_REF_MAX_FILES = 20
 const promptSnapshots = new WeakMap()
 
+// 按段号写回的任务必须带版本基线：没有基线说明没读过最新稿件，或同一结果被重复写回
+const MISSING_BASELINE = '缺少稿件版本基线（可能是重复写回，或未先读取稿件），已拒绝写回。请重新调用 studio_get_prompt 获取最新稿件后再试。'
+
 function fail(message, status = 400, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra })
 }
@@ -1534,7 +1537,10 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
         const target = state.articles.find(a => a.id === cleanTargetId && !a.archivedAt)
         if (!target) return null
         assertCollabNotBusy(resolvedRoot, target.id, ['pipeline', 'image'])
-        if (target.blocks.length > 0) snapshot(target, '重写正文初稿')
+        // 起草只填空稿（和面板里「开始写」一致）；带着已有正文的稿件 ID 进来多半是模型拿错了目标
+        if (target.blocks.length > 0) {
+          throw fail(`稿件《${target.title || '未命名'}》已有正文，draft 不会覆盖它。要改现有正文请用 task="chat"；要另起新稿请省略 articleId。`, 409, { code: 'ARTICLE_CONFLICT' })
+        }
         setBody(target, markdown)
         target.notice = null
         touch(target)
@@ -1579,7 +1585,8 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       assertCollabNotBusy(resolvedRoot, target.id, ['pipeline', 'image'])
       const key = snapshotKey(target.id, 'chat')
       const expectedVersion = explicitVersion || getPromptSnapshot(store, key)?.baseVersion || ''
-      if (expectedVersion && articleBlocksVersion(target) !== expectedVersion) {
+      if (!expectedVersion) throw fail(MISSING_BASELINE, 409, { code: 'ARTICLE_CONFLICT' })
+      if (articleBlocksVersion(target) !== expectedVersion) {
         throw fail('稿件正文在你生成期间已被修改或调整顺序，为避免覆盖最新内容已拒绝写回，请重新调用 studio_get_prompt 获取最新稿件后再试。', 409, { code: 'ARTICLE_CONFLICT' })
       }
       const reply = typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 600) : ''
@@ -1681,7 +1688,8 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       assertCollabNotBusy(resolvedRoot, target.id, ['pipeline', 'image'])
       const key = snapshotKey(target.id, 'subtitles')
       const expectedVersion = explicitVersion || getPromptSnapshot(store, key)?.baseVersion || ''
-      if (expectedVersion && articleBlocksVersion(target) !== expectedVersion) {
+      if (!expectedVersion) throw fail(MISSING_BASELINE, 409, { code: 'ARTICLE_CONFLICT' })
+      if (articleBlocksVersion(target) !== expectedVersion) {
         throw fail('稿件正文在你生成副标题期间已被修改，请重新调用 studio_get_prompt 获取最新稿件后再试。', 409, { code: 'ARTICLE_CONFLICT' })
       }
       const sections = extractH2Sections(target)
@@ -1726,7 +1734,8 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       const expectedText = explicitExpectedText !== null
         ? explicitExpectedText
         : (getPromptSnapshot(store, key)?.expectedText ?? null)
-      if (expectedText !== null && current.text !== expectedText) {
+      if (expectedText === null) throw fail(MISSING_BASELINE, 409, { code: 'BLOCK_CONFLICT' })
+      if (current.text !== expectedText) {
         throw fail('该段落已被其他操作修改，请先重新读取最新正文再写回。', 409, { code: 'BLOCK_CONFLICT' })
       }
       snapshot(target, `改写第 ${index + 1} 段`)
@@ -1768,7 +1777,8 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       assertCollabNotBusy(resolvedRoot, target.id, ['pipeline', 'image'])
       const key = snapshotKey(target.id, 'fix_all')
       const expectedVersion = explicitVersion || getPromptSnapshot(store, key)?.baseVersion || ''
-      if (expectedVersion && articleBlocksVersion(target) !== expectedVersion) {
+      if (!expectedVersion) throw fail(MISSING_BASELINE, 409, { code: 'ARTICLE_CONFLICT' })
+      if (articleBlocksVersion(target) !== expectedVersion) {
         throw fail('稿件正文在你批量改段期间已被修改或调整顺序，为避免覆盖或改错段落已拒绝写回，请重新调用 studio_get_prompt 获取最新稿件后再试。', 409, { code: 'ARTICLE_CONFLICT' })
       }
       snapshot(target, `一键处理 ${byNumber.size} 段`)

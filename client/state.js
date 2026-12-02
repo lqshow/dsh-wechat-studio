@@ -37,9 +37,10 @@ export function stopCollabWatch({ cancelJob = true } = {}) {
   if (active) setState({ collabWatch: null })
 }
 
-export function startCollabWatch(label, { task = null, articleId = '', jobId = '', phase = '', model = '', prompt = '', summary = '', params = {} } = {}) {
+export function startCollabWatch(label, { task = null, articleId = '', jobId = '', phase = '', model = '', prompt = '', summary = '', params = {}, dedupeKey = '' } = {}) {
   clearTimeout(collabTimer)
   const watch = {
+    dedupeKey,
     label: String(label || '协作任务'),
     task: typeof task === 'string' && task ? task : null,
     articleId: typeof articleId === 'string' ? articleId : '',
@@ -78,7 +79,9 @@ export function startCollabWatch(label, { task = null, articleId = '', jobId = '
         await refresh()
         if (snap.collabWatch?.startedAt === watch.startedAt) {
           setState({ collabWatch: null })
-          toast(`Antigravity 已完成「${watch.label}」`)
+          // 进程正常退出不等于写回成功：具体任务必须真的调用过写回工具
+          if (watch.task && job.applied === false) toast(`Antigravity 已结束，但「${watch.label}」的结果未写回工作区，请重试`, true)
+          else toast(`Antigravity 已完成「${watch.label}」`)
         }
         return
       }
@@ -223,7 +226,24 @@ const STAGED_COLLAB_TASKS = new Set([
   'prep_cluster_notes',
 ])
 
-export async function dispatchAntigravityCollab({ task, label, articleId, params = {}, summary = '', images = [] }) {
+const dispatchingCollab = new Set()
+
+// 同一请求还在发送或等待结果时，连点不重复发（对话模式每发一次都会消耗一次额度）
+export async function dispatchAntigravityCollab(spec) {
+  const dedupeKey = JSON.stringify([spec.task ?? null, spec.articleId ?? snap.data?.current?.id ?? '', spec.params ?? {}])
+  if (dispatchingCollab.has(dedupeKey) || snap.collabWatch?.dedupeKey === dedupeKey) {
+    toast(`「${spec.label}」已发出，正在等待 Antigravity 完成`)
+    return { ok: true, dispatched: 'duplicate' }
+  }
+  dispatchingCollab.add(dedupeKey)
+  try {
+    return await dispatchCollabOnce(spec, dedupeKey)
+  } finally {
+    dispatchingCollab.delete(dedupeKey)
+  }
+}
+
+async function dispatchCollabOnce({ task, label, articleId, params = {}, summary = '', images = [] }, dedupeKey) {
   const hostBridge = getHostBridge()
   const targetId = articleId ?? snap.data?.current?.id ?? ''
   const articleTitle = snap.data?.articles?.find(a => a.id === targetId)?.title
@@ -248,7 +268,7 @@ export async function dispatchAntigravityCollab({ task, label, articleId, params
   if (hostBridge?.canSendMessage?.()) {
     const res = await hostBridge.sendMessage(prompt, { images })
     if (res?.sent) {
-      startCollabWatch(label, { task, articleId: watchArticleId })
+      startCollabWatch(label, { task, articleId: watchArticleId, dedupeKey })
       return { ok: true, dispatched: 'sent' }
     }
   }
@@ -271,6 +291,7 @@ export async function dispatchAntigravityCollab({ task, label, articleId, params
           prompt,
           summary,
           params,
+          dedupeKey,
         })
         toast(`已使用 Antigravity 订阅模型开始「${label}」`)
         return { ok: true, dispatched: 'headless', jobId: job.id }

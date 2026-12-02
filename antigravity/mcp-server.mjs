@@ -425,7 +425,14 @@ export async function startBridgeServer(getHandler, { downloadsDir } = {}) {
       return res.end()
     }
     const rawUrl = req.url || '/'
-    const parsed = new URL(rawUrl, 'http://127.0.0.1')
+    let parsed
+    try {
+      parsed = new URL(rawUrl, 'http://127.0.0.1')
+    } catch {
+      // 畸形地址（如 `//`）会让 URL 构造抛错，不拦住会拖垮整个 MCP 进程
+      res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+      return res.end(JSON.stringify({ error: 'bad request' }))
+    }
     if (!parsed.pathname.startsWith(`${prefix}/wechat-studio/`)) {
       res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' })
       return res.end(JSON.stringify({ error: 'not found' }))

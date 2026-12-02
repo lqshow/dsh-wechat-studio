@@ -37,11 +37,15 @@ export function resolveStandaloneLlmConfig(env = process.env, overrides = {}) {
   const apiKey = String(overrides.apiKey ?? env[ENV_STUDIO_KEY] ?? env[ENV_OPENAI_KEY] ?? '').trim()
   const baseUrl = trimSlash(overrides.baseUrl ?? env[ENV_STUDIO_BASE] ?? env[ENV_OPENAI_BASE] ?? DEFAULT_BASE_URL)
   const model = String(overrides.model ?? env[ENV_STUDIO_MODEL] ?? env[ENV_OPENAI_MODEL] ?? DEFAULT_MODEL).trim()
+  const ownKey = String(overrides.apiKey ?? env[ENV_STUDIO_KEY] ?? '').trim()
+  const explicitBase = String(overrides.baseUrl ?? env[ENV_STUDIO_BASE] ?? env[ENV_OPENAI_BASE] ?? '').trim()
   return {
     provider: 'openai-compatible',
     apiKey,
     baseUrl,
     model,
+    // Key 借自通用的 OPENAI_API_KEY 且没人指定接口地址：默认地址只是猜测，Key 未必属于它
+    baseIsGuess: Boolean(apiKey) && !ownKey && !explicitBase,
   }
 }
 
@@ -81,10 +85,16 @@ function parseSseData(line) {
   if (!payload || payload === '[DONE]') return { done: true }
   try {
     const parsed = JSON.parse(payload)
+    if (parsed?.error) return { error: parsed.error?.message || String(parsed.error) }
     const choice = parsed?.choices?.[0]
     if (!choice) return null
+    if (choice.finish_reason === 'error') return { error: '服务商中止了本次生成' }
     const delta = choice.delta?.content
-    return { text: typeof delta === 'string' ? delta : '', truncated: choice.finish_reason === 'length' }
+    return {
+      text: typeof delta === 'string' ? delta : '',
+      truncated: choice.finish_reason === 'length',
+      finished: Boolean(choice.finish_reason),
+    }
   } catch {
     return null
   }
@@ -168,6 +178,10 @@ export function createStandaloneCtx({ apiKey = '', baseUrl = DEFAULT_BASE_URL, m
           const decoder = new TextDecoder()
           let buffer = ''
           let finishKind = 'stop'
+          let finished = false
+          const failOnError = parsed => {
+            if (parsed?.error) throw new Error(`模型接口中途报错：${scrub(parsed.error, cleanKey)}`)
+          }
           for await (const chunk of res.body) {
             buffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true })
             const lines = buffer.split(/\r?\n/)
@@ -175,20 +189,26 @@ export function createStandaloneCtx({ apiKey = '', baseUrl = DEFAULT_BASE_URL, m
             for (const line of lines) {
               const parsed = parseSseData(line.trim())
               if (!parsed) continue
+              failOnError(parsed)
               if (parsed.done) {
                 yield { type: 'finish', reason: { kind: finishKind } }
                 return
               }
               if (parsed.truncated) finishKind = 'max-tokens'
+              if (parsed.finished) finished = true
               if (parsed.text) yield { type: 'text-delta', text: parsed.text }
             }
           }
           buffer += decoder.decode()
           for (const line of buffer.split(/\r?\n/)) {
             const parsed = parseSseData(line.trim())
+            failOnError(parsed)
+            if (parsed?.done || parsed?.finished) finished = true
             if (parsed?.truncated) finishKind = 'max-tokens'
             if (parsed?.text) yield { type: 'text-delta', text: parsed.text }
           }
+          // 连接正常关闭不代表说完了：既没有 [DONE] 也没有 finish_reason 就是半截
+          if (!finished) throw new Error('模型输出中途断开，内容不完整，请重试。')
           yield { type: 'finish', reason: { kind: finishKind } }
         },
       }

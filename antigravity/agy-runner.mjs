@@ -302,7 +302,12 @@ export function createAgyRunner({
     const cleanArticleId = typeof articleId === 'string' ? articleId : ''
     for (const existing of jobs.values()) {
       if (existing.status === 'running' && existing.task === cleanTask && existing.articleId === cleanArticleId) {
-        return summarizeJob(existing)
+        // 连点同一请求复用任务；不同请求（另一段、另一页、另一句意见）不能悄悄并进旧任务
+        if (existing.prompt === cleanPrompt) return summarizeJob(existing)
+        throw Object.assign(new Error(`「${existing.label}」还在执行，请等它完成或先取消后再试。`), {
+          status: 409,
+          code: 'AGY_JOB_BUSY',
+        })
       }
     }
 
@@ -348,6 +353,7 @@ export function createAgyRunner({
       id: randomUUID(),
       status: 'running',
       label: String(label || 'Antigravity 后台任务'),
+      prompt: cleanPrompt,
       task: cleanTask,
       articleId: cleanArticleId,
       model: chosenModel,
