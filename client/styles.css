@@ -900,6 +900,16 @@ body[data-ds-dark-theme] .ws-root {
 .ws-home-month-head > svg { flex: none; color: var(--ink2); transition: transform .2s ease; }
 .ws-home-month-head[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .ws-home-empty { padding: 48px 0; text-align: center; color: var(--ink2); }
+/* 「更早的草稿」折叠头：和月份标题同一交互，字号轻一档 */
+.ws-home-fold-head strong { font-family: inherit; font-size: 13px; font-weight: 500; color: var(--ink2); }
+/* 同名/副本簇：主行右侧的展开开关，展开后在主行下方缩进列出其余版本 */
+.ws-home-copies-toggle { flex: none; height: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; border: 0; border-radius: var(--calm-r-row); background: transparent; font-size: 13px; color: var(--ink2); white-space: nowrap; }
+.ws-home-copies-toggle:hover:not(:disabled) { color: var(--ink); }
+.ws-home-copies-toggle > svg { transition: transform .2s ease; }
+.ws-home-copies-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.ws-home-copies-item { list-style: none; }
+.ws-home-copies { margin: 0 0 6px 23px; padding-left: 0; border-left: 1px solid var(--line); }
+.ws-home-copies .ws-home-row { min-height: 46px; }
 @media (hover: none) {
   .ws-home-row-actions { opacity: 1; }
 }
@@ -911,6 +921,8 @@ body[data-ds-dark-theme] .ws-root {
   .ws-home-open:not(.is-static) { grid-template-columns: auto minmax(0, 1fr); }
   .ws-home-meta { grid-column: 2; }
   .ws-home-meta .ws-home-when { min-width: 0; text-align: left; }
+  .ws-home-copies-word { display: none; }
+  .ws-home-copies-toggle { padding: 0 6px; }
 }
 
 .ws-transfer-banner { display: flex; gap: 12px; align-items: flex-start; padding: 10px 16px; background: var(--accent-soft); border-bottom: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line)); }
@@ -2668,7 +2680,8 @@ dialog.ws-dialog.is-closing::backdrop {
   .ws-cd-skeleton-card::after {
     animation: none !important;
   }
-  .ws-home-month-head > svg {
+  .ws-home-month-head > svg,
+  .ws-home-copies-toggle > svg {
     transition: none;
   }
   .ws-svg-type-option:hover,

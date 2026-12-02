@@ -3966,6 +3966,8 @@ function DraftHome({ data }) {
   const [query, setQuery] = React.useState('')
   const [tab, setTab] = React.useState('active')
   const [openMonths, setOpenMonths] = React.useState({})
+  const [olderOpen, setOlderOpen] = React.useState(null)
+  const [openFamilies, setOpenFamilies] = React.useState({})
   const [deleteTarget, setDeleteTarget] = React.useState(null)
   const pending = useStudio(s => s.pending)
   const insights = useStudio(s => s.insights)
@@ -4067,6 +4069,22 @@ function DraftHome({ data }) {
       ) : null}
     </span>
   )
+  const activeRow = ({ draft, status }, toggle = null) => (
+    <li className="ws-home-row ws-calm-row" key={draft.id}>
+      <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(draft)}>
+        <ReadyRing done={draft.readiness?.done ?? 0} total={draft.readiness?.total ?? 0} size={18} />
+        <span className="ws-home-title">{draft.title}</span>
+        <span className="ws-home-meta">
+          <span className={`ws-home-status is-${status.tone}`}>
+            {status.tone !== 'none' ? <i className={`ws-home-dot is-${status.tone}`} aria-hidden="true" /> : null}{status.text}
+          </span>
+          <span className="ws-home-when">{formatShortDate(draft.updatedAt)}</span>
+        </span>
+      </button>
+      {toggle}
+      {rowActions(draft)}
+    </li>
+  )
   const ready = featured?.readiness
   return (
     <main className="ws-draft-home">
@@ -4126,28 +4144,44 @@ function DraftHome({ data }) {
               </button>
             </div>
           ) : null}
-          {tab === 'active' ? home.groups.map(group => (
-            <div className="ws-home-group" key={group.id}>
-              <span className="ws-home-group-label">{group.label} · {group.rows.length}</span>
-              <ul className="ws-home-list">
-                {group.rows.map(({ draft, status }) => (
-                  <li className="ws-home-row ws-calm-row" key={draft.id}>
-                    <button type="button" className="ws-home-open" disabled={Boolean(pending)} onClick={() => open(draft)}>
-                      <ReadyRing done={draft.readiness?.done ?? 0} total={draft.readiness?.total ?? 0} size={18} />
-                      <span className="ws-home-title">{draft.title}</span>
-                      <span className="ws-home-meta">
-                        <span className={`ws-home-status is-${status.tone}`}>
-                          {status.tone !== 'none' ? <i className={`ws-home-dot is-${status.tone}`} aria-hidden="true" /> : null}{status.text}
-                        </span>
-                        <span className="ws-home-when">{formatShortDate(draft.updatedAt)}</span>
-                      </span>
-                    </button>
-                    {rowActions(draft)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )) : null}
+          {tab === 'active' ? home.groups.map(group => {
+            // 「更早的草稿」和同名簇：有搜索词时全部展开且点击不改记忆；否则用户切换过的按切换结果
+            const groupOpen = !group.collapsible || home.hasQuery || (olderOpen ?? group.defaultOpen)
+            return (
+              <div className="ws-home-group" key={group.id}>
+                {group.collapsible ? (
+                  <button type="button" className="ws-home-month-head ws-home-fold-head ws-calm-row" aria-expanded={groupOpen}
+                    onClick={() => { if (!home.hasQuery) setOlderOpen(!groupOpen) }}>
+                    <span><strong>{group.label}</strong><span>{group.draftCount} 篇</span></span>
+                    <Icon name="down" size={16} />
+                  </button>
+                ) : <span className="ws-home-group-label">{group.label} · {group.draftCount}</span>}
+                {groupOpen ? (
+                  <ul className="ws-home-list">
+                    {group.rows.map(row => {
+                      const familyOpen = home.hasQuery || Boolean(openFamilies[row.familyKey])
+                      return (
+                        <React.Fragment key={row.draft.id}>
+                          {activeRow(row, row.copies.length ? (
+                            <button type="button" className="ws-home-copies-toggle" aria-expanded={familyOpen}
+                              aria-label={`另有 ${row.copies.length} 篇同名稿：${row.draft.title}`}
+                              onClick={() => { if (!home.hasQuery) setOpenFamilies(prev => ({ ...prev, [row.familyKey]: !familyOpen })) }}>
+                              <span className="ws-home-copies-word">另有 </span>{row.copies.length} 篇<Icon name="down" size={14} />
+                            </button>
+                          ) : null)}
+                          {row.copies.length && familyOpen ? (
+                            <li className="ws-home-copies-item">
+                              <ul className="ws-home-list ws-home-copies">{row.copies.map(copy => activeRow(copy))}</ul>
+                            </li>
+                          ) : null}
+                        </React.Fragment>
+                      )
+                    })}
+                  </ul>
+                ) : null}
+              </div>
+            )
+          }) : null}
           {tab === 'published' ? home.months.map((month, index) => {
             const isOpen = monthOpen(month.id, index)
             return (
