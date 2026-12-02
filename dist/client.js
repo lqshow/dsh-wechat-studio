@@ -3803,6 +3803,10 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-day:has(.ws-sched-card-menu[open]), .ws-sched-row:has(.ws-sched-card-menu[open]) { z-index: 3; }
 /* \u60AC\u505C\u624D\u51FA\u73B0\u7684\u64CD\u4F5C\u6D6E\u5728\u884C\u5C3E\u3001\u76D6\u4F4F\u72B6\u6001\u6587\u5B57\uFF0C\u4E0D\u5360\u884C\u5BBD\uFF0C\u6807\u9898\u4E0D\u88AB\u6324\u6362\u884C\uFF1B\u8FC7\u70B9\u6761\u76EE\u7684\u64CD\u4F5C\u5E38\u663E\u3001\u7559\u5728\u884C\u5185\u3002 */
 .ws-sched-row:not(.is-overdue) > .ws-sched-row-actions { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); padding-left: 8px; border-radius: 8px; background: var(--hover); }
+/* \u6D6E\u51FA\u7684\u64CD\u4F5C\u6761\u5E95\u8272\u662F\u534A\u900F\u660E\u7684\uFF0C\u538B\u5728\u72B6\u6001\u6587\u5B57\u4E0A\u4F1A\u53E0\u5B57\uFF0C\u6240\u4EE5\u64CD\u4F5C\u6761\u51FA\u73B0\u65F6\u628A\u72B6\u6001\u6587\u5B57\u85CF\u8D77\u6765\u3002 */
+@media (hover: hover) { @container sched (min-width: 761px) {
+  .ws-sched-row:not(.is-overdue):is(:hover, :focus-within, :has(.ws-sched-card-menu[open])) > .ws-sched-row-status { visibility: hidden; }
+} }
 .ws-sched-act { height: 44px; display: inline-flex; align-items: center; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; font-weight: 500; color: var(--ink2); text-decoration: none; white-space: nowrap; cursor: pointer; }
 .ws-sched-act:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .ws-sched-act.is-primary { padding: 0 12px; background: var(--ink); color: var(--bg); }
