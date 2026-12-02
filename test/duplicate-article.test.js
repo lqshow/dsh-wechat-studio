@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createArticle } from '../src/article.js'
 import { readCover } from '../src/cover.js'
+import { copyTitle, stripCopySuffix } from '../src/duplicate-article.js'
 import { createHandler } from '../src/host.js'
 import { readInlineImage, saveInlineImage } from '../src/inline-assets.js'
 import { Store } from '../src/store.js'
@@ -215,4 +216,27 @@ test('落盘失败时回滚内存状态并清理已复制的封面和插图文�
   assert.equal(state.currentId, sourceId)
   assert.deepEqual(await readdir(join(root, 'covers')), [`${coverId}.png`])
   assert.deepEqual(await readdir(join(root, 'inline-images')), [`${assetId}.png`])
+})
+
+test('副本标题：剥掉末尾的副本标记，重复复制时按编号顺延，不再套娃', () => {
+  assert.equal(stripCopySuffix('原稿（副本）'), '原稿')
+  assert.equal(stripCopySuffix('原稿 (副本 2) （副本）'), '原稿')
+  assert.equal(stripCopySuffix('副本的写法'), '副本的写法')
+  assert.equal(copyTitle({ title: '原稿' }), '原稿（副本）')
+  assert.equal(copyTitle({ title: '原稿' }, ['原稿', '原稿（副本）']), '原稿（副本 2）')
+  assert.equal(copyTitle({ title: '原稿（副本）' }, ['原稿', '原稿（副本）']), '原稿（副本 2）')
+  assert.equal(copyTitle({ title: '原稿（副本）（副本）' }, ['原稿（副本）', '原稿（副本 2）']), '原稿（副本 3）')
+  assert.equal(copyTitle({ title: '' }), '')
+  const long = copyTitle({ title: '长'.repeat(90) }, ['长'.repeat(76) + '（副本）'])
+  assert.ok(long.endsWith('（副本 2）'))
+  assert.ok(long.length <= 80)
+})
+
+test('接口创建副本时参考工作区已有标题顺延编号', async () => {
+  const source = createArticle({ markdown: '# 原稿\n\n正文' })
+  const { store, request } = await setup(source)
+  assert.equal((await request('articles/duplicate', { id: source.id })).body.current.title, '原稿（副本）')
+  const copy = (await store.read()).currentId
+  assert.equal((await request('articles/duplicate', { id: copy })).body.current.title, '原稿（副本 2）')
+  assert.equal((await request('articles/duplicate', { id: source.id })).body.current.title, '原稿（副本 3）')
 })

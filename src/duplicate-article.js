@@ -21,10 +21,28 @@ function fitTitle(base, suffix, max = 80) {
   return out + suffix
 }
 
-function copyTitle(article) {
+// 与 client/draft-home-model.js 的 COPY_SUFFIX 同一规则：末尾的（副本）/(副本 2) 等标记
+const COPY_SUFFIX = /\s*[（(]\s*副本(?:\s*\d+)?\s*[）)]\s*$/
+
+/** 剥掉标题末尾连续的副本标记，得到原稿标题。 */
+export function stripCopySuffix(title) {
+  let out = String(title ?? '').trim()
+  while (COPY_SUFFIX.test(out)) out = out.replace(COPY_SUFFIX, '')
+  return out
+}
+
+/** 副本标题：首个副本叫「原稿（副本）」，此后按「（副本 2）」「（副本 3）」顺延到第一个没被占用的编号。 */
+export function copyTitle(article, existingTitles = []) {
   const title = String(article.title ?? '').trim()
   if (!title) return ''
-  return fitTitle(title, '（副本）')
+  const base = stripCopySuffix(title) || title
+  const taken = new Set(existingTitles.map(item => String(item ?? '').trim()))
+  const first = fitTitle(base, '（副本）')
+  if (base === title && !taken.has(first)) return first
+  for (let n = 2; ; n++) {
+    const next = fitTitle(base, `（副本 ${n}）`)
+    if (!taken.has(next)) return next
+  }
 }
 
 async function copyAssets(root, directory, entries, allowedFormats) {
@@ -86,7 +104,7 @@ export async function duplicateArticle(root, source, options = {}) {
   const article = structuredClone(source)
   const blockIds = new Map(source.blocks.map(block => [block.id, newId()]))
   Object.assign(article, {
-    id: newId('a'), createdAt: now, updatedAt: now, title: copyTitle(source), hook: null,
+    id: newId('a'), createdAt: now, updatedAt: now, title: copyTitle(source, options?.existingTitles), hook: null,
     blocks: source.blocks.map(block => ({ ...structuredClone(block), id: blockIds.get(block.id), check: null })),
     chat: [], history: [], zhuque: { round: 0, lastAt: null }, lastView: 'paper',
     coverRuns: runs.map(run => ({

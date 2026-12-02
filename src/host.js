@@ -1603,7 +1603,7 @@ export async function route(deps, req, res) {
             throw Object.assign(new Error('请等封面生成、图片转存或插图任务完成后再创建副本。'), { status: 409 })
           }
           const latestBrief = resolveSponsoredBrief(source, prepState)
-          const duplicated = await duplicateArticle(store.root, source, { sponsoredSnapshot: latestBrief })
+          const duplicated = await duplicateArticle(store.root, source, { sponsoredSnapshot: latestBrief, existingTitles: state.articles.map(article => article.title) })
           const prevCurrentId = state.currentId
           cleanup = duplicated.cleanup
           rollback = () => {
