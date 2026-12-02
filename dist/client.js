@@ -7430,7 +7430,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   margin: 0;
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--ink2);
 }
 .ws-ctx-group ul {
   display: flex;
@@ -7453,7 +7453,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   display: inline-block;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--ink2);
 }
 .ws-ctx-result.is-repeat {
   color: var(--ink);
@@ -7464,7 +7464,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   padding-left: 10px;
   border-left: 2px solid var(--line);
   font-size: 13px;
-  color: var(--muted);
+  color: var(--ink2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
