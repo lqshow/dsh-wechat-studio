@@ -16,86 +16,134 @@ export function canDeleteDraft(draft) {
   return Boolean(draft?.archivedAt)
 }
 
-function padIssue(num) {
-  return String(Math.max(1, num)).padStart(2, '0')
+export const HOME_TABS = [['active', '进行中'], ['published', '已发布'], ['archived', '已归档']]
+
+const MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月']
+const pad = value => String(value).padStart(2, '0')
+const parseTime = value => (value ? Date.parse(value) : Number.NaN)
+const clock = date => `${pad(date.getHours())}:${pad(date.getMinutes())}`
+
+/** 复盘数据趋势里每篇稿件的阅读数；同一篇对上多行时取最大值。 */
+export function readsByDraft(insights) {
+  const reads = new Map()
+  const rows = Array.isArray(insights?.articles) ? insights.articles : []
+  for (const row of rows) {
+    if (!row?.articleId || !Number.isFinite(row.reads)) continue
+    reads.set(row.articleId, Math.max(reads.get(row.articleId) ?? row.reads, row.reads))
+  }
+  return reads
 }
 
-function parseTime(value) {
-  if (!value) return Number.NaN
-  return Date.parse(value)
+/** 列表行右侧的状态。tone: 'bad' 警示色圆点 | 'ink' 深色圆点 | 'none' 无圆点。 */
+export function draftStatus(draft, now = Date.now()) {
+  if ((draft?.review ?? 0) > 0) return { tone: 'bad', text: `标红 ${draft.review} 段` }
+  const at = parseTime(draft?.scheduledFor)
+  if (Number.isFinite(at)) {
+    if (at < now) return { tone: 'bad', text: '已过点，待确认' }
+    const date = new Date(at)
+    const today = new Date(now)
+    const sameDay = date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()
+    return { tone: 'ink', text: `${sameDay ? '今天' : `${date.getMonth() + 1} 月 ${date.getDate()} 日`} ${clock(date)} 发` }
+  }
+  if (isDraftReady(draft)) return { tone: 'ink', text: '已就绪，还没排期' }
+  return { tone: 'none', text: '在写' }
+}
+
+/** 「继续写」卡片里圆环旁的第二行字。 */
+export function readinessHint(draft) {
+  if (isDraftReady(draft)) return '可以排期了'
+  const missing = (Array.isArray(draft?.readiness?.items) ? draft.readiness.items : []).filter(item => !item.done).map(item => item.label)
+  return missing.length ? `还差${missing.join('、')}` : ''
+}
+
+function monthOf(value, now) {
+  const at = parseTime(value)
+  if (!Number.isFinite(at)) return { id: 'unknown', label: '日期不明', at: Number.NaN, date: '' }
+  const date = new Date(at)
+  const year = date.getFullYear()
+  const name = MONTHS[date.getMonth()]
+  return {
+    id: `${year}-${pad(date.getMonth() + 1)}`,
+    label: year === new Date(now).getFullYear() ? name : `${year} 年 ${name}`,
+    at,
+    date: `${pad(date.getMonth() + 1)}/${pad(date.getDate())}`,
+  }
 }
 
 /**
- * 汇总稿面首页所需的刊号、统计 KPI、下一班排期、精选头版与筛选后的列表。
+ * 稿面首页的页签计数、「继续写」稿件，以及当前页签（进行中/已发布/已归档）搜索后的列表。
  * @param {Array<object>} articles
- * @param {{ currentId?: string | null, filter?: 'all' | 'review' | 'ready' | 'archived', query?: string, now?: number }} [options]
+ * @param {{ currentId?: string|null, tab?: 'active'|'published'|'archived', query?: string, reads?: Map<string, number>, now?: number }} [options]
  */
-export function summarizeDraftHome(articles = [], { currentId = null, filter = 'all', query = '', now = Date.now() } = {}) {
-  const list = Array.isArray(articles) ? articles : []
-  const activeRaw = list.filter(item => !item.archivedAt)
-  const archivedRaw = list
+export function buildDraftHome(articles = [], { currentId = null, tab = 'active', query = '', reads = new Map(), now = Date.now() } = {}) {
+  const list = (Array.isArray(articles) ? articles : []).filter(Boolean)
+  const active = list.filter(item => !item.archivedAt && !item.publishedAt)
+  const published = list.filter(item => !item.archivedAt && item.publishedAt)
+  const archivedAll = list
     .filter(item => item.archivedAt)
     .sort((a, b) => String(b.archivedAt).localeCompare(String(a.archivedAt)))
 
-  const active = activeRaw.map((item, idx) => ({
-    ...item,
-    issueNo: padIssue(activeRaw.length - idx),
-  }))
-  const archived = archivedRaw.map((item, idx) => ({
-    ...item,
-    issueNo: padIssue(archivedRaw.length - idx),
-  }))
-
-  const readyItems = active.filter(item => !item.publishedAt && isDraftReady(item))
-  const reviewItems = active.filter(item => (item.review ?? 0) > 0)
-  const scheduledItems = active
-    .filter(item => !item.publishedAt && Number.isFinite(parseTime(item.scheduledFor)))
-    .map(item => ({ draft: item, at: parseTime(item.scheduledFor) }))
-    .sort((a, b) => a.at - b.at)
-
-  const upcoming = scheduledItems.find(entry => entry.at >= now)
-  const nextScheduled = upcoming
-    ? { draft: upcoming.draft, at: upcoming.at, overdue: false }
-    : scheduledItems.length
-      ? { draft: scheduledItems.at(-1).draft, at: scheduledItems.at(-1).at, overdue: true }
-      : null
-
-  const featured = active.find(item => item.id === currentId) ?? active[0] ?? null
-
-  const base = filter === 'archived'
-    ? archived
-    : filter === 'review'
-      ? reviewItems
-      : filter === 'ready'
-        ? readyItems
-        : active
-
   const terms = String(query ?? '').normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean)
   const hasQuery = terms.length > 0
-  const items = hasQuery
-    ? base.filter(draft => {
-      const normalized = String(draft.title ?? '').normalize('NFKC').toLowerCase()
-      return terms.every(term => normalized.includes(term))
-    })
-    : base
+  const match = hasQuery
+    ? item => {
+      const title = String(item.title ?? '').normalize('NFKC').toLowerCase()
+      return terms.every(term => title.includes(term))
+    }
+    : () => true
+
+  const groups = []
+  const months = []
+  let archived = []
+
+  if (tab === 'active') {
+    const rows = active.filter(match).map(draft => ({ draft, at: parseTime(draft.scheduledFor) }))
+    const toRow = ({ draft }) => ({ draft, status: draftStatus(draft, now) })
+    const scheduled = rows.filter(row => Number.isFinite(row.at)).sort((a, b) => a.at - b.at).map(toRow)
+    const writing = rows.filter(row => !Number.isFinite(row.at)).map(toRow)
+    if (scheduled.length) groups.push({ id: 'scheduled', label: '已排期', rows: scheduled })
+    if (writing.length) groups.push({ id: 'writing', label: '在写', rows: writing })
+  } else if (tab === 'published') {
+    const max = Math.max(0, ...published.map(item => reads.get(item.id) ?? 0))
+    const byMonth = new Map()
+    for (const draft of published.filter(match)) {
+      const month = monthOf(draft.publishedAt, now)
+      const count = reads.get(draft.id)
+      const value = Number.isFinite(count) ? count : null
+      const row = { draft, at: month.at, date: month.date, reads: value, ratio: value !== null && max > 0 ? value / max : null, top: false }
+      if (!byMonth.has(month.id)) byMonth.set(month.id, { id: month.id, label: month.label, rows: [] })
+      byMonth.get(month.id).rows.push(row)
+    }
+    const ordered = [...byMonth.values()].sort((a, b) => (a.id === 'unknown') - (b.id === 'unknown') || b.id.localeCompare(a.id))
+    for (const month of ordered) {
+      month.rows.sort((a, b) => (b.at || 0) - (a.at || 0))
+      const known = month.rows.filter(row => row.reads !== null)
+      const peak = Math.max(0, ...known.map(row => row.reads))
+      for (const row of month.rows) row.top = row.reads !== null && row.reads > 0 && row.reads === peak
+      const total = known.reduce((sum, row) => sum + row.reads, 0)
+      const readsText = !known.length ? '' : `${total.toLocaleString('en-US')} 阅读${known.length < month.rows.length ? `（${known.length} 篇有数据）` : ''}`
+      months.push({
+        id: month.id,
+        label: month.label,
+        count: month.rows.length,
+        readsText,
+        rows: month.rows.map(({ at, ...row }) => row),
+      })
+    }
+  } else if (tab === 'archived') {
+    archived = archivedAll.filter(match)
+  }
+
+  const empty = tab === 'active' ? !groups.length : tab === 'published' ? !months.length : !archived.length
+  const featured = active.find(item => item.id === currentId) ?? active[0] ?? null
 
   return {
-    stats: {
-      activeCount: active.length,
-      archivedCount: archived.length,
-      readyCount: readyItems.length,
-      reviewCount: reviewItems.length,
-      scheduledCount: scheduledItems.length,
-    },
-    filterCounts: {
-      all: active.length,
-      review: reviewItems.length,
-      ready: readyItems.length,
-      archived: archived.length,
-    },
-    nextScheduled,
+    counts: { active: active.length, published: published.length, archived: archivedAll.length },
     featured,
-    items,
     hasQuery,
+    empty,
+    groups,
+    months,
+    archived,
   }
 }

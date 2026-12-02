@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canDeleteDraft, isDraftReady, readMinutes, summarizeDraftHome } from '../client/draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, draftStatus, HOME_TABS, isDraftReady, readinessHint, readMinutes, readsByDraft } from '../client/draft-home-model.js'
 
 const makeReadiness = doneCount => ({
   done: doneCount,
@@ -25,49 +25,104 @@ test('canDeleteDraft 仅允许已归档稿件删除', () => {
   assert.equal(canDeleteDraft({ id: 'a4', archivedAt: '2026-11-19T08:00:00Z' }), true)
 })
 
-test('summarizeDraftHome 准确统计 KPI、刊号、精选稿与下一班排期', () => {
-  const now = Date.parse('2026-11-21T10:00:00Z')
+
+const NOW = new Date(2026, 11, 2, 18, 0).getTime()
+const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
+const STEPS = ['正文', '标题', '质检', '封面', '横幅']
+const ready = done => ({ done, total: 5, items: STEPS.map((label, i) => ({ id: label, label, done: i < done })) })
+const draft = (id, extra = {}) => ({ id, title: `稿 ${id}`, updatedAt: at(2026, 12, 1), chars: 1000, review: 0, archivedAt: null, publishedAt: null, scheduledFor: null, readiness: ready(2), ...extra })
+
+test('页签：三个阶段互斥，数量不受搜索影响', () => {
+  assert.deepEqual(HOME_TABS, [['active', '进行中'], ['published', '已发布'], ['archived', '已归档']])
   const articles = [
-    { id: 'a1', title: '最新稿', updatedAt: '2026-11-21T09:00:00Z', chars: 2000, review: 0, readiness: makeReadiness(5), scheduledFor: '2026-11-23T12:00:00Z' },
-    { id: 'a2', title: '待质检稿', updatedAt: '2026-11-21T08:00:00Z', chars: 1800, review: 6, readiness: makeReadiness(3), scheduledFor: '2026-11-22T08:00:00Z' },
-    { id: 'a3', title: '已发稿', updatedAt: '2026-11-20T08:00:00Z', chars: 1500, review: 0, readiness: makeReadiness(5), publishedAt: '2026-11-20T12:00:00Z', scheduledFor: '2026-11-20T12:00:00Z' },
-    { id: 'a4', title: '归档旧稿', updatedAt: '2026-11-18T08:00:00Z', archivedAt: '2026-11-19T08:00:00Z', chars: 900, review: 0, readiness: makeReadiness(2) },
+    draft('w1'), draft('s1', { scheduledFor: at(2026, 12, 5, 20) }),
+    draft('p1', { publishedAt: at(2026, 11, 22) }),
+    draft('x1', { archivedAt: at(2026, 11, 1) }), draft('x2', { archivedAt: at(2026, 11, 3), publishedAt: at(2026, 10, 1) }),
   ]
-  const res = summarizeDraftHome(articles, { currentId: 'a2', now })
-  assert.deepEqual(res.stats, {
-    activeCount: 3,
-    archivedCount: 1,
-    readyCount: 1, // a3 已发表不计入待发就绪
-    reviewCount: 1,
-    scheduledCount: 2, // a1 与 a2，不含已发表的 a3
-  })
-  assert.equal(res.featured.id, 'a2')
-  assert.equal(res.featured.issueNo, '02')
-  assert.equal(res.items[0].issueNo, '03')
-  assert.equal(res.nextScheduled.draft.id, 'a2')
-  assert.equal(res.nextScheduled.overdue, false)
+  const home = buildDraftHome(articles, { query: '不存在', now: NOW })
+  assert.deepEqual(home.counts, { active: 2, published: 1, archived: 2 })
+  assert.equal(home.hasQuery, true)
+  assert.equal(home.empty, true)
+  assert.deepEqual(buildDraftHome(undefined).counts, { active: 0, published: 0, archived: 0 })
+  assert.deepEqual(buildDraftHome(articles, { tab: 'archived', now: NOW }).archived.map(d => d.id), ['x2', 'x1'])
 })
 
-test('summarizeDraftHome 支持筛选标签、NFKC 搜索与过点排期回退', () => {
-  const now = Date.parse('2026-11-25T10:00:00Z')
+test('继续写：只在未归档未发布的稿件里选，优先当前稿件', () => {
+  const articles = [draft('p1', { publishedAt: at(2026, 11, 22) }), draft('w1'), draft('w2'), draft('x1', { archivedAt: at(2026, 11, 1) })]
+  assert.equal(buildDraftHome(articles, { currentId: 'w2', now: NOW }).featured.id, 'w2')
+  assert.equal(buildDraftHome(articles, { currentId: 'p1', now: NOW }).featured.id, 'w1')
+  assert.equal(buildDraftHome(articles, { currentId: 'x1', now: NOW }).featured.id, 'w1')
+  assert.equal(buildDraftHome([articles[0], articles[3]], { now: NOW }).featured, null)
+})
+
+test('进行中：已排期按发出时间升序在前，在写保持原顺序，空组不出现', () => {
   const articles = [
-    { id: 'a1', title: 'ＤＳＨ 插件实测', updatedAt: '2026-11-21T09:00:00Z', chars: 2000, review: 3, readiness: makeReadiness(3), scheduledFor: '2026-11-22T08:00:00Z' },
-    { id: 'a2', title: '纯技术复盘', updatedAt: '2026-11-21T08:00:00Z', chars: 1500, review: 0, readiness: makeReadiness(5) },
-    { id: 'a3', title: '归档 1', updatedAt: '2026-11-18T08:00:00Z', archivedAt: '2026-11-19T08:00:00Z', chars: 500, review: 0, readiness: makeReadiness(2) },
-    { id: 'a4', title: '归档 2', updatedAt: '2026-11-17T08:00:00Z', archivedAt: '2026-11-20T08:00:00Z', chars: 600, review: 0, readiness: makeReadiness(2) },
+    draft('w1'), draft('s-late', { scheduledFor: at(2026, 12, 5, 20) }), draft('w2'),
+    draft('s-soon', { scheduledFor: at(2026, 12, 2, 23, 30) }), draft('s-past', { scheduledFor: at(2026, 12, 1, 8) }),
   ]
-  const byReview = summarizeDraftHome(articles, { filter: 'review', now })
-  assert.deepEqual(byReview.items.map(x => x.id), ['a1'])
-  assert.equal(byReview.nextScheduled.draft.id, 'a1')
-  assert.equal(byReview.nextScheduled.overdue, true)
+  const { groups } = buildDraftHome(articles, { now: NOW })
+  assert.deepEqual(groups.map(g => [g.id, g.label, g.rows.map(r => r.draft.id)]), [
+    ['scheduled', '已排期', ['s-past', 's-soon', 's-late']],
+    ['writing', '在写', ['w1', 'w2']],
+  ])
+  assert.deepEqual(groups[0].rows[1].status, { tone: 'ink', text: '今天 23:30 发' })
+  assert.deepEqual(buildDraftHome([draft('w1')], { now: NOW }).groups.map(g => g.id), ['writing'])
+})
 
-  const byReady = summarizeDraftHome(articles, { filter: 'ready', now })
-  assert.deepEqual(byReady.items.map(x => x.id), ['a2'])
+test('行状态：按顺序取第一条符合的', () => {
+  assert.deepEqual(draftStatus(draft('a', { review: 3, scheduledFor: at(2026, 12, 5, 20) }), NOW), { tone: 'bad', text: '标红 3 段' })
+  assert.deepEqual(draftStatus(draft('b', { scheduledFor: at(2026, 12, 1, 8) }), NOW), { tone: 'bad', text: '已过点，待确认' })
+  assert.deepEqual(draftStatus(draft('c', { scheduledFor: at(2026, 12, 5, 20) }), NOW), { tone: 'ink', text: '12 月 5 日 20:00 发' })
+  assert.deepEqual(draftStatus(draft('d', { scheduledFor: at(2026, 12, 2, 23, 5) }), NOW), { tone: 'ink', text: '今天 23:05 发' })
+  assert.deepEqual(draftStatus(draft('e', { readiness: ready(5) }), NOW), { tone: 'ink', text: '已就绪，还没排期' })
+  assert.deepEqual(draftStatus(draft('f'), NOW), { tone: 'none', text: '在写' })
+  assert.deepEqual(draftStatus(draft('g', { readiness: undefined, scheduledFor: '不是日期' }), NOW), { tone: 'none', text: '在写' })
+})
 
-  const byArchived = summarizeDraftHome(articles, { filter: 'archived', now })
-  assert.deepEqual(byArchived.items.map(x => x.id), ['a4', 'a3'])
+test('就绪提示：列出还差的项，全过时提示可以排期，缺数据时为空', () => {
+  assert.equal(readinessHint(draft('a')), '还差质检、封面、横幅')
+  assert.equal(readinessHint(draft('b', { readiness: ready(5) })), '可以排期了')
+  assert.equal(readinessHint(draft('c', { readiness: undefined })), '')
+  assert.equal(readinessHint(draft('d', { readiness: { done: 0, total: 0, items: [] } })), '')
+})
 
-  const bySearch = summarizeDraftHome(articles, { filter: 'all', query: 'dsh 实测', now })
-  assert.equal(bySearch.hasQuery, true)
-  assert.deepEqual(bySearch.items.map(x => x.id), ['a1'])
+test('阅读数匹配：同一篇取最大值，忽略残缺行', () => {
+  const reads = readsByDraft({ articles: [{ articleId: 'p1', reads: 800 }, { articleId: 'p1', reads: 2100 }, { articleId: null, reads: 5 }, null, { articleId: 'p2' }] })
+  assert.deepEqual([...reads], [['p1', 2100]])
+  assert.equal(readsByDraft(null).size, 0)
+  assert.equal(readsByDraft({ articles: 'x' }).size, 0)
+})
+
+test('已发布按月归拢：新月份在前，月内新稿在前，日期不明的排最后', () => {
+  const articles = [
+    draft('n1', { publishedAt: at(2026, 11, 2) }), draft('n2', { publishedAt: at(2026, 11, 22) }), draft('n3', { publishedAt: at(2026, 11, 14) }),
+    draft('o1', { publishedAt: at(2026, 10, 8) }), draft('old', { publishedAt: at(2025, 11, 30) }), draft('bad', { publishedAt: '不是日期' }),
+    draft('arch', { publishedAt: at(2026, 11, 5), archivedAt: at(2026, 11, 6) }),
+  ]
+  const reads = new Map([['n1', 980], ['n2', 2100], ['o1', 4200], ['arch', 9999]])
+  const { months } = buildDraftHome(articles, { tab: 'published', reads, now: NOW })
+  assert.deepEqual(months.map(m => [m.id, m.label, m.count, m.readsText]), [
+    ['2026-11', '十一月', 3, '3,080 阅读（2 篇有数据）'],
+    ['2026-10', '十月', 1, '4,200 阅读'],
+    ['2025-11', '2025 年 十一月', 1, ''],
+    ['unknown', '日期不明', 1, ''],
+  ])
+  assert.deepEqual(months[0].rows.map(r => [r.draft.id, r.date, r.reads, r.ratio, r.top]), [
+    ['n2', '11/22', 2100, 0.5, true], ['n3', '11/14', null, null, false], ['n1', '11/02', 980, 980 / 4200, false],
+  ])
+  assert.equal(months[1].rows[0].top, true)
+  assert.equal(months[3].rows[0].date, '')
+})
+
+test('搜索：只筛当前页签，NFKC 归一，空的分组和月份不出现', () => {
+  const articles = [
+    draft('w1', { title: 'Ｃursor 实测' }), draft('s1', { title: '周报', scheduledFor: at(2026, 12, 5, 20) }),
+    draft('p1', { title: 'cursor 复盘', publishedAt: at(2026, 11, 22) }), draft('p2', { title: '别的', publishedAt: at(2026, 10, 8) }),
+  ]
+  const active = buildDraftHome(articles, { query: ' CURSOR ', now: NOW })
+  assert.deepEqual(active.groups.map(g => [g.id, g.rows.map(r => r.draft.id)]), [['writing', ['w1']]])
+  assert.equal(active.empty, false)
+  const published = buildDraftHome(articles, { tab: 'published', query: 'cursor', reads: new Map([['p1', 100], ['p2', 400]]), now: NOW })
+  assert.deepEqual(published.months.map(m => m.id), ['2026-11'])
+  assert.equal(published.months[0].rows[0].ratio, 0.25)
 })

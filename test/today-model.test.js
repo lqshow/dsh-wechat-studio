@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildToday, todayJump, TODAY_LIMIT } from '../client/today-model.js'
+import { buildToday, todayHeadline, todayJump, todayTone, TODAY_LIMIT } from '../client/today-model.js'
 
 const now = new Date(2026, 11, 2, 10, 0).getTime() // 本地 2026-12-02 10:00
 const at = (d, h = 20) => new Date(2026, 11, d, h, 0).toISOString()
@@ -138,4 +138,26 @@ test('todayJump 把动作转成界面状态补丁', () => {
   assert.equal(todayJump({ type: 'bag', bagId: 'b1' }), null)
   assert.equal(todayJump({ type: 'quality', draftId: 'a1' }), null)
   assert.equal(todayJump(null), null)
+})
+
+test('今日条目带发出时间，大字那句话按第一条生成', () => {
+  const now = new Date(2026, 11, 2, 18, 0).getTime()
+  const sched = (id, h, min) => ({ id, title: id, scheduledFor: new Date(2026, 11, 2, h, min).toISOString(), review: 0 })
+  const today = buildToday({ articles: [sched('a', 23, 5)], now })
+  assert.equal(today.items[0].time, '23:05')
+  assert.deepEqual(todayHeadline(today), { lead: '今天 23:05 有一篇要发，', rest: '其余都已就绪。' })
+  const two = buildToday({ articles: [sched('a', 23, 5), { id: 'r', title: 'r', review: 2 }], now })
+  assert.deepEqual(todayHeadline(two), { lead: '今天 23:05 有一篇要发，', rest: '还有 1 件事等你处理。' })
+  const overdue = buildToday({ articles: [sched('late', 8, 0), sched('a', 23, 5), { id: 'r', title: 'r', review: 2 }], now })
+  assert.deepEqual(todayHeadline(overdue), { lead: '有一篇已经过了发出时间，', rest: '还有 2 件事等你处理。' })
+  assert.deepEqual(todayHeadline(buildToday({ articles: [{ id: 'r', title: 'r', review: 2 }], now })), { lead: '有 1 件事等你处理。', rest: '' })
+  assert.deepEqual(todayHeadline(buildToday({ now })), { lead: '今天没有要赶的事。', rest: '' })
+  assert.deepEqual(todayHeadline(), { lead: '今天没有要赶的事。', rest: '' })
+  // 总数用未截断的 total，不是最多 6 条的 items。
+  assert.deepEqual(todayHeadline({ items: [{ kind: 'review' }], total: 9 }), { lead: '有 9 件事等你处理。', rest: '' })
+})
+
+test('今日条目的圆点样式', () => {
+  assert.deepEqual(['overdue', 'today', 'review', 'bag-due', 'ready', 'needs-data', 'experiment', '别的'].map(todayTone),
+    ['ink', 'ink', 'bad', 'bad', 'hollow', 'hollow', 'hollow', 'hollow'])
 })

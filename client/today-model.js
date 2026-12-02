@@ -40,7 +40,7 @@ function bagNote(days, sponsored) {
  * 汇总今日台条目。优先级：过点 → 今日要发 → 备稿临期 → 标红 → 就绪未排期 → 待导数据 → 尝试待结论。
  * 复盘视图为空或缺字段时，只是没有后两类。
  * @param {{ articles?: Array<object>, placeholders?: Array<object>, insights?: object | null, now?: number }} input
- * @returns {{ items: Array<{ id: string, kind: string, label: string, title: string, note: string, action: object }>, total: number }}
+ * @returns {{ items: Array<{ id: string, kind: string, label: string, title: string, note: string, time?: string, action: object }>, total: number }}
  */
 export function buildToday({ articles, placeholders, insights = null, now = Date.now() } = {}) {
   const active = (Array.isArray(articles) ? articles : []).filter(draft => draft && !draft.archivedAt)
@@ -60,7 +60,7 @@ export function buildToday({ articles, placeholders, insights = null, now = Date
   for (const { draft, at } of scheduled) {
     const date = new Date(at)
     if (at < now || dayKey(date) !== todayKey) continue
-    all.push({ id: `today:${draft.id}`, kind: 'today', label: '今日要发', title: draft.title, note: `今天 ${pad(date.getHours())}:${pad(date.getMinutes())} 发`, action: { type: 'schedule', draftId: draft.id } })
+    all.push({ id: `today:${draft.id}`, kind: 'today', label: '今日要发', title: draft.title, time: `${pad(date.getHours())}:${pad(date.getMinutes())}`, note: `今天 ${pad(date.getHours())}:${pad(date.getMinutes())} 发`, action: { type: 'schedule', draftId: draft.id } })
   }
 
   const bags = (Array.isArray(placeholders) ? placeholders : [])
@@ -109,4 +109,21 @@ export function buildToday({ articles, placeholders, insights = null, now = Date
   }
 
   return { items: all.slice(0, TODAY_LIMIT), total: all.length }
+}
+
+/** 首页大字那句话，分两半；rest 可能为空字符串。 */
+export function todayHeadline({ items = [], total = 0 } = {}) {
+  const first = items[0]
+  const rest = total > 1 ? `还有 ${total - 1} 件事等你处理。` : '其余都已就绪。'
+  if (first?.kind === 'overdue') return { lead: '有一篇已经过了发出时间，', rest }
+  if (first?.kind === 'today') return { lead: `今天 ${first.time} 有一篇要发，`, rest }
+  if (total > 0) return { lead: `有 ${total} 件事等你处理。`, rest: '' }
+  return { lead: '今天没有要赶的事。', rest: '' }
+}
+
+/** 条目前小圆点的样式。 */
+export function todayTone(kind) {
+  if (kind === 'overdue' || kind === 'today') return 'ink'
+  if (kind === 'review' || kind === 'bag-due') return 'bad'
+  return 'hollow'
 }
