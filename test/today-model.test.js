@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildToday, TODAY_LIMIT } from '../client/today-model.js'
+import { buildToday, todayJump, TODAY_LIMIT } from '../client/today-model.js'
 
 const now = new Date(2026, 11, 2, 10, 0).getTime() // 本地 2026-12-02 10:00
 const at = (d, h = 20) => new Date(2026, 11, d, h, 0).toISOString()
@@ -127,4 +127,15 @@ test('复盘视图缺字段时不抛错', () => {
   assert.deepEqual(buildToday({ now, articles: [], insights: { hasData: false } }).items, [])
   const broken = { details: [{ key: 'src', draftId: 'a1' }, null], experiments: [{ id: 'e', sourceKey: 'src', action: 'x', draftId: 'a2', result: null }, null], articles: [null] }
   assert.deepEqual(buildToday({ now, articles: [], insights: broken }).items, [])
+})
+
+test('todayJump 把动作转成界面状态补丁', () => {
+  assert.deepEqual(todayJump({ type: 'schedule', draftId: 'a1' }), { module: 'schedule', scheduleLocateId: 'a1' })
+  assert.deepEqual(todayJump({ type: 'schedule' }), { module: 'schedule', scheduleLocateId: null })
+  assert.deepEqual(todayJump({ type: 'insights' }), { module: 'insights', insightsOpen: null })
+  assert.deepEqual(todayJump({ type: 'insights-detail', key: 'src', experimentId: 'e1' }),
+    { module: 'insights', insightsOpen: { key: 'src', section: 'score', experiment: 'e1' } })
+  assert.equal(todayJump({ type: 'bag', bagId: 'b1' }), null)
+  assert.equal(todayJump({ type: 'quality', draftId: 'a1' }), null)
+  assert.equal(todayJump(null), null)
 })

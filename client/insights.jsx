@@ -3,7 +3,7 @@
 import React from 'react'
 import { articleWindow, compareArticle, diagnoseArticle, reviewHighlights } from './article-score.js'
 import { HOOKS, HOOK_IDS } from '../src/article.js'
-import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsight, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setInsightHook, useStudio } from './state.js'
+import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsight, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setInsightHook, setState, useStudio } from './state.js'
 import { apiUrl } from './runtime.js'
 import { AnimatedNumber, SlidingTabs, useDialogClose } from './motion.jsx'
 
@@ -665,6 +665,13 @@ export function InsightsView() {
   const openDetail = (key, section, peer, experiment) => setDetailView({ key, section, peer, experiment })
   const fileRef = React.useRef(null)
   React.useEffect(() => { loadInsights() }, [])
+  // 今日台留下的一次性信标：等复盘数据到位后再打开明细，否则弹窗找不到这份明细。
+  const insightsOpen = useStudio(s => s.insightsOpen)
+  React.useEffect(() => {
+    if (!insightsOpen || !insights) return
+    openDetail(insightsOpen.key, insightsOpen.section, null, insightsOpen.experiment)
+    setState({ insightsOpen: null })
+  }, [insightsOpen, insights])
 
   const pick = (dimension, id) => setFilter(cur => (cur && cur.dimension === dimension && cur.id === id ? null : { dimension, id }))
   const onFile = e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) importInsights(file) }

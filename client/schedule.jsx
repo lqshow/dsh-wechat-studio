@@ -404,6 +404,7 @@ export function ScheduleView({ data }) {
   const weekSlideClass = weekDir > 0 ? 'ws-slide-next' : weekDir < 0 ? 'ws-slide-prev' : ''
   const cardLocks = React.useRef(new Set())
   const pending = useStudio(s => s.pending)
+  const scheduleLocateId = useStudio(s => s.scheduleLocateId)
   React.useEffect(() => {
     const update = () => setNow(Date.now())
     const visible = () => { if (document.visibilityState === 'visible') update() }
@@ -477,6 +478,13 @@ export function ScheduleView({ data }) {
     setWeekKey(dayKey(mondayOf(new Date(pubSlot(draft)))))
     setLocateId(draft.id)
   }
+  // 今日台等外部入口留下的一次性信标：切到那一周并定位卡片，随后清空。
+  React.useEffect(() => {
+    if (!scheduleLocateId) return
+    const draft = data.articles.find(a => a.id === scheduleLocateId && !a.archivedAt)
+    if (draft && Number.isFinite(Date.parse(pubSlot(draft)))) locate(draft)
+    setState({ scheduleLocateId: null })
+  }, [scheduleLocateId])
   const savePublication = (draft, at) => withCardLock(draft.id, async () => {
     const path = draft.publishedAt ? 'articles/correct-publish' : 'articles/publish'
     if (!await act(path, { id: draft.id, at })) return false

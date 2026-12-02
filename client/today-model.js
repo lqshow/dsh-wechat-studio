@@ -5,6 +5,16 @@ import { isDraftReady } from './draft-home-model.js'
 
 export const TODAY_LIMIT = 6
 
+/** 把不需要先发请求的动作转成 setState 补丁；bag、quality 由组件另行处理，返回 null。 */
+export function todayJump(action) {
+  if (action?.type === 'schedule') return { module: 'schedule', scheduleLocateId: action.draftId ?? null }
+  if (action?.type === 'insights') return { module: 'insights', insightsOpen: null }
+  if (action?.type === 'insights-detail') {
+    return { module: 'insights', insightsOpen: { key: action.key, section: 'score', experiment: action.experimentId ?? null } }
+  }
+  return null
+}
+
 const DAY_MS = 86400000
 const BAG_WINDOW_DAYS = 3
 const DATA_MIN_DAYS = 7

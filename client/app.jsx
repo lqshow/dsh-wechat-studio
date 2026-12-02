@@ -3777,7 +3777,9 @@ function PaperModule({ data }) {
   const [review, setReview] = React.useState(null)
   const [reviewPulse, setReviewPulse] = React.useState(null)
   const pulseTimer = React.useRef(null)
-  const [side, setSide] = React.useState(null)
+  const [side, setSide] = React.useState(() => getState().sideTabSeed ?? null)
+  // 今日台留下的一次性信标：读进初始值后立即清空，不影响之后打开的稿件。
+  React.useEffect(() => { if (getState().sideTabSeed) setState({ sideTabSeed: null }) }, [])
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
   const [searchCase, setSearchCase] = React.useState(false)
