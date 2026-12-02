@@ -32,6 +32,7 @@ import { ScheduleView } from './schedule.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
 import { TodayStrip } from './today.jsx'
+import { InsightsContextCard } from './insights-context.jsx'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
 import { WritingStyleCard, WritingStyleWizard } from './writing-style.jsx'
@@ -2081,6 +2082,7 @@ function ArticleInfoPane({ article, cloudinaryReady }) {
   }
   return <>
     <SourceBagCard article={article} cloudinaryReady={cloudinaryReady} />
+    <InsightsContextCard article={article} />
     <section className="ws-sec">
       <div className="ws-sec-head">
         <h2 className="ws-pane-title">当前标题</h2>

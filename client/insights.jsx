@@ -407,7 +407,7 @@ function ReviewHighlights({ details, rows, range, onOpen, onImport }) {
   </section>
 }
 
-const EXPERIMENT_RESULTS = { repeat: '值得再试', observe: '继续观察', stop: '到此为止' }
+export const EXPERIMENT_RESULTS = { repeat: '值得再试', observe: '继续观察', stop: '到此为止' }
 
 function ExperimentCard({ experiment, source, details, drafts, pending, onSaved, reveal }) {
   const [action, setAction] = React.useState(experiment?.action ?? '')

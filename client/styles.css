@@ -4890,6 +4890,73 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   padding: 0;
 }
 
+/* 稿面侧栏：复盘回流卡 */
+.ws-ctx-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--card);
+}
+.ws-ctx-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ws-ctx-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-ctx-group + .ws-ctx-group {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.ws-ctx-group h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ws-ctx-group ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ws-ctx-action {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ws-ctx-actions {
+  display: flex;
+  gap: 12px;
+}
+.ws-ctx-result {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ws-ctx-result.is-repeat {
+  color: var(--ink);
+  font-weight: 650;
+}
+.ws-ctx-group blockquote {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 空白稿面引导卡 */
 .ws-blank-draft {
   display: flex;
