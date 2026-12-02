@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildDraftHome, canDeleteDraft, draftStatus, HOME_TABS, homeInsightsSource, isDraftReady, readinessHint, readMinutes, readsByDraft } from '../client/draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, draftFamilyKey, draftStatus, HOME_TABS, homeInsightsSource, isDraftReady, readinessHint, readMinutes, readsByDraft } from '../client/draft-home-model.js'
 
 const makeReadiness = doneCount => ({
   done: doneCount,
@@ -142,4 +142,60 @@ test('行状态跟着时间走：同一篇排期稿过了发出时间就变成�
   assert.deepEqual(status(new Date(2026, 11, 2, 19, 59).getTime()), { tone: 'ink', text: '今天 20:00 发' })
   assert.deepEqual(status(new Date(2026, 11, 2, 20, 1).getTime()), { tone: 'bad', text: '已过点，待确认' })
   assert.deepEqual(status(new Date(2026, 11, 1, 23, 59).getTime()), { tone: 'ink', text: '12 月 2 日 20:00 发' })
+})
+
+test('同名归拢的 key：剥掉全/半角副本标记、折叠空白，未起名的稿件不参与', () => {
+  assert.equal(draftFamilyKey('原稿（副本）'), '原稿')
+  assert.equal(draftFamilyKey(' 原稿  (副本 2)（副本） '), '原稿')
+  assert.equal(draftFamilyKey('Prompt   Tips（副本 12）'), 'prompt tips')
+  assert.equal(draftFamilyKey('ＡＢＣ'), 'abc')
+  for (const title of ['', '  ', '（副本）', '未命名', '未命名文章', '未命名稿件', '无标题（副本）', null]) assert.equal(draftFamilyKey(title), '')
+})
+
+test('在写：同名和副本收拢到最新一篇下面，已排期的不参与', () => {
+  const articles = [
+    draft('a', { title: '原稿', updatedAt: at(2026, 11, 30) }),
+    draft('s', { title: '原稿（副本 3）', scheduledFor: at(2026, 12, 5) }),
+    draft('b', { title: '另一篇' }),
+    draft('c', { title: '原稿（副本）', updatedAt: at(2026, 12, 2, 9) }),
+    draft('d', { title: '原稿 (副本 2)', updatedAt: at(2026, 12, 1) }),
+    draft('u1', { title: '' }),
+    draft('u2', { title: '' }),
+  ]
+  const { groups, counts } = buildDraftHome(articles, { now: NOW })
+  assert.equal(counts.active, 7)
+  assert.deepEqual(groups.map(g => [g.id, g.draftCount, g.rows.map(r => [r.draft.id, r.copies.map(c => c.draft.id)])]), [
+    ['scheduled', 1, [['s', []]]],
+    ['writing', 6, [['c', ['d', 'a']], ['b', []], ['u1', []], ['u2', []]]],
+  ])
+  assert.deepEqual(groups[1].rows[0].copies[0].status, { tone: 'none', text: '在写' })
+})
+
+test('在写按最近 7 天分层：更早的收进折叠组，标红的始终留在上面', () => {
+  const articles = [
+    draft('new', { updatedAt: at(2026, 11, 25, 18) }),
+    draft('old', { updatedAt: at(2026, 11, 20) }),
+    draft('flag', { updatedAt: at(2026, 10, 1), review: 2 }),
+    draft('bad-date', { updatedAt: 'not-a-date' }),
+    draft('fam', { title: '系列', updatedAt: at(2026, 12, 1) }),
+    draft('fam-old', { title: '系列（副本）', updatedAt: at(2026, 9, 1) }),
+    draft('s', { scheduledFor: at(2026, 12, 5) }),
+  ]
+  const { groups } = buildDraftHome(articles, { now: NOW })
+  assert.deepEqual(groups.map(g => [g.id, g.label, g.defaultOpen, g.rows.map(r => r.draft.id)]), [
+    ['scheduled', '已排期', undefined, ['s']],
+    ['writing', '在写', undefined, ['new', 'flag', 'fam']],
+    ['older', '更早的草稿', false, ['old', 'bad-date']],
+  ])
+  assert.equal(groups[1].draftCount, 4)
+  assert.equal(groups[2].collapsible, true)
+})
+
+test('只剩更早的草稿时默认展开；搜索先筛再归拢，能直接搜到副本', () => {
+  const old = [draft('o1', { title: '旧稿', updatedAt: at(2026, 9, 1) }), draft('o2', { title: '旧稿（副本）', updatedAt: at(2026, 9, 2) }), draft('o3', { title: '别的', updatedAt: at(2026, 9, 3) })]
+  const only = buildDraftHome(old, { now: NOW }).groups
+  assert.deepEqual(only.map(g => [g.id, g.defaultOpen]), [['older', true]])
+  const found = buildDraftHome(old, { now: NOW, query: '副本' })
+  assert.equal(found.counts.active, 3)
+  assert.deepEqual(found.groups.map(g => [g.id, g.rows.map(r => [r.draft.id, r.copies.length])]), [['older', [['o2', 0]]]])
 })

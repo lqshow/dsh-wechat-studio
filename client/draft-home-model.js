@@ -42,6 +42,37 @@ export function homeInsightsSource(insights, insightsRange) {
   return insights && insightsRange === 'all' ? 'store' : 'fetch'
 }
 
+/** 「在写」里近多少天动过的稿件算近期，其余收进「更早的草稿」。 */
+export const RECENT_DRAFT_DAYS = 7
+const DAY = 86400000
+// 与 src/duplicate-article.js 的 COPY_SUFFIX 同一规则
+const COPY_SUFFIX = /\s*[（(]\s*副本(?:\s*\d+)?\s*[）)]\s*$/
+const UNTITLED = new Set(['未命名', '未命名文章', '未命名稿件', '无标题'])
+
+/** 同名归拢的 key：NFKC、折叠空白、剥掉末尾副本标记后转小写；没起名的稿件返回 ''，不参与归拢。 */
+export function draftFamilyKey(title) {
+  let out = String(title ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')
+  while (COPY_SUFFIX.test(out)) out = out.replace(COPY_SUFFIX, '')
+  return UNTITLED.has(out) ? '' : out.toLowerCase()
+}
+
+/** 按 key 归拢（簇的位置取成员第一次出现的位置），簇内按 updatedAt 新到旧，最新一篇做主行。 */
+function groupFamilies(drafts, now) {
+  const clusters = []
+  const byKey = new Map()
+  for (const draft of drafts) {
+    const key = draftFamilyKey(draft.title)
+    if (!key) { clusters.push({ key, members: [draft] }); continue }
+    if (!byKey.has(key)) { byKey.set(key, { key, members: [] }); clusters.push(byKey.get(key)) }
+    byKey.get(key).members.push(draft)
+  }
+  const time = draft => { const t = parseTime(draft.updatedAt); return Number.isFinite(t) ? t : -Infinity }
+  return clusters.map(({ key, members }) => {
+    const [main, ...rest] = [...members].sort((a, b) => time(b) - time(a)).map(draft => ({ draft, status: draftStatus(draft, now) }))
+    return { ...main, familyKey: key, copies: rest, at: time(main.draft) }
+  })
+}
+
 /** 列表行右侧的状态。tone: 'bad' 警示色圆点 | 'ink' 深色圆点 | 'none' 无圆点。 */
 export function draftStatus(draft, now = Date.now()) {
   if ((draft?.review ?? 0) > 0) return { tone: 'bad', text: `标红 ${draft.review} 段` }
@@ -106,11 +137,20 @@ export function buildDraftHome(articles = [], { currentId = null, tab = 'active'
 
   if (tab === 'active') {
     const rows = active.filter(match).map(draft => ({ draft, at: parseTime(draft.scheduledFor) }))
-    const toRow = ({ draft }) => ({ draft, status: draftStatus(draft, now) })
+    const toRow = ({ draft }) => ({ draft, status: draftStatus(draft, now), copies: [] })
     const scheduled = rows.filter(row => Number.isFinite(row.at)).sort((a, b) => a.at - b.at).map(toRow)
-    const writing = rows.filter(row => !Number.isFinite(row.at)).map(toRow)
-    if (scheduled.length) groups.push({ id: 'scheduled', label: '已排期', rows: scheduled })
-    if (writing.length) groups.push({ id: 'writing', label: '在写', rows: writing })
+    const families = groupFamilies(rows.filter(row => !Number.isFinite(row.at)).map(row => row.draft), now)
+    // 主行近 7 天动过，或簇里有标红待处理的，留在上面；其余收进默认折叠的「更早的草稿」
+    const since = now - RECENT_DRAFT_DAYS * DAY
+    const isRecent = row => row.at >= since || [row, ...row.copies].some(item => item.status.tone === 'bad')
+    const writing = families.filter(isRecent).map(({ at, ...row }) => row)
+    const older = families.filter(row => !isRecent(row)).map(({ at, ...row }) => row)
+    const draftCount = list => list.reduce((sum, row) => sum + 1 + row.copies.length, 0)
+    if (scheduled.length) groups.push({ id: 'scheduled', label: '已排期', rows: scheduled, draftCount: scheduled.length })
+    if (writing.length) groups.push({ id: 'writing', label: '在写', rows: writing, draftCount: draftCount(writing) })
+    if (older.length) {
+      groups.push({ id: 'older', label: '更早的草稿', rows: older, draftCount: draftCount(older), collapsible: true, defaultOpen: !scheduled.length && !writing.length })
+    }
   } else if (tab === 'published') {
     const max = Math.max(0, ...published.map(item => reads.get(item.id) ?? 0))
     const byMonth = new Map()
