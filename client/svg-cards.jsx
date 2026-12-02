@@ -42,7 +42,8 @@ function previewDocument(html) {
 export function SvgCardFrame({ html, title = '动画卡片预览', replay = 0 }) {
   const height = /viewBox="0 0 750 ([\d.]+)"/.exec(html)?.[1] ?? '500'
   return <iframe key={replay} className="ws-svg-card-frame" style={{ aspectRatio: `750 / ${height}` }} title={title}
-    sandbox="" referrerPolicy="no-referrer" srcDoc={previewDocument(html)} />
+    // allow-scripts：Chrome 在空 sandbox 里不派发 SMIL 的 begin="click"；脚本仍被 previewDocument 的 CSP script-src 'none' 拦住
+    sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={previewDocument(html)} />
 }
 
 export function SvgCardBlock({ articleId, block, layoutPreferences }) {
