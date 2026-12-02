@@ -1,12 +1,12 @@
 import { addDays, dayKey, isOverdue, mondayOf, parseDay } from '../src/schedule-time.js'
 
-// 与 client/schedule-shared.jsx 的 pubSlot 保持一致（那是 .jsx，node:test 无法直接加载）
-const pubSlot = draft => draft.scheduledFor ?? draft.publishedAt
-
 export function safeDayKey(iso) {
   if (!iso) return null
   try { return dayKey(new Date(iso)) } catch { return null }
 }
+
+// 稿件落在哪个时刻：排期时间无效时退回发表时间（client/schedule-shared.jsx 转出同一个函数）
+export const pubSlot = draft => safeDayKey(draft.scheduledFor) ? draft.scheduledFor : draft.publishedAt
 
 export function countdown(at, now) {
   const diff = new Date(at).getTime() - now

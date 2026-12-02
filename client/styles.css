@@ -1194,7 +1194,7 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-dock-hint { margin: 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.6; color: var(--ink2); }
 .ws-sched-ring path { stroke: var(--line); }
 .ws-sched-ring path.is-done { stroke: var(--ok); }
-.ws-sched-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); font-size: 12px; }
+.ws-sched-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--hover); color: var(--ink); font-size: 12px; }
 .ws-sched-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: var(--calm-r-card); background: var(--card); color: var(--ink); box-shadow: 0 18px 48px rgb(0 0 0 / .22); }
 .ws-sched-picker:not([open]) { display: none; }
 .ws-sched-picker::backdrop { background: rgb(0 0 0 / .35); }
@@ -1286,7 +1286,9 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); }
 .ws-sched-hollow { flex: none; width: 18px; height: 18px; box-sizing: border-box; border: 1.5px dashed var(--ink2); border-radius: 50%; }
 .ws-sched-row-actions { flex: none; display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .15s ease; }
-.ws-sched-row:hover .ws-sched-row-actions, .ws-sched-row:focus-within .ws-sched-row-actions, .ws-sched-row.is-overdue .ws-sched-row-actions { opacity: 1; }
+.ws-sched-row:hover .ws-sched-row-actions, .ws-sched-row:focus-within .ws-sched-row-actions, .ws-sched-row.is-overdue .ws-sched-row-actions, .ws-sched-row-actions:has(> .ws-sched-card-menu[open]) { opacity: 1; }
+/* 「更多」展开时把所在行和所在天抬到后面的行、后面的天之上，否则菜单被它们盖住、点不到。 */
+.ws-sched-day:has(.ws-sched-card-menu[open]), .ws-sched-row:has(.ws-sched-card-menu[open]) { z-index: 3; }
 /* 悬停才出现的操作浮在行尾、盖住状态文字，不占行宽，标题不被挤换行；过点条目的操作常显、留在行内。 */
 .ws-sched-row:not(.is-overdue) > .ws-sched-row-actions { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); padding-left: 8px; border-radius: 8px; background: var(--hover); }
 .ws-sched-act { height: 44px; display: inline-flex; align-items: center; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; font-weight: 500; color: var(--ink2); text-decoration: none; white-space: nowrap; cursor: pointer; }

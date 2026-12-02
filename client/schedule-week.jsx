@@ -1,12 +1,29 @@
 // 排期页的周清单：一周七行，每行一天，条目是行式列表（与稿面首页同一套安静的行样式）。
 import React from 'react'
-import { countdown, safeDayKey } from './schedule-week-model.js'
+import { countdown, pubSlot, safeDayKey } from './schedule-week-model.js'
 import { coverUrl, dateLabel, Icon, openDraft, ReadinessRing, timeLabel, weekdayName } from './schedule-shared.jsx'
 
-// 点了菜单里的任一项就收起菜单。窄屏时整行操作都收进一个常显的「更多」（ws-sched-row-narrow），宽屏时它隐藏。
+// 点了菜单里的任一项、点菜单外、按 Esc、Tab 移出菜单，都收起菜单。窄屏时整行操作都收进一个常显的「更多」（ws-sched-row-narrow），宽屏时它隐藏。
 function CardMenu({ className = '', children }) {
+  const ref = React.useRef(null)
+  const [open, setOpen] = React.useState(false)
+  React.useEffect(() => {
+    if (!open) return
+    const dismiss = event => { if (ref.current && !ref.current.contains(event.target)) ref.current.open = false }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [open])
   return (
-    <details className={`ws-sched-card-menu ${className}`} onClick={event => { if (event.target.closest('button, a')) event.currentTarget.removeAttribute('open') }}>
+    <details ref={ref} className={`ws-sched-card-menu ${className}`}
+      onToggle={event => setOpen(event.currentTarget.open)}
+      onClick={event => { if (event.target.closest('button, a')) event.currentTarget.open = false }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !event.currentTarget.open) return
+        event.stopPropagation()
+        event.currentTarget.open = false
+        event.currentTarget.querySelector('summary')?.focus()
+      }}
+      onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}>
       <summary>更多</summary>
       <div>{children}</div>
     </details>
@@ -32,10 +49,10 @@ function EntryRow({ entry, day, now, reads, draggingId, pulseId, onPublish, onCo
   if (kind === 'published') {
     const planned = draft.scheduledFor
     const actual = draft.publishedAt
-    const crossDay = planned && safeDayKey(planned) !== safeDayKey(actual)
+    const crossDay = safeDayKey(planned) && safeDayKey(actual) && safeDayKey(planned) !== safeDayKey(actual)
     const count = reads?.get(draft.id)
     return (
-      <Row id={draft.id} className="is-published" pulseId={pulseId} time={timeLabel(planned ?? actual)}
+      <Row id={draft.id} className="is-published" pulseId={pulseId} time={timeLabel(pubSlot(draft))}
         title={draft.title} muted onOpen={() => openDraft(draft)}
         status={<>
           <Icon name="check" size={14} />

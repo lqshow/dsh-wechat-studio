@@ -24,7 +24,7 @@ export const weekdayName = date => WEEKDAYS[(date.getDay() + 6) % 7]
 export const timeLabel = iso => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
 export const dateLabel = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()}` }
 export const inputTime = date => `${dayKey(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-export const pubSlot = draft => draft.scheduledFor ?? draft.publishedAt
+export { pubSlot } from './schedule-week-model.js'
 export const coverUrl = draft => apiUrl(`cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`)
 
 export async function openDraft(draft, view) {

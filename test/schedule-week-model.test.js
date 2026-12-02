@@ -97,3 +97,10 @@ test('countdown 文案', () => {
   assert.equal(countdown(new Date(now + 130 * 60000).toISOString(), now), '还有 2 小时 10 分')
   assert.equal(countdown(new Date(now - 1000).toISOString(), now), '现在')
 })
+
+test('buildWeek 排期时间无效但发表时间有效的稿件落在发表那天', () => {
+  const week = build([pub('p', '2026-12-03', 9, { scheduledFor: 'not-a-date' })])
+  const day = week.days.find(d => d.key === '2026-12-03')
+  assert.deepEqual(day.entries.map(e => e.draft.id), ['p'])
+  assert.equal(week.counts.published, 1)
+})
