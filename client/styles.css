@@ -1291,9 +1291,11 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-day:has(.ws-sched-card-menu[open]), .ws-sched-row:has(.ws-sched-card-menu[open]) { z-index: 3; }
 /* 悬停才出现的操作浮在行尾、盖住状态文字，不占行宽，标题不被挤换行；过点条目的操作常显、留在行内。 */
 .ws-sched-row:not(.is-overdue) > .ws-sched-row-actions { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); padding-left: 8px; border-radius: 8px; background: var(--hover); }
-/* 浮出的操作条底色是半透明的，压在状态文字上会叠字，所以操作条出现时把状态文字藏起来。 */
+/* 操作条一出现就回到行内、顶替状态文字，标题让出位置自己截断；浮在上面的话，宿主悬停底色半透明，会和状态文字或长标题叠字。 */
 @media (hover: hover) { @container sched (min-width: 761px) {
-  .ws-sched-row:not(.is-overdue):is(:hover, :focus-within, :has(.ws-sched-card-menu[open])) > .ws-sched-row-status { visibility: hidden; }
+  .ws-sched-row:not(.is-overdue):is(:hover, :focus-within, :has(.ws-sched-card-menu[open])) > .ws-sched-row-status { display: none; }
+  .ws-sched-row:not(.is-overdue):is(:hover, :focus-within, :has(.ws-sched-card-menu[open])) > .ws-sched-row-title { flex-basis: 0; }
+  .ws-sched-row:not(.is-overdue):is(:hover, :focus-within, :has(.ws-sched-card-menu[open])) > .ws-sched-row-actions { position: static; transform: none; padding-left: 0; background: transparent; }
 } }
 .ws-sched-act { height: 44px; display: inline-flex; align-items: center; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; font-weight: 500; color: var(--ink2); text-decoration: none; white-space: nowrap; cursor: pointer; }
 .ws-sched-act:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
