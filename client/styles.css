@@ -807,17 +807,9 @@ body[data-ds-dark-theme] .ws-root {
 .ws-dh-search input { width: min(230px, 100%); height: 36px; padding: 0 12px 0 32px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); font-size: 13px; }
 .ws-dh-search input:focus { outline: 0; border-color: var(--accent); }
 
-/* 方向 A 筛选条与卡片网格 */
-.ws-dh-tabs { display: flex; flex-wrap: wrap; gap: 18px; }
-.ws-dh-tab { position: relative; padding: 4px 0 6px; font-size: 13.5px; color: var(--ink2); font-weight: 500; }
-.ws-dh-tab span { margin-left: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; opacity: .75; }
-.ws-dh-tab:hover { color: var(--ink); }
-.ws-dh-tab.is-on { color: var(--ink); font-weight: 700; }
-.ws-dh-tab.is-on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -11px; height: 2px; background: var(--ink); }
-
 .ws-delete-article-dialog { max-width: 440px; }
 .ws-delete-article-lead { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
-/* 今日台：跨模块待办流 */
+/* 稿面首页顶部「今日」：日期、提要与跨模块待办 */
 .ws-today { display: flex; flex-direction: column; gap: 14px; padding: 72px 0 56px; }
 .ws-today-date { font-size: 13px; color: var(--ink2); }
 .ws-today-headline { margin: 0; max-width: 640px; font-family: var(--dh-serif); font-size: clamp(28px, 4.6cqw, 44px); line-height: 1.3; font-weight: 500; text-wrap: pretty; }
@@ -826,7 +818,8 @@ body[data-ds-dark-theme] .ws-root {
 .ws-today-list > li { min-width: 0; }
 .ws-today-item { display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 100%; min-height: 64px; padding: 12px 14px; border: 0; text-align: left; }
 .ws-today-item strong { max-width: 100%; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-today-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink2); }
+.ws-today-meta { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; font-size: 12px; color: var(--ink2); }
+.ws-today-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-today-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; box-sizing: border-box; }
 .ws-today-dot.is-ink { background: var(--ink); }
 .ws-today-dot.is-bad { background: var(--bad); }
@@ -899,7 +892,7 @@ body[data-ds-dark-theme] .ws-root {
 .ws-home-row:hover .ws-home-row-actions, .ws-home-row:focus-within .ws-home-row-actions { opacity: 1; }
 .ws-home-row-actions button { height: 44px; padding: 0 10px; border: 0; border-radius: var(--calm-r-row); font-size: 13px; font-weight: 500; color: var(--ink2); }
 .ws-home-row-actions button:hover:not(:disabled) { color: var(--ink); }
-.ws-home-row-actions button.is-danger { color: var(--bad); }
+.ws-home-row-actions button.is-danger, .ws-home-row-actions button.is-danger:hover:not(:disabled), .ws-home-row-actions button.is-danger:focus-visible { color: var(--bad); }
 .ws-home-month-head { width: calc(100% + 28px); min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 -14px; padding: 0 14px; border: 0; background: transparent; text-align: left; }
 .ws-home-month-head > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
 .ws-home-month-head strong { font-family: var(--dh-serif); font-size: 17px; font-weight: 600; }
@@ -1945,7 +1938,6 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 .ws-ref-add,
 .ws-ref-thumb button,
 .ws-cd-ref-remove,
-.ws-dh-tab,
 .ws-title-button,
 .ws-block,
 .ws-unsaved-list button,
@@ -2144,10 +2136,7 @@ body[data-ds-dark-theme] .ws-send:hover:not(:disabled) {
   background: transparent;
 }
 
-/* 稿面首页下划线滑条 */
-.ws-dh-tabs.has-thumb .ws-dh-tab.is-on::after {
-  opacity: 0;
-}
+/* 下划线滑条的墨色细线（备稿「自由纸条」筛选在用） */
 .ws-seg-thumb.ws-dh-tab-ink {
   border-radius: 2px;
   background: var(--ink);

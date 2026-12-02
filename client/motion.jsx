@@ -213,7 +213,7 @@ export function useSlidingIndicator(activeKey, { selector = DEFAULT_ACTIVE_SELEC
 }
 
 /**
- * 通用滑动胶囊/下划线容器，可直接包住现有 .ws-tabs / .ws-dh-tabs / .ws-cover-segments / .ws-cd-tabs / .ws-cd-seg。
+ * 通用滑动胶囊/下划线容器，可直接包住现有 .ws-tabs / .ws-prep-filter-tabs / .ws-cover-segments / .ws-cd-tabs / .ws-cd-seg。
  */
 export function SlidingTabs({
   as: Tag = 'div',

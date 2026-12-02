@@ -1142,10 +1142,13 @@ function acceptInsights(data) {
   setState({ insights: data, insightsRange: data.range, insightsError: null })
 }
 
+/** 只取复盘数据、不写入共享状态（首页要全时段阅读数，不能改动复盘页选中的时间范围）。 */
+export const fetchInsights = range => request(`insights/data?${new URLSearchParams({ range })}`)
+
 export async function loadInsights(range) {
   const target = range ?? snap.insightsRange ?? 'all'
   try {
-    acceptInsights(await request(`insights/data?${new URLSearchParams({ range: target })}`))
+    acceptInsights(await fetchInsights(target))
   } catch (err) {
     setState({ insightsError: err.message })
   }

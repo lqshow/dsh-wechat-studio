@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildDraftHome, canDeleteDraft, draftStatus, HOME_TABS, isDraftReady, readinessHint, readMinutes, readsByDraft } from '../client/draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, draftStatus, HOME_TABS, homeInsightsSource, isDraftReady, readinessHint, readMinutes, readsByDraft } from '../client/draft-home-model.js'
 
 const makeReadiness = doneCount => ({
   done: doneCount,
@@ -125,4 +125,21 @@ test('搜索：只筛当前页签，NFKC 归一，空的分组和月份不出现
   const published = buildDraftHome(articles, { tab: 'published', query: 'cursor', reads: new Map([['p1', 100], ['p2', 400]]), now: NOW })
   assert.deepEqual(published.months.map(m => m.id), ['2026-11'])
   assert.equal(published.months[0].rows[0].ratio, 0.25)
+})
+
+test('首页阅读数来源：仓库里正好是全时段数据才直接用，否则自己另取一份全时段', () => {
+  const data = { range: 'all', articles: [] }
+  assert.equal(homeInsightsSource(data, 'all'), 'store')
+  assert.equal(homeInsightsSource({ ...data, range: '7' }, '7'), 'fetch')
+  assert.equal(homeInsightsSource({ ...data, range: '30' }, '30'), 'fetch')
+  assert.equal(homeInsightsSource(null, 'all'), 'fetch')
+  assert.equal(homeInsightsSource(undefined, '7'), 'fetch')
+})
+
+test('行状态跟着时间走：同一篇排期稿过了发出时间就变成已过点', () => {
+  const articles = [draft('s1', { scheduledFor: at(2026, 12, 2, 20) })]
+  const status = now => buildDraftHome(articles, { now }).groups[0].rows[0].status
+  assert.deepEqual(status(new Date(2026, 11, 2, 19, 59).getTime()), { tone: 'ink', text: '今天 20:00 发' })
+  assert.deepEqual(status(new Date(2026, 11, 2, 20, 1).getTime()), { tone: 'bad', text: '已过点，待确认' })
+  assert.deepEqual(status(new Date(2026, 11, 1, 23, 59).getTime()), { tone: 'ink', text: '12 月 2 日 20:00 发' })
 })

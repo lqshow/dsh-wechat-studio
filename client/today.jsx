@@ -1,14 +1,11 @@
-// 稿面首页「今日台」：把排期、质检、备稿、复盘四处的待办收成最多 6 张卡片，点一下直达。
+// 稿面首页顶部的「今日」区：日期、一句话提要，以及排期、质检、备稿、复盘四处待办收成的最多 6 张卡片，点一下直达。
 import React from 'react'
 import { act, getState, loadInsights, openPrepBag, setState, useStudio } from './state.js'
 import { buildToday, todayHeadline, todayJump, todayTone } from './today-model.js'
 
-export function TodayStrip({ data }) {
-  const insights = useStudio(s => s.insights)
-  const pending = useStudio(s => s.pending)
+/** 每分钟（以及切回页面时）刷新一次的当前时间，卸载时清掉计时器。 */
+export function useMinuteNow() {
   const [now, setNow] = React.useState(() => Date.now())
-  // 复盘数据只为多出两类条目；读不到就少两类，不提示加载或错误。
-  React.useEffect(() => { if (!getState().insights) void loadInsights() }, [])
   React.useEffect(() => {
     const update = () => setNow(Date.now())
     const visible = () => { if (document.visibilityState === 'visible') update() }
@@ -16,6 +13,15 @@ export function TodayStrip({ data }) {
     document.addEventListener('visibilitychange', visible)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', visible) }
   }, [])
+  return now
+}
+
+export function TodayStrip({ data }) {
+  const insights = useStudio(s => s.insights)
+  const pending = useStudio(s => s.pending)
+  const now = useMinuteNow()
+  // 复盘数据只为多出两类条目；读不到就少两类，不提示加载或错误。
+  React.useEffect(() => { if (!getState().insights) void loadInsights() }, [])
   const { items, total } = React.useMemo(
     () => buildToday({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }),
     [data.articles, data.prepPlaceholders, insights, now],
@@ -42,7 +48,7 @@ export function TodayStrip({ data }) {
           {items.map(item => (
             <li key={item.id}>
               <button type="button" className="ws-today-item ws-calm-row" title={item.title} disabled={Boolean(pending)} onClick={() => void run(item)}>
-                <span className="ws-today-meta"><i className={`ws-today-dot is-${todayTone(item.kind)}`} aria-hidden="true" />{item.label} · {item.note}</span>
+                <span className="ws-today-meta"><i className={`ws-today-dot is-${todayTone(item.kind)}`} aria-hidden="true" /><span>{item.label} · {item.note}</span></span>
                 <strong>{item.title}</strong>
               </button>
             </li>

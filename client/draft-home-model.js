@@ -34,6 +34,14 @@ export function readsByDraft(insights) {
   return reads
 }
 
+/**
+ * 首页阅读数只看全时段：共享状态里正好是 all 范围的复盘数据就直接用（'store'），
+ * 否则首页自己另取一份 all 范围（'fetch'），不改复盘页选中的时间范围。
+ */
+export function homeInsightsSource(insights, insightsRange) {
+  return insights && insightsRange === 'all' ? 'store' : 'fetch'
+}
+
 /** 列表行右侧的状态。tone: 'bad' 警示色圆点 | 'ink' 深色圆点 | 'none' 无圆点。 */
 export function draftStatus(draft, now = Date.now()) {
   if ((draft?.review ?? 0) > 0) return { tone: 'bad', text: `标红 ${draft.review} 段` }
