@@ -67,3 +67,36 @@ test('卡片悬停操作为白话加线条图标', async () => {
   assert.ok(actions.includes('下载第'))
   assert.match(actions, /<svg/)
 })
+
+async function topbar() {
+  const s = await jsx()
+  const i = s.indexOf('className="ws-cd-topbar')
+  return s.slice(i, s.indexOf('ws-cd-canvas', i))
+}
+
+test('工具栏一行：版本、配色、换个风格、建议、笔记文案、导出', async () => {
+  const bar = await topbar()
+  for (const t of ['第 {activeRunOrder} 套', '换个风格', '条建议', '笔记文案', '导出', '有未保存的修改', '保存修改', '下载全部图片（.zip）', '复制笔记文案', '正在设计…']) {
+    assert.ok(bar.includes(t), t)
+  }
+  for (const t of ['单行 (', '单页 (', '对比 (', '+ 再生成一套', '展开属性面板', '复制文案', '⚠']) {
+    assert.ok(!bar.includes(t), t)
+  }
+  assert.ok(bar.includes('ref={promptTriggerRef}'))
+})
+
+test('版本菜单收纳对比、重排、再做一套、删除', async () => {
+  const s = await jsx()
+  const i = s.indexOf('className={`ws-cd-history-popover')
+  const menu = s.slice(i, i + 9000)
+  for (const t of ['上下并排对比', '按默认模板重排这一套', '再做一套', '删除这一套', '加入对比', '改过', '原文已改', 'rebuildAllCardsHtml', "onDelete('xhs', { dirty, record })", 'disabled={busy || archived}']) {
+    assert.ok(menu.includes(t), t)
+  }
+  assert.ok(!menu.includes('🗑') && !menu.includes('✨') && !menu.includes('母稿已改') && !menu.includes('已手改'))
+  assert.ok(!s.includes('按兜底模板重排'))
+})
+
+test('对比视图可退出', async () => {
+  const s = await jsx()
+  assert.ok(s.includes('退出对比'))
+})

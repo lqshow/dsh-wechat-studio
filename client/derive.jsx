@@ -1036,6 +1036,24 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
   return <div ref={hostRef} className="ws-cd-shadow-host" />
 }
 
+const XE_ICON = {
+  chevron: 'm6 9 6 6 6-6',
+  layout: 'M4.5 3h4a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 3 10.5v-6A1.5 1.5 0 0 1 4.5 3zM15.5 3h4A1.5 1.5 0 0 1 21 4.5v2A1.5 1.5 0 0 1 19.5 8h-4A1.5 1.5 0 0 1 14 6.5v-2A1.5 1.5 0 0 1 15.5 3zM15.5 12h4a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5zM4.5 16h4A1.5 1.5 0 0 1 10 17.5v2A1.5 1.5 0 0 1 8.5 21h-4A1.5 1.5 0 0 1 3 19.5v-2A1.5 1.5 0 0 1 4.5 16z',
+  compare: 'M4.5 4h15A1.5 1.5 0 0 1 21 5.5v3a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 8.5v-3A1.5 1.5 0 0 1 4.5 4zM4.5 14h15a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-3A1.5 1.5 0 0 1 4.5 14z',
+  refresh: 'M20 11a8 8 0 0 0-14.9-3.5M4 4v4h4M4 13a8 8 0 0 0 14.9 3.5M20 20v-4h-4',
+  plus: 'M12 5v14M5 12h14',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  close: 'M6 6l12 12M18 6 6 18',
+}
+
+function XeIcon({ d, size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+
 function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const deriveDrafts = useStudio(s => s.deriveDrafts)
   const dismissedXhsErrors = useStudio(s => s.dismissedXhsErrors)
@@ -1072,6 +1090,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const [isPanning, setIsPanning] = React.useState(false)
   const [promptPopoverOpen, setPromptPopoverOpen] = React.useState(false)
   const [historyPopoverOpen, setHistoryPopoverOpen] = React.useState(false)
+  const [exportMenuOpen, setExportMenuOpen] = React.useState(false)
   const [comparedRunIds, setComparedRunIds] = React.useState(null)
   const [runDeleteConfirm, setRunDeleteConfirm] = React.useState(null)
   const [warningsOpen, setWarningsOpen] = React.useState(false)
@@ -1103,6 +1122,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const promptTriggerRef = React.useRef(null)
   const historyPopoverRef = React.useRef(null)
   const historyTriggerRef = React.useRef(null)
+  const exportMenuRef = React.useRef(null)
+  const exportTriggerRef = React.useRef(null)
   const canvasRef = React.useRef(null)
   const worldRef = React.useRef(null)
   const panRef = React.useRef(pan)
@@ -1119,6 +1140,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const { mounted: promptPopoverMounted, closing: promptPopoverClosing } = usePresence(promptPopoverOpen)
   const { mounted: historyPopoverMounted, closing: historyPopoverClosing } = usePresence(historyPopoverOpen)
+  const { mounted: exportMenuMounted, closing: exportMenuClosing } = usePresence(exportMenuOpen)
   const { mounted: warningsMounted, closing: warningsClosing } = usePresence(Boolean(warningsOpen && record?.warnings?.length))
   const { mounted: redesignConfirmMounted, closing: redesignConfirmClosing, value: activeRedesignConfirm } = usePresenceValue(redesignConfirm)
   const { mounted: runDeleteMounted, closing: runDeleteClosing, value: activeRunDelete } = usePresenceValue(runDeleteConfirm)
@@ -1170,6 +1192,39 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [historyPopoverOpen])
+
+  React.useEffect(() => {
+    if (!exportMenuOpen) return undefined
+    const onPointerDown = event => {
+      const target = event.target
+      if (!target || typeof target.nodeType !== 'number') return
+      if (exportMenuRef.current?.contains(target) || exportTriggerRef.current?.contains(target)) return
+      setExportMenuOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        setExportMenuOpen(false)
+        exportTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportMenuOpen])
+
+  // 「换个风格」浮层挂在触发按钮正下方
+  React.useLayoutEffect(() => {
+    const pop = promptPopoverRef.current
+    const trigger = promptTriggerRef.current
+    const host = pop?.offsetParent
+    if (!pop || !trigger || !host) return
+    pop.style.setProperty('--xe-anchor', `${trigger.getBoundingClientRect().left - host.getBoundingClientRect().left}px`)
+  }, [promptPopoverMounted])
 
   // 当新版本生成入库时，重置自定义参比筛选以便第一时间在对比视图中看到最新风格
   React.useEffect(() => {
@@ -1825,6 +1880,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   }
 
   const downloadAllZip = () => downloadRunZip(activeRun, draft)
+  const generatingXhs = Boolean(xhsJob) || pending === 'derive/xhs'
+  const openNotes = () => {
+    setInspectorTab('notes')
+    setInspectorOpen(true)
+  }
 
   const titleCount = charCount(draft?.title ?? '')
   const bodyCount = charCount(draft?.body ?? '')
@@ -2246,46 +2306,22 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       <div className="ws-xhs-studio-main">
         {record && draft ? (
           <div className="ws-cd-topbar ws-derive-bar">
-            <div className="ws-chips" role="group" aria-label="画布视图模式">
-              <button
-                type="button"
-                className={stageMode === 'row' ? 'is-on' : ''}
-                onClick={() => switchStageMode('row')}
-              >
-                单行 ({cards.length})
-              </button>
-              <button
-                type="button"
-                className={stageMode === 'grid' ? 'is-on' : ''}
-                onClick={() => switchStageMode('grid')}
-              >
-                网格
-              </button>
-              <button
-                type="button"
-                className={`${stageMode === 'compare' ? 'is-on' : ''} ${xhsRuns.length >= 2 ? 'ws-cd-compare-chip' : ''}`}
-                title="在无限画布上把多套不同风格上下并排同屏比对"
-                onClick={() => switchStageMode('compare')}
-              >
-                对比 ({xhsRuns.length})
-              </button>
-            </div>
-
             <button
               ref={historyTriggerRef}
               type="button"
-              className={`ws-cd-history-pill ${historyPopoverOpen ? 'is-on' : ''}`}
+              className={`ws-xe-btn ${historyPopoverOpen ? 'is-on' : ''}`}
+              aria-haspopup="menu"
               aria-expanded={historyPopoverOpen}
-              aria-label="切换或管理小红书生成版本"
               onClick={() => setHistoryPopoverOpen(v => !v)}
             >
-              <span className="ws-cd-history-pill-count">版本 {activeRunOrder}/{xhsRuns.length}</span>
-              <span className="ws-cd-history-pill-name">{activeRun?.styleLabel || '当前风格'}</span>
-              <span aria-hidden="true">▾</span>
+              <strong>第 {activeRunOrder} 套</strong>
+              <span className="ws-xe-muted">· {activeRun?.styleLabel || '当前风格'} · 共 {xhsRuns.length} 套</span>
+              <XeIcon d={XE_ICON.chevron} size={14} />
             </button>
+            <span className="ws-xe-sep" aria-hidden="true" />
 
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-              <span className="ws-muted">{stageMode === 'compare' ? '当前配色' : '配色'}</span>
+            <label className="ws-xe-palette">
+              <span className="ws-xe-muted">{stageMode === 'compare' ? '当前这套配色：' : '配色：'}</span>
               <select
                 aria-label="全局配色主题"
                 value={tweaks.preset || 'claude'}
@@ -2297,86 +2333,153 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               </select>
             </label>
 
+            <button
+              ref={promptTriggerRef}
+              type="button"
+              className={`ws-xe-btn ${promptPopoverOpen ? 'is-on' : ''}`}
+              aria-expanded={promptPopoverOpen}
+              disabled={generatingXhs}
+              onClick={() => setPromptPopoverOpen(v => !v)}
+            >
+              <XeIcon d={XE_ICON.layout} />
+              {generatingXhs
+                ? (xhsJob?.totalCards ? `精绘 ${xhsJob.completedCards?.length || 0}/${xhsJob.totalCards}…` : '正在设计…')
+                : '换个风格'}
+              {designPrompt.trim() || deckRefImages.length ? <span className="ws-xe-dot" aria-hidden="true" /> : null}
+            </button>
+
             {record?.warnings?.length ? (
               <button
                 type="button"
-                className="ws-cd-warn-pill"
+                className="ws-xe-btn is-muted"
                 aria-expanded={warningsOpen}
                 onClick={() => setWarningsOpen(v => !v)}
               >
-                ⚠ 建议 ({record.warnings.length})
+                {record.warnings.length} 条建议
               </button>
             ) : null}
 
             <span className="ws-grow" />
 
-            <button type="button" className="ws-btn" disabled={busy} onClick={() => copyText(xhsClipboardText(draft), '已复制小红书标题、正文与标签')}>
-              复制文案
-            </button>
-            <button type="button" className="ws-btn" aria-label="下载全部卡片（.zip）" disabled={busy || exportingCards} onClick={downloadAllZip}>
-              {packing && exportingRunId === (activeRun?.id ?? 'active') ? '打包中…' : '导出 .zip'}
-            </button>
             {dirty ? (
-              <button type="button" className="ws-btn" disabled={busy} onClick={() => clearDeriveDraft(article.id, 'xhs', activeRunId)}>
-                放弃
-              </button>
+              <>
+                <span className="ws-xe-status">有未保存的修改</span>
+                <button type="button" className="ws-xe-btn is-muted" disabled={busy} onClick={() => clearDeriveDraft(article.id, 'xhs', activeRunId)}>
+                  放弃
+                </button>
+                <button type="button" className="ws-xe-btn is-primary" disabled={busy || archived} onClick={handleSave}>
+                  保存修改
+                </button>
+              </>
             ) : null}
-            <button type="button" className="ws-btn" disabled={busy || archived || !dirty} onClick={handleSave}>
-              保存
+            <button type="button" className="ws-xe-btn is-outline" onClick={openNotes}>
+              笔记文案
             </button>
             <button
+              ref={exportTriggerRef}
               type="button"
-              className="ws-btn is-primary"
-              disabled={busy || archived}
-              title="新生成的风格会自动保存为新版本，不会覆盖当前版本"
-              onClick={() => onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })}
+              className={`ws-xe-btn ${dirty ? 'is-outline' : 'is-primary'}`}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              onClick={() => setExportMenuOpen(v => !v)}
             >
-              {xhsJob || pending === 'derive/xhs'
-                ? (xhsJob?.totalCards ? `精绘 ${xhsJob.completedCards?.length || 0}/${xhsJob.totalCards}…` : '设计中…')
-                : '+ 再生成一套'}
+              {packing ? '打包中…' : '导出'}
+              <XeIcon d={XE_ICON.chevron} size={14} />
             </button>
+          </div>
+        ) : null}
+
+        {record && draft && exportMenuMounted ? (
+          <div
+            ref={exportMenuRef}
+            className={`ws-xe-menu ws-xe-export-menu${exportMenuClosing ? ' is-closing' : ''}`}
+            role="menu"
+            aria-label="导出"
+          >
             <button
               type="button"
-              className="ws-btn"
-              disabled={busy || archived}
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy || exportingCards}
               onClick={() => {
-                if (xhsRuns.length > 1) {
-                  setRunDeleteConfirm({ mode: 'topbar', run: activeRun })
-                } else {
-                  onDelete('xhs', { dirty, record })
-                }
+                setExportMenuOpen(false)
+                downloadAllZip()
               }}
             >
-              删除
+              <span>
+                <strong>下载全部图片（.zip）</strong>
+                <span className="ws-xe-menu-sub">{cards.length} 张 1080 × 1440</span>
+              </span>
             </button>
-            {!inspectorOpen ? (
-              <button type="button" className="ws-btn" onClick={() => setInspectorOpen(true)}>
-                展开属性面板
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy}
+              onClick={() => {
+                setExportMenuOpen(false)
+                copyText(xhsClipboardText(draft), '已复制小红书标题、正文与标签')
+              }}
+            >
+              <span>
+                复制笔记文案
+                <span className="ws-xe-menu-sub">标题、正文和话题标签</span>
+              </span>
+            </button>
+          </div>
+        ) : null}
+
+        {record && draft && promptPopoverMounted ? (
+          <div
+            ref={promptPopoverRef}
+            className={`ws-cd-floating-popover ws-xe-style-pop ws-cd-hud-scrollable${promptPopoverClosing ? ' is-closing' : ''}`}
+            role="dialog"
+            aria-label="换个风格"
+          >
+            <div className="ws-cd-floating-popover-head">
+              <div>
+                <strong>换个风格</strong>
+                <div className="ws-xe-menu-sub">选一个版式或写下想法，会另外做一套，不会覆盖现在这套</div>
+              </div>
+              <button
+                type="button"
+                className="ws-cd-icon-btn"
+                aria-label="关闭"
+                onClick={() => setPromptPopoverOpen(false)}
+              >
+                <XeIcon d={XE_ICON.close} size={14} />
               </button>
-            ) : null}
+            </div>
+            <div className="ws-cd-floating-popover-body">
+              {renderPromptBar()}
+            </div>
+            <div className="ws-cd-floating-popover-foot">
+              <span className="ws-grow" />
+              <button
+                type="button"
+                className="ws-xe-btn is-outline"
+                disabled={busy || archived}
+                onClick={() => {
+                  setPromptPopoverOpen(false)
+                  onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })
+                }}
+              >
+                按这个风格再做一套
+              </button>
+            </div>
           </div>
         ) : null}
 
         {historyPopoverMounted && xhsRuns.length > 0 ? (
           <div
             ref={historyPopoverRef}
-            className={`ws-cd-history-popover ws-cd-hud-scrollable${historyPopoverClosing ? ' is-closing' : ''}`}
-            role="dialog"
-            aria-label="小红书历史版本列表"
+            className={`ws-cd-history-popover ws-xe-menu ws-cd-hud-scrollable${historyPopoverClosing ? ' is-closing' : ''}`}
+            role="menu"
+            aria-label="版本"
           >
             <div className="ws-cd-history-popover-head">
-              <div>
-                <strong>生成历史（{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套）</strong>
-                <span className="ws-muted ws-small"> · 每次生成自动保留，点击即可秒切或加入同屏对比</span>
-              </div>
-              <button
-                type="button"
-                className="ws-cd-icon-btn"
-                aria-label="关闭历史列表"
-                onClick={() => setHistoryPopoverOpen(false)}
-              >
-                ×
-              </button>
+              <strong>生成历史（{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套）</strong>
+              <span className="ws-xe-menu-sub">每次生成都会留下，点一下就能切换</span>
             </div>
             <div className="ws-cd-history-list">
               {[...xhsRuns].reverse().map(run => {
@@ -2398,14 +2501,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         <strong className="ws-cd-history-style">{run.styleLabel || '未命名风格'}</strong>
                         {isActive ? <span className="ws-cd-badge is-active">当前</span> : null}
                         {runHasUnsaved ? <span className="ws-cd-badge is-dirty">未保存</span> : null}
-                        {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">已手改</span> : null}
-                        {run.stale ? <span className="ws-cd-badge is-stale">母稿已改</span> : null}
-                        <span className="ws-grow" />
-                        <span className="ws-muted ws-small">{formatXhsRunTime(run.createdAt)}</span>
+                        {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">改过</span> : null}
+                        {run.stale ? <span className="ws-cd-badge is-stale">原文已改</span> : null}
                       </div>
                       <div className="ws-cd-history-item-sub">
-                        <span className="ws-cd-history-title">{runPayload?.title || '未命名笔记'}</span>
-                        <span className="ws-muted">{runPayload?.cards?.length ?? run.cardCount ?? 0} 页</span>
+                        {formatXhsRunTime(run.createdAt)} · {runPayload?.cards?.length ?? run.cardCount ?? 0} 页
                       </div>
                     </button>
                     <div className="ws-cd-history-item-ops">
@@ -2413,59 +2513,83 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         <button
                           type="button"
                           className={`ws-cd-history-compare-btn ${inCompare ? 'is-on' : ''}`}
-                          title={inCompare ? '移出同屏对比' : '加入同屏对比'}
                           onClick={() => toggleCompareRun(run.id)}
                         >
-                          {inCompare ? '✓ 对比' : '+ 对比'}
+                          {inCompare ? '已加入' : '加入对比'}
                         </button>
                       ) : null}
                       <button
                         type="button"
                         className="ws-cd-icon-btn"
-                        data-tip="删除此版本"
-                        aria-label={`删除版本 ${run.styleLabel || order}`}
+                        aria-label={`删除第 ${order} 套`}
                         disabled={busy || archived}
                         onClick={() => {
                           setHistoryPopoverOpen(false)
                           setRunDeleteConfirm({ mode: 'single', run })
                         }}
                       >
-                        🗑
+                        <XeIcon d={XE_ICON.trash} size={14} />
                       </button>
                     </div>
                   </div>
                 )
               })}
             </div>
-            <div className="ws-cd-history-popover-foot">
-              {xhsRuns.length >= 2 ? (
-                <button
-                  type="button"
-                  className="ws-btn is-primary"
-                  style={{ fontSize: '12px', padding: '5px 12px' }}
-                  onClick={() => {
-                    setHistoryPopoverOpen(false)
-                    switchStageMode('compare')
-                  }}
-                >
-                  进入画布上下对比（{comparedRuns.length} 套）
-                </button>
-              ) : (
-                <span className="ws-muted ws-small">再生成 1 套不同风格后即可在画布上下同屏对比</span>
-              )}
+            <div className="ws-xe-menu-sep" role="separator" />
+            {xhsRuns.length >= 2 ? (
               <button
                 type="button"
-                className="ws-btn"
-                style={{ fontSize: '12px', padding: '5px 10px' }}
-                disabled={busy || archived}
+                role="menuitem"
+                className="ws-xe-menu-item"
                 onClick={() => {
                   setHistoryPopoverOpen(false)
-                  setPromptPopoverOpen(true)
+                  switchStageMode('compare')
                 }}
               >
-                ✨ 选新风格再生成一套
+                <XeIcon d={XE_ICON.compare} />上下并排对比（{comparedRuns.length} 套）
               </button>
-            </div>
+            ) : null}
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy || archived}
+              onClick={() => {
+                setHistoryPopoverOpen(false)
+                rebuildAllCardsHtml()
+              }}
+            >
+              <XeIcon d={XE_ICON.refresh} />按默认模板重排这一套
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item"
+              disabled={busy || archived}
+              onClick={() => {
+                setHistoryPopoverOpen(false)
+                setPromptPopoverOpen(true)
+              }}
+            >
+              <XeIcon d={XE_ICON.plus} />再做一套
+            </button>
+            <div className="ws-xe-menu-sep" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item is-danger"
+              disabled={busy || archived}
+              onClick={() => {
+                setHistoryPopoverOpen(false)
+                if (xhsRuns.length > 1) {
+                  setRunDeleteConfirm({ mode: 'topbar', run: activeRun })
+                } else {
+                  onDelete('xhs', { dirty, record })
+                }
+              }}
+            >
+              <XeIcon d={XE_ICON.trash} />删除这一套
+            </button>
           </div>
         ) : null}
 
@@ -2545,7 +2669,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               {xhsJob ? (
                 <div className="ws-cd-progress-banner" role="status" aria-live="polite">
                   <div className="ws-cd-progress-head">
-                    <strong>✨ {xhsJob.message || '正在设计小红书卡片…'}</strong>
+                    <strong>{xhsJob.message || '正在设计小红书卡片…'}</strong>
                     <span className="ws-muted">
                       {xhsJob.totalCards > 0
                         ? `${xhsJob.completedCards?.length || 0} / ${xhsJob.totalCards} 页已完成`
@@ -2658,6 +2782,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
             <>
               {/* 右上角悬浮缩放胶囊 */}
               <div className="ws-cd-zoom-pill ws-cd-hud" aria-label="画布缩放控制">
+                {/* 临时：网格 / 单行切换，Task 4 移进右下角工具条 */}
+                {[['grid', '网格'], ['row', '单行']].map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={stageMode === mode ? 'is-on' : ''}
+                    aria-pressed={stageMode === mode}
+                    onClick={() => switchStageMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <span className="ws-cd-zoom-divider" />
                 <button
                   type="button"
                   data-tip="缩小画布 (-)"
@@ -2704,38 +2841,43 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               >
                 {stageMode === 'compare' ? (
                   <div className="ws-cd-compare-stack" aria-label="小红书多风格同屏对比画布">
-                    {xhsRuns.length > 2 ? (
-                      <div className="ws-cd-compare-toolbar">
-                        <span className="ws-muted">同屏参比（最多 {maxCompareRuns} 套）：</span>
-                        {[...xhsRuns].reverse().map(run => {
-                          const order = runOrderMap.get(run.id) ?? 1
-                          const on = comparedRuns.some(item => item.id === run.id)
-                          return (
-                            <button
-                              key={run.id}
-                              type="button"
-                              className={`ws-cd-compare-toggle ${on ? 'is-on' : ''}`}
-                              onClick={() => toggleCompareRun(run.id)}
-                            >
-                              {on ? '✓ ' : ''}#{order} {run.styleLabel || '未命名'}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : xhsRuns.length === 1 ? (
-                      <div className="ws-cd-compare-toolbar">
-                        <span>当前仅生成了 1 套风格，点底部「✨ 设计想法 & 参考图」换一种风格再生成一套，即可在这里上下并排对比。</span>
-                        <button
-                          type="button"
-                          className="ws-btn is-primary"
-                          style={{ fontSize: '11.5px', padding: '3px 10px' }}
-                          disabled={busy || archived}
-                          onClick={() => setPromptPopoverOpen(true)}
-                        >
-                          + 选新风格再生成一套
-                        </button>
-                      </div>
-                    ) : null}
+                    <div className="ws-cd-compare-toolbar">
+                      {xhsRuns.length > 2 ? (
+                        <>
+                          <span className="ws-muted">同屏对比（最多 {maxCompareRuns} 套）：</span>
+                          {[...xhsRuns].reverse().map(run => {
+                            const order = runOrderMap.get(run.id) ?? 1
+                            const on = comparedRuns.some(item => item.id === run.id)
+                            return (
+                              <button
+                                key={run.id}
+                                type="button"
+                                className={`ws-cd-compare-toggle ${on ? 'is-on' : ''}`}
+                                aria-pressed={on}
+                                onClick={() => toggleCompareRun(run.id)}
+                              >
+                                #{order} {run.styleLabel || '未命名'}
+                              </button>
+                            )
+                          })}
+                        </>
+                      ) : xhsRuns.length === 1 ? (
+                        <>
+                          <span>现在只有 1 套，点顶部「换个风格」再做一套，就能在这里上下并排对比。</span>
+                          <button
+                            type="button"
+                            className="ws-xe-btn is-outline"
+                            disabled={busy || archived}
+                            onClick={() => setPromptPopoverOpen(true)}
+                          >
+                            再做一套
+                          </button>
+                        </>
+                      ) : null}
+                      <button type="button" className="ws-xe-btn is-outline" onClick={() => switchStageMode('grid')}>
+                        退出对比
+                      </button>
+                    </div>
 
                     {comparedRuns.map(run => {
                       const isActiveRun = run.id === activeRunId
@@ -3001,16 +3143,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                   </div>
                 ) : (
                   <>
-                    <div className="ws-cd-deck-label">
-                      <strong>{draft.title || article.title || '小红书画布'}</strong>
-                      <span>
-                        #{activeRunOrder} · {activeRun?.styleLabel || '当前风格'} · 共 {cards.length} 页 · 1080×1440
-                      </span>
-                      <button type="button" className="ws-link" style={{ fontSize: '12px' }} onClick={rebuildAllCardsHtml}>
-                        按兜底模板重排
-                      </button>
-                    </div>
-
                     <div
                       className={`ws-cd-artboard-stage is-${stageMode}`}
                       style={{
@@ -3197,46 +3329,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
               {/* 底部中央悬浮工具坞（对齐 Claude Design：选择 / 抓手 / 适配 / 设计想法与参考图） */}
               <div className="ws-cd-dock-wrap">
-                {promptPopoverMounted ? (
-                  <div
-                    ref={promptPopoverRef}
-                    className={`ws-cd-floating-popover ws-cd-hud ws-cd-hud-scrollable${promptPopoverClosing ? ' is-closing' : ''}`}
-                    role="dialog"
-                    aria-label="设计想法与参考图"
-                  >
-                    <div className="ws-cd-floating-popover-head">
-                      <strong>✨ 整套设计想法与参考图</strong>
-                      <button
-                        type="button"
-                        className="ws-cd-icon-btn"
-                        title="关闭面板 (Esc)"
-                        aria-label="关闭设计想法面板"
-                        onClick={() => setPromptPopoverOpen(false)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                    <div className="ws-cd-floating-popover-body">
-                      {renderPromptBar()}
-                    </div>
-                    <div className="ws-cd-floating-popover-foot">
-                      <span className="ws-muted ws-small">新生成会自动保留旧版本，可随时在「对比」视图上下比对</span>
-                      <button
-                        type="button"
-                        className="ws-btn is-primary"
-                        style={{ fontSize: '12px', padding: '5px 12px' }}
-                        disabled={busy || archived}
-                        onClick={() => {
-                          setPromptPopoverOpen(false)
-                          onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })
-                        }}
-                      >
-                        ✨ 按此风格新生成一套
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
                 <div className="ws-cd-dock ws-cd-hud" role="toolbar" aria-label="画布工具栏">
                   <button
                     type="button"
@@ -3262,21 +3354,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     onClick={() => fitCanvas(stageMode, null, { animate: true })}
                   >
                     ⊡ 适配
-                  </button>
-                  <span className="ws-cd-zoom-divider" />
-                  <button
-                    ref={promptTriggerRef}
-                    type="button"
-                    className={`ws-cd-dock-btn is-ask ${promptPopoverOpen ? 'is-on' : ''}`}
-                    aria-expanded={promptPopoverOpen}
-                    onClick={() => setPromptPopoverOpen(v => !v)}
-                  >
-                    ✨ 设计想法 & 参考图
-                    {(deckRefImages.length > 0 || designPrompt.trim()) ? (
-                      <span className="ws-cd-dock-badge">
-                        {deckRefImages.length > 0 ? `图${deckRefImages.length}` : '已设'}
-                      </span>
-                    ) : null}
                   </button>
                 </div>
               </div>
