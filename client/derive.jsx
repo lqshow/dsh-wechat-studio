@@ -1,5 +1,6 @@
 import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
+import { fitGrid } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
 import { apiUrl, resolveHtmlAssetUrls } from './runtime.js'
@@ -1063,7 +1064,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const [tallTree, setTallTree] = React.useState(false)
   const [inspectorTab, setInspectorTab] = React.useState('properties')
   const [inspectorOpen, setInspectorOpen] = React.useState(true)
-  const [stageMode, setStageMode] = React.useState('row')
+  const [stageMode, setStageMode] = React.useState('grid')
   const [zoom, setZoom] = React.useState(0.18)
   const [pan, setPan] = React.useState({ x: 40, y: 56 })
   const [canvasTool, setCanvasTool] = React.useState('select')
@@ -1208,7 +1209,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   React.useEffect(() => {
     setSelectedIndex(0)
     setSelectedElId('root')
-    setStageMode('row')
+    setStageMode('grid')
     setTagInput('')
     setCoverTagInput('')
     setCardPrompt('')
@@ -1723,7 +1724,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     setSelectedElId('root')
     setHistoryPopoverOpen(false)
     if (exitCompare) {
-      switchStageMode('row')
+      switchStageMode('grid')
       setInspectorOpen(true)
     }
   }
@@ -1854,8 +1855,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const lightboxPending = activeLightbox !== null && lightboxCard
     ? (activeLightboxRun?.id === activeRunId && isCardPendingAt(activeLightbox, lightboxCard))
     : false
-  const visibleIndexes = stageMode === 'focus' ? [safeSelected] : cards.map((_, i) => i)
-  const gridCols = cards.length <= 3 ? Math.max(1, cards.length) : Math.min(4, cards.length)
+  const visibleIndexes = cards.map((_, i) => i)
+  const gridCols = fitGrid({ width: 1, count: cards.length }).cols
   const stageGap = (stageMode === 'row' || stageMode === 'compare') && zoom < 0.2 ? 14 : 18
 
   const animateCanvasTo = React.useCallback((nextZoom, nextPan, animate = false) => {
@@ -1904,7 +1905,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const comparedRunsRef = React.useRef(comparedRuns)
   comparedRunsRef.current = comparedRuns
 
-  const fitCanvas = React.useCallback((modeOverride = stageModeRef.current, countOverride = null, { animate = true } = {}) => {
+  const fitCanvas = React.useCallback((modeOverride = stageModeRef.current, countOverride = null, { animate = true, revealIndex = null } = {}) => {
     const el = canvasRef.current
     const cw = el?.clientWidth || 960
     const ch = el?.clientHeight || 700
@@ -1913,11 +1914,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     const padBottom = 84
     const availW = Math.max(240, cw - padX * 2)
     const availH = Math.max(220, ch - padTop - padBottom)
-    const totalCount = countOverride ?? (modeOverride === 'focus' ? 1 : Math.max(1, cards.length || 3))
+    const totalCount = countOverride ?? Math.max(1, cards.length || 3)
     const clampZoom = (v, min, max) => Math.round(Math.max(min, Math.min(max, v)) * 100) / 100
 
     let nextZoom = 0.22
     let totalW = 0
+    let gridCols = 1
     let totalH = 0
     if (modeOverride === 'compare') {
       const rowsList = comparedRunsRef.current
@@ -1933,19 +1935,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       nextZoom = clampZoom(Math.min(zW, zH, 0.28), 0.1, 0.42)
       totalW = maxCols * Math.round(1080 * nextZoom) + Math.max(0, maxCols - 1) * gap
       totalH = filterBarH + rowCount * (rowHeaderH + cardHeadH + Math.round(1440 * nextZoom)) + Math.max(0, rowCount - 1) * rowGap
-    } else if (modeOverride === 'focus') {
-      nextZoom = clampZoom(Math.min(availW / 1080, (availH - 64) / 1440, 0.54), 0.22, 0.65)
-      totalW = Math.round(1080 * nextZoom)
-      totalH = 34 + 26 + Math.round(1440 * nextZoom)
     } else if (modeOverride === 'grid') {
-      const cols = totalCount <= 3 ? totalCount : Math.min(4, totalCount)
-      const rows = Math.ceil(totalCount / cols)
-      const gap = 20
-      const zW = (availW - Math.max(0, cols - 1) * gap) / (cols * 1080)
-      const zH = (availH - 34 - rows * 26 - Math.max(0, rows - 1) * gap) / (rows * 1440)
-      nextZoom = clampZoom(Math.min(zW, zH, 0.3), 0.14, 0.36)
-      totalW = cols * Math.round(1080 * nextZoom) + Math.max(0, cols - 1) * gap
-      totalH = 34 + rows * (26 + Math.round(1440 * nextZoom)) + Math.max(0, rows - 1) * gap
+      const grid = fitGrid({ width: availW, count: totalCount })
+      nextZoom = grid.zoom
+      totalW = grid.totalWidth
+      gridCols = grid.cols
     } else {
       const gap = totalCount >= 6 ? 14 : 18
       const zW = (availW - Math.max(0, totalCount - 1) * gap) / (totalCount * 1080)
@@ -1955,7 +1949,17 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       totalH = 34 + 26 + Math.round(1440 * nextZoom)
     }
     const nextX = Math.max(24, Math.round((cw - totalW) / 2))
-    const nextY = Math.max(padTop, Math.round(padTop + (availH - totalH) / 2))
+    let nextY = Math.max(padTop, Math.round(padTop + (availH - totalH) / 2))
+    if (modeOverride === 'grid') {
+      // 大卡片网格顶部对齐，纵向靠平移浏览；缩放后让选中卡片完整落在画布内
+      nextY = padTop
+      if (revealIndex !== null) {
+        const unitH = 30 + Math.round(1440 * nextZoom)
+        const rel = 34 + Math.floor(revealIndex / gridCols) * (unitH + 24)
+        nextY = Math.min(nextY, ch - 24 - rel - unitH)
+        nextY = Math.max(nextY, 16 - rel)
+      }
+    }
     animateCanvasTo(nextZoom, { x: nextX, y: nextY }, animate)
   }, [cards.length, xhsRuns.length, getRunDisplayPayload, animateCanvasTo])
 
@@ -1981,7 +1985,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const fitKey = `${article.id}:${isPlanningStage ? 'planning' : `${compareKey}:${cards.length > 0 ? cards.length : (xhsJob ? 'job' : 'empty')}`}`
   React.useEffect(() => {
     if (xhsJob && stageMode === 'compare') {
-      setStageMode('row')
+      setStageMode('grid')
     }
   }, [Boolean(xhsJob), stageMode])
   React.useLayoutEffect(() => {
@@ -1993,6 +1997,22 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     })
     return () => window.cancelAnimationFrame(raf)
   }, [fitKey, fitCanvas, isPlanningStage])
+
+  // 网格模式下画布宽度变化（如右侧面板开合）时重新铺满，并让选中卡片保持在可视范围内
+  const safeSelectedRef = React.useRef(safeSelected)
+  safeSelectedRef.current = safeSelected
+  React.useEffect(() => {
+    const el = canvasRef.current
+    if (!el || stageMode !== 'grid' || typeof ResizeObserver === 'undefined') return undefined
+    let lastW = el.clientWidth
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === lastW) return
+      lastW = el.clientWidth
+      fitCanvas('grid', null, { animate: true, revealIndex: safeSelectedRef.current })
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [stageMode, fitCanvas])
 
   // 绑定非 passive 滚轮事件：双指滑动直接 rAF 跟手平移，双指捏合 / Ctrl(Cmd)+滚轮 围绕光标平滑缩放
   React.useEffect(() => {
@@ -2097,7 +2117,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const switchStageMode = nextMode => {
     setStageMode(nextMode)
-    fitCanvas(nextMode, nextMode === 'focus' ? 1 : cards.length, { animate: true })
+    fitCanvas(nextMode, cards.length, { animate: true })
   }
 
   const zoomPresets = [0.14, 0.18, 0.22, 0.26, 0.32, 0.45, 0.6, 0.8, 1]
@@ -2240,13 +2260,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 onClick={() => switchStageMode('grid')}
               >
                 网格
-              </button>
-              <button
-                type="button"
-                className={stageMode === 'focus' ? 'is-on' : ''}
-                onClick={() => switchStageMode('focus')}
-              >
-                单页 ({safeSelected + 1})
               </button>
               <button
                 type="button"
@@ -3001,8 +3014,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     <div
                       className={`ws-cd-artboard-stage is-${stageMode}`}
                       style={{
-                        gap: `${stageGap}px`,
-                        ...(stageMode === 'grid' ? { '--cd-cols': gridCols } : {}),
+                        ...(stageMode === 'grid' ? { '--cd-cols': gridCols } : { gap: `${stageGap}px` }),
                       }}
                       role="list"
                       aria-label="小红书卡片画布"
@@ -3041,7 +3053,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           <div
                             key={index}
                             role="listitem"
-                            className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${isCompactHead ? 'is-compact' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
+                            className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${inspectorOpen && !isSelected && !isCardPending ? 'is-dimmed' : ''} ${isCompactHead ? 'is-compact' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
                             style={{ width: `${scaledW}px` }}
                           >
                             <div
@@ -3049,58 +3061,41 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               onDoubleClick={() => {
                                 if (isCardPending) return
                                 setSelectedIndex(index)
-                                switchStageMode(stageMode === 'focus' ? 'row' : 'focus')
+                                openLightbox(index, activeRunId)
                               }}
-                              title="双击聚焦/恢复全览"
+                              title="双击放大检视"
                             >
                               <span className="ws-cd-card-title" title={`${pageNo} ${card.heading || CARD_KIND_LABELS[card.kind] || card.kind}`}>
-                                {pageNo} {CARD_KIND_LABELS[card.kind] ?? card.kind}{card.heading ? ` · ${card.heading}` : ''}
+                                <b className="ws-cd-card-no">{pageNo}</b> {card.heading || CARD_KIND_LABELS[card.kind] || card.kind}
                               </span>
                               <div className="ws-cd-card-actions">
                                 <button
                                   type="button"
-                                  className="ws-cd-icon-btn"
-                                  data-tip="AI 重设计此页"
-                                  aria-label={`重设计第 ${index + 1} 页卡片`}
+                                  className="ws-cd-act-text"
                                   disabled={busy || archived || isCardPending}
                                   onClick={() => handleRedesignCard(index, '')}
                                 >
-                                  {isCardRedesigning ? '…' : '✨'}
+                                  {isCardRedesigning ? '重做中…' : '重做这页'}
                                 </button>
                                 <button
                                   type="button"
                                   className="ws-cd-icon-btn"
-                                  data-tip="编辑此页属性"
-                                  aria-label={`选择第 ${index + 1} 页卡片`}
-                                  disabled={isCardPending}
-                                  onClick={() => {
-                                    setSelectedIndex(index)
-                                    setSelectedElId('root')
-                                    setInspectorTab('properties')
-                                    setInspectorOpen(true)
-                                  }}
-                                >
-                                  ⚙
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ws-cd-icon-btn"
-                                  data-tip="放大预览"
-                                  aria-label={`放大第 ${index + 1} 页卡片`}
+                                  data-tip="放大"
+                                  aria-label={`放大第 ${index + 1} 页`}
                                   disabled={isCardPending}
                                   onClick={() => openLightbox(index, activeRunId)}
                                 >
-                                  ⤢
+                                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
                                 </button>
                                 <button
                                   type="button"
                                   className="ws-cd-icon-btn"
-                                  data-tip="下载图片"
-                                  aria-label={`下载第 ${index + 1} 页卡片`}
+                                  data-tip="下载"
+                                  aria-label={`下载第 ${index + 1} 页`}
                                   disabled={isCardPending || exportingCards}
                                   onClick={() => downloadOneCard(index)}
                                 >
-                                  ↓
+                                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
                                 </button>
                               </div>
                             </div>
