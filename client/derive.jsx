@@ -79,9 +79,9 @@ import {
 import { createZip } from './zip.js'
 
 const SUB_TABS = [
-  { id: 'markdown', label: '通用 Markdown' },
-  { id: 'thread', label: '串推（即刻 / X）' },
-  { id: 'xhs', label: '小红书图文' },
+  { id: 'markdown', label: 'Markdown' },
+  { id: 'thread', label: '串推' },
+  { id: 'xhs', label: '小红书' },
 ]
 
 const MD_TARGETS = [
@@ -251,7 +251,7 @@ function MarkdownPanel({ article }) {
           ))}
         </div>
         <span className="ws-grow" />
-        <button type="button" className="ws-btn" disabled={!exportable} onClick={() => copyText(result.markdown, '已复制通用 Markdown')}>
+        <button type="button" className="ws-btn" disabled={!exportable} onClick={() => copyText(result.markdown, '已复制 Markdown')}>
           复制 Markdown
         </button>
         <button type="button" className="ws-btn is-primary" disabled={!exportable} onClick={exportFile}>
@@ -4873,7 +4873,7 @@ export function DeriveView({ article, brand }) {
             )
           })}
         </SlidingTabs>
-        <span className="ws-muted ws-small">母稿 → 派生单向导出，复制或下载后直接发布，不进入排期。</span>
+        <span className="ws-lp-hint">复制或下载后直接发，不进排期</span>
       </div>
 
       <div key={tab} className={`ws-derive-body ws-view-enter ${tab === 'xhs' ? 'is-xhs-studio' : ''}`}>
