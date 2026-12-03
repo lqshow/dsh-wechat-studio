@@ -116,7 +116,7 @@ export function CustomInlineStyleCard() {
           {customList.map(item => (
             <li className="ws-sk-thumb" key={item.id}>
               {item.previewUrl
-                ? <img className="ws-sk-thumb-art" src={item.previewUrl} alt={item.name} title={item.description} loading="lazy" />
+                ? <img className="ws-sk-thumb-art" src={item.previewUrl} alt="" title={item.description} loading="lazy" />
                 : <div className="ws-sk-thumb-art is-empty" title={item.description}><span>{item.name}</span></div>}
               <span className="ws-sk-thumb-name">{item.name}</span>
               <span className="ws-sk-thumb-meta">{item.useStyleReference ? '16:9 · 携带风格参考图' : '16:9 正文插图'}</span>

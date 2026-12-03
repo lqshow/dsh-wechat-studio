@@ -122,7 +122,7 @@ export function CustomCoverStyleCard() {
           {customList.map(item => (
             <li className="ws-sk-thumb" key={item.id}>
               {item.previewUrl ? (
-                <img className="ws-sk-thumb-art" src={item.previewUrl} alt={item.name} title={item.description} loading="lazy" />
+                <img className="ws-sk-thumb-art" src={item.previewUrl} alt="" title={item.description} loading="lazy" />
               ) : (
                 <div className="ws-sk-thumb-art is-empty" title={item.description}><span>{item.name}</span></div>
               )}
