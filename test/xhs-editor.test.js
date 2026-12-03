@@ -100,3 +100,25 @@ test('对比视图可退出', async () => {
   const s = await jsx()
   assert.ok(s.includes('退出对比'))
 })
+
+test('配色弹层：10 个色块加整套细调', async () => {
+  const s = await jsx()
+  assert.ok(!s.includes('aria-label="全局配色主题"'))
+  const i = s.indexOf('ws-xe-palette')
+  const pop = s.slice(i, i + 12000)
+  for (const t of ['role="radiogroup"', 'XHS_STYLE_PRESETS.map', 'switchStylePreset', '整套细调', '强调色', '底色', '文字大小', '疏密', '圆角', '字体', '背景装饰', '装饰范围']) {
+    assert.ok(pop.includes(t), t)
+  }
+  assert.ok(!s.includes("inspectorTab === 'tweaks'"))
+  assert.ok(!s.includes('Live Knobs'))
+})
+
+test('右下角缩放条：网格/单行、缩放、适配、抓手状态；工具坞已删除', async () => {
+  const s = await jsx()
+  assert.ok(!s.includes('ws-cd-dock'))
+  const i = s.indexOf('className="ws-cd-zoom-pill')
+  const pill = s.slice(i, i + 4000)
+  for (const t of ["switchStageMode('grid')", "switchStageMode('row')", '网格', '单行', '适配', '抓手', "setCanvasTool('select')", '按住空格拖动画布']) {
+    assert.ok(pill.includes(t), t)
+  }
+})

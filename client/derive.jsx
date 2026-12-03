@@ -1091,6 +1091,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const [promptPopoverOpen, setPromptPopoverOpen] = React.useState(false)
   const [historyPopoverOpen, setHistoryPopoverOpen] = React.useState(false)
   const [exportMenuOpen, setExportMenuOpen] = React.useState(false)
+  const [paletteOpen, setPaletteOpen] = React.useState(false)
   const [comparedRunIds, setComparedRunIds] = React.useState(null)
   const [runDeleteConfirm, setRunDeleteConfirm] = React.useState(null)
   const [warningsOpen, setWarningsOpen] = React.useState(false)
@@ -1122,6 +1123,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const promptTriggerRef = React.useRef(null)
   const historyPopoverRef = React.useRef(null)
   const historyTriggerRef = React.useRef(null)
+  const palettePopoverRef = React.useRef(null)
+  const paletteTriggerRef = React.useRef(null)
   const exportMenuRef = React.useRef(null)
   const exportTriggerRef = React.useRef(null)
   const canvasRef = React.useRef(null)
@@ -1140,6 +1143,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const { mounted: promptPopoverMounted, closing: promptPopoverClosing } = usePresence(promptPopoverOpen)
   const { mounted: historyPopoverMounted, closing: historyPopoverClosing } = usePresence(historyPopoverOpen)
+  const { mounted: paletteMounted, closing: paletteClosing } = usePresence(paletteOpen)
   const { mounted: exportMenuMounted, closing: exportMenuClosing } = usePresence(exportMenuOpen)
   const { mounted: warningsMounted, closing: warningsClosing } = usePresence(Boolean(warningsOpen && record?.warnings?.length))
   const { mounted: redesignConfirmMounted, closing: redesignConfirmClosing, value: activeRedesignConfirm } = usePresenceValue(redesignConfirm)
@@ -1192,6 +1196,39 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [historyPopoverOpen])
+
+  React.useEffect(() => {
+    if (!paletteOpen) return undefined
+    const onPointerDown = event => {
+      const target = event.target
+      if (!target || typeof target.nodeType !== 'number') return
+      if (palettePopoverRef.current?.contains(target) || paletteTriggerRef.current?.contains(target)) return
+      setPaletteOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        setPaletteOpen(false)
+        paletteTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [paletteOpen])
+
+  // 配色浮层挂在配色按钮正下方
+  React.useLayoutEffect(() => {
+    const pop = palettePopoverRef.current
+    const trigger = paletteTriggerRef.current
+    const host = pop?.offsetParent
+    if (!pop || !trigger || !host) return
+    pop.style.setProperty('--xe-anchor', `${trigger.getBoundingClientRect().left - host.getBoundingClientRect().left}px`)
+  }, [paletteMounted])
 
   React.useEffect(() => {
     if (!exportMenuOpen) return undefined
@@ -1295,6 +1332,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const author = brand?.author || ''
   const deckStyle = XHS_DECK_STYLES.includes(draft?.deckStyle) ? draft.deckStyle : 'tech'
   const tweaks = { ...DEFAULT_XHS_TWEAKS, ...(draft?.tweaks || {}) }
+  const currentPreset = XHS_STYLE_PRESETS.find(p => p.id === (tweaks.preset || 'claude')) || XHS_STYLE_PRESETS[0]
   const themeVars = React.useMemo(
     () => resolveXhsThemeVars({ deckStyle, palette, tweaks }),
     [deckStyle, palette, draft?.tweaks],
@@ -2320,18 +2358,18 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
             </button>
             <span className="ws-xe-sep" aria-hidden="true" />
 
-            <label className="ws-xe-palette">
-              <span className="ws-xe-muted">{stageMode === 'compare' ? '当前这套配色：' : '配色：'}</span>
-              <select
-                aria-label="全局配色主题"
-                value={tweaks.preset || 'claude'}
-                onChange={e => switchStylePreset(e.target.value)}
-              >
-                {XHS_STYLE_PRESETS.map(p => (
-                  <option key={p.id} value={p.id}>{p.label}</option>
-                ))}
-              </select>
-            </label>
+            <button
+              ref={paletteTriggerRef}
+              type="button"
+              className={`ws-xe-btn ${paletteOpen ? 'is-on' : ''}`}
+              aria-haspopup="dialog"
+              aria-expanded={paletteOpen}
+              onClick={() => setPaletteOpen(v => !v)}
+            >
+              <span className="ws-xe-swatch-dot" style={{ background: currentPreset.accent }} aria-hidden="true" />
+              <span>{stageMode === 'compare' ? '当前这套配色：' : '配色：'}{currentPreset.label}</span>
+              <XeIcon d={XE_ICON.chevron} size={14} />
+            </button>
 
             <button
               ref={promptTriggerRef}
@@ -2386,6 +2424,186 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               {packing ? '打包中…' : '导出'}
               <XeIcon d={XE_ICON.chevron} size={14} />
             </button>
+          </div>
+        ) : null}
+
+        {record && draft && paletteMounted ? (
+          <div
+            ref={palettePopoverRef}
+            className={`ws-cd-floating-popover ws-xe-palette ws-cd-hud-scrollable${paletteClosing ? ' is-closing' : ''}`}
+            role="dialog"
+            aria-label="配色"
+          >
+            <div className="ws-cd-floating-popover-head">
+              <strong>配色</strong>
+              <button type="button" className="ws-cd-icon-btn" aria-label="关闭" onClick={() => setPaletteOpen(false)}>
+                <XeIcon d={XE_ICON.close} size={14} />
+              </button>
+            </div>
+            <div className="ws-cd-floating-popover-body">
+              <div className="ws-xe-palette-grid" role="radiogroup" aria-label="全套配色">
+                {XHS_STYLE_PRESETS.map(p => {
+                  const on = currentPreset.id === p.id
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      title={p.desc}
+                      disabled={busy || archived}
+                      className={`ws-xe-palette-swatch ${on ? 'is-on' : ''}`}
+                      onClick={() => switchStylePreset(p.id)}
+                    >
+                      <span className="ws-xe-palette-bar" aria-hidden="true">
+                        <i style={{ background: p.darkBg }} />
+                        <i style={{ background: p.accent }} />
+                        <i style={{ background: p.accentSoft }} />
+                      </span>
+                      <span className="ws-xe-palette-name">{p.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              <details className="ws-xe-palette-tune">
+                <summary>整套细调</summary>
+                <div className="ws-xe-palette-rows">
+                  <div className="ws-cd-prop-row">
+                    <span>强调色</span>
+                    <div className="ws-cd-color-row">
+                      <input
+                        type="color"
+                        className="ws-cd-color-swatch"
+                        value={themeVars['--xhs-accent']}
+                        onChange={e => updateTweaks({ accent: e.target.value })}
+                      />
+                      <div className="ws-cd-swatches">
+                        {['#6D3BF2', '#C85A32', '#2563EB', '#059669', '#E11D48', '#D97706'].map(hex => (
+                          <button
+                            key={hex}
+                            type="button"
+                            className={`ws-cd-dot ${themeVars['--xhs-accent'].toUpperCase() === hex ? 'is-on' : ''}`}
+                            style={{ background: hex }}
+                            onClick={() => updateTweaks({ accent: hex })}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>底色</span>
+                    <div className="ws-cd-swatches">
+                      {[
+                        { hex: '#F7F7FA', label: '冷灰白' },
+                        { hex: '#FAF7F2', label: '暖米纸' },
+                        { hex: '#F6F8FC', label: '极客白' },
+                        { hex: '#FFFFFF', label: '纯白' },
+                      ].map(item => (
+                        <button
+                          key={item.hex}
+                          type="button"
+                          className="ws-btn"
+                          style={{ padding: '4px 8px', fontSize: '11px' }}
+                          onClick={() => updateTweaks({ surface: item.hex })}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>文字大小</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        type="range"
+                        min={0.85}
+                        max={1.2}
+                        step={0.05}
+                        value={tweaks.scale ?? 1}
+                        onChange={e => updateTweaks({ scale: Number(e.target.value) })}
+                      />
+                      <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.scale ?? 1) * 100)}%</span>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>疏密</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        type="range"
+                        min={0.8}
+                        max={1.15}
+                        step={0.05}
+                        value={tweaks.density ?? 1}
+                        onChange={e => updateTweaks({ density: Number(e.target.value) })}
+                      />
+                      <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.density ?? 1) * 100)}%</span>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>圆角</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input
+                        type="range"
+                        min={0}
+                        max={32}
+                        step={2}
+                        value={tweaks.radius ?? 20}
+                        onChange={e => updateTweaks({ radius: Number(e.target.value) })}
+                      />
+                      <span style={{ minWidth: '40px', textAlign: 'right' }}>{tweaks.radius ?? 20}px</span>
+                    </div>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>字体</span>
+                    <select
+                      value={tweaks.font || 'noto'}
+                      onChange={e => updateTweaks({ font: e.target.value })}
+                    >
+                      <option value="noto">Noto Sans SC (现代黑体)</option>
+                      <option value="pingfang">PingFang SC (苹方)</option>
+                      <option value="serif">Noto Serif SC (杂志宋体)</option>
+                      <option value="mono">JetBrains Mono (极客等宽)</option>
+                    </select>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>背景装饰</span>
+                    <select
+                      value={tweaks.decor || 'auto'}
+                      onChange={e => {
+                        const nextDecor = e.target.value
+                        updateTweaks({
+                          decor: nextDecor,
+                          ...(nextDecor !== 'none' && (tweaks.decorScope || 'smart') === 'none' ? { decorScope: 'smart' } : {}),
+                        })
+                      }}
+                    >
+                      {XHS_DECOR_PRESETS.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="ws-cd-prop-row">
+                    <span>装饰范围</span>
+                    <select
+                      value={tweaks.decorScope || 'smart'}
+                      onChange={e => updateTweaks({ decorScope: e.target.value })}
+                      disabled={(tweaks.decor || 'auto') === 'none'}
+                    >
+                      {XHS_DECOR_SCOPES.map(item => (
+                        <option key={item.id} value={item.id}>{item.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </details>
+            </div>
           </div>
         ) : null}
 
@@ -2780,25 +2998,31 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
             )
           ) : (
             <>
-              {/* 右上角悬浮缩放胶囊 */}
-              <div className="ws-cd-zoom-pill ws-cd-hud" aria-label="画布缩放控制">
-                {/* 临时：网格 / 单行切换，Task 4 移进右下角工具条 */}
-                {[['grid', '网格'], ['row', '单行']].map(([mode, label]) => (
+              {/* 右下角悬浮缩放条：网格 / 单行、缩放、适配、抓手状态 */}
+              <div className="ws-cd-zoom-pill ws-cd-hud" role="toolbar" aria-label="画布缩放控制" title="按住空格拖动画布">
+                {canvasTool === 'hand' ? (
                   <button
-                    key={mode}
                     type="button"
-                    className={stageMode === mode ? 'is-on' : ''}
-                    aria-pressed={stageMode === mode}
-                    onClick={() => switchStageMode(mode)}
+                    className="ws-xe-hand-chip"
+                    title="退出抓手，回到选择 (V)"
+                    onClick={() => setCanvasTool('select')}
                   >
-                    {label}
+                    抓手
+                    <XeIcon d={XE_ICON.close} size={12} />
                   </button>
-                ))}
+                ) : null}
+                <div className="ws-xe-seg" role="group" aria-label="排布方式">
+                  <button type="button" className={stageMode === 'grid' ? 'is-on' : ''} aria-pressed={stageMode === 'grid'} onClick={() => switchStageMode('grid')}>
+                    网格
+                  </button>
+                  <button type="button" className={stageMode === 'row' ? 'is-on' : ''} aria-pressed={stageMode === 'row'} onClick={() => switchStageMode('row')}>
+                    单行
+                  </button>
+                </div>
                 <span className="ws-cd-zoom-divider" />
                 <button
                   type="button"
-                  data-tip="缩小画布 (-)"
-                  data-tip-pos="bottom"
+                  title="缩小画布 (-)"
                   aria-label="缩小画布"
                   onClick={() => zoomAroundPoint(zoomRef.current - 0.04, null, { animate: true })}
                 >
@@ -2815,8 +3039,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 </select>
                 <button
                   type="button"
-                  data-tip="放大画布 (+)"
-                  data-tip-pos="bottom"
+                  title="放大画布 (+)"
                   aria-label="放大画布"
                   onClick={() => zoomAroundPoint(zoomRef.current + 0.04, null, { animate: true })}
                 >
@@ -2825,8 +3048,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 <span className="ws-cd-zoom-divider" />
                 <button
                   type="button"
-                  data-tip="居中适配全览 (0)"
-                  data-tip-pos="bottom-end"
+                  title="居中适配全览 (0)"
                   onClick={() => fitCanvas(stageMode, null, { animate: true })}
                 >
                   适配
@@ -3326,37 +3548,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                   </>
                 )}
               </div>
-
-              {/* 底部中央悬浮工具坞（对齐 Claude Design：选择 / 抓手 / 适配 / 设计想法与参考图） */}
-              <div className="ws-cd-dock-wrap">
-                <div className="ws-cd-dock ws-cd-hud" role="toolbar" aria-label="画布工具栏">
-                  <button
-                    type="button"
-                    className={`ws-cd-dock-btn ${canvasTool === 'select' && !spacePressed ? 'is-on' : ''}`}
-                    title="选择与编辑元素 (V) · 拖动画布空白处也可平移"
-                    onClick={() => setCanvasTool('select')}
-                  >
-                    ↖ 选择
-                  </button>
-                  <button
-                    type="button"
-                    className={`ws-cd-dock-btn ${canvasTool === 'hand' || spacePressed ? 'is-on' : ''}`}
-                    title="抓手工具：拖动画布任意位置平移 (H 或按住空格)"
-                    onClick={() => setCanvasTool('hand')}
-                  >
-                    ✋ 拖拽画布
-                  </button>
-                  <span className="ws-cd-zoom-divider" />
-                  <button
-                    type="button"
-                    className="ws-cd-dock-btn"
-                    title="居中适配全览 (0)"
-                    onClick={() => fitCanvas(stageMode, null, { animate: true })}
-                  >
-                    ⊡ 适配
-                  </button>
-                </div>
-              </div>
             </>
           )}
         </div>
@@ -3383,15 +3574,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               onClick={() => setInspectorTab('code')}
             >
               Code
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'tweaks'}
-              className={`ws-cd-tab ${inspectorTab === 'tweaks' ? 'is-on' : ''}`}
-              onClick={() => setInspectorTab('tweaks')}
-            >
-              Tweaks
             </button>
             <button
               type="button"
@@ -4340,167 +4522,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       value={draft.customCss || ''}
                       onChange={e => updateDraft(prev => ({ ...prev, customCss: e.target.value }))}
                     />
-                  </div>
-                </>
-              ) : null}
-
-              {inspectorTab === 'tweaks' ? (
-                <>
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head"><span>配色主题（实时换肤，不破坏页面版式）</span></div>
-                    <div className="ws-cd-preset-grid">
-                      {XHS_STYLE_PRESETS.map(p => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`ws-cd-preset-card ${(tweaks.preset || 'claude') === p.id ? 'is-on' : ''}`}
-                          onClick={() => switchStylePreset(p.id)}
-                        >
-                          <div className="ws-cd-preset-top">
-                            <span className="ws-cd-dot" style={{ background: p.accent, width: '12px', height: '12px' }} />
-                            <span>{p.label}</span>
-                          </div>
-                          <span className="ws-cd-preset-sub">{p.desc}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="ws-cd-sec">
-                    <div className="ws-cd-sec-head"><span>全局调参 (Live Knobs)</span></div>
-                    <div className="ws-cd-prop-row">
-                      <span>主色调</span>
-                      <div className="ws-cd-color-row">
-                        <input
-                          type="color"
-                          className="ws-cd-color-swatch"
-                          value={themeVars['--xhs-accent']}
-                          onChange={e => updateTweaks({ accent: e.target.value })}
-                        />
-                        <div className="ws-cd-swatches">
-                          {['#6D3BF2', '#C85A32', '#2563EB', '#059669', '#E11D48', '#D97706'].map(hex => (
-                            <button
-                              key={hex}
-                              type="button"
-                              className={`ws-cd-dot ${themeVars['--xhs-accent'].toUpperCase() === hex ? 'is-on' : ''}`}
-                              style={{ background: hex }}
-                              onClick={() => updateTweaks({ accent: hex })}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>画布底色</span>
-                      <div className="ws-cd-swatches">
-                        {[
-                          { hex: '#F7F7FA', label: '冷灰白' },
-                          { hex: '#FAF7F2', label: '暖米纸' },
-                          { hex: '#F6F8FC', label: '极客白' },
-                          { hex: '#FFFFFF', label: '纯白' },
-                        ].map(item => (
-                          <button
-                            key={item.hex}
-                            type="button"
-                            className="ws-btn"
-                            style={{ padding: '4px 8px', fontSize: '11px' }}
-                            onClick={() => updateTweaks({ surface: item.hex })}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>字号缩放</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input
-                          type="range"
-                          min={0.85}
-                          max={1.2}
-                          step={0.05}
-                          value={tweaks.scale ?? 1}
-                          onChange={e => updateTweaks({ scale: Number(e.target.value) })}
-                        />
-                        <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.scale ?? 1) * 100)}%</span>
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>留白密度</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input
-                          type="range"
-                          min={0.8}
-                          max={1.15}
-                          step={0.05}
-                          value={tweaks.density ?? 1}
-                          onChange={e => updateTweaks({ density: Number(e.target.value) })}
-                        />
-                        <span style={{ minWidth: '40px', textAlign: 'right' }}>{Math.round((tweaks.density ?? 1) * 100)}%</span>
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>卡片圆角</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <input
-                          type="range"
-                          min={0}
-                          max={32}
-                          step={2}
-                          value={tweaks.radius ?? 20}
-                          onChange={e => updateTweaks({ radius: Number(e.target.value) })}
-                        />
-                        <span style={{ minWidth: '40px', textAlign: 'right' }}>{tweaks.radius ?? 20}px</span>
-                      </div>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>全局字体</span>
-                      <select
-                        value={tweaks.font || 'noto'}
-                        onChange={e => updateTweaks({ font: e.target.value })}
-                      >
-                        <option value="noto">Noto Sans SC (现代黑体)</option>
-                        <option value="pingfang">PingFang SC (苹方)</option>
-                        <option value="serif">Noto Serif SC (杂志宋体)</option>
-                        <option value="mono">JetBrains Mono (极客等宽)</option>
-                      </select>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>背景氛围装饰</span>
-                      <select
-                        value={tweaks.decor || 'auto'}
-                        onChange={e => {
-                          const nextDecor = e.target.value
-                          updateTweaks({
-                            decor: nextDecor,
-                            ...(nextDecor !== 'none' && (tweaks.decorScope || 'smart') === 'none' ? { decorScope: 'smart' } : {}),
-                          })
-                        }}
-                      >
-                        {XHS_DECOR_PRESETS.map(item => (
-                          <option key={item.id} value={item.id}>{item.label}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="ws-cd-prop-row">
-                      <span>装饰作用范围</span>
-                      <select
-                        value={tweaks.decorScope || 'smart'}
-                        onChange={e => updateTweaks({ decorScope: e.target.value })}
-                        disabled={(tweaks.decor || 'auto') === 'none'}
-                      >
-                        {XHS_DECOR_SCOPES.map(item => (
-                          <option key={item.id} value={item.id}>{item.label}</option>
-                        ))}
-                      </select>
-                    </div>
                   </div>
                 </>
               ) : null}
