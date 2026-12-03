@@ -696,7 +696,7 @@ export async function uploadPortrait(file) {
   return url
 }
 
-export async function copyText(text, done) {
+export async function copyText(text, done, { onFail } = {}) {
   let ok = false
   try {
     await navigator.clipboard.writeText(text)
@@ -710,11 +710,12 @@ export async function copyText(text, done) {
     try { ok = document.execCommand('copy') } catch { ok = false }
     area.remove()
   }
-  toast(ok ? done : '浏览器没让写剪贴板，请手动复制', !ok)
+  if (!ok && onFail) onFail()
+  else toast(ok ? done : '浏览器没让写剪贴板，请手动复制', !ok)
   return ok
 }
 
-export async function copyRichText(html, done = '已复制动画卡片') {
+export async function copyRichText(html, done = '已复制动画卡片', { onFail } = {}) {
   const plain = html.replace(/<[^>]+>/g, '')
   let ok = false
   const legacy = event => {
@@ -735,7 +736,8 @@ export async function copyRichText(html, done = '已复制动画卡片') {
       ok = true
     } catch {}
   }
-  toast(ok ? done : '浏览器没让写剪贴板，请在排版预览中复制', !ok)
+  if (!ok && onFail) onFail()
+  else toast(ok ? done : '浏览器没让写剪贴板，请在排版预览中复制', !ok)
   return ok
 }
 
