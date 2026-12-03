@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  STAGE_ACTIONS, STAGE_LABELS, articleVerdicts, buildGaps, latestDetails, overviewLine, safeWindow, scoreFeedback, verdictLabel,
+} from '../client/review-model.js'
+
+const row = (key, reads, extra = {}) => ({ key, title: key, reads, publishedAt: '2026-11-03', hook: null, ...extra })
+const detail = (articleKey, reads7, extra = {}) => {
+  const publishedAt = extra.publishedAt ?? '2026-11-03'
+  const daily = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(publishedAt) ? publishedAt + 'T00:00:00Z' : '2026-11-03T00:00:00Z')
+    d.setUTCDate(d.getUTCDate() + i)
+    return { date: d.toISOString().slice(0, 10), channel: '全部', reads: Math.floor(reads7 / 7) + (i === 0 ? reads7 % 7 : 0), shares: 1 }
+  })
+  return {
+    key: 'd-' + articleKey + '-' + reads7, title: articleKey, articleKey, topic: null, publishedAt, importedAt: '2026-11-20T00:00:00Z', daily,
+    metrics: [{ label: '完读率', value: 0.5 }, { label: '阅读', value: 100 }, { label: '分享', value: 5 }],
+    conversion: [{ label: '送达人数', value: 1000 }, { label: '公众号消息阅读人数', value: 60 }],
+    ...extra,
+  }
+}
+const pool = (n, reads, extra = {}) => Array.from({ length: n }, (_, i) => detail('p' + reads + '-' + i, reads, extra))
+const verdict = (rows, details, key) => articleVerdicts(rows, details).get(key)
+
+test('没有明细的文章是 none，不进任何中位数', () => {
+  const rows = ['a', 'b', 'c', 'd'].map(k => row(k, 100))
+  const v = articleVerdicts(rows, [detail('b', 1000), detail('c', 1000), detail('d', 1000)])
+  assert.equal(v.get('a').kind, 'none')
+  assert.equal(v.get('a').detail, null)
+  assert.equal(v.get('b').kind, 'unjudged')
+})
+
+test('7 天数据不完整是 partial', () => {
+  const d = detail('a', 700)
+  d.daily = d.daily.slice(0, 5)
+  assert.equal(verdict([row('a', 1)], [d, ...pool(3, 1000)], 'a').kind, 'partial')
+})
+
+test('publishedAt 无效或 daily 不是数组：partial，不抛错，也不进池', () => {
+  assert.doesNotThrow(() => {
+    for (const extra of [{ publishedAt: '2026-13-45' }, { publishedAt: 'bad' }, { daily: undefined }]) {
+      const bad = detail('a', 700, extra)
+      assert.equal(verdict([row('a', 1)], [bad, ...pool(3, 1000)], 'a').kind, 'partial')
+      assert.equal(safeWindow(bad), null)
+    }
+  })
+  const polluted = [detail('a', 700), ...pool(2, 1000), detail('x', 1, { daily: undefined })]
+  assert.equal(verdict([row('a', 1)], polluted, 'a').kind, 'unjudged')
+})
+
+test('对照池不足 3 篇是 unjudged', () => {
+  assert.equal(verdict([row('a', 1)], [detail('a', 700), ...pool(2, 1000)], 'a').kind, 'unjudged')
+})
+
+test('比池中位低 30% 及以上是 low，高 10% 以上是 high，其余 near', () => {
+  const run = reads7 => verdict([row('a', 1)], [detail('a', reads7), detail('b', 1000), detail('c', 1000), detail('d', 1000)], 'a')
+  assert.equal(run(700).kind, 'low')
+  assert.equal(run(700).delta, -0.3)
+  assert.equal(run(1101).kind, 'high')
+  assert.equal(run(1050).kind, 'near')
+  assert.equal(run(700).reads7, 700)
+  assert.equal(run(700).median, 1000)
+})
+
+test('同题材够 3 篇时用同题材中位数，sameTopic 为 true', () => {
+  const details = [detail('a', 1300, { topic: 'AI' }), ...pool(3, 2000, { topic: 'AI' }), ...pool(3, 500, { topic: '生活' })]
+  const v = verdict([row('a', 1)], details, 'a')
+  assert.equal(v.kind, 'low')
+  assert.equal(v.median, 2000)
+  assert.equal(v.sameTopic, true)
+})
+
+test('同一篇两份明细只取最新导入的一份', () => {
+  const old = detail('b', 9000, { importedAt: '2026-11-01T00:00:00Z' })
+  const fresh = detail('b', 1000, { importedAt: '2026-11-10T00:00:00Z' })
+  assert.equal(latestDetails([old, fresh]).get('b'), fresh)
+  const v = articleVerdicts([row('b', 1), row('a', 1)], [old, fresh, detail('a', 1000), detail('c', 1000), detail('d', 1000)])
+  assert.equal(v.get('b').reads7, 1000)
+  assert.equal(v.get('a').median, 1000)
+})
+
+test('articleKey 为空的明细不进对照池', () => {
+  const blanks = [1, 2, 3].map(i => detail('', 1000, { key: 'blank' + i }))
+  assert.equal(verdict([row('a', 1)], [detail('a', 700), ...blanks, detail('b', 1000)], 'a').kind, 'unjudged')
+})
+
+test('卡点：比中位低 20% 及以上且最低的一环', () => {
+  const low = detail('a', 700, { conversion: [{ label: '送达人数', value: 1000 }, { label: '公众号消息阅读人数', value: 24 }] })
+  const v = verdict([row('a', 1)], [low, ...pool(3, 1000)], 'a')
+  assert.equal(v.kind, 'low')
+  assert.equal(v.stuck, 'open')
+  assert.equal(v.stuckState, 'stuck')
+  assert.deepEqual(v.stages.map(s => s.id), ['open', 'read', 'share'])
+  assert.equal(v.stages[0].median, 0.06)
+})
+
+test('三环都没低到 20%：stuckState even', () => {
+  const v = verdict([row('a', 1)], [detail('a', 700), ...pool(3, 1000)], 'a')
+  assert.equal(v.stuck, null)
+  assert.equal(v.stuckState, 'even')
+})
+
+test('三环都不足 3 份可比：stuckState thin', () => {
+  const sparse = { metrics: [], conversion: [] }
+  const v = verdict([row('a', 1)], [detail('a', 700, sparse), ...pool(3, 1000, sparse)], 'a')
+  assert.equal(v.kind, 'low')
+  assert.equal(v.stuckState, 'thin')
+  assert.ok(v.stages.every(s => s.median === null))
+})
+
+test('非 low 的 stuck 为 null，stages 照算', () => {
+  const v = verdict([row('a', 1)], [detail('a', 1000), ...pool(3, 1000)], 'a')
+  assert.equal(v.kind, 'near')
+  assert.equal(v.stuck, null)
+  assert.equal(v.stuckState, null)
+  assert.equal(v.stages.length, 3)
+  assert.equal(v.stages[2].value, 0.05)
+})
+
+test('verdictLabel 文案', () => {
+  assert.deepEqual(verdictLabel({ kind: 'none' }), { text: '缺明细', bad: false })
+  assert.deepEqual(verdictLabel({ kind: 'partial' }), { text: '明细不满 7 天', bad: false })
+  assert.deepEqual(verdictLabel({ kind: 'unjudged' }), { text: '', bad: false })
+  assert.deepEqual(verdictLabel({ kind: 'high', delta: 0.894, sameTopic: false }), { text: '高于中位 +89%', bad: false })
+  assert.deepEqual(verdictLabel({ kind: 'high', delta: 0.2, sameTopic: true }), { text: '高于同题材中位 +20%', bad: false })
+  assert.deepEqual(verdictLabel({ kind: 'near', sameTopic: false }), { text: '接近中位', bad: false })
+  assert.deepEqual(verdictLabel({ kind: 'low', stuck: 'open', stuckState: 'stuck' }), { text: '卡在打开', bad: true })
+  assert.deepEqual(verdictLabel({ kind: 'low', stuck: null, stuckState: 'even' }), { text: '偏低 · 各环节接近平时', bad: true })
+  assert.deepEqual(verdictLabel({ kind: 'low', stuck: null, stuckState: 'thin' }), { text: '偏低 · 明细不够比较', bad: true })
+  assert.equal(STAGE_LABELS.share, '分享')
+})
+
+test('overviewLine 第一行跟范围', () => {
+  const base = { count: 6, avgReads: 2170, verdicts: [], hasTendency: true }
+  assert.equal(overviewLine({ ...base, range: '30' }).first, '这期发了 6 篇，平均阅读 2,170。')
+  assert.equal(overviewLine({ ...base, range: 'all' }).first, '一共发了 6 篇，平均阅读 2,170。')
+  assert.deepEqual(overviewLine({ ...base, range: '30', count: 0 }), { first: '这个范围里没有发文。', second: '' })
+})
+
+test('overviewLine 第二行按顺序取第一个成立的', () => {
+  const base = { count: 6, avgReads: 2170, range: '30', hasTendency: true }
+  const low = stuck => ({ kind: 'low', stuck })
+  const second = verdicts => overviewLine({ ...base, verdicts }).second
+  assert.equal(second([low('open'), low('open')]), '有 2 篇明显偏低，都卡在打开。')
+  assert.equal(second([low('open')]), '有 1 篇明显偏低，卡在打开。')
+  assert.equal(second([low('open'), low('read')]), '有 2 篇明显偏低。')
+  assert.equal(second([{ kind: 'none' }, { kind: 'partial' }, { kind: 'unjudged' }]), '导入更多单篇明细后，才能看出哪篇偏低。')
+  assert.equal(second([{ kind: 'near' }, { kind: 'high' }, { kind: 'near' }]), '判断过的 3 篇里，没有明显掉队的。')
+  assert.deepEqual(overviewLine({ ...base, verdicts: [], hasTendency: false }), { first: '', second: '导入账号统计后，可以看到这期整体和每篇对比。' })
+})
+
+test('buildGaps 类型顺序和排序', () => {
+  const range = { from: '2026-11-01', to: '2026-11-30' }
+  const rows = [row('a', 100), row('b', 900), row('c', 500, { hook: 'H1' }), row('d', 50, { hook: 'H1' })]
+  const details = [
+    detail('c', 1000, { topic: 'AI' }), detail('d', 1000),
+    detail('', 1000, { key: 'loose' }),
+    detail('z', 1000, { publishedAt: '2026-10-01' }),
+  ]
+  const unmatched = [row('u', 5)]
+  const gaps = buildGaps({ rows, details, unmatched, range })
+  assert.deepEqual(gaps.map(g => g.type), ['detail-missing', 'detail-missing', 'detail-unlinked', 'unmatched', 'topic', 'hook'])
+  assert.deepEqual(gaps.filter(g => g.type === 'detail-missing').map(g => g.row.key), ['b', 'a'])
+  assert.equal(gaps.find(g => g.type === 'detail-unlinked').detail.key, 'loose')
+  assert.deepEqual(gaps.find(g => g.type === 'topic').items.map(d => d.articleKey), ['d'])
+  assert.deepEqual(gaps.find(g => g.type === 'hook').items.map(r => r.key), ['a', 'b'])
+  assert.equal(buildGaps({ rows, details, unmatched, range: null }).find(g => g.type === 'topic').items.length, 2)
+  assert.deepEqual(buildGaps({ rows: [row('c', 1, { hook: 'H' })], details: [detail('c', 1000, { topic: 'AI' })], unmatched: [], range: null }), [])
+})
+
+test('scoreFeedback 四种符号组合和默认', () => {
+  assert.equal(scoreFeedback(1, 1), '阅读和分享比例均高于同类中位数。可以从这篇的读者需求出发，试写一篇续篇。')
+  assert.equal(scoreFeedback(-1, 1), '阅读低于同类中位数，分享比例高于中位数。下一篇可保留核心内容，试一个更具体的标题切口。')
+  assert.equal(scoreFeedback(1, -1), '阅读高于同类中位数，分享比例偏低。对照开头兑现标题承诺的速度，以及正文有没有读者愿意转给别人的结果。')
+  assert.equal(scoreFeedback(-1, -1), '阅读和分享比例都低于同类中位数。先和一篇表现较好的同类稿比选题切口，再决定是否继续写这个题。')
+  assert.equal(scoreFeedback(0, 1), '对照同类稿的标题和开头，挑一个差异留到下一篇验证。')
+  assert.equal(STAGE_ACTIONS.open, '下一篇同题材稿可以只改标题的具体承诺，再观察公众号消息打开比例。')
+})
