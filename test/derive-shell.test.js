@@ -43,3 +43,46 @@ test('小红书画布顶部 1px 分隔线', async () => {
   const c = await css()
   assert.match(rule(c, '.ws-derive-body.is-xhs-studio'), /border-top:\s*1px solid var\(--line\)/)
 })
+
+const mdSlice = s => s.slice(s.indexOf('function MarkdownPanel'), s.indexOf('function ThreadPanel'))
+
+test('平台选择为浅色单选样式，不用 ws-chips', async () => {
+  const m = mdSlice(await jsx())
+  assert.ok(m.includes('className="ws-derive-choice"'))
+  assert.ok(m.includes('role="radiogroup"'))
+  assert.ok(m.includes('role="radio"'))
+  assert.ok(m.includes('aria-checked={target === item.id}'))
+  assert.ok(!m.includes('ws-chips'))
+})
+
+test('选项样式与排版预览一致且只用变量', async () => {
+  const c = await css()
+  const on = rule(c, ".ws-derive-choice button[aria-checked='true']")
+  assert.match(on, /border-color:\s*var\(--ink\)/)
+  assert.match(on, /background:\s*var\(--hover\)/)
+  assert.match(on, /font-weight:\s*600/)
+  const base = rule(c, '.ws-derive-choice button')
+  assert.match(base, /height:\s*32px/)
+  assert.doesNotMatch(on, /#[0-9a-fA-F]{3,8}\b/)
+  assert.doesNotMatch(base, /#[0-9a-fA-F]{3,8}\b/)
+  assert.match(rule(c, '.ws-derive-choice button:focus-visible'), /outline:\s*2px solid var\(--ink\)/)
+})
+
+test('Markdown 主按钮为复制，下载为次要', async () => {
+  const s = await jsx()
+  const m = mdSlice(s)
+  assert.match(m, /className="ws-btn is-primary"[^\n]*\n\s*复制 Markdown/)
+  assert.match(m, /className="ws-btn"[^\n]*\n\s*下载 \.md/)
+  assert.ok(s.includes("label: '博客 / Obsidian'"))
+})
+
+test('Markdown 预览为高度随内容的卡片', async () => {
+  const m = mdSlice(await jsx())
+  for (const t of ['<pre', '实时转换，不调用模型', '正在转换…', '正文是空的，没有可以导出的内容。',
+    '已去掉固定引导语和公众号的高亮、下划线；动画卡转成了清单或表格。',
+    '知乎正文不重复一级标题，标题请贴到知乎的标题栏。',
+    'safeFileBase(result?.title || article.title)']) assert.ok(m.includes(t), t)
+  assert.ok(!m.includes('<textarea'))
+  assert.ok(!m.includes('确定性实时转换'))
+  assert.ok(!(await css()).includes('.ws-derive-md-preview'))
+})

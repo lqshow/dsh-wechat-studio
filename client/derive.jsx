@@ -85,7 +85,7 @@ const SUB_TABS = [
 ]
 
 const MD_TARGETS = [
-  { id: 'blog', label: '通用博客 / Obsidian' },
+  { id: 'blog', label: '博客 / Obsidian' },
   { id: 'zhihu', label: '知乎' },
   { id: 'juejin', label: '掘金' },
 ]
@@ -243,26 +243,23 @@ function MarkdownPanel({ article }) {
   return (
     <section className="ws-derive-section" aria-label="通用 Markdown 导出">
       <div className="ws-derive-bar">
-        <div className="ws-chips" role="group" aria-label="目标平台">
+        <div className="ws-derive-choice" role="radiogroup" aria-label="目标平台">
           {MD_TARGETS.map(item => (
-            <button key={item.id} type="button" className={target === item.id ? 'is-on' : ''} onClick={() => setTarget(item.id)}>
+            <button key={item.id} type="button" role="radio" aria-checked={target === item.id} onClick={() => setTarget(item.id)}>
               {item.label}
             </button>
           ))}
         </div>
         <span className="ws-grow" />
-        <button type="button" className="ws-btn" disabled={!exportable} onClick={() => copyText(result.markdown, '已复制 Markdown')}>
-          复制 Markdown
-        </button>
-        <button type="button" className="ws-btn is-primary" disabled={!exportable} onClick={exportFile}>
-          下载 .md
-        </button>
+        <span className="ws-derive-actions">
+          <button type="button" className="ws-btn" disabled={!exportable} onClick={exportFile}>
+            下载 .md
+          </button>
+          <button type="button" className="ws-btn is-primary" disabled={!exportable} onClick={() => copyText(result.markdown, '已复制 Markdown')}>
+            复制 Markdown
+          </button>
+        </span>
       </div>
-
-      <p className="ws-muted ws-small">
-        确定性实时转换，不调用模型：自动剔除固定引导语、公众号高亮/下划线与动画卡围栏（转为可读清单或表格）。
-        {target === 'zhihu' ? ' 知乎模式不在正文重复输出一级标题，请粘贴标题到知乎标题栏。' : ''}
-      </p>
 
       {error ? (
         <div className="ws-banner is-error" role="status">
@@ -280,13 +277,27 @@ function MarkdownPanel({ article }) {
         </div>
       ) : null}
 
-      {loading ? (
-        <div className="ws-derive-empty"><span className="ws-shimmer">正在转换 Markdown…</span></div>
-      ) : error ? null : result?.markdown ? (
-        <textarea className="ws-derive-md-preview" readOnly value={result.markdown} aria-label="通用 Markdown 预览" />
-      ) : (
-        <div className="ws-derive-empty"><p className="ws-muted">正文为空，没有可导出的内容。</p></div>
+      {error ? null : (
+        <article className="ws-derive-md-card" aria-label="Markdown 预览">
+          <div className="ws-derive-md-head">
+            <span>{`${safeFileBase(result?.title || article.title)}-${target}.md`}</span>
+            <span className="ws-grow" />
+            <span>实时转换，不调用模型</span>
+          </div>
+          {loading ? (
+            <p className="ws-derive-md-state"><span className="ws-shimmer">正在转换…</span></p>
+          ) : result?.markdown ? (
+            <pre className="ws-derive-md-pre">{result.markdown}</pre>
+          ) : (
+            <p className="ws-derive-md-state ws-muted">正文是空的，没有可以导出的内容。</p>
+          )}
+        </article>
       )}
+
+      <p className="ws-derive-foot">
+        已去掉固定引导语和公众号的高亮、下划线；动画卡转成了清单或表格。
+        {target === 'zhihu' ? '知乎正文不重复一级标题，标题请贴到知乎的标题栏。' : ''}
+      </p>
     </section>
   )
 }
