@@ -4356,3 +4356,39 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 技能 */
+.ws-sk { container: skills / inline-size; max-width: var(--calm-col); margin: 0 auto; padding-bottom: 96px; display: flex; flex-direction: column; color: var(--ink); }
+.ws-sk-top { display: flex; align-items: center; min-height: 40px; }
+.ws-sk-wordmark { font-family: var(--dh-serif); font-size: 17px; font-weight: 600; letter-spacing: .02em; }
+.ws-sk-summary { padding-top: 28px; }
+.ws-sk-headline { margin: 0; font-family: var(--dh-serif); font-size: clamp(26px, 3.8cqw, 36px); line-height: 1.35; font-weight: 500; letter-spacing: -.01em; text-wrap: pretty; overflow-wrap: anywhere; }
+.ws-sk-headline > span { color: var(--ink2); }
+.ws-sk-section { display: flex; flex-direction: column; padding-top: 56px; }
+.ws-sk-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.ws-sk-head > h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.ws-sk-head-hint { font-size: 12px; color: var(--ink2); }
+.ws-sk-builtin { display: flex; flex-direction: column; padding-top: 40px; }
+.ws-sk-fold { display: flex; align-items: center; gap: 10px; width: calc(100% + 20px); min-height: 44px; margin: 0 -10px; padding: 0 10px; border-radius: var(--calm-r-row); color: var(--ink2); font-size: 13px; text-align: left; transition: background var(--dur-fast) var(--ease-out); }
+.ws-sk-fold:hover:not(:disabled) { background: var(--hover); }
+.ws-sk-fold:disabled { cursor: default; opacity: 1; }
+.ws-sk-fold b { color: var(--ink); font-weight: 500; }
+.ws-sk-fold .is-bad { color: var(--bad); }
+.ws-sk-caret { flex: none; transition: transform var(--dur-fast) var(--ease-out); }
+.ws-sk-fold[aria-expanded="true"] .ws-sk-caret { transform: rotate(90deg); }
+.ws-sk-list { list-style: none; margin: 6px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.ws-sk-skill { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; column-gap: 24px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ws-sk-skill-name { font-size: 14px; font-weight: 500; }
+.ws-sk-skill-use { font-size: 13px; color: var(--ink2); }
+.ws-sk-skill-user { font-size: 12px; font-weight: 500; color: var(--ink); }
+.ws-sk-skill-missing { font-size: 12px; color: var(--bad); }
+.ws-sk-skill-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ws-sk-skill:hover .ws-sk-skill-path, .ws-sk-skill:focus-within .ws-sk-skill-path { opacity: 1; }
+@media (hover: none) { .ws-sk-skill-path { opacity: 1; } }
+.ws-sk-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding-top: 16px; font-size: 12px; color: var(--ink2); }
+.ws-sk-foot code { min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--ink); overflow-wrap: anywhere; }
+.ws-sk-text-btn { min-height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink); font-size: 12px; font-weight: 500; transition: background var(--dur-fast) var(--ease-out); }
+.ws-sk-text-btn:hover { background: var(--hover); }
+@container skills (max-width: 560px) {
+  .ws-sk-skill { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+}

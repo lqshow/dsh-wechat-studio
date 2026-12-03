@@ -29,6 +29,7 @@ import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresenc
 import { isQuickCaptureShortcut } from './prep-model.js'
 import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
+import { SkillsView } from './skills-page.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
 import { TodayStrip, useMinuteNow } from './today.jsx'
@@ -3483,19 +3484,6 @@ const MODULES = [
   { id: 'skills', label: '技能', icon: 'skills' },
 ]
 
-const SKILL_INFO = {
-  writer: { name: '写作', use: '写正文、对话改稿' },
-  headline: { name: '标题', use: '出标题候选和摘要' },
-  humanizer: { name: '去 AI 味', use: '改写朱雀标红的段落' },
-  zhuque: { name: '朱雀流程', use: '按报告逐段改，什么时候停手' },
-  banner: { name: '开头横幅', use: '按文章写横幅规格' },
-  cover: { name: '封面生成', use: '按文章和所选风格填写封面提示词。内置 7 套风格模板与禁用词表在内置技能目录；自定义封面风格可在上方卡片或封面选择弹窗中新建管理。' },
-  'inline-diagram': { name: '正文插图', use: '识别插图位置，从技能目录动态读取全部风格。可在覆盖目录中增加或覆盖风格文件。' },
-  'wechat-svg-cards': { name: '公众号动画卡片', use: '按段落生成概念、步骤、对比、数据与演示卡，使用同一排版引擎导出 SMIL 动画。' },
-  'repurpose-thread': { name: '一稿多发 · 串推', use: '从母稿挑选并压缩核心观点，生成即刻动态串或 X 串推。' },
-  'repurpose-xhs': { name: '一稿多发 · 小红书', use: '把母稿拆解为 5～8 页高密度小红书卡片及标题、正文与标签。' },
-}
-
 function Rail({ module }) {
   const update = useStudio(s => s.update)
   const { containerRef, hasThumb, thumbProps } = useSlidingIndicator(module, { selector: 'button.is-on' })
@@ -3537,49 +3525,6 @@ function SoonView({ item }) {
       <ul>{item.points.map(point => <li key={point}>{point}</li>)}</ul>
       <button type="button" className="ws-btn" onClick={() => setState({ module: 'paper' })}>回到稿面</button>
     </div>
-  )
-}
-
-function SkillsView() {
-  const skills = useStudio(s => s.skills)
-  React.useEffect(() => { loadSkills(); void loadStyleProfile() }, [])
-  if (!skills) return <div className="ws-center"><span className="ws-shimmer">正在读取…</span></div>
-  if (skills.error) return <div className="ws-center"><p className="ws-muted">读取失败：{skills.error}</p></div>
-  return (
-    <main className="ws-page">
-      <div className="ws-dh-shell ws-skills">
-        <header className="ws-dh-masthead">
-          <div className="ws-dh-masthead-left">
-            <span className="ws-dh-kicker">WRITING SKILLS · 技能与风格</span>
-            <div className="ws-dh-title-row">
-              <h1>技能</h1>
-              <p className="ws-dh-dateline"><span><b>{skills.skills.length}</b> 项技能</span></p>
-            </div>
-          </div>
-        </header>
-        <WritingStyleCard />
-        <CustomCoverStyleCard />
-        <CustomInlineStyleCard />
-        <p className="ws-page-lead">这里显示插件当前使用的技能。写作、标题、去 AI 味、朱雀流程、开头横幅和一稿多发可以通过下方目录覆盖。封面和正文插图使用目录式技能；正文插图支持在覆盖目录中增加或覆盖风格。</p>
-        <div className="ws-skill-list">
-          {skills.skills.map(item => (
-            <div className="ws-skill" key={item.name}>
-              <div className="ws-skill-head">
-                <strong>{SKILL_INFO[item.name]?.name ?? item.name}</strong>
-                <span className={`ws-skill-src ${item.source === 'user' ? 'is-user' : ''}`}>{item.source === 'user' ? '你的版本' : item.source === 'missing' ? '缺失' : '内置'}</span>
-              </div>
-              <p className="ws-muted">{SKILL_INFO[item.name]?.use}</p>
-              <code>{item.displayPath ?? `${item.name}.md`}{item.chars ? ` · ${Math.round(item.chars / 1000)}K` : ''}</code>
-            </div>
-          ))}
-        </div>
-        <div className="ws-skill-dir">
-          <span>覆盖目录</span>
-          <code>{skills.dir}</code>
-          <button type="button" className="ws-link" onClick={() => navigator.clipboard?.writeText(skills.dir)}>复制路径</button>
-        </div>
-      </div>
-    </main>
   )
 }
 
