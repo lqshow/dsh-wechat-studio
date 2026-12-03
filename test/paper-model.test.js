@@ -55,6 +55,10 @@ test('modelLabel: dsh', () => {
   const bad = modelLabel({ model: 'x', modelOk: false }, dsh)
   assert.equal(bad.warn, true)
   assert.equal(bad.warnText, '模型不可用')
+  const offBad = modelLabel({ model: '', modelOk: false }, dsh)
+  assert.equal(offBad.label, '选择模型')
+  assert.equal(offBad.warn, true)
+  assert.equal(offBad.warnText, '模型不可用')
 })
 test('modelLabel: antigravity', () => {
   const chat = modelLabel({ model: '' }, agy({ canSend: true }))

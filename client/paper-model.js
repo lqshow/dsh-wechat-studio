@@ -44,7 +44,7 @@ export function modelLabel(data, host) {
     label: data.model || '选择模型',
     title,
     warn: !data.model || warn,
-    warnText: !data.model ? '选择模型' : warn ? '模型不可用' : '',
+    warnText: warn ? '模型不可用' : !data.model ? '选择模型' : '',
   }
 }
 
