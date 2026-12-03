@@ -99,6 +99,18 @@ export function WritingStyleCard() {
   const style = useStudio(s => s.style)
   const [restoring, setRestoring] = React.useState(false)
   const [confirmMode, setConfirmMode] = React.useState(null) // null | 'default' | 'backup'
+  const moreRef = React.useRef(null)
+  const importRef = React.useRef(null)
+  const hadConfirm = React.useRef(false)
+
+  // 确认区关闭（取消或恢复成功）后把焦点还给 ···；恢复后菜单可能消失，退到「导入文章」
+  React.useEffect(() => {
+    if (confirmMode) hadConfirm.current = true
+    else if (hadConfirm.current) {
+      hadConfirm.current = false
+      ;(moreRef.current ?? importRef.current)?.focus()
+    }
+  }, [confirmMode])
 
   React.useEffect(() => {
     if (!style) void loadStyleProfile()
@@ -174,10 +186,10 @@ export function WritingStyleCard() {
               {profile ? (
                 <button type="button" className="ws-sk-btn" onClick={() => openStyleWizard(2)}>继续编辑上次的</button>
               ) : null}
-              <button type="button" className="ws-sk-btn is-primary" onClick={() => openStyleWizard(1)}>导入文章</button>
+              <button type="button" ref={importRef} className="ws-sk-btn is-primary" onClick={() => openStyleWizard(1)}>导入文章</button>
             </>
           )}
-          {menuItems.length ? <MoreMenu label="写作口吻的更多操作" items={menuItems} /> : null}
+          {menuItems.length ? <MoreMenu label="写作口吻的更多操作" items={menuItems} triggerRef={moreRef} /> : null}
         </>
       )}
       after={confirmMode ? (

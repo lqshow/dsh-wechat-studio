@@ -16,10 +16,11 @@ export function StyleRow({ label, ariaLabel, status, note, meta, actions, childr
   )
 }
 
-export function MoreMenu({ label, items }) {
+export function MoreMenu({ label, items, triggerRef: outerRef }) {
   const [open, setOpen] = React.useState(false)
   const wrapRef = React.useRef(null)
-  const triggerRef = React.useRef(null)
+  const ownRef = React.useRef(null)
+  const triggerRef = outerRef ?? ownRef
 
   React.useEffect(() => {
     if (!open) return undefined
