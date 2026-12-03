@@ -2,10 +2,11 @@
 // 只渲染导出里真有的指标；单篇阅读是导出窗口内的合计。显示名都由数据层算好，这里不引服务端模块。
 import React from 'react'
 import { articleWindow, compareArticle, diagnoseArticle } from './article-score.js'
-import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsight, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setState, useStudio } from './state.js'
+import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setState, useStudio } from './state.js'
 import { AnimatedNumber, SlidingTabs, useDialogClose } from './motion.jsx'
-import { STAGE_ACTIONS, articleVerdicts, overviewLine, scoreFeedback } from './review-model.js'
+import { STAGE_ACTIONS, articleVerdicts, buildGaps, overviewLine, scoreFeedback } from './review-model.js'
 import { ArticleList } from './review-articles.jsx'
+import { GapsPanel } from './review-gaps.jsx'
 
 const ICONS = {
   upload: 'M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10',
@@ -186,35 +187,6 @@ function WeekdayHeat({ rows }) {
           </div>
         ))}
       </div>
-    </section>
-  )
-}
-
-// ---------- 未匹配 ----------
-
-function UnmatchedList({ rows, drafts }) {
-  if (!rows.length) return null
-  return (
-    <section className="ws-ins-block ws-ins-unmatched">
-      <details>
-      <summary>关联稿件 <span className="ws-muted ws-small">{rows.length} 篇待匹配</span></summary>
-      <p className="ws-muted ws-small ws-ins-match-note">关联后可带入稿件的封面、标题套路、横幅和正文风格，用于复盘对比。只看阅读数据可跳过。</p>
-      <div className="ws-ins-unmatched-list">
-        {rows.map(r => (
-          <div className="ws-ins-unmatched-row" key={r.key}>
-            <div className="ws-ins-unmatched-copy">
-              <strong>{r.title}</strong>
-              <span className="ws-muted ws-small">{r.publishedAt} · {fmt(r.reads)} 阅读</span>
-            </div>
-            <select value="" onChange={e => e.target.value && matchInsight(r.key, e.target.value)} aria-label={`给《${r.title}》选对应稿件`}>
-              <option value="">选对应稿件…</option>
-              {drafts.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
-            <button type="button" className="ws-link" onClick={() => matchInsight(r.key, 'auto')}>重新自动匹配</button>
-          </div>
-        ))}
-      </div>
-      </details>
     </section>
   )
 }
@@ -590,6 +562,7 @@ export function InsightsView() {
   let rows = insights.articles
   if (filter) rows = rows.filter(r => (filter.dimension === 'skin' ? (r.skin ? `${r.skin.style}/${r.skin.theme}` : null) : r[filter.dimension]) === filter.id)
   rows = [...rows].sort(sort === 'reads' ? (a, b) => b.reads - a.reads : (a, b) => a.publishedAt.localeCompare(b.publishedAt) || b.reads - a.reads)
+  const gaps = buildGaps({ rows: insights.articles, details, unmatched: insights.unmatched, range: insights.articleRange })
   const overview = overviewLine({ count: cards.withReads, avgReads: cards.avgReads, range, verdicts, hasTendency: Boolean(tendency) })
 
   const numCards = [
@@ -648,7 +621,6 @@ export function InsightsView() {
             </div>
             <WeekdayHeat rows={insights.articles} />
             <RulesPanel rules={insights.rules} insufficient={insights.rulesInsufficient} minSample={insights.minSample} onPreview={previewInsightRule} pending={pending} />
-            <UnmatchedList rows={insights.unmatched} drafts={insights.drafts} />
           </> : null}
           {growth ? <section className="ws-ins-block"><details><summary>用户增长每日数据</summary>
             <div className="ws-ins-detail-table"><table><thead><tr><th>日期</th><th>新关注</th><th>取消关注</th><th>净增</th></tr></thead>
@@ -662,7 +634,7 @@ export function InsightsView() {
           </details></section> : null}
         </div>
       </div>
-      <aside className="ws-review-side" aria-label="补资料" />
+      <GapsPanel gaps={gaps} drafts={insights.drafts} pending={pending} onImport={chooseFile} onOpenDetail={openDetail} />
     </div>
 
     {selectedDetail ? <DetailDialog key={selectedDetail.key} detail={selectedDetail} details={details} drafts={insights.drafts} experiments={experiments} targets={insights.detailTargets} pending={pending} initialSection={detailView.section} initialPeer={detailView.peer} initialExperiment={detailView.experiment} onClose={() => setDetailView(null)} /> : null}
