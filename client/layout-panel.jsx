@@ -87,7 +87,8 @@ function CustomEditor({ text, onText, canApply, busy, onApply, onCancel }) {
   const theme = hex ? deriveCustomTheme(hex) : null
   const bad = text.trim() !== '' && !hex
   return (
-    <div className="ws-lp-custom" id="ws-lp-custom">
+    <div className="ws-lp-custom" id="ws-lp-custom"
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onCancel() } }}>
       <div className="ws-lp-custom-row">
         <input type="color" className="ws-lp-picker" aria-label="取色器" value={(hex ?? '#000000').toLowerCase()} disabled={busy}
           onChange={event => onText(event.target.value.toUpperCase())} />
@@ -105,8 +106,8 @@ function CustomEditor({ text, onText, canApply, busy, onApply, onCancel }) {
       ) : null}
       {theme?.darkened ? <p className="ws-lp-note">这个颜色在白底上太浅，已自动加深到 {theme.main}，正文才看得清。</p> : null}
       <div className="ws-lp-custom-actions">
-        <button type="button" className="ws-lp-apply" disabled={!canApply || busy} onClick={onApply}>应用</button>
         <button type="button" className="ws-lp-text" onClick={onCancel}>取消</button>
+        <button type="button" className="ws-btn ws-lp-apply" disabled={!canApply || busy} onClick={onApply}>应用</button>
       </div>
     </div>
   )
@@ -199,7 +200,11 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
   const custom = customSwatch(info, savedColor)
   const [editing, setEditing] = React.useState(false)
   const [colorText, setColorText] = React.useState('')
-  const openEditor = () => {
+  const swatchRef = React.useRef(null)
+  const editBtnRef = React.useRef(null)
+  const restoreFocus = React.useRef(null) // 'swatch' | 'edit'：编辑器关掉后把焦点还给打开它的控件
+  const openEditor = from => {
+    restoreFocus.current = from
     setColorText(savedColor ?? info?.palettes.find(item => item.id === info.theme)?.color ?? '')
     setEditing(true)
   }
@@ -214,16 +219,16 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
     if (await onApplyColor(info.style, color)) setEditing(false)
   }
   const onCustomClick = () => {
-    if (!savedColor) { editing ? setEditing(false) : openEditor(); return }
+    if (!savedColor) { editing ? setEditing(false) : openEditor('swatch'); return }
     if (!custom.selected) { onSelect(info.style, 'custom'); return }
-    editing ? setEditing(false) : openEditor()
+    editing ? setEditing(false) : openEditor('swatch')
   }
   React.useEffect(() => {
-    if (!editing) return undefined
-    const onKey = event => { if (event.key === 'Escape') setEditing(false) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [editing])
+    if (editing || !restoreFocus.current || !ready) return
+    const target = restoreFocus.current === 'edit' ? editBtnRef.current : null
+    ;(target ?? swatchRef.current)?.focus()
+    restoreFocus.current = null
+  }, [editing, ready])
   const bridge = () => frameRef.current?.contentWindow?.studioLayout
   const [reviewOpen, setReviewOpen] = React.useState(false)
   const [queued, setQueued] = React.useState(null) // { kind, fallback }：等自查确认的复制 / 推送
@@ -308,8 +313,8 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
                   onPick={id => onSelect(id, info.theme)} />
               </Section>
               <Section title="配色" aside={custom.selected && custom.color ? (
-                <>自定义 · {custom.color} <button type="button" className="ws-lp-text" aria-expanded={editing} aria-controls="ws-lp-custom"
-                  disabled={!ready} onClick={() => (editing ? setEditing(false) : openEditor())}>改色</button></>
+                <>自定义 · {custom.color} <button type="button" ref={editBtnRef} className="ws-lp-text" aria-expanded={editing} aria-controls="ws-lp-custom"
+                  disabled={!ready} onClick={() => (editing ? setEditing(false) : openEditor('edit'))}>改色</button></>
               ) : paletteName}>
                 <div role="radiogroup" aria-label="配色" className="ws-lp-swatches">
                   {info.palettes.filter(item => item.id !== 'custom').map(item => (
@@ -317,7 +322,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
                       className="ws-lp-swatch" style={{ background: item.color }} disabled={!ready}
                       onClick={() => { if (info.theme !== item.id) onSelect(info.style, item.id) }} />
                   ))}
-                  <button type="button" role="radio" aria-checked={custom.selected} aria-label="自定义" title="自定义"
+                  <button type="button" ref={swatchRef} role="radio" aria-checked={custom.selected} aria-label="自定义" title="自定义"
                     className={`ws-lp-swatch${custom.color ? '' : ' is-empty'}`} style={custom.color ? { background: custom.color } : undefined}
                     disabled={!ready} onClick={onCustomClick}>{custom.color ? null : <span aria-hidden="true">+</span>}</button>
                 </div>
