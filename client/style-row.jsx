@@ -1,0 +1,68 @@
+import React from 'react'
+
+export function StyleRow({ label, ariaLabel, status, note, meta, actions, children, after }) {
+  return (
+    <div className="ws-sk-row" aria-label={ariaLabel}>
+      <span className="ws-sk-row-label">{label}</span>
+      <div className="ws-sk-row-body">
+        {status != null ? <span className="ws-sk-row-status">{status}</span> : null}
+        {note ? <span className="ws-sk-row-note">{note}</span> : null}
+        {meta ? <span className="ws-sk-row-meta">{meta}</span> : null}
+        {children}
+      </div>
+      <div className="ws-sk-row-acts">{actions}</div>
+      {after}
+    </div>
+  )
+}
+
+export function MoreMenu({ label, items }) {
+  const [open, setOpen] = React.useState(false)
+  const wrapRef = React.useRef(null)
+
+  React.useEffect(() => {
+    if (!open) return undefined
+    const dismiss = event => {
+      if (!wrapRef.current?.contains(event.target)) setOpen(false)
+    }
+    const onKey = event => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <span className="ws-prep-menu-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="ws-sk-more"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+      </button>
+      {open ? (
+        <div className="ws-prep-menu" role="menu">
+          {items.map(item => (
+            <button
+              type="button"
+              role="menuitem"
+              key={item.label}
+              disabled={item.disabled}
+              onClick={() => { setOpen(false); item.onSelect() }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </span>
+  )
+}

@@ -14,6 +14,7 @@ import {
   toast,
   useStudio,
 } from './state.js'
+import { MoreMenu, StyleRow } from './style-row.jsx'
 
 function formatDate(iso) {
   if (!iso) return ''
@@ -117,19 +118,17 @@ export function WritingStyleCard() {
   }
 
   if (!style) {
-    return (
-      <section className="ws-style-card">
-        <span className="ws-shimmer">正在读取个人写作风格…</span>
-      </section>
-    )
+    return <StyleRow label="写作口吻" ariaLabel="写作口吻" status={<span className="ws-shimmer">正在读取…</span>} />
   }
 
   if (style.error) {
     return (
-      <section className="ws-style-card">
-        <p className="ws-warn">读取写作风格失败：{style.error}</p>
-        <button type="button" className="ws-btn" onClick={() => void loadStyleProfile()}>重试</button>
-      </section>
+      <StyleRow
+        label="写作口吻"
+        ariaLabel="写作口吻"
+        status={<span className="ws-sk-row-bad">读取写作风格失败：{style.error}</span>}
+        actions={<button type="button" className="ws-sk-btn" onClick={() => void loadStyleProfile()}>重试</button>}
+      />
     )
   }
 
@@ -145,70 +144,54 @@ export function WritingStyleCard() {
     style.hasBackup?.headline ? '标题（headline.md）' : null,
   ].filter(Boolean)
 
+  const menuItems = [
+    ...(active ? [
+      { label: '补充文章重学', onSelect: () => openStyleWizard(1) },
+      { label: '恢复默认风格', disabled: restoring, onSelect: () => setConfirmMode('default') },
+    ] : []),
+    ...(hasBackup ? [{ label: '恢复之前的自定义版本', disabled: restoring, onSelect: () => setConfirmMode('backup') }] : []),
+  ]
+
+  const meta = active ? [
+    scopeLabels.length ? `生效于 ${scopeLabels.join('、')}` : null,
+    style.sampleCount ? `基于 ${style.sampleCount} 篇文章` : null,
+    style.updatedAt ? `${formatDate(style.updatedAt)} 更新` : null,
+  ].filter(Boolean).join(' · ') : null
+
   return (
-    <section className={`ws-style-card ${active ? 'is-active' : ''}`} aria-label="我的写作风格">
-      <div className="ws-style-card-head">
-        <div>
-          <div className="ws-style-card-title-row">
-            <h2>{active && profile ? profile.name : '我的写作风格'}</h2>
-            <span className={`ws-skill-src ${active ? 'is-user' : ''}`}>
-              {active ? '已启用' : '当前使用内置默认'}
-            </span>
-          </div>
-          {active && profile ? (
-            <p className="ws-style-card-summary">{profile.summary}</p>
+    <StyleRow
+      label="写作口吻"
+      ariaLabel="写作口吻"
+      status={active ? profile?.name : '还没建，现在用内置的默认口吻'}
+      note={active ? profile?.summary : '导入 1–5 篇你写过的文章，提炼成你的专属写法。'}
+      meta={meta}
+      actions={(
+        <>
+          {active ? (
+            <button type="button" className="ws-sk-btn" onClick={() => openStyleWizard(2)}>微调</button>
           ) : (
-            <p className="ws-muted">导入 1–5 篇你写过的文章，提炼成你的专属写法，之后写初稿、改稿、出标题都会按你的口吻来。</p>
+            <>
+              {profile ? (
+                <button type="button" className="ws-sk-btn" onClick={() => openStyleWizard(2)}>继续编辑上次的</button>
+              ) : null}
+              <button type="button" className="ws-sk-btn is-primary" onClick={() => openStyleWizard(1)}>导入文章</button>
+            </>
           )}
-        </div>
-      </div>
-
-      {active ? (
-        <p className="ws-muted ws-small ws-style-card-meta">
-          {[
-            scopeLabels.length ? `生效范围：${scopeLabels.join('、')}` : null,
-            style.sampleCount ? `基于 ${style.sampleCount} 篇文章` : null,
-            style.updatedAt ? `更新于 ${formatDate(style.updatedAt)}` : null,
-          ].filter(Boolean).join(' · ')}
-        </p>
-      ) : null}
-
-      <div className="ws-style-card-actions">
-        {active ? (
-          <>
-            <button type="button" className="ws-btn is-primary" onClick={() => openStyleWizard(2)}>微调风格</button>
-            <button type="button" className="ws-btn" onClick={() => openStyleWizard(1)}>补充文章重学</button>
-            <button type="button" className="ws-link" disabled={restoring} onClick={() => setConfirmMode('default')}>
-              恢复默认风格
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" className="ws-btn is-primary" onClick={() => openStyleWizard(1)}>导入文章，生成我的风格</button>
-            {profile ? (
-              <button type="button" className="ws-btn" onClick={() => openStyleWizard(2)}>继续编辑上次的风格</button>
-            ) : null}
-          </>
-        )}
-        {hasBackup ? (
-          <button type="button" className="ws-link" disabled={restoring} onClick={() => setConfirmMode('backup')}>
-            恢复之前的自定义版本
-          </button>
-        ) : null}
-      </div>
-
-      {confirmMode ? (
-        <div className="ws-style-confirm" role="alertdialog" aria-label="确认恢复操作">
-          <p className="ws-small">
+          {menuItems.length ? <MoreMenu label="写作口吻的更多操作" items={menuItems} /> : null}
+        </>
+      )}
+      after={confirmMode ? (
+        <div className="ws-sk-confirm" role="alertdialog" aria-label="确认恢复操作">
+          <p>
             {confirmMode === 'default'
               ? `确认恢复内置默认风格吗？将停用当前的个人风格（影响：${scopeLabels.join('、') || '无'}）。已写入的数据复盘规则会自动保留；如果你曾手动修改过生成的规则文件，系统会先自动备份。`
               : `确认恢复之前备份的自定义版本（${backupLabels.join('、')}）吗？已写入的数据复盘规则会自动合并保留；当前文件如有额外手改也会先自动备份。`}
           </p>
-          <div className="ws-style-confirm-actions">
-            <button type="button" className="ws-btn" disabled={restoring} onClick={() => setConfirmMode(null)}>取消</button>
+          <div className="ws-sk-confirm-acts">
+            <button type="button" className="ws-sk-btn" disabled={restoring} onClick={() => setConfirmMode(null)}>取消</button>
             <button
               type="button"
-              className="ws-btn is-primary"
+              className="ws-sk-btn is-primary"
               disabled={restoring}
               onClick={() => void onRestore(confirmMode === 'backup')}
             >
@@ -217,7 +200,7 @@ export function WritingStyleCard() {
           </div>
         </div>
       ) : null}
-    </section>
+    />
   )
 }
 
