@@ -2028,7 +2028,7 @@ function ArticleSummaryEditor({ article, busy }) {
   return (
     <div className="ws-summary-box">
       <div className="ws-sec-head">
-        <span className="ws-summary-label">文章摘要</span>
+        <span className="ws-summary-label">摘要</span>
         {editing ? (
           fallbackDigest ? (
             <button type="button" className="ws-link" disabled={saving} onClick={() => setDraft(fallbackDigest)}>从首段截取</button>
@@ -2082,17 +2082,15 @@ function ArticleInfoPane({ article, cloudinaryReady }) {
     setState({ dialog: 'reimport', reimportArticleId: article.id })
   }
   return <>
-    <SourceBagCard article={article} cloudinaryReady={cloudinaryReady} />
-    <InsightsContextCard article={article} />
     <section className="ws-sec">
       <div className="ws-sec-head">
-        <h2 className="ws-pane-title">当前标题</h2>
+        <h2 className="ws-pane-title">标题</h2>
         {article.title ? <button type="button" className="ws-link" aria-expanded={showTitles} onClick={() => setShowTitles(open => !open)}>
           {showTitles ? '收起候选' : '换标题'}
         </button> : null}
       </div>
       <p className="ws-side-title">{article.title || '还没有标题'}</p>
-      <ArticleSummaryEditor article={article} busy={busy} />
+      {article.title ? <span className="ws-pp-title-count">{article.title.length} 字</span> : null}
       {showTitles || !article.title ? <div className="ws-sec ws-side-candidates">
         <div className="ws-sec-head">
           <h3 className="ws-pane-title">标题候选</h3>
@@ -2110,22 +2108,29 @@ function ArticleInfoPane({ article, cloudinaryReady }) {
           </button>
         ))}
       </div> : null}
-      {h2Stats.total > 0 ? <div className="ws-sec ws-side-subtitles">
-        <div className="ws-sec-head">
-          <h3 className="ws-pane-title">小节英文副标题</h3>
-          <button type="button" className="ws-link" disabled={busy || generatingSubtitles}
-            onClick={() => void runSectionSubtitles(article, hasDirectModel)}>
-            {generatingSubtitles ? '生成中…' : h2Stats.withSubtitle === h2Stats.total ? '重新生成' : h2Stats.withSubtitle > 0 ? '补全 / 刷新' : 'AI 生成'}
-          </button>
-        </div>
-        <p className="ws-muted ws-small">
-          {generatingSubtitles
-            ? <span className="ws-shimmer">正在按各节正文提炼英文关键词…</span>
-            : h2Stats.withSubtitle === h2Stats.total
-              ? `全部 ${h2Stats.total} 个大标题已带英文副标题（替代默认 PART 编号）。`
-              : `已填 ${h2Stats.withSubtitle}/${h2Stats.total} 个大标题，未填的小节会回退显示 PART 编号。`}
-        </p>
-      </div> : null}
+    </section>
+    <section className="ws-sec">
+      <ArticleSummaryEditor article={article} busy={busy} />
+    </section>
+    {h2Stats.total > 0 ? <section className="ws-sec ws-side-subtitles">
+      <div className="ws-sec-head">
+        <h3 className="ws-pane-title">小节英文副标题</h3>
+        <button type="button" className="ws-link" disabled={busy || generatingSubtitles}
+          onClick={() => void runSectionSubtitles(article, hasDirectModel)}>
+          {generatingSubtitles ? '生成中…' : h2Stats.withSubtitle === h2Stats.total ? '重新生成' : h2Stats.withSubtitle > 0 ? '补全 / 刷新' : 'AI 生成'}
+        </button>
+      </div>
+      <p className="ws-muted ws-small">
+        {generatingSubtitles
+          ? <span className="ws-shimmer">正在按各节正文提炼英文关键词…</span>
+          : h2Stats.withSubtitle === h2Stats.total
+            ? `全部 ${h2Stats.total} 个大标题已带英文副标题（替代默认 PART 编号）。`
+            : `已填 ${h2Stats.withSubtitle}/${h2Stats.total} 个大标题，未填的小节会回退显示 PART 编号。`}
+      </p>
+    </section> : null}
+    <SourceBagCard article={article} cloudinaryReady={cloudinaryReady} />
+    <InsightsContextCard article={article} />
+    <section className="ws-sec">
       <details className="ws-manual">
         <summary>更多操作</summary>
         <button type="button" className="ws-btn" disabled={!article.blocks.length} onClick={copyMarkdown}>复制 Markdown</button>
@@ -2256,7 +2261,7 @@ function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTa
             onTab(nextId)
             document.getElementById(tabId + '-' + nextId)?.focus()
           }}>
-          {label}{id === 'quality' && pendingCount ? <span className="ws-side-count">{pendingCount}</span> : null}
+          {label}{id === 'quality' && pendingCount ? <span className="ws-pp-tab-count">{pendingCount}</span> : null}
         </button>)}
       </SlidingTabs>
     </div>
