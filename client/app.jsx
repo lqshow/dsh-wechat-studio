@@ -25,7 +25,7 @@ import { FeedCardPreview } from './feed-preview.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MoreMenu } from './style-row.jsx'
-import { modelLabel, nextFlaggedId, paperStatus } from './paper-model.js'
+import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
 import { isQuickCaptureShortcut } from './prep-model.js'
@@ -814,7 +814,7 @@ function Editor({ articleId, block, number, sectionNumber, layoutPreferences, pa
 
 function Annotation({ block, job }) {
   const check = block.check
-  const compare = block.previousText != null ? <button type="button" className="ws-btn" onClick={() => setState({ dialog: 'block-revision', revisionBlockId: block.id })}>看改动</button> : null
+  const compare = block.previousText != null ? <button type="button" className="ws-note-btn" onClick={() => setState({ dialog: 'block-revision', revisionBlockId: block.id })}>看改动</button> : null
   if ((job?.kind === 'fix' && job.target === block.id) || (job?.kind === 'fixall' && job.targets.includes(block.id))) return <div className="ws-note is-busy"><span className="ws-shimmer">正在改写这一段…</span></div>
   if (!check) return compare ? <div className="ws-note-actions">{compare}</div> : null
   if (check.status === 'pass') return <div className="ws-mark is-pass"><Icon name="check" size={14} />已通过 {compare}</div>
@@ -823,33 +823,28 @@ function Annotation({ block, job }) {
     return (
       <div className="ws-note">
         <p className="ws-note-title">已改写，等下一轮检测</p>
-        {compare || block.hasPrev ? <div className="ws-note-actions">{compare}{block.hasPrev ? <button type="button" className="ws-btn" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button> : null}</div> : null}
+        {compare || block.hasPrev ? <div className="ws-note-actions">{compare}{block.hasPrev ? <button type="button" className="ws-note-btn" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button> : null}</div> : null}
       </div>
     )
   }
   if (check.status !== 'flag') return compare
-  const label = check.level === 'ai' ? 'AI 特征' : '疑似 AI'
-  const source = check.source === 'api' ? 'API' : 'PDF'
-  const score = check.source === 'api'
-    ? `分类置信度 ${Math.round(check.score * 100)}%`
-    : `报告得分 ${check.score}`
   return (
     <div className="ws-note is-flag">
-      <p className="ws-note-title">朱雀 {source}：{label}<span className="ws-score">{score}</span></p>
+      <p className="ws-note-title">{noteLabel(check)}</p>
       {check.worse ? <p className="ws-note-text">改完分数反而升了，建议退回上一版的写法。</p>
         : check.fixes >= 2 ? <p className="ws-note-text">这一段已经改过两轮。建议你用自己平时说话的方式重说一遍，点正文就能直接改。</p>
         : check.source !== 'api' && check.score < 0.6 ? <p className="ws-note-text">0.5–0.6 是噪声带，每次重测都会浮动，可以不改。</p> : null}
       <div className="ws-note-actions">
         {compare}
-        {check.worse && block.hasPrev ? <button type="button" className="ws-btn is-primary" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button>
-          : <button type="button" className="ws-btn is-primary" disabled={Boolean(job)} onClick={() => act('block/fix', { blockId: block.id })}>改这段</button>}
-        <button type="button" className="ws-btn" onClick={() => act('block/keep', { blockId: block.id })}>保留</button>
+        {check.worse && block.hasPrev ? <button type="button" className="ws-note-btn is-main" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button>
+          : <button type="button" className="ws-note-btn is-main" disabled={Boolean(job)} onClick={() => act('block/fix', { blockId: block.id })}>改这段</button>}
+        <button type="button" className="ws-note-btn" onClick={() => act('block/keep', { blockId: block.id })}>保留</button>
       </div>
     </div>
   )
 }
 
-function PaperTitle({ article, busy }) {
+function PaperTitle({ article, busy, chars }) {
   const [editing, setEditing] = React.useState(false)
   const [draft, setDraft] = React.useState(article.title)
   const [saving, setSaving] = React.useState(false)
@@ -912,8 +907,13 @@ function PaperTitle({ article, busy }) {
       </div>
     </div>
   )
-  return <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
-    title="点击编辑标题" onClick={start}>{article.title || '还没有标题'}</button></h1>
+  return (
+    <>
+      <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
+        title="点击编辑标题" onClick={start}>{article.title || '还没有标题'}</button></h1>
+      {chars != null ? <span className="ws-pp-paper-meta">{chars.toLocaleString()} 字 · 约 {readMinutes(chars)} 分钟读完</span> : null}
+    </>
+  )
 }
 
 function BlankDraftCard({ article, busy }) {
@@ -1094,7 +1094,7 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
   )
 }
 
-function Paper({ article, reviewTarget, reviewPulse, searchMatchedIds }) {
+function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) {
   const editing = useStudio(s => s.editing)
   const job = article.job
   const pending = useStudio(s => s.pending)
@@ -1111,7 +1111,7 @@ function Paper({ article, reviewTarget, reviewPulse, searchMatchedIds }) {
     return (
       <div className="ws-sheet-wrap is-neo">
         <div className="ws-row">
-          <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} busy={Boolean(job || pending)} /></div>
+          <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={Boolean(job || pending)} /></div>
           <div className="ws-margin" />
         </div>
         <div className="ws-row">
@@ -1128,7 +1128,7 @@ function Paper({ article, reviewTarget, reviewPulse, searchMatchedIds }) {
   return (
     <div className="ws-sheet-wrap is-neo">
       <div className="ws-row">
-        <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} busy={busy} /></div>
+        <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={busy} /></div>
         <div className="ws-margin" />
       </div>
       {article.blocks.map((block, index) => {
@@ -3687,6 +3687,7 @@ function PaperModule({ data }) {
   const [searchIdx, setSearchIdx] = React.useState(0)
   const sideTabId = React.useId()
   const article = data.current
+  const chars = data.articles.find(item => item.id === article.id)?.chars
   React.useEffect(() => () => clearTimeout(pulseTimer.current), [])
   React.useEffect(() => {
     setSearchOpen(false)
@@ -3858,7 +3859,7 @@ function PaperModule({ data }) {
           ) : null}
           {view === 'layout' ? <LayoutView article={article} brand={data.brand} mp={data.mp} />
             : view === 'derive' ? <DeriveView article={article} brand={data.brand} />
-              : <Paper article={article} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
+              : <Paper article={article} chars={chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
         </main>
         {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
       </div>
