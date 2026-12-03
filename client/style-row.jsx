@@ -1,4 +1,20 @@
 import React from 'react'
+import { applyKeepInView, resetKeepInView } from './keep-in-view.js'
+
+// Keeps an absolutely anchored popover fully visible (flip, then shift) while it is open.
+export function useKeepInView(ref, open) {
+  React.useLayoutEffect(() => {
+    const el = ref.current
+    if (!open || !el) return undefined
+    const fit = () => applyKeepInView(el)
+    fit()
+    window.addEventListener('resize', fit)
+    return () => {
+      window.removeEventListener('resize', fit)
+      resetKeepInView(el)
+    }
+  }, [open])
+}
 
 export function StyleRow({ label, ariaLabel, status, note, meta, actions, children, after }) {
   return (
@@ -21,6 +37,8 @@ export function MoreMenu({ label, items, triggerRef: outerRef }) {
   const wrapRef = React.useRef(null)
   const ownRef = React.useRef(null)
   const triggerRef = outerRef ?? ownRef
+  const menuRef = React.useRef(null)
+  useKeepInView(menuRef, open)
 
   React.useEffect(() => {
     if (!open) return undefined
@@ -67,7 +85,7 @@ export function MoreMenu({ label, items, triggerRef: outerRef }) {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
       </button>
       {open ? (
-        <div className="ws-prep-menu" role="menu">
+        <div className="ws-prep-menu" role="menu" ref={menuRef}>
           {items.map(item => (
             <button
               type="button"

@@ -24,7 +24,7 @@ import { buildDraftHome, canDeleteDraft, HOME_TABS, readinessHint, readMinutes }
 import { FeedCardPreview } from './feed-preview.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
-import { MoreMenu } from './style-row.jsx'
+import { MoreMenu, useKeepInView } from './style-row.jsx'
 import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
@@ -270,6 +270,9 @@ function clearArticleLocalState(articleId) {
 
 function PaperOutline({ article, onJump }) {
   const details = React.useRef(null)
+  const listRef = React.useRef(null)
+  const [listOpen, setListOpen] = React.useState(false)
+  useKeepInView(listRef, listOpen)
   const headings = article.blocks.flatMap((block, index) => block.kind === 'heading' ? [{ ...block, number: index + 1 }] : [])
   React.useEffect(() => {
     const dismiss = event => {
@@ -278,14 +281,14 @@ function PaperOutline({ article, onJump }) {
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [])
-  return <details ref={details} className="ws-unsaved-menu ws-pp-outline" onKeyDown={event => {
+  return <details ref={details} className="ws-unsaved-menu ws-pp-outline" onToggle={event => setListOpen(event.currentTarget.open)} onKeyDown={event => {
     if (event.key === 'Escape') {
       details.current.open = false
       details.current.querySelector('summary')?.focus()
     }
   }}>
     <summary className="ws-icon-btn" aria-label="正文目录" title="正文目录"><Icon name="list" /></summary>
-    <nav className="ws-unsaved-list" aria-label="正文小标题">
+    <nav ref={listRef} className="ws-unsaved-list" aria-label="正文小标题">
       {headings.length ? headings.map(block => <button type="button" key={block.id} onClick={() => {
         details.current.open = false
         onJump(block.id, true)
@@ -312,6 +315,8 @@ function UnsavedParagraphs({ article }) {
   const [open, setOpen] = React.useState(false)
   const { mounted: menuMounted, closing: menuClosing } = usePresence(open)
   const root = React.useRef(null)
+  const listRef = React.useRef(null)
+  useKeepInView(listRef, menuMounted)
   const stored = draftsFor(article.id)
   const drafts = article.blocks.flatMap((block, index) => stored.has(block.id) ? [{ block, number: index + 1 }] : [])
   React.useEffect(() => {
@@ -331,7 +336,7 @@ function UnsavedParagraphs({ article }) {
       title={storageFailed ? '本地暂存失败，退出前请保存正文' : '未保存修改已在本机暂存'}>
       {drafts.length} 段未保存
     </button>
-    {menuMounted ? <div className={`ws-unsaved-list${menuClosing ? ' is-closing' : ''}`} aria-label="未保存段落">
+    {menuMounted ? <div ref={listRef} className={`ws-unsaved-list${menuClosing ? ' is-closing' : ''}`} aria-label="未保存段落">
       {drafts.map(({ block, number }) => <button key={block.id} type="button" disabled={Boolean(article.job || pending)} onClick={() => {
         setOpen(false)
         if (getState().view !== 'paper') openArticleView(article, 'paper')
