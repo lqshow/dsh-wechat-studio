@@ -162,7 +162,7 @@ export function WritingStyleCard() {
     <StyleRow
       label="写作口吻"
       ariaLabel="写作口吻"
-      status={active ? profile?.name : '还没建，现在用内置的默认口吻'}
+      status={active ? (profile?.name || '写作口吻') : '还没建，现在用内置的默认口吻'}
       note={active ? profile?.summary : '导入 1–5 篇你写过的文章，提炼成你的专属写法。'}
       meta={meta}
       actions={(
@@ -188,7 +188,7 @@ export function WritingStyleCard() {
               : `确认恢复之前备份的自定义版本（${backupLabels.join('、')}）吗？已写入的数据复盘规则会自动合并保留；当前文件如有额外手改也会先自动备份。`}
           </p>
           <div className="ws-sk-confirm-acts">
-            <button type="button" className="ws-sk-btn" disabled={restoring} onClick={() => setConfirmMode(null)}>取消</button>
+            <button type="button" className="ws-sk-btn" autoFocus disabled={restoring} onClick={() => setConfirmMode(null)}>取消</button>
             <button
               type="button"
               className="ws-sk-btn is-primary"

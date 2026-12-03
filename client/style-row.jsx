@@ -2,7 +2,7 @@ import React from 'react'
 
 export function StyleRow({ label, ariaLabel, status, note, meta, actions, children, after }) {
   return (
-    <div className="ws-sk-row" aria-label={ariaLabel}>
+    <div className="ws-sk-row" role="group" aria-label={ariaLabel}>
       <span className="ws-sk-row-label">{label}</span>
       <div className="ws-sk-row-body">
         {status != null ? <span className="ws-sk-row-status">{status}</span> : null}
@@ -11,7 +11,7 @@ export function StyleRow({ label, ariaLabel, status, note, meta, actions, childr
         {children}
       </div>
       <div className="ws-sk-row-acts">{actions}</div>
-      {after}
+      {after ? <div className="ws-sk-row-after">{after}</div> : null}
     </div>
   )
 }
@@ -19,6 +19,7 @@ export function StyleRow({ label, ariaLabel, status, note, meta, actions, childr
 export function MoreMenu({ label, items }) {
   const [open, setOpen] = React.useState(false)
   const wrapRef = React.useRef(null)
+  const triggerRef = React.useRef(null)
 
   React.useEffect(() => {
     if (!open) return undefined
@@ -26,7 +27,10 @@ export function MoreMenu({ label, items }) {
       if (!wrapRef.current?.contains(event.target)) setOpen(false)
     }
     const onKey = event => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
     }
     document.addEventListener('pointerdown', dismiss)
     window.addEventListener('keydown', onKey)
@@ -40,6 +44,7 @@ export function MoreMenu({ label, items }) {
     <span className="ws-prep-menu-wrap" ref={wrapRef}>
       <button
         type="button"
+        ref={triggerRef}
         className="ws-sk-more"
         aria-label={label}
         aria-haspopup="menu"
@@ -56,7 +61,7 @@ export function MoreMenu({ label, items }) {
               role="menuitem"
               key={item.label}
               disabled={item.disabled}
-              onClick={() => { setOpen(false); item.onSelect() }}
+              onClick={() => { setOpen(false); triggerRef.current?.focus(); item.onSelect() }}
             >
               {item.label}
             </button>
