@@ -170,8 +170,20 @@ test('截图位无图时剪裁和移除不可点', async () => {
   assert.match(p.slice(i, i + 6000), /disabled=\{[^}]*!selectedCard\??\.imageUrl/)
 })
 
-test('Esc 先关浮层再关面板，输入法期间不触发', async () => {
+test('Esc 先关浮层再关面板，对话框和剪裁时不动，输入法期间不触发', async () => {
   const s = await jsx()
-  assert.ok(s.includes('setInspectorOpen(false)'))
-  assert.match(s, /isComposing[\s\S]{0,200}keyCode !== 229/)
+  const i = s.indexOf('const panelEscBlocked =')
+  assert.ok(i > 0)
+  const eff = s.slice(i, s.indexOf('}, [inspectorOpen, panelEscBlocked])', i))
+  for (const t of ['cropImageSrc', 'redesignConfirmMounted', 'runDeleteMounted', 'promptPopoverOpen', 'historyPopoverOpen', 'paletteOpen', 'exportMenuOpen', 'if (!inspectorOpen || panelEscBlocked) return', 'setInspectorOpen(false)']) {
+    assert.ok(eff.includes(t), t)
+  }
+  assert.match(eff, /isComposing[\s\S]{0,200}keyCode !== 229/)
+})
+
+test('整页模式可改整页样式', async () => {
+  const p = await panel()
+  assert.ok(p.includes('整页样式'))
+  assert.ok(p.includes('文章封面和文内配图都在这里，也可以上传截图'))
+  assert.ok(!p.includes('也可以上传或粘贴截图'))
 })

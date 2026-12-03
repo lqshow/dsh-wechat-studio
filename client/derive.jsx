@@ -1832,6 +1832,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     }
     setSelectedIndex(0)
     setSelectedElId('root')
+    setPanelMode('card')
     setHistoryPopoverOpen(false)
     if (exitCompare) {
       switchStageMode('grid')
@@ -3996,7 +3997,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     hidden
                     onChange={handleLocalImageSelect}
                   />
-                  <span className="ws-xe-panel-hint">文章封面和文内配图都在这里，也可以上传或粘贴截图</span>
+                  <span className="ws-xe-panel-hint">文章封面和文内配图都在这里，也可以上传截图</span>
                   <div className="ws-xe-row">
                     <button
                       type="button"
@@ -4538,6 +4539,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       {mode === 'image' ? fold('重做这页', redesignBody) : null}
                       {fold('图层和添加元素（文本、胶囊、截图位、结论框）', layersBody)}
                       {fold('换一种页面版式', layoutBody, { aside: kindLabel })}
+                      {mode === 'page' && st ? fold('整页样式', renderRows(['fill', 'padding', 'gap', 'width', 'height', 'grow', 'radius', 'opacity', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align'])) : null}
                       {mode !== 'page' ? fold('这一页的文案', renderCopyForm()) : null}
                       {mode !== 'image' ? fold('这一页的配图', renderImageBlock()) : null}
                       {fold('这一页的代码', codeBody)}
