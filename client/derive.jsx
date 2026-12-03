@@ -2365,13 +2365,13 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
             <button
               ref={historyTriggerRef}
               type="button"
-              className={`ws-xe-btn ${historyPopoverOpen ? 'is-on' : ''}`}
+              className={`ws-xe-btn ws-xe-ver ${historyPopoverOpen ? 'is-on' : ''}`}
               aria-haspopup="menu"
               aria-expanded={historyPopoverOpen}
               onClick={() => setHistoryPopoverOpen(v => !v)}
             >
               <strong>第 {activeRunOrder} 套</strong>
-              <span className="ws-xe-muted">· {activeRun?.styleLabel || '当前风格'} · 共 {xhsRuns.length} 套</span>
+              <span className="ws-xe-muted ws-xe-ver-sub">· {activeRun?.styleLabel || '当前风格'} · 共 {xhsRuns.length} 套</span>
               <XeIcon d={XE_ICON.chevron} size={14} />
             </button>
             <span className="ws-xe-sep" aria-hidden="true" />
@@ -2926,7 +2926,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               {warningsMounted && record?.warnings?.length ? (
                 <div className={`ws-cd-warnings-popover ws-cd-hud-scrollable${warningsClosing ? ' is-closing' : ''}`} role="status">
                   <div className="ws-cd-warnings-head">
-                    <span>✓ 已生成成功 · 排版微调建议（可选，不影响导出）</span>
+                    <span>排版建议（可选，不影响导出）</span>
                     <button type="button" className="ws-cd-icon-btn" aria-label="关闭建议" onClick={() => setWarningsOpen(false)}>×</button>
                   </div>
                   <ul>
@@ -2948,7 +2948,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 setWarningsOpen(false)
                               }}
                             >
-                              定位到第 {pageIdx + 1} 页 →
+                              定位到第 {pageIdx + 1} 页
                             </button>
                           ) : null}
                         </li>
@@ -2968,7 +2968,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0)` }}
               >
                 <div className="ws-cd-deck-label">
-                  <strong>✨ 正在规划整套小红书视觉画布…</strong>
+                  <strong>正在规划整套小红书视觉画布…</strong>
                 </div>
                 <div className="ws-cd-artboard-stage is-row" aria-label="小红书卡片规划中">
                   {[0, 1, 2].map(idx => {
@@ -2983,7 +2983,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           <div className="ws-cd-skel-line is-short" />
                           <div className="ws-cd-skel-line is-title" />
                           <div className="ws-cd-skel-block" />
-                          <div className="ws-cd-skel-status">✨ 正在策划版式蓝图…</div>
+                          <div className="ws-cd-skel-status">正在策划版式蓝图…</div>
                         </div>
                       </div>
                     )
@@ -3241,7 +3241,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       if (isCardPending) return
                                       openLightbox(index, run.id)
                                     }}
-                                    title="双击放大检视并支持 ↑↓ 跨风格对比同页"
+                                    title="双击放大检视，按上下方向键可切换风格对比同页"
                                   >
                                     <span className="ws-cd-card-title" title={`${pageNo} ${card.heading || CARD_KIND_LABELS[card.kind] || card.kind}`}>
                                       {pageNo} {CARD_KIND_LABELS[card.kind] ?? card.kind}{card.heading ? ` · ${card.heading}` : ''}
@@ -3250,13 +3250,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       {isActiveRun ? (
                                         <button
                                           type="button"
-                                          className="ws-cd-icon-btn"
-                                          data-tip="AI 重设计此页"
+                                          className="ws-cd-act-text"
                                           aria-label={`重设计第 ${index + 1} 页卡片`}
                                           disabled={busy || archived || isCardPending}
                                           onClick={() => handleRedesignCard(index, '')}
                                         >
-                                          {isCardRedesigning ? '…' : '✨'}
+                                          {isCardRedesigning ? '重做中…' : '重做这页'}
                                         </button>
                                       ) : null}
                                       <button
@@ -3267,7 +3266,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                         disabled={isCardPending}
                                         onClick={() => openLightbox(index, run.id)}
                                       >
-                                        ⤢
+                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
                                       </button>
                                       <button
                                         type="button"
@@ -3277,7 +3276,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                         disabled={isCardPending || exportingCards}
                                         onClick={() => downloadRunCard(index, run, runPayload)}
                                       >
-                                        ↓
+                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
                                       </button>
                                     </div>
                                   </div>
@@ -3293,7 +3292,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       <div className="ws-cd-skel-line is-short" />
                                       <div className="ws-cd-skel-block" />
                                       <div className="ws-cd-skel-status">
-                                        {isCardActive ? `✨ 正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
+                                        {isCardActive ? `正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
                                       </div>
                                     </div>
                                   ) : (
@@ -3481,7 +3480,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 <div className="ws-cd-skel-line is-short" />
                                 <div className="ws-cd-skel-block" />
                                 <div className="ws-cd-skel-status">
-                                  {isCardActive ? `✨ 正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
+                                  {isCardActive ? `正在精绘第 ${index + 1} 页…` : `排队等待精绘（第 ${index + 1} 页）…`}
                                 </div>
                               </div>
                             ) : (
@@ -4700,7 +4699,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       </button>
                     )
                   })}
-                  <span className="ws-muted ws-small" style={{ marginLeft: 'auto' }}>↑↓ 切风格 · ←→ 翻页</span>
+                  <span className="ws-muted ws-small" style={{ marginLeft: 'auto' }}>上下键切风格 · 左右键翻页</span>
                 </div>
               ) : null}
               <div className="ws-derive-lightbox-body">
@@ -4717,7 +4716,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     <div className="ws-cd-skel-block" />
                     <div className="ws-cd-skel-status" style={{ fontSize: '14px' }}>
                       {isCardActiveAt(activeLightbox)
-                        ? `✨ 正在精绘第 ${activeLightbox + 1} 页，完成后自动展示…`
+                        ? `正在精绘第 ${activeLightbox + 1} 页，完成后自动展示…`
                         : `排队等待精绘（第 ${activeLightbox + 1} 页），完成后自动展示…`}
                     </div>
                   </div>

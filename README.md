@@ -242,7 +242,7 @@ agy plugin uninstall wechat-studio
 </td>
 <td width="33%" valign="top">
 <strong>无限画布与图层精修</strong><br>
-1080×1440 画板支持单行、网格与单页聚焦缩放；点选任意图层即可在右侧 <code>Properties / Code / Tweaks</code> 调整样式、零成本切换 6 套配色与 6 套背景装饰、绑定母稿或本地截图并无损构图剪裁，也可对单页定向重设计。
+1080×1440 画板默认大卡片网格，可切单行、缩放；点选一页或任意图层，右侧面板直接改文字、字号和样式，零成本切换 10 套配色与 6 套背景装饰、绑定母稿或本地截图并无损构图剪裁，也可对单页定向重设计。
 </td>
 <td width="33%" valign="top">
 <strong>2× 高清成图与动图直出</strong><br>

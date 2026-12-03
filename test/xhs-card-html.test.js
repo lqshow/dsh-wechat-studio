@@ -142,7 +142,7 @@ test('synthesizeCardHtml 为全部 8 种版式生成纵向自适应、高密度�
     assert.doesNotMatch(html, /<script/i)
   }
 
-  // 6 套纯配色主题（与版式正交：切换配色仅改 CSS 变量，不改变卡片 DOM 结构）
+  // 10 套纯配色主题（与版式正交：切换配色仅改 CSS 变量，不改变卡片 DOM 结构）
   assert.deepEqual(
     XHS_STYLE_PRESETS.map(p => p.id),
     ['claude', 'editorial', 'tech', 'emerald', 'bold', 'ink', 'cream', 'rose', 'matcha', 'theme'],

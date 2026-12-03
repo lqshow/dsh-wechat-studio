@@ -117,7 +117,7 @@ wechat-studio derive xhs render <articleId> --theme bold --decor orbital-arc --d
 1. **先拉取最新选项清单**：运行 `wechat-studio derive xhs --options --json`（或直接运行 `derive xhs` 触发风格确认门禁），获取最新的视觉风格（`styles`）、配色主题（`themes`）、背景氛围装饰（`decors`）与作用范围（`decorScopes`）。
 2. **用简洁问题向用户确认偏好**（除非用户已在首句明确指定）：
    - **视觉风格**：让用户选择「① 自由发挥（`auto`，AI 按题材定制）」、「② 从 7 套固定风格里选一套（如瑞士大字报 `swiss`、纽约客报纸 `newyorker`、Monocle 日系 `monocle`、工业工具说明书 `manual`、红笔手账 `notebook`、工程实测 `tech`、杂志画报 `editorial`）」、「③ 输入自定义风格描述（`--design-prompt`）」或「④ 提供本地参考图路径（`--ref-image`）」。
-   - **配色与氛围装饰**：询问是否使用默认「智能匹配（`--decor auto --decor-scope smart`，封面浓、内页轻）」，还是指定配色主题（如 Anthropic 暖砂 `editorial`、Claude 词元紫 `claude` 等）与背景装饰（如流光丝带×点阵 `silk-dots`、印刷准星 `editorial-frame` 等）。
+   - **配色与氛围装饰**：询问是否使用默认「智能匹配（`--decor auto --decor-scope smart`，封面浓、内页轻）」，还是指定配色主题（共 10 套：紫调 `claude`、暖砂 `editorial`、冷白蓝 `tech`、青绿 `emerald`、洋红 `bold`、墨白 `ink`、奶油黄 `cream`、雾粉 `rose`、抹茶 `matcha`、跟排版一致 `theme`）与背景装饰（如流光丝带×点阵 `silk-dots`、印刷准星 `editorial-frame` 等）。
 3. **执行生成并交付成图（支持零额外 Key 自动精绘）**：
    - 将用户选择拼入 `wechat-studio derive xhs <file.md|articleId> ... --out-dir <dir> --json` 执行。
    - 若返回 `mode: "agent_generate"`（未配独立 CLI 模型 Key），直接用你自身的大模型按返回的 `system`、`user`、`styleKit.guidance`（内置排版原语类）与 `articleImages`（原文配图）生成精绘 `deck.json`，再执行返回的 `applyCommand`（即 `wechat-studio derive xhs apply ... --out-dir <dir> --json`）一步入库并渲染 2× 高清 PNG。

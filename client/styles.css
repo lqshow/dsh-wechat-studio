@@ -1705,7 +1705,7 @@ body[data-ds-dark-theme] .ws-lp-swatch:not([aria-checked='true']) { box-shadow: 
 .ws-derive-body.is-xhs-studio { padding: 0; overflow: hidden; scrollbar-gutter: auto; display: flex; border-top: 1px solid var(--line); }
 .ws-xhs-studio { flex: 1; min-width: 0; height: 100%; display: flex; overflow: hidden; }
 .ws-xhs-studio-main { flex: 1; min-width: 0; height: 100%; overflow: hidden; display: flex; flex-direction: column; position: relative; background: var(--bg); }
-.ws-cd-topbar { flex: none; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--card); z-index: 15; font-size: 13px; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.ws-cd-topbar { flex: none; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--card); z-index: 15; font-size: 13px; white-space: nowrap; overflow-x: auto; scrollbar-width: none; container-type: inline-size; container-name: xe-topbar; }
 .ws-cd-topbar select { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 13px; }
 .ws-xe-btn { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); font-size: 13px; white-space: nowrap; cursor: pointer; }
 .ws-xe-btn:hover:not(:disabled), .ws-xe-btn.is-on { background: var(--panel); }
@@ -1717,9 +1717,13 @@ body[data-ds-dark-theme] .ws-lp-swatch:not([aria-checked='true']) { box-shadow: 
 .ws-xe-btn.is-primary { padding: 0 14px; border-radius: 10px; background: var(--ink); color: var(--card); font-weight: 600; }
 .ws-xe-btn.is-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--card)); }
 .ws-xe-muted { color: var(--ink2); font-weight: 400; }
+.ws-xe-ver { flex: 0 1 auto; min-width: 0; }
+.ws-xe-ver > strong, .ws-xe-ver > svg { flex: none; }
+.ws-xe-ver-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-xe-sep { flex: none; width: 1px; height: 18px; background: var(--line); }
 .ws-xe-dot { position: absolute; top: 6px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
 .ws-xe-status { flex: none; font-size: 12px; color: var(--ink2); }
+@container xe-topbar (max-width: 1100px) { .ws-xe-status { display: none; } }
 
 /* 顶部菜单：版本、导出、换个风格共用外观 */
 .ws-xe-menu { position: absolute; top: 58px; z-index: 32; display: flex; flex-direction: column; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .12); box-sizing: border-box; }
@@ -1852,6 +1856,7 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 }
 .ws-derive-section { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .ws-derive-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ws-cd-topbar.ws-derive-bar { flex-wrap: nowrap; }
 .ws-derive-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 0; padding: 64px 32px 68px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); text-align: center; }
 .ws-derive-empty h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
 .ws-derive-empty p { max-width: 420px; margin: 0; font-size: 13px; line-height: 1.75; color: var(--ink2); text-wrap: balance; }

@@ -187,3 +187,36 @@ test('整页模式可改整页样式', async () => {
   assert.ok(p.includes('文章封面和文内配图都在这里，也可以上传截图'))
   assert.ok(!p.includes('也可以上传或粘贴截图'))
 })
+
+test('生成后编辑器整体无 emoji 和英文标签', async () => {
+  const s = await jsx()
+  const start = s.indexOf('<section className="ws-xhs-studio"')
+  const end = s.indexOf('export function DeriveView')
+  assert.ok(start > 0 && end > start)
+  const body = s.slice(start, end)
+  assert.doesNotMatch(body, /✨|⚠|✓ |✂️|🗑|↖|✋|⊡|🖼|⤢|\bProperties\b|\bTweaks\b|Live Knobs|\(Layers\)|Text style/)
+  assert.ok(body.includes('排版建议（可选，不影响导出）'))
+  // 对比视图卡片头不再用文字符号当图标
+  const cmp = body.slice(body.indexOf('ws-cd-compare-stack'), body.indexOf('ws-cd-compare-row-head'))
+  assert.ok(body.includes('ws-cd-compare-row'))
+  assert.doesNotMatch(cmp, /[↓⤢✨]/)
+})
+
+test('图层树标签是白话中文', async () => {
+  const s = await readFile(new URL('../client/xhs-dom-inspector.js', import.meta.url), 'utf8')
+  const a = s.indexOf('export function friendlyElementLabel')
+  const fn = s.slice(a, s.indexOf('export function buildLayerTree'))
+  assert.doesNotMatch(fn, /['`][^'`\n]*\b(Text|Image|Artboard|Table|Row|Column|Grid|Box|Element)\b/)
+  for (const t of ['整页', '截图位', '图片', '表格', '文字', '横排', '竖排']) assert.ok(fn.includes(t), t)
+})
+
+test('顶栏窄时版本灰字省略号、未保存提示让位，导出不被挤出', async () => {
+  const c = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  assert.match(c, /\.ws-xe-ver\s*\{[^}]*min-width:\s*0/)
+  assert.match(c, /\.ws-xe-ver-sub\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/)
+  assert.match(c, /\.ws-cd-topbar\s*\{[^}]*container-type:\s*inline-size/)
+  assert.match(c, /\.ws-cd-topbar\.ws-derive-bar\s*\{\s*flex-wrap:\s*nowrap/)
+  assert.match(c, /@container xe-topbar \([^)]*\)\s*\{\s*\.ws-xe-status\s*\{\s*display:\s*none/)
+  const s = await jsx()
+  assert.ok(s.includes('ws-xe-muted ws-xe-ver-sub'))
+})

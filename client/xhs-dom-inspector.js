@@ -1,6 +1,6 @@
 // Claude Design / OpenDesign 风格的 DOM 图层树、元素拾取与属性实时编辑引擎。
 // 为每张 1080×1440 HTML 卡片提供：
-// 1. 稳定 data-cd-id 标注与层级树提取（Column / Row / Text / Table / Image / 截图位）
+// 1. 稳定 data-cd-id 标注与层级树提取（竖排 / 横排 / 文字 / 表格 / 图片 / 截图位）
 // 2. 选中元素的计算样式读取（Text / Size / Layout / Appearance）与 1080×1440 坐标框
 // 3. 实时样式/文本/配图修改并反序列化回干净的 card.html
 
@@ -44,26 +44,26 @@ export function classifyDomElement(el) {
 }
 
 export function friendlyElementLabel(el) {
-  if (!el || !el.tagName) return 'Element'
-  if (el.getAttribute('data-cd-id') === 'root') return 'Artboard (1080×1440)'
+  if (!el || !el.tagName) return '元素'
+  if (el.getAttribute('data-cd-id') === 'root') return '整页'
   const kind = classifyDomElement(el)
   const text = (el.textContent || '').replace(/\s+/g, ' ').trim()
   const shortText = text.length > 14 ? `${text.slice(0, 14)}…` : text
 
-  if (kind === 'slot') return `截图位 ${shortText ? `“${shortText}”` : ''}`.trim()
-  if (kind === 'image') return `Image “${el.getAttribute('alt') || '配图'}”`
-  if (kind === 'table') return 'Table “数据表”'
-  if (kind === 'text') return `Text “${shortText || el.tagName.toLowerCase()}”`
+  if (kind === 'slot') return shortText ? `截图位「${shortText}」` : '截图位'
+  if (kind === 'image') return `图片「${el.getAttribute('alt') || '配图'}」`
+  if (kind === 'table') return '表格'
+  if (kind === 'text') return `文字「${shortText || el.tagName.toLowerCase()}」`
 
   const tag = el.tagName.toUpperCase()
-  if (tag === 'TR') return `Row “${shortText || '表格行'}”`
+  if (tag === 'TR') return `表格行「${shortText || '表格行'}」`
   const cs = typeof window !== 'undefined' && window.getComputedStyle ? window.getComputedStyle(el) : null
   const display = cs?.display || ''
   const flexDir = cs?.flexDirection || ''
-  let boxType = 'Box'
-  if (display.includes('grid')) boxType = 'Grid'
-  else if (display.includes('flex')) boxType = flexDir.startsWith('row') ? 'Row' : 'Column'
-  return shortText ? `${boxType} “${shortText}”` : boxType
+  let boxType = '分组'
+  if (display.includes('grid')) boxType = '网格'
+  else if (display.includes('flex')) boxType = flexDir.startsWith('row') ? '横排' : '竖排'
+  return shortText ? `${boxType}「${shortText}」` : boxType
 }
 
 export function buildLayerTree(rootEl, maxDepth = 8) {
