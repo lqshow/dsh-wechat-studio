@@ -175,7 +175,7 @@ git commit -m "feat(layout): copy, push and review gating in the settings pane"
 - [ ] **Step 2: 深色**：成稿台深色主题下预览区保持浅色（iframe 内本来是浅色，外层预览区背景若用了 `--bg` 需确认深色下仍和卡片协调；右栏文字可读、色点选中圈可辨）。
 - [ ] **Step 3: 清理**：删除不再使用的样式（`.ws-layout-modebar`、`.ws-endmark-picker`、`.ws-endmark-label`、`.ws-subtitles-btn`、`.ws-layout-report`、`.ws-bannerbar`、`.ws-follow-toggle` 等），先 `grep -rn` 确认 `client/`、`src/`、`antigravity/` 里没有剩余引用；排版预览范围内 `--accent` 计数为 0。
 - [ ] **Step 4: Antigravity**：`npm run build:antigravity`，确认产物里含新组件；按现有 `test/host.test.js` / Antigravity 相关测试全绿。
-- [ ] **Step 5: 单独页面**：`node bin/... --out`（按 `src/cli.js` 用法）产出一份 HTML，在浏览器打开，工具条、右栏、复制、自查与改动前一致。
+- [ ] **Step 5: 单独页面**：`node bin/wechat-studio.js` 的排版命令加 `--out <file.html>`（用法见 `src/cli.js` 帮助文本）产出一份 HTML，在浏览器打开，工具条、右栏、复制、自查与改动前一致。
 - [ ] **Step 6: 提交**
 ```bash
 git commit -m "fix(layout): narrow widths, dark theme and dead layout CSS"
