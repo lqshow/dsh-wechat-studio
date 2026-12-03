@@ -1,9 +1,9 @@
 import React from 'react'
-import { AnimatedNumber, SlidingTabs, usePresence } from './motion.jsx'
-import { isEditableTarget, summarizePrep } from './prep-model.js'
+import { SlidingTabs, usePresence } from './motion.jsx'
+import { bagDue, bagSnippet, isEditableTarget, prepDateline, prepOverview, summarizePrep } from './prep-model.js'
 import { loadPrep, prepAct, refresh, setState, toast, uploadPrepAsset, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
-import { PrepIcon, quickShortcutLabel, pendingPromotion, savePendingPromotion, submitPromotion, formatRelativeTime, formatDueBadge, extractImageFromTransfer, validateImageFile, openArticleInPaper, useFilePreview, ImageLightbox } from './prep-shared.jsx'
+import { PrepIcon, quickShortcutLabel, pendingPromotion, savePendingPromotion, submitPromotion, extractImageFromTransfer, validateImageFile, openArticleInPaper, useFilePreview, ImageLightbox } from './prep-shared.jsx'
 import { CreateBagDialog, ClusterNotesDialog } from './prep-dialogs.jsx'
 import { BagDrawer } from './prep-drawer.jsx'
 import { FreeNoteCard } from './prep-notes.jsx'
@@ -276,72 +276,75 @@ export function PrepView({ data }) {
     )
   }
 
+  const now = Date.now()
+  const overview = prepOverview(fullSummary, now)
+  const historyLabel = [
+    summary.promotedBags.length ? `已成稿 ${summary.promotedBags.length}` : '',
+    summary.archivedBags.length ? `已归档 ${summary.archivedBags.length}` : '',
+  ].filter(Boolean).join(' · ')
+
   return (
     <main className="ws-page ws-prep">
-      <div className="ws-dh-shell ws-prep-shell">
-        {/* 1. 刊头 */}
-        <header className="ws-dh-masthead">
-          <div className="ws-dh-masthead-left">
-            <span className="ws-dh-kicker">EDITORIAL DESK · 公众号成稿台</span>
-            <div className="ws-dh-title-row">
-              <h1>备稿</h1>
-              <p className="ws-dh-dateline">
-                <span><b><AnimatedNumber value={summary.counts.sponsored} /></b> 商单</span>
-                <span aria-hidden="true">·</span>
-                <span><b><AnimatedNumber value={summary.counts.topics} /></b> 选题</span>
-                <span aria-hidden="true">·</span>
-                <span><b><AnimatedNumber value={summary.counts.freeNotes} /></b> 自由纸条</span>
-              </p>
-            </div>
-          </div>
-          <div className="ws-draft-home-tools">
-            <label className="ws-dh-search">
+      <div className="ws-prep-shell">
+        <header className="ws-prep-bar">
+          <span className="ws-prep-wordmark">备稿</span>
+          <div className="ws-prep-tools">
+            <label className="ws-prep-search">
               <PrepIcon name="search" size={14} />
               <input
                 ref={searchInputRef}
                 type="search"
                 aria-label="搜索选题、甲方、纸条"
-                placeholder="搜索选题、甲方、纸条… ( / )"
+                placeholder="搜索"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
               />
             </label>
             <button
               type="button"
-              className="ws-btn is-primary"
+              className="ws-prep-btn is-primary"
               onClick={() => setCreateBagModal({ initialTitle: '', noteIds: null })}
             >
-              <PrepIcon name="plus" size={15} />新建选题
+              <PrepIcon name="plus" size={14} />新建选题
             </button>
           </div>
         </header>
 
         {prep.error ? (
-          <div className="ws-banner is-error ws-prep-error-banner" role="alert">
+          <p className="ws-prep-notice is-bad" role="alert">
             <span>读取备稿数据失败：{prep.error}</span>
-            <button type="button" className="ws-btn ws-prep-mini-btn" onClick={() => void loadPrep()}>重试</button>
-          </div>
+            <button type="button" className="ws-prep-text-btn" onClick={() => void loadPrep()}>重试</button>
+          </p>
         ) : null}
 
         {retryPromotion ? (
-          <div className="ws-banner" role="status">
+          <p className="ws-prep-notice" role="status">
             <span>上一次建稿结果尚未确认。</span>
             <button
               type="button"
-              className="ws-btn ws-prep-mini-btn"
+              className="ws-prep-text-btn"
               disabled={retryBusy}
               onClick={() => void submitPromotion()}
             >{retryBusy ? '正在确认…' : '重试建稿'}</button>
             <button
               type="button"
-              className="ws-btn ws-prep-mini-btn"
+              className="ws-prep-text-btn"
               disabled={retryBusy}
               onClick={() => savePendingPromotion(null)}
             >关闭提示</button>
-          </div>
+          </p>
         ) : null}
 
-        {/* 2. 0.5 秒速记条 + 定向投递胶囊 */}
+        <section className="ws-prep-summary" aria-label="今日概况">
+          <span className="ws-prep-dateline">{prepDateline(now)}</span>
+          <h1 className="ws-prep-headline">
+            {overview.first}
+            {overview.second ? <><br /><span>{overview.second}</span></> : null}
+          </h1>
+        </section>
+
+        <div className="ws-prep-body">
+        <div className="ws-prep-capture-area">
         <section
           className={`ws-prep-capture${captureDragOver ? ' is-drag-over' : ''}`}
           aria-label="随手速记"
@@ -461,215 +464,167 @@ export function PrepView({ data }) {
             <span className="ws-prep-shortcut-hint ws-muted ws-small">全站随手记 {quickShortcutLabel()}</span>
           </div>
         </section>
+        </div>
 
-        {/* 3. 上区：正在攒料（选题袋 / 商单袋） */}
-        <section className="ws-prep-section" aria-label="正在攒料">
-          <div className="ws-prep-sec-head">
-            <div className="ws-prep-sec-title">
-              <h2>正在攒料</h2>
-              <span className="ws-prep-sec-count">{summary.activeBags.length}</span>
-              {draggingNoteId ? <span className="ws-prep-drag-tip">拖到任意袋子上松手即可放入</span> : null}
-            </div>
-            {historyCount > 0 ? (
-              <button
-                type="button"
-                className="ws-prep-history-toggle"
-                aria-expanded={showHistory}
-                onClick={() => setHistoryOpen(v => !v)}
-              >
-                已成稿 {summary.promotedBags.length} · 已归档 {summary.archivedBags.length}
-                <PrepIcon name="down" size={13} />
-              </button>
-            ) : null}
+        <section className="ws-prep-bags" aria-label="在攒的料">
+          <div className="ws-prep-head">
+            <h2>在攒的料 <span>{summary.activeBags.length}</span></h2>
+            <span className="ws-prep-head-hint">{draggingNoteId ? '拖到某一袋上松手' : '按交稿日'}</span>
           </div>
 
           {summary.activeBags.length > 0 ? (
-            <div className="ws-prep-bag-grid">
+            <ul className="ws-prep-bag-list">
               {summary.activeBags.map(bag => {
                 const isSponsored = bag.type === 'sponsored'
-                const due = formatDueBadge(bag.targetDate, isSponsored)
+                const due = bagDue(bag.targetDate, now)
+                const snippet = bagSnippet(bag)
                 const isDropTarget = dropBagId === bag.id
-                const brief = bag.brief ?? {}
-                const leadNote = bag.notes[0]
+                const partner = String(bag.brief?.partner ?? '').trim()
+                const mustCount = bag.brief?.mustInclude?.length ?? 0
+                const tabooCount = bag.brief?.taboo?.length ?? 0
+                const limits = isSponsored
+                  ? [mustCount ? `必带 ${mustCount} 项` : '', tabooCount ? `红线 ${tabooCount} 项` : ''].filter(Boolean).join(' · ')
+                  : ''
                 return (
-                  <article
-                    key={bag.id}
-                    className={`ws-prep-bag-card${isSponsored ? ' is-sponsored' : ' is-topic'}${isDropTarget ? ' is-drop-target' : ''}`}
-                    onClick={() => setState({ activeBagId: bag.id })}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                  <li key={bag.id}>
+                    <button
+                      type="button"
+                      className={`ws-prep-bag${isDropTarget ? ' is-drop' : ''}`}
+                      onClick={() => setState({ activeBagId: bag.id })}
+                      onDragOver={e => {
+                        if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
                         e.preventDefault()
-                        setState({ activeBagId: bag.id })
-                      }
-                    }}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`打开${isSponsored ? '商单袋' : '选题袋'}：${bag.title}`}
-                    onDragOver={e => {
-                      if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
-                      e.preventDefault()
-                      e.dataTransfer.dropEffect = 'move'
-                      if (dropBagId !== bag.id) setDropBagId(bag.id)
-                    }}
-                    onDragLeave={e => {
-                      if (!e.currentTarget.contains(e.relatedTarget) && dropBagId === bag.id) {
+                        e.dataTransfer.dropEffect = 'move'
+                        if (dropBagId !== bag.id) setDropBagId(bag.id)
+                      }}
+                      onDragLeave={e => {
+                        if (!e.currentTarget.contains(e.relatedTarget) && dropBagId === bag.id) {
+                          setDropBagId(null)
+                        }
+                      }}
+                      onDrop={e => {
+                        if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
+                        e.preventDefault()
+                        const noteId = e.dataTransfer.getData('application/x-ws-prep-note') || draggingNoteId
                         setDropBagId(null)
-                      }
-                    }}
-                    onDrop={e => {
-                      if (!draggingNoteId && !e.dataTransfer.types.includes('application/x-ws-prep-note')) return
-                      e.preventDefault()
-                      const noteId = e.dataTransfer.getData('application/x-ws-prep-note') || draggingNoteId
-                      setDropBagId(null)
-                      setDraggingNoteId(null)
-                      if (noteId) void assignNoteToBag(noteId, bag)
-                    }}
-                  >
-                    <div className="ws-prep-bag-top">
-                      {isSponsored ? (
-                        <span className="ws-prep-stamp">
-                          商单{brief.partner ? ` · ${brief.partner}` : ''}
+                        setDraggingNoteId(null)
+                        if (noteId) void assignNoteToBag(noteId, bag)
+                      }}
+                    >
+                      <span className={`ws-prep-bag-due is-${due.tone}`}>
+                        <span className="ws-prep-bag-due-main">
+                          {due.tone === 'bad' ? <i className="ws-prep-dot" aria-hidden="true" /> : null}
+                          {due.primary}
                         </span>
-                      ) : (
-                        <span className="ws-prep-topic-tag">选题</span>
-                      )}
-                      {due ? (
-                        <span className={`ws-prep-due-chip${due.overdue ? ' is-overdue' : due.urgent ? ' is-urgent' : ''}`}>
-                          {due.text}
+                        {due.date ? <span className="ws-prep-bag-due-date">{due.date}</span> : null}
+                      </span>
+                      <span className="ws-prep-bag-main">
+                        <span className="ws-prep-bag-kind">
+                          {isSponsored ? (partner ? `商单 · ${partner}` : '商单') : '选题'}
+                          {due.date ? <span className="ws-prep-bag-kind-date"> · {due.date}</span> : null}
                         </span>
-                      ) : null}
-                    </div>
-
-                    <h3 className="ws-prep-bag-title">{bag.title}</h3>
-
-                    {isSponsored ? (
-                      <div className="ws-prep-bag-brief-summary">
-                        {brief.sellingPoints ? (
-                          <p className="ws-prep-bag-snippet">{brief.sellingPoints}</p>
-                        ) : (
-                          <p className="ws-prep-bag-snippet is-placeholder">点击补充甲方卖点、必带信息与禁忌红线…</p>
-                        )}
-                        {(brief.mustInclude?.length || brief.taboo?.length) ? (
-                          <div className="ws-prep-bag-constraints">
-                            {brief.mustInclude?.length ? <span>必带 {brief.mustInclude.length} 项</span> : null}
-                            {brief.taboo?.length ? <span className="is-taboo">忌 {brief.taboo.length} 项</span> : null}
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <p className={`ws-prep-bag-snippet${leadNote ? '' : ' is-placeholder'}`}>
-                        {leadNote
-                          ? `${leadNote.pinned ? '★ ' : ''}${leadNote.kind === 'image' ? `[截图] ${leadNote.text || leadNote.image?.name || '图片'}` : leadNote.text}`
-                          : '还没有想法，点开袋子或把下方纸条拖进来…'}
-                      </p>
-                    )}
-
-                    <div className="ws-prep-bag-foot">
-                      <span>{bag.noteCount} 条想法</span>
-                      <span className="ws-prep-bag-time">{formatRelativeTime(bag.updatedAt)}</span>
-                    </div>
-
-                    {isDropTarget ? <div className="ws-prep-drop-overlay">松手放入此袋</div> : null}
-                  </article>
+                        <span className="ws-prep-bag-name">{bag.title}</span>
+                        <span className={`ws-prep-bag-line${snippet.bad ? ' is-bad' : ''}`}>{snippet.text}</span>
+                        {limits ? <span className="ws-prep-bag-limits">{limits}</span> : null}
+                      </span>
+                      <span className="ws-prep-bag-count">{isDropTarget ? '松手放进这袋' : `${bag.noteCount} 条`}</span>
+                    </button>
+                  </li>
                 )
               })}
-            </div>
+            </ul>
           ) : (
-            <div className="ws-prep-empty-box">
-              <p className="ws-muted">
-                {summary.hasQuery
-                  ? '没有匹配的活跃选题袋。'
-                  : '还没有正在攒料的选题袋。点右上角「新建选题」，或在下方多选几条纸条合成一个袋子。'}
-              </p>
-            </div>
+            <p className="ws-prep-empty">
+              {summary.hasQuery
+                ? '没有匹配的袋子。'
+                : '还没有在攒的料。点「新建选题」，或在右边选几张纸条合成一袋。'}
+            </p>
           )}
 
-          {/* 折叠区：已成稿 / 已归档 */}
+          {historyCount > 0 ? (
+            <button
+              type="button"
+              className="ws-prep-past-toggle"
+              aria-expanded={showHistory}
+              onClick={() => setHistoryOpen(v => !v)}
+            >
+              {historyLabel}
+              <PrepIcon name="down" size={12} />
+            </button>
+          ) : null}
+
           {showHistory && historyCount > 0 ? (
-            <div className="ws-prep-history-panel ws-view-enter">
+            <div className="ws-prep-past ws-view-enter">
               {summary.promotedBags.length > 0 ? (
-                <div className="ws-prep-history-group">
-                  <h4>已成稿（{summary.promotedBags.length}）</h4>
-                  <div className="ws-prep-history-list">
+                <div className="ws-prep-past-group">
+                  <h3>已成稿</h3>
+                  <ul className="ws-prep-past-list">
                     {summary.promotedBags.map(bag => (
-                      <div key={bag.id} className="ws-prep-history-row" onClick={() => setState({ activeBagId: bag.id })}>
-                        <div className="ws-prep-history-info">
-                          {bag.type === 'sponsored' ? <span className="ws-prep-stamp is-compact">商单</span> : <span className="ws-prep-topic-tag">选题</span>}
-                          <strong className="ws-prep-history-title">{bag.title}</strong>
-                          <span className={`ws-prep-linked-tag is-compact${bag.linkedArticleStatus === 'deleted' ? ' is-warn' : bag.linkedArticleStatus === 'archived' ? ' is-muted' : ''}`}>
+                      <li key={bag.id} className="ws-prep-past-row">
+                        <button type="button" className="ws-prep-past-open" onClick={() => setState({ activeBagId: bag.id })}>
+                          <b>{bag.title}</b>
+                          <small className={bag.linkedArticleStatus === 'deleted' ? 'is-bad' : ''}>
                             {bag.linkedArticleStatus === 'archived' ? '稿件已归档' : bag.linkedArticleStatus === 'deleted' ? '原稿已删除' : '已成稿'}
-                          </span>
-                          <span className="ws-muted ws-small">{bag.noteCount} 条备料</span>
-                        </div>
-                        <div className="ws-prep-history-actions" onClick={e => e.stopPropagation()}>
-                          {bag.linkedArticleStatus === 'active' ? (
-                            <button
-                              type="button"
-                              className="ws-btn ws-prep-mini-btn"
-                              disabled={Boolean(pending)}
-                              onClick={() => void openArticleInPaper(bag.articleId)}
-                            >
-                              打开稿面 →
-                            </button>
-                          ) : bag.linkedArticleStatus === 'archived' ? (
-                            <button
-                              type="button"
-                              className="ws-btn ws-prep-mini-btn"
-                              disabled={Boolean(pending)}
-                              onClick={() => void openArticleInPaper(bag.articleId, { restore: true })}
-                            >
-                              恢复并打开
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="ws-btn ws-prep-mini-btn"
-                              onClick={() => setState({ activeBagId: bag.id })}
-                            >
-                              查看处理
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                          </small>
+                          <small>{bag.noteCount} 条料</small>
+                        </button>
+                        {bag.linkedArticleStatus === 'active' ? (
+                          <button
+                            type="button"
+                            className="ws-prep-past-act"
+                            disabled={Boolean(pending)}
+                            onClick={() => void openArticleInPaper(bag.articleId)}
+                          >打开稿面</button>
+                        ) : bag.linkedArticleStatus === 'archived' ? (
+                          <button
+                            type="button"
+                            className="ws-prep-past-act"
+                            disabled={Boolean(pending)}
+                            onClick={() => void openArticleInPaper(bag.articleId, { restore: true })}
+                          >恢复并打开</button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ws-prep-past-act"
+                            onClick={() => setState({ activeBagId: bag.id })}
+                          >查看处理</button>
+                        )}
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
               ) : null}
 
               {summary.archivedBags.length > 0 ? (
-                <div className="ws-prep-history-group">
-                  <h4>已归档（{summary.archivedBags.length}）</h4>
-                  <div className="ws-prep-history-list">
+                <div className="ws-prep-past-group">
+                  <h3>已归档</h3>
+                  <ul className="ws-prep-past-list">
                     {summary.archivedBags.map(bag => (
-                      <div key={bag.id} className="ws-prep-history-row is-archived" onClick={() => setState({ activeBagId: bag.id })}>
-                        <div className="ws-prep-history-info">
-                          {bag.type === 'sponsored' ? <span className="ws-prep-stamp is-compact">商单</span> : <span className="ws-prep-topic-tag">选题</span>}
-                          <strong className="ws-prep-history-title">{bag.title}</strong>
-                          <span className="ws-muted ws-small">{bag.noteCount} 条备料</span>
-                        </div>
-                        <div className="ws-prep-history-actions" onClick={e => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            className="ws-btn ws-prep-mini-btn"
-                            disabled={Boolean(pending)}
-                            onClick={async () => {
-                              const res = await prepAct('prep/bags/update', { id: bag.id, archived: false })
-                              if (res?.bag) toast('已恢复选题袋')
-                            }}
-                          >
-                            恢复
-                          </button>
-                        </div>
-                      </div>
+                      <li key={bag.id} className="ws-prep-past-row">
+                        <button type="button" className="ws-prep-past-open" onClick={() => setState({ activeBagId: bag.id })}>
+                          <b>{bag.title}</b>
+                          <small>{bag.noteCount} 条料</small>
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-prep-past-act"
+                          disabled={Boolean(pending)}
+                          onClick={async () => {
+                            const res = await prepAct('prep/bags/update', { id: bag.id, archived: false })
+                            if (res?.bag) toast('已恢复选题袋')
+                          }}
+                        >恢复</button>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
               ) : null}
             </div>
           ) : null}
         </section>
 
-        {/* 4. 下区：自由纸条 */}
+        <div className="ws-prep-notes-area">
+        {/* 自由纸条 */}
         <section className="ws-prep-section ws-prep-notes-section" aria-label="自由纸条">
           <div className="ws-prep-notes-head">
             <div className="ws-prep-sec-title">
@@ -787,6 +742,8 @@ export function PrepView({ data }) {
             </>
           )}
         </section>
+        </div>
+        </div>
       </div>
 
       {/* 多选浮动操作条 + 1 步确认条 */}
