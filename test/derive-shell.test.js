@@ -215,3 +215,25 @@ test('设计想法浮层外框不变', async () => {
   assert.match(c, /\.ws-cd-floating-popover\s+\.ws-cd-prompt-bar\s*\{[^}]*border:\s*none/)
   assert.ok(s.includes('ws-cd-floating-popover-body'))
 })
+
+test('final polish: 串推按钮换行、hover 不盖选中态', async () => {
+  const c = await css()
+  const act = rule(c, '.ws-derive-actions')
+  assert.match(act, /flex-wrap:\s*wrap/)
+  assert.match(act, /justify-content:\s*flex-end/)
+  assert.match(rule(c, '.ws-derive-body'), /scrollbar-gutter:\s*stable both-edges/)
+  assert.match(rule(c, '.ws-derive-body.is-xhs-studio'), /scrollbar-gutter:\s*auto/)
+  assert.ok(c.includes(".ws-derive-choice button:hover:not(:disabled):not([aria-checked='true'])"))
+  assert.ok(c.includes('.ws-style-gallery .ws-style-card:hover:not(:disabled):not(.is-on)'))
+  assert.match(rule(c, '.ws-cd-prompt-label'), /font-weight:\s*600/)
+})
+
+test('final polish: 文案与无障碍', async () => {
+  const s = await jsx()
+  assert.match(s, /result\?\.markdown && !error \? \(\s*<p className="ws-derive-foot"/)
+  assert.ok(s.includes('aria-label="设计想法（可选）"'))
+  assert.ok(!s.includes('正在派生…（约 30–90 秒）'))
+  assert.ok(s.includes("'正在生成…'"))
+  assert.ok(!s.includes('通用 Markdown'))
+  assert.ok(!s.includes("{' '}添加参考图"))
+})

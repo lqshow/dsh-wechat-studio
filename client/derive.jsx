@@ -216,7 +216,7 @@ function MarkdownPanel({ article }) {
       .catch(err => {
         if (cancelled || err.name === 'AbortError') return
         setResult(null)
-        setError(err.message || '导出通用 Markdown 失败')
+        setError(err.message || '导出 Markdown 失败')
         setLoading(false)
       })
     return () => {
@@ -241,7 +241,7 @@ function MarkdownPanel({ article }) {
   }
 
   return (
-    <section className="ws-derive-section" aria-label="通用 Markdown 导出">
+    <section className="ws-derive-section" aria-label="Markdown 导出">
       <div className="ws-derive-bar">
         <div className="ws-derive-choice" role="radiogroup" aria-label="目标平台">
           {MD_TARGETS.map(item => (
@@ -280,9 +280,9 @@ function MarkdownPanel({ article }) {
       {error ? null : (
         <article className="ws-derive-md-card" aria-label="Markdown 预览">
           <div className="ws-derive-md-head">
-            <span>{`${safeFileBase(result?.title || article.title)}-${target}.md`}</span>
+            <span className="ws-derive-md-name">{`${safeFileBase(result?.title || article.title)}-${target}.md`}</span>
             <span className="ws-grow" />
-            <span>实时转换，不调用模型</span>
+            <span className="ws-derive-md-note">实时转换，不调用模型</span>
           </div>
           {loading ? (
             <p className="ws-derive-md-state"><span className="ws-shimmer">正在转换…</span></p>
@@ -294,10 +294,12 @@ function MarkdownPanel({ article }) {
         </article>
       )}
 
-      <p className="ws-derive-foot">
-        已去掉固定引导语和公众号的高亮、下划线；动画卡转成了清单或表格。
-        {target === 'zhihu' ? '知乎正文不重复一级标题，标题请贴到知乎的标题栏。' : ''}
-      </p>
+      {result?.markdown && !error ? (
+        <p className="ws-derive-foot">
+          已去掉固定引导语和公众号的高亮、下划线；动画卡转成了清单或表格。
+          {target === 'zhihu' ? '知乎正文不重复一级标题，标题请贴到知乎的标题栏。' : ''}
+        </p>
+      ) : null}
     </section>
   )
 }
@@ -384,7 +386,7 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
               保存修改
             </button>
             <button type="button" className="ws-btn is-primary" disabled={busy || archived} onClick={() => onGenerate('thread', targetVariant, { dirty, record })}>
-              {pending === 'derive/thread' ? '正在派生…（约 30–90 秒）' : targetVariant !== record.variant ? `按 ${THREAD_VARIANTS.find(v => v.id === targetVariant)?.label} 生成` : '重新生成'}
+              {pending === 'derive/thread' ? '正在生成…' : targetVariant !== record.variant ? `按 ${THREAD_VARIANTS.find(v => v.id === targetVariant)?.label} 生成` : '重新生成'}
             </button>
             <button type="button" className="ws-btn" disabled={busy || archived} onClick={() => onDelete('thread', { dirty, record })}>
               删除
@@ -2133,8 +2135,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           )
         })}
       </div>
-      <span className="ws-cd-prompt-label">设计想法（可选）</span>
+      <span className="ws-cd-prompt-label is-section">设计想法（可选）</span>
       <textarea
+        aria-label="设计想法（可选）"
         className="ws-cd-prompt-input"
         rows={3}
         maxLength={DERIVE_LIMITS.xhs.designPrompt}
@@ -2170,7 +2173,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           onClick={() => deckRefInputRef.current?.click()}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><polyline points="21 15 16 10 5 21" /></svg>
-          {' '}添加参考图{deckRefImages.length > 0 ? ` ${deckRefImages.length}/${DERIVE_LIMITS.xhs.referenceImages}` : ''}
+          添加参考图{deckRefImages.length > 0 ? ` ${deckRefImages.length}/${DERIVE_LIMITS.xhs.referenceImages}` : ''}
         </button>
         <span className="ws-cd-vision-hint">{`最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可以直接粘贴截图`}</span>
         {designPrompt ? (

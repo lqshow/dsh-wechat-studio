@@ -1700,9 +1700,9 @@ body[data-ds-dark-theme] .ws-lp-swatch:not([aria-checked='true']) { box-shadow: 
 /* 一稿多发 */
 .ws-derive { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .ws-derive-head { flex: none; width: min(calc(100% - 64px), 880px); box-sizing: border-box; margin: 0 auto; padding: 20px 0 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.ws-derive-body { flex: 1; min-height: 0; overflow: auto; padding: 0 32px 80px; }
+.ws-derive-body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 0 32px 80px; }
 @media (max-width: 600px) { .ws-derive-head { width: calc(100% - 32px); } .ws-derive-body { padding: 0 16px 80px; } }
-.ws-derive-body.is-xhs-studio { padding: 0; overflow: hidden; display: flex; border-top: 1px solid var(--line); }
+.ws-derive-body.is-xhs-studio { padding: 0; overflow: hidden; scrollbar-gutter: auto; display: flex; border-top: 1px solid var(--line); }
 .ws-xhs-studio { flex: 1; min-width: 0; height: 100%; display: flex; overflow: hidden; }
 .ws-xhs-studio-main { flex: 1; min-width: 0; height: 100%; overflow: hidden; display: flex; flex-direction: column; position: relative; background: var(--bg); }
 .ws-cd-topbar { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--card); z-index: 15; font-size: 12px; }
@@ -1832,14 +1832,16 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 .ws-derive-note { font-size: 12px; color: var(--ink2); }
 .ws-derive-choice { display: flex; flex-wrap: wrap; gap: 6px; }
 .ws-derive-choice button { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 13px; white-space: nowrap; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
-.ws-derive-choice button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }
+.ws-derive-choice button:hover:not(:disabled):not([aria-checked='true']) { border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }
 .ws-derive-choice button[aria-checked='true'] { border-color: var(--ink); background: var(--hover); font-weight: 600; }
 .ws-derive-choice button:disabled { opacity: .55; cursor: default; }
 .ws-derive-choice button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.ws-derive-actions { display: flex; gap: 8px; margin-left: auto; }
+.ws-derive-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .ws-derive-md-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
 .ws-derive-md-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink2); }
 .ws-derive-md-head > :first-child { font-weight: 500; color: var(--ink); }
+.ws-derive-md-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-derive-md-note { flex: none; }
 .ws-derive-md-pre { margin: 0; padding: 24px 28px 32px; font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 13px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .ws-derive-md-state { margin: 0; padding: 40px 28px; text-align: center; font-size: 13px; }
 .ws-derive-foot { margin: 0; font-size: 12px; line-height: 1.7; color: var(--ink2); }
@@ -1864,7 +1866,8 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 /* Claude Design / OpenDesign 画布舞台与卡片容器 */
 .ws-cd-prompt-bar { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
 .ws-cd-prompt-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ws-cd-prompt-label { font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+.ws-cd-prompt-label.is-section { margin-top: 10px; }
+.ws-cd-prompt-label { font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; }
 .ws-cd-prompt-input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); font-size: 13px; line-height: 1.6; resize: vertical; }
 .ws-cd-prompt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ws-cd-prompt-chip { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink2); font-size: 11.5px; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-instant) var(--ease-press); }
@@ -4345,7 +4348,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.ws-style-gallery .ws-style-card:hover:not(:disabled) {
+.ws-style-gallery .ws-style-card:hover:not(:disabled):not(.is-on) {
   border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
