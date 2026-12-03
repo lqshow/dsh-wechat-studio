@@ -50,6 +50,7 @@ test('builtinSummary', () => {
   assert.deepEqual(builtinSummary(k('bundled', 'missing')), { total: 2, text: '', missing: 1 })
   assert.deepEqual(builtinSummary(k('user', 'missing')), { total: 2, text: '1 项用的是你的版本', missing: 1 })
   assert.deepEqual(builtinSummary([]), { total: 0, text: '都在用内置版本', missing: 0 })
+  assert.deepEqual(builtinSummary([null, { source: 'user' }, undefined]), { total: 1, text: '1 项用的是你的版本', missing: 0 })
 })
 test('SKILL_INFO has the 10 skills with short uses', () => {
   assert.equal(Object.keys(SKILL_INFO).length, 10)

@@ -193,18 +193,23 @@ export function WritingStyleCard() {
         </>
       )}
       after={confirmMode ? (
-        <div className="ws-sk-confirm" role="alertdialog" aria-label="确认恢复操作">
+        <div
+          className="ws-sk-confirm"
+          role="alertdialog"
+          aria-label="确认恢复操作"
+          onKeyDown={event => { if (event.key === 'Escape' && !restoring) setConfirmMode(null) }}
+        >
           <p>
             {confirmMode === 'default'
               ? `确认恢复内置默认风格吗？将停用当前的个人风格（影响：${scopeLabels.join('、') || '无'}）。已写入的数据复盘规则会自动保留；如果你曾手动修改过生成的规则文件，系统会先自动备份。`
               : `确认恢复之前备份的自定义版本（${backupLabels.join('、')}）吗？已写入的数据复盘规则会自动合并保留；当前文件如有额外手改也会先自动备份。`}
           </p>
           <div className="ws-sk-confirm-acts">
-            <button type="button" className="ws-sk-btn" autoFocus disabled={restoring} onClick={() => setConfirmMode(null)}>取消</button>
+            <button type="button" className="ws-sk-btn" autoFocus aria-disabled={restoring} onClick={() => { if (!restoring) setConfirmMode(null) }}>取消</button>
             <button
               type="button"
               className="ws-sk-btn is-primary"
-              disabled={restoring}
+              aria-disabled={restoring}
               onClick={() => void onRestore(confirmMode === 'backup')}
             >
               {restoring ? '正在恢复…' : confirmMode === 'default' ? '确认恢复默认' : '确认恢复自定义版本'}

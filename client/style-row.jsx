@@ -31,6 +31,18 @@ export function MoreMenu({ label, items, triggerRef: outerRef }) {
       if (event.key === 'Escape') {
         setOpen(false)
         triggerRef.current?.focus()
+      } else if (event.key === 'Tab') {
+        setOpen(false)
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        const buttons = [...(wrapRef.current?.querySelectorAll('[role="menuitem"]:not(:disabled)') ?? [])]
+        if (!buttons.length) return
+        event.preventDefault()
+        const at = buttons.indexOf(document.activeElement)
+        const next = event.key === 'Home' ? 0
+          : event.key === 'End' ? buttons.length - 1
+            : event.key === 'ArrowDown' ? (at + 1) % buttons.length
+              : (at <= 0 ? buttons.length : at) - 1
+        buttons[next].focus()
       }
     }
     document.addEventListener('pointerdown', dismiss)

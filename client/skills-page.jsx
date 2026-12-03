@@ -2,7 +2,7 @@ import React from 'react'
 import { CustomCoverStyleCard } from './custom-cover-style.jsx'
 import { CustomInlineStyleCard } from './custom-inline-style.jsx'
 import { builtinSummary, SKILL_INFO, skillsOverview } from './skills-model.js'
-import { copyText, loadCoverStyles, loadInlineStyles, loadSkills, loadStyleProfile, useStudio } from './state.js'
+import { copyText, loadSkills, loadStyleProfile, useStudio } from './state.js'
 import { WritingStyleCard } from './writing-style.jsx'
 
 export function SkillsView() {
@@ -13,8 +13,6 @@ export function SkillsView() {
   React.useEffect(() => {
     void loadSkills()
     void loadStyleProfile()
-    void loadCoverStyles()
-    void loadInlineStyles()
   }, [])
   const overview = style ? skillsOverview({ style, coverStyles, inlineStyles }) : null
   return (
@@ -67,7 +65,7 @@ function BuiltinSkills({ skills }) {
       {expanded ? (
         <div id={listId}>
           <ul className="ws-sk-list">
-            {skills.skills.map(item => (
+            {skills.skills.filter(Boolean).map(item => (
               <li className="ws-sk-skill" key={item.name}>
                 <span className="ws-sk-skill-name">{SKILL_INFO[item.name]?.name ?? item.name}</span>
                 <span className="ws-sk-skill-use">{SKILL_INFO[item.name]?.use}</span>

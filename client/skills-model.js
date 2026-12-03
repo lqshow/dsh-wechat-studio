@@ -35,7 +35,7 @@ export function skillsOverview({ style, coverStyles, inlineStyles }) {
 }
 
 export function builtinSummary(skills) {
-  const list = Array.isArray(skills) ? skills : []
+  const list = Array.isArray(skills) ? skills.filter(Boolean) : []
   const user = list.filter(s => s.source === 'user').length
   const missing = list.filter(s => s.source === 'missing').length
   return {

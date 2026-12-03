@@ -2030,10 +2030,8 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 }
 .ws-custom-cover-test-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .ws-custom-cover-foot-right { display: inline-flex; gap: 8px; margin-left: auto; }
-.ws-custom-inline-thumb,
 .ws-custom-inline-preview-frame,
 .ws-custom-inline-preview-frame .ws-cover-placeholder-art { aspect-ratio: 16 / 9; }
-.ws-custom-inline-thumb img,
 .ws-custom-inline-preview-frame img { object-fit: contain; }
 .ws-inline-generate-dialog > .ws-custom-inline-banner { margin-bottom: 2px; }
 .ws-custom-inline-ref-row { display: flex; align-items: center; gap: 10px; }
@@ -4370,10 +4368,10 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
 .ws-sk-row-bad { color: var(--bad); }
 .ws-sk-row-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
 .ws-sk-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 12px; border-radius: 10px; background: transparent; color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
-.ws-sk-btn:hover:not(:disabled) { background: var(--hover); }
-.ws-sk-btn:disabled { opacity: .5; cursor: default; }
+.ws-sk-btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
+.ws-sk-btn:disabled, .ws-sk-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 .ws-sk-btn.is-primary { padding: 0 14px; background: var(--primary); color: var(--on-primary); }
-.ws-sk-btn.is-primary:hover:not(:disabled) { background: var(--primary); opacity: .88; }
+.ws-sk-btn.is-primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--primary); opacity: .88; }
 .ws-sk-more { width: 36px; height: 36px; display: inline-grid; place-items: center; border-radius: 10px; color: var(--ink2); transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .ws-sk-more:hover, .ws-sk-more[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
 .ws-sk-row-after { grid-column: 1 / -1; min-width: 0; }
