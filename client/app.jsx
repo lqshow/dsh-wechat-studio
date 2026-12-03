@@ -24,6 +24,8 @@ import { buildDraftHome, canDeleteDraft, HOME_TABS, readinessHint, readMinutes }
 import { FeedCardPreview } from './feed-preview.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
+import { MoreMenu } from './style-row.jsx'
+import { modelLabel, nextFlaggedId, paperStatus } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
 import { isQuickCaptureShortcut } from './prep-model.js'
@@ -57,6 +59,8 @@ const ICONS = {
   key: 'M5.5 5a3 3 0 100 6 3 3 0 000-6zM8.5 8h5.5M11.5 8v2.2M14 8v2.2',
   search: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.4 10.4L13.5 13.5',
   spark: 'M7 2l1.3 3.7L12 7l-3.7 1.3L7 12l-1.3-3.7L2 7l3.7-1.3zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z',
+  list: 'M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01',
+  up: 'M4 10l4-4 4 4',
   user: 'M8 8.2a2.8 2.8 0 100-5.6 2.8 2.8 0 000 5.6zM3.2 13.5a4.8 4.8 0 019.6 0',
   quickNote: 'M10.8 2.4l2.8 2.8-7.4 7.4-3.2.5.5-3.2zM2.5 13.8h11',
   arrowUp: 'M8 12.5V3.5M4.5 7L8 3.5 11.5 7',
@@ -264,17 +268,9 @@ function clearArticleLocalState(articleId) {
   if (hadDrafts) setState(s => ({ draftVersion: (s.draftVersion ?? 0) + 1 }))
 }
 
-function PaperNavigation({ article, target, onJump }) {
-  const editing = useStudio(s => s.editing)
-  const pending = useStudio(s => s.pending)
+function PaperOutline({ article, onJump }) {
   const details = React.useRef(null)
-  const lastId = lastParagraph(article.id)
-  const blocks = article.blocks.map((block, index) => ({ ...block, number: index + 1 }))
-  const headings = blocks.filter(block => block.kind === 'heading')
-  const waiting = blocks.filter(block => block.check?.status === 'flag')
-  const position = blocks.findIndex(block => block.id === (target ?? editing ?? lastId)) + 1
-  const resume = blocks.find(block => block.id === lastId)
-  const next = waiting.find(block => block.number > position) ?? waiting[0]
+  const headings = article.blocks.flatMap((block, index) => block.kind === 'heading' ? [{ ...block, number: index + 1 }] : [])
   React.useEffect(() => {
     const dismiss = event => {
       if (details.current?.open && !details.current.contains(event.target)) details.current.open = false
@@ -282,27 +278,31 @@ function PaperNavigation({ article, target, onJump }) {
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [])
-  return <div className="ws-paper-nav">
-    <details ref={details} className="ws-unsaved-menu" onKeyDown={event => {
-      if (event.key === 'Escape') {
+  return <details ref={details} className="ws-unsaved-menu ws-pp-outline" onKeyDown={event => {
+    if (event.key === 'Escape') {
+      details.current.open = false
+      details.current.querySelector('summary')?.focus()
+    }
+  }}>
+    <summary className="ws-icon-btn" aria-label="正文目录" title="正文目录"><Icon name="list" /></summary>
+    <nav className="ws-unsaved-list" aria-label="正文小标题">
+      {headings.length ? headings.map(block => <button type="button" key={block.id} onClick={() => {
         details.current.open = false
-        details.current.querySelector('summary')?.focus()
-      }
-    }}>
-      <summary className="ws-btn">正文目录</summary>
-      <nav className="ws-unsaved-list" aria-label="正文小标题">
-        {headings.length ? headings.map(block => <button type="button" key={block.id} onClick={() => {
-          details.current.open = false
-          onJump(block.id, true)
-        }}><b>{block.number}</b><span>{plainOf(block.text)}</span></button>) : <p className="ws-muted ws-small">这篇文章还没有小标题。</p>}
-      </nav>
-    </details>
-    {next ? <button type="button" className="ws-btn" onClick={() => onJump(next.id, true)}>下一处待处理 <span className="ws-muted">· {waiting.length}</span></button> : null}
-    {resume ? <button type="button" className="ws-btn" disabled={Boolean(article.job || pending)} onClick={() => {
-      onJump(resume.id)
-      openParagraph(article.id, resume.id)
-    }}>接着改第 {resume.number} 段</button> : null}
-  </div>
+        onJump(block.id, true)
+      }}><b>{block.number}</b><span>{plainOf(block.text)}</span></button>) : <p className="ws-muted ws-small">这篇文章还没有小标题。</p>}
+    </nav>
+  </details>
+}
+
+function ResumeButton({ article, onJump }) {
+  const pending = useStudio(s => s.pending)
+  const index = article.blocks.findIndex(block => block.id === lastParagraph(article.id))
+  if (index < 0) return null
+  const resume = article.blocks[index]
+  return <button type="button" className="ws-pp-text-btn" disabled={Boolean(article.job || pending)} onClick={() => {
+    onJump(resume.id)
+    openParagraph(article.id, resume.id)
+  }}>接着改第 {index + 1} 段</button>
 }
 
 function UnsavedParagraphs({ article }) {
@@ -327,7 +327,7 @@ function UnsavedParagraphs({ article }) {
       root.current?.querySelector('button')?.focus()
     }
   }}>
-    <button type="button" className="ws-btn" aria-expanded={open} disabled={Boolean(article.job || pending)} onClick={() => setOpen(!open)}
+    <button type="button" className="ws-pp-text-btn" aria-expanded={open} disabled={Boolean(article.job || pending)} onClick={() => setOpen(!open)}
       title={storageFailed ? '本地暂存失败，退出前请保存正文' : '未保存修改已在本机暂存'}>
       {drafts.length} 段未保存
     </button>
@@ -2347,25 +2347,6 @@ function Switcher({ data }) {
   )
 }
 
-function Steps({ article, flagged, retest, onQuality }) {
-  const round = article.zhuque?.round ?? 0
-  const steps = [
-    { label: '正文', state: article.blocks.length ? 'done' : article.job?.kind === 'draft' ? 'now' : 'todo' },
-    { label: '标题', state: article.title ? 'done' : 'todo' },
-    { label: '质检', state: !round ? 'todo' : flagged || retest ? 'now' : 'done', extra: !round ? '未检测' : flagged ? `剩 ${flagged} 段` : retest ? `${retest} 段待复测` : null },
-  ]
-  return (
-    <ol className="ws-stepper">
-      {steps.map(step => {
-        const content = <>{step.state === 'done' ? <Icon name="check" size={13} /> : null}{step.label}{step.extra ? <small>{step.extra}</small> : null}</>
-        return <li key={step.label} className={`is-${step.state}`}>
-          {step.label === '质检' ? <button type="button" onClick={onQuality}>{content}</button> : content}
-        </li>
-      })}
-    </ol>
-  )
-}
-
 export function NewDialog() {
   const hasPersonalWriterStyle = useStudio(s => s.data?.personalStyleScopes?.writer ?? s.data?.hasPersonalStyle)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
@@ -2615,35 +2596,6 @@ function ReimportDialog({ article }) {
         </div>
       </form>
     </div>
-  )
-}
-
-function ModelButton({ data }) {
-  const isAntigravity = getHostKind() === 'antigravity'
-  if (isAntigravity) {
-    const hostBridge = getHostBridge()
-    const canSend = Boolean(hostBridge?.canSendMessage?.())
-    const canHeadless = Boolean(hostBridge?.canRunHeadless?.())
-    const agyModel = hostBridge?.getAgyModel?.() || ''
-    const label = data.model || (!canSend && canHeadless ? (agyModel || 'Antigravity 订阅') : 'Antigravity 对话')
-    const title = data.modelError
-      ? `上次直连调用失败：${data.modelError}`
-      : data.model
-        ? `当前已启用面板直连 API（${data.model}），点击切换或改用 Antigravity 订阅模型`
-        : !canSend && canHeadless
-          ? `当前已检测到本机 agy CLI，全屏自动用 Antigravity 订阅模型后台执行${agyModel ? `（${agyModel}）` : ''}（免 Key，点击切换模型或配置直连 API）`
-          : '当前使用 Antigravity 对话协作模式（零额外 Key，点击可配置面板直连 API）'
-    return (
-      <button type="button" className={`ws-model ${data.modelOk === false ? 'is-warn' : ''}`} title={title} onClick={() => setState({ dialog: 'model' })}>
-        <Icon name="spark" size={13} />{label}
-      </button>
-    )
-  }
-  const title = data.modelError ? `上次调用失败：${data.modelError}` : data.modelPinned ? '插件指定的模型，点击切换' : '跟随 DeepSeek Harness 默认模型，点击切换'
-  return (
-    <button type="button" className={`ws-model ${data.model ? '' : 'is-off'} ${data.modelOk === false ? 'is-warn' : ''}`} title={title} onClick={() => setState({ dialog: 'model' })}>
-      <Icon name="spark" size={13} />{data.model || '选择模型'}
-    </button>
   )
 }
 
@@ -3721,6 +3673,7 @@ function PaperModule({ data }) {
   const view = useStudio(s => s.view)
   const chatOpen = useStudio(s => s.chatOpen)
   const deriveDrafts = useStudio(s => s.deriveDrafts)
+  const editing = useStudio(s => s.editing)
   useStudio(s => s.draftVersion)
   const [review, setReview] = React.useState(null)
   const [reviewPulse, setReviewPulse] = React.useState(null)
@@ -3799,6 +3752,34 @@ function PaperModule({ data }) {
     if (focus) row?.querySelector('.ws-block, .ws-edit')?.focus({ preventScroll: true })
     row?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
   }
+  const status = paperStatus(article)
+  const openStatus = () => {
+    if (status.action === 'quality') return openQuality()
+    if (status.action === 'article') {
+      if (view !== 'paper') openArticleView(article, 'paper')
+      selectSideTab('article')
+      requestAnimationFrame(() => document.getElementById(sideTabId + '-article')?.focus())
+      return
+    }
+    const id = nextFlaggedId(article.blocks, reviewTarget ?? editing ?? lastParagraph(article.id))
+    if (!id) return
+    if (view === 'paper') return jumpToReview(id, true)
+    // 稿纸要等切回稿面后的下一帧才渲染，段落 DOM 才找得到。
+    openArticleView(article, 'paper')
+    requestAnimationFrame(() => jumpToReview(id, true))
+  }
+  const hostBridge = getHostBridge()
+  const model = modelLabel(data, {
+    kind: getHostKind(),
+    canSend: Boolean(hostBridge?.canSendMessage?.()),
+    canHeadless: Boolean(hostBridge?.canRunHeadless?.()),
+    agyModel: hostBridge?.getAgyModel?.() || '',
+  })
+  const moreItems = [
+    ...(article.canUndo ? [{ label: '改稿对比', disabled: Boolean(article.job), onSelect: () => setState({ dialog: 'revisions' }) }] : []),
+    { label: `改稿模型 · ${model.label}`, onSelect: () => setState({ dialog: 'model' }) },
+    { label: '设置', onSelect: () => setState({ dialog: 'settings' }) },
+  ]
   const stepSearch = delta => {
     if (!searchMatches.length) return
     const next = (searchIdx + delta + searchMatches.length) % searchMatches.length
@@ -3811,8 +3792,8 @@ function PaperModule({ data }) {
     <>
       <header className="ws-top" data-window-drag="">
         <nav className="ws-crumb" aria-label="当前位置"><button type="button" className="ws-link" onClick={() => setState({ paperHome: true })}>稿面</button><span aria-hidden="true">/</span><Switcher data={data} /></nav>
-        <Steps article={article} flagged={flagged} retest={retest} onQuality={openQuality} />
-        {view === 'paper' && article.blocks.length ? <PaperNavigation key={`navigation:${article.id}`} article={article} target={reviewTarget} onJump={jumpToReview} /> : null}
+        {status ? <button type="button" className="ws-pp-status" aria-label={status.label} onClick={openStatus}><i className={`ws-pp-dot is-${status.tone}`} aria-hidden="true" />{status.text}</button> : null}
+        {view === 'paper' && article.blocks.length ? <ResumeButton key={`resume:${article.id}`} article={article} onJump={jumpToReview} /> : null}
         <UnsavedParagraphs key={`unsaved:${article.id}`} article={article} />
         <span className="ws-grow" />
         <SlidingTabs activeKey={view} className="ws-tabs" role="tablist" aria-label="视图">
@@ -3820,15 +3801,15 @@ function PaperModule({ data }) {
           <button type="button" role="tab" aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
           <button type="button" role="tab" aria-selected={view === 'derive'} className={view === 'derive' ? 'is-on' : ''} onClick={() => setState({ view: 'derive', editing: null })}>一稿多发{hasUnsavedDeriveDrafts(article.id, deriveDrafts) ? <i className="ws-derive-tab-dot" aria-label="有未保存修改" /> : null}</button>
         </SlidingTabs>
+        {view === 'paper' && article.blocks.length ? <PaperOutline key={`outline:${article.id}`} article={article} onJump={jumpToReview} /> : null}
         {view === 'paper' && article.blocks.length ? (
           <button type="button" className="ws-icon-btn" aria-label="文内查找与替换" title="文内查找与替换（⌘ / Ctrl + F）" aria-pressed={searchOpen}
             onClick={() => setSearchOpen(open => !open)}><Icon name="search" /></button>
         ) : null}
-        {article.canUndo ? <button type="button" className="ws-btn" disabled={Boolean(article.job)} onClick={() => setState({ dialog: 'revisions' })}>改稿对比</button> : null}
         {article.canUndo ? <button type="button" className="ws-icon-btn" aria-label="撤销上一步" title="撤销上一步" disabled={Boolean(article.job)} onClick={() => act('undo')}><Icon name="undo" /></button> : null}
-        <button type="button" className="ws-icon-btn" aria-label={chatOpen ? '收起改稿对话' : '打开改稿对话'} aria-pressed={chatOpen} onClick={() => setState({ chatOpen: !chatOpen })}><Icon name="chat" /></button>
-        <ModelButton data={data} />
-        <button type="button" className="ws-icon-btn" aria-label="设置" title="设置" onClick={() => setState({ dialog: 'settings' })}><Icon name="gear" /></button>
+        <button type="button" className="ws-icon-btn" aria-label={chatOpen ? '收起改稿对话' : '打开改稿对话'} title={chatOpen ? '收起改稿对话' : '打开改稿对话'} aria-pressed={chatOpen} onClick={() => setState({ chatOpen: !chatOpen })}><Icon name="chat" /></button>
+        {model.warn ? <button type="button" className="ws-pp-warn" title={model.title} onClick={() => setState({ dialog: 'model' })}>{model.warnText}</button> : null}
+        <MoreMenu label="稿面更多操作" items={moreItems} />
       </header>
       {article.imageImport?.error ? (
         <div className="ws-banner is-error" role="status">
