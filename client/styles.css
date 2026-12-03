@@ -1822,8 +1822,12 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 }
 .ws-derive-section { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .ws-derive-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.ws-derive-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 220px; padding: 28px; border: 1px dashed var(--line); border-radius: var(--r-md); background: var(--card); text-align: center; }
-.ws-derive-empty p { max-width: 520px; }
+.ws-derive-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 0; padding: 64px 32px 68px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); text-align: center; }
+.ws-derive-empty h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+.ws-derive-empty p { max-width: 420px; margin: 0; font-size: 13px; line-height: 1.75; color: var(--ink2); text-wrap: balance; }
+.ws-derive-empty .ws-btn { margin-top: 12px; }
+.ws-derive-choice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ws-derive-note { font-size: 12px; color: var(--ink2); }
 .ws-derive-choice { display: flex; flex-wrap: wrap; gap: 6px; }
 .ws-derive-choice button { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 13px; white-space: nowrap; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .ws-derive-choice button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }

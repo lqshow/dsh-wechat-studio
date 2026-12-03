@@ -86,3 +86,62 @@ test('Markdown 预览为高度随内容的卡片', async () => {
   assert.ok(!m.includes('确定性实时转换'))
   assert.ok(!(await css()).includes('.ws-derive-md-preview'))
 })
+
+async function threadSlice() {
+  const s = await jsx()
+  const start = s.indexOf('function ThreadPanel')
+  const next = s.indexOf('\nfunction ', start + 10)
+  return s.slice(start, next === -1 ? undefined : next)
+}
+
+test('串推平台为即刻 / X，使用浅色单选', async () => {
+  const s = await jsx()
+  const t = await threadSlice()
+  assert.ok(s.includes("{ id: 'x', label: 'X' }"))
+  assert.ok(!s.includes('X (Twitter)'))
+  assert.ok(t.includes('className="ws-derive-choice"'))
+  assert.ok(t.includes('aria-checked={targetVariant === item.id}'))
+  assert.ok(!t.includes('ws-chips'))
+})
+
+test('串推长度说明取自 DERIVE_LIMITS', async () => {
+  const t = await threadSlice()
+  const i = t.indexOf('每条不超过 ${')
+  assert.ok(i >= 0)
+  const expr = t.slice(i, i + 250)
+  assert.ok(expr.includes('DERIVE_LIMITS.thread.x.maxWeighted'))
+  assert.ok(expr.includes('DERIVE_LIMITS.thread.jike.maxChars'))
+  assert.ok(t.includes('加权字'))
+})
+
+test('串推空状态为白话卡片', async () => {
+  const t = await threadSlice()
+  for (const x of [
+    '把这篇拆成一串即刻短动态',
+    '把这篇拆成一串 X 推文',
+    '挑出文章的核心观点，拆成 ${DERIVE_LIMITS.thread.minPosts} 到 ${DERIVE_LIMITS.thread.maxPosts} 条，每条都能单独读懂。生成后可以逐条改。',
+    '正在生成…',
+    '大约 30 到 90 秒',
+  ]) assert.ok(t.includes(x), x)
+  assert.ok(!t.includes('从已打磨好的母稿中挑选核心观点'))
+})
+
+test('生成后按钮整组保留', async () => {
+  const t = await threadSlice()
+  const a = t.indexOf('className="ws-derive-actions"')
+  assert.ok(a >= 0)
+  const end = t.indexOf('archived ? <div', a)
+  const inside = t.slice(a, end)
+  for (const x of ['复制全部（带 1/n）', '放弃修改', '保存修改', '重新生成', '删除']) {
+    assert.ok(inside.includes(x), x)
+  }
+})
+
+test('空状态卡为实线白卡', async () => {
+  const c = await css()
+  const r = rule(c, '.ws-derive-empty')
+  assert.match(r, /border:\s*1px solid var\(--line\)/)
+  assert.match(r, /border-radius:\s*16px/)
+  assert.doesNotMatch(r, /dashed/)
+  assert.match(rule(c, '.ws-derive-empty p'), /text-wrap:\s*balance/)
+})

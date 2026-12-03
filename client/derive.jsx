@@ -92,7 +92,7 @@ const MD_TARGETS = [
 
 const THREAD_VARIANTS = [
   { id: 'jike', label: '即刻' },
-  { id: 'x', label: 'X (Twitter)' },
+  { id: 'x', label: 'X' },
 ]
 
 const CARD_KIND_LABELS = {
@@ -353,22 +353,25 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
   return (
     <section className="ws-derive-section" aria-label="串推派生">
       <div className="ws-derive-bar">
-        <div className="ws-chips" role="group" aria-label="串推平台">
-          {THREAD_VARIANTS.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className={targetVariant === item.id ? 'is-on' : ''}
-              disabled={busy}
-              onClick={() => setTargetVariant(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <span className="ws-grow" />
+        <span className="ws-derive-choice-row">
+          <div className="ws-derive-choice" role="radiogroup" aria-label="串推平台">
+            {THREAD_VARIANTS.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={targetVariant === item.id}
+                disabled={busy}
+                onClick={() => setTargetVariant(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <span className="ws-derive-note">{`每条不超过 ${targetVariant === 'x' ? DERIVE_LIMITS.thread.x.maxWeighted + ' 加权字' : DERIVE_LIMITS.thread.jike.maxChars + ' 字'}`}</span>
+        </span>
         {record ? (
-          <>
+          <span className="ws-derive-actions">
             <button type="button" className="ws-btn" disabled={busy || !posts.length} onClick={() => copyText(threadClipboardText(posts), '已复制全部串推（带编号）')}>
               复制全部（带 1/n）
             </button>
@@ -386,7 +389,7 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
             <button type="button" className="ws-btn" disabled={busy || archived} onClick={() => onDelete('thread', { dirty, record })}>
               删除
             </button>
-          </>
+          </span>
         ) : null}
       </div>
 
@@ -421,10 +424,12 @@ function ThreadPanel({ article, pending, onGenerate, onDelete }) {
 
       {!record ? (
         <div className="ws-derive-empty">
-          <p className="ws-muted">从已打磨好的母稿中挑选核心观点，按 {targetVariant === 'x' ? 'X (Twitter) 270 加权字符' : '即刻短动态'} 拆分为 3–15 条可独立阅读的串推。</p>
+          <h2>{targetVariant === 'x' ? '把这篇拆成一串 X 推文' : '把这篇拆成一串即刻短动态'}</h2>
+          <p>{`挑出文章的核心观点，拆成 ${DERIVE_LIMITS.thread.minPosts} 到 ${DERIVE_LIMITS.thread.maxPosts} 条，每条都能单独读懂。生成后可以逐条改。`}</p>
           <button type="button" className="ws-btn is-primary" disabled={busy || archived} onClick={() => onGenerate('thread', targetVariant, { dirty: false, record: null })}>
-            {pending === 'derive/thread' ? '正在派生…（约 30–90 秒）' : '生成串推'}
+            {pending === 'derive/thread' ? '正在生成…' : '生成串推'}
           </button>
+          <span className="ws-derive-note">大约 30 到 90 秒</span>
         </div>
       ) : (
         <div className="ws-derive-thread-list">
