@@ -62,7 +62,7 @@ function BuiltinSkills({ skills }) {
         <svg className="ws-sk-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         {!skills ? <span>内置技能 · 正在读取…</span>
           : skills.error ? <span className="is-bad">内置技能 · 读取失败：{skills.error}</span>
-            : <span><b>{summary.total} 项内置技能</b> · {summary.text}{summary.missing ? <span className="is-bad">，{summary.missing} 项缺失</span> : null}</span>}
+            : <span><b>{summary.total} 项内置技能</b> · {summary.text}{summary.missing ? <span className="is-bad">{summary.text ? '，' : ''}{summary.missing} 项缺失</span> : null}</span>}
       </button>
       {expanded ? (
         <div id={listId}>

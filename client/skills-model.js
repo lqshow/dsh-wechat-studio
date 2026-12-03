@@ -40,7 +40,7 @@ export function builtinSummary(skills) {
   const missing = list.filter(s => s.source === 'missing').length
   return {
     total: list.length,
-    text: user ? `${user} 项用的是你的版本` : '都在用内置版本',
+    text: user ? `${user} 项用的是你的版本` : missing ? '' : '都在用内置版本',
     missing,
   }
 }

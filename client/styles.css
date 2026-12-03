@@ -4358,7 +4358,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
 }
 
 /* 技能 */
-.ws-sk { container: skills / inline-size; max-width: var(--calm-col); margin: 0 auto; padding-bottom: 96px; display: flex; flex-direction: column; color: var(--ink); }
+.ws-sk { --sk-label: 136px; container: skills / inline-size; max-width: var(--calm-col); margin: 0 auto; padding-bottom: 96px; display: flex; flex-direction: column; color: var(--ink); }
 .ws-sk-top { display: flex; align-items: center; min-height: 40px; }
 .ws-sk-wordmark { font-family: var(--dh-serif); font-size: 17px; font-weight: 600; letter-spacing: .02em; }
 .ws-sk-summary { padding-top: 28px; }
@@ -4377,7 +4377,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
 .ws-sk-caret { flex: none; transition: transform var(--dur-fast) var(--ease-out); }
 .ws-sk-fold[aria-expanded="true"] .ws-sk-caret { transform: rotate(90deg); }
 .ws-sk-list { list-style: none; margin: 6px 0 0; padding: 0; border-top: 1px solid var(--line); }
-.ws-sk-skill { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; column-gap: 24px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ws-sk-skill { display: grid; grid-template-columns: var(--sk-label) minmax(0, 1fr) auto; column-gap: 24px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .ws-sk-skill-name { font-size: 14px; font-weight: 500; }
 .ws-sk-skill-use { font-size: 13px; color: var(--ink2); }
 .ws-sk-skill-user { font-size: 12px; font-weight: 500; color: var(--ink); }
