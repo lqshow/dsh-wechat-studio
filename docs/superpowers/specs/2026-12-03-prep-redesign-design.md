@@ -72,7 +72,7 @@ Notion AI 合作稿今天交，要点卡还空着。            ← 衬线大字
                                       │ ✦ 从纸条里理出可写角度
 ```
 
-两栏：左 `flex: 999 1 560px`，右 `flex: 1 1 340px`，`gap: 40px 56px`，`flex-wrap: wrap`。窄屏时右栏落到下面，但速记框要排在最前（见 §6.3）。
+两栏用 grid，不用 flex-wrap 自然折行：宽于 760px 时 `grid-template-columns: minmax(0, 1fr) 340px`，`column-gap: 56px`；`@container prep (max-width: 760px)` 时切成一栏（见 §6.3）。这样断点只有一个，不会在 760–956px 之间出现顺序不对的一栏。
 
 ### 4.1 页头
 
@@ -90,7 +90,7 @@ Notion AI 合作稿今天交，要点卡还空着。            ← 衬线大字
   4. 有活跃袋子：「有 {n} 袋在攒料。」
   5. 只有纸条：「{m} 张纸条还没归袋。」
   6. 都没有：「备稿桌还是空的。」
-- 第二行：除去第一行已提到的袋子，「另有 {k} 袋在攒料，{m} 张纸条还没归袋。」k 或 m 为 0 时省掉那半句；两者都 0 时没有第二行。情况 5 第二行为空；情况 6 第二行「记一句灵感，或新建一个选题。」
+- 第二行：除去第一行已提到的袋子，「另有 {k} 袋在攒料，{m} 张纸条还没归袋。」若第一行是情况 1（已过期）且同时有今天交的袋子，第二行先说今天交的那袋，按情况 2 的写法（含「要点卡还空着」），再接「另有…」那句，k 也不再算它。k 或 m 为 0 时省掉那半句；两者都 0 时没有第二行。情况 5 第二行为空；情况 6 第二行「记一句灵感，或新建一个选题。」
 - 标题超过 16 字时截断加「…」。
 - 搜索时概况不变（按全量数据算，不按搜索结果）。
 
@@ -170,7 +170,7 @@ CreateBagDialog、ExtractBriefDialog、ClusterNotesDialog、QuickCaptureModal、
 - 颜色只用 `--bg --ink --ink2 --line --card --bad --hover` 和 `--calm-*`；状态只用红点 + `--bad` 文字，不再有彩色底胶囊。
 - 字体：页名、概况大字、抽屉标题用 `--dh-serif`；其余无衬线。
 - 触控目标 ≥ 44px 的地方：主按钮、整行、底栏按钮；行内小操作 ≥ 32px（和复盘一致）。
-- 新类名前缀 `ws-prep-`，不复用 `ws-dh-*`（技能页还在用）。旧的 `ws-prep-*` 类改完后没人用的删掉。
+- 新类名前缀 `ws-prep-`，不复用 `ws-dh-*`（技能页还在用）。旧的 `ws-prep-*` 类改完后没人用的删掉；删前要 grep 全部 `client/`，`SourceBagCard` 还在用的（如 `ws-prep-stamp`、`ws-prep-brief-pill`）保留。
 
 ## 6. 交互
 
@@ -186,7 +186,7 @@ CreateBagDialog、ExtractBriefDialog、ClusterNotesDialog、QuickCaptureModal、
 
 ### 6.3 窄屏与触屏（`@container prep (max-width: 760px)`）
 
-- 两栏变一栏，顺序：概况 → 速记框 → 袋子 → 纸条。实现用 `order` 或 DOM 顺序 + grid area，二选一，屏幕阅读顺序要和视觉顺序一致。
+- 两栏变一栏，顺序：概况 → 速记框 → 袋子 → 纸条。用 `grid-template-areas` 实现：宽屏 `"bags capture" "bags notes"`，窄屏 `"capture" "bags" "notes"`；速记框和纸条列表因此是两个独立的 grid 子元素。屏幕阅读顺序按 DOM：DOM 顺序取速记框 → 袋子 → 纸条（宽屏时袋子 Tab 顺序排在速记框后面，接受）。
 - 袋子行日期列收窄成一行（「今天交」/「剩 6 天」），`MM/DD 周X` 并到类型那一行。
 - 「⏎ 记下」提示隐藏。批量条按钮可换行。
 - `hover: none` 时纸条行操作常显。
@@ -217,4 +217,9 @@ CreateBagDialog、ExtractBriefDialog、ClusterNotesDialog、QuickCaptureModal、
 - 投递目标下拉用原生 `<select>` 还是自制 listbox：优先原生（无障碍白送），样式能套上就用原生。
 - 抽屉「···」菜单的实现：复用页面里已有的浮层写法即可。
 - 纸条缩略图的裁切方式。
-- 两栏窄屏的 DOM 顺序方案（§6.3）。
+
+## 9. 审读后补充的决定
+
+- 两栏布局改用 grid + 单一断点 760px（§4、§6.3），避免 flex 自然折行在 760–956px 出现错序的一栏。
+- 已过期和今天交同时存在时，今天交的那袋在第二行点出（§4.2）。
+- 删旧 CSS 时保留 `SourceBagCard` 用到的类（§5）。
