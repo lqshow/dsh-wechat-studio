@@ -2880,8 +2880,10 @@ function AntigravityCollabDialog({ req }) {
 
 function ManualCopyDialog({ text }) {
   const area = React.useRef(null)
+  const box = React.useRef(null)
   const close = () => setState({ manualCopy: null })
   React.useEffect(() => {
+    const before = document.activeElement
     area.current?.focus()
     area.current?.select()
     const onKey = event => {
@@ -2889,15 +2891,33 @@ function ManualCopyDialog({ text }) {
         event.preventDefault()
         event.stopPropagation()
         close()
+      } else if (event.key === 'Tab') {
+        const items = [...(box.current?.querySelectorAll('textarea, button:not(:disabled)') ?? [])]
+        if (!items.length) return
+        const first = items[0]
+        const last = items[items.length - 1]
+        if (!box.current.contains(document.activeElement)) {
+          event.preventDefault()
+          first.focus()
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first.focus()
+        }
       }
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      if (before?.isConnected) before.focus?.()
+    }
   }, [])
   return (
     <div className="ws-scrim" style={{ zIndex: 90 }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-      <div className="ws-dialog" role="dialog" aria-modal="true" aria-label="浏览器没让我写剪贴板，请手动复制" style={{ maxWidth: 520 }}>
-        <h2 className="ws-dialog-title">浏览器没让我写剪贴板，请手动复制</h2>
+      <div className="ws-dialog" ref={box} role="dialog" aria-modal="true" aria-labelledby="ws-manual-copy-title" style={{ maxWidth: 520 }}>
+        <h2 className="ws-dialog-title" id="ws-manual-copy-title">浏览器没让我写剪贴板，请手动复制</h2>
         <p className="ws-lp-note">已全选，按 ⌘C / Ctrl+C。</p>
         <textarea ref={area} className="ws-lp-manual" readOnly value={text} aria-label="待复制的内容" onFocus={e => e.target.select()} />
         <div className="ws-dialog-foot">

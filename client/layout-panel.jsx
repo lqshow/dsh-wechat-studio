@@ -99,7 +99,7 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, drafti
         <button type="button" className="ws-lp-push" disabled={!ready || drafting} onClick={() => onRequest('draft')}>
           {drafting ? '推送中…' : '推送草稿箱'}
         </button>
-        <MoreMenu label="其他复制方式" disabled={!ready} items={[
+        <MoreMenu label="其他复制方式" title="其他复制方式" disabled={!ready} items={[
           ...(hasBanner ? [{ label: '只复制横幅', onSelect: () => onRequest('banner') }] : []),
           { label: '只复制正文', onSelect: () => onRequest('body') },
           { label: '复制 Markdown', onSelect: () => onRequest('md') },

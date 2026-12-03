@@ -316,13 +316,8 @@ body[data-ds-dark-theme] .ws-sheet.is-flag .ws-no { color: #b3312a; }
 .ws-overall { display: flex; gap: 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* 排版预览 */
-.ws-bannerbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.ws-bannerbar-status { font-size: 12px; }
 .ws-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }
 .ws-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: minmax(0, 1fr); }
-.ws-layout-report { padding: 6px 16px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink2); }
-.ws-layout-report summary { cursor: pointer; }
-.ws-layout-report pre { padding: 6px 0; white-space: pre-wrap; font-family: inherit; }
 .ws-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
 
 /* 空状态 */
@@ -587,16 +582,6 @@ body[data-ds-dark-theme] .ws-sheet.is-flag .ws-no { color: #b3312a; }
 
 .ws-cover-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 12px; }
 
-.ws-follow-toggle { display: inline-flex; align-items: center; position: relative; gap: 10px; color: var(--ink); cursor: pointer; }
-.ws-follow-toggle input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
-.ws-follow-track { display: block; width: 38px; height: 22px; border-radius: 999px; background: #767680; pointer-events: none; transition: background-color var(--dur-base) var(--ease-out); }
-.ws-follow-track::before { content: ''; display: block; width: 18px; height: 18px; margin: 2px; border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .24); transition: transform var(--dur-base) var(--ease-spring), width var(--dur-instant) var(--ease-press), margin-left var(--dur-instant) var(--ease-press); }
-.ws-follow-toggle input:checked + .ws-follow-track { background: #24863d; }
-.ws-follow-toggle input:checked + .ws-follow-track::before { transform: translateX(16px); }
-.ws-follow-toggle:active input:not(:disabled) + .ws-follow-track::before { width: 22px; }
-.ws-follow-toggle:active input:checked:not(:disabled) + .ws-follow-track::before { transform: translateX(12px); }
-.ws-follow-toggle input:focus-visible + .ws-follow-track { outline: 2px solid var(--accent); outline-offset: 3px; }
-.ws-follow-toggle input:disabled + .ws-follow-track { opacity: .65; }
 
 .ws-cover-history { max-width: 920px; max-height: min(100%, 680px); overflow: hidden; gap: 0; padding: 0; }
 .ws-cover-history > .ws-dialog-head { flex: none; padding: 16px 20px; border-bottom: 1px solid var(--line); }
@@ -1651,15 +1636,12 @@ button.ws-preflight-item:hover { background: var(--hover); }
 @container (max-width: 1080px) {
   .ws-layout { flex: none; display: block; }
   .ws-lp-stage { height: min(80vh, 900px); }
+  .ws-lp-stage:has(.ws-frame) { height: auto; }
+  .ws-lp-stage .ws-frame { flex: none; height: min(80vh, 900px); }
   .ws-lp { overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
 }
 
 /* 排版预览模式切换与信息流卡片模拟 */
-.ws-layout-modebar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.ws-endmark-picker { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.ws-endmark-label { font-size: 12px; font-weight: 600; color: var(--ink2); white-space: nowrap; }
-.ws-endmark-picker .ws-tabs button { padding: 0 10px; font-size: 12px; }
-.ws-subtitles-btn { min-height: 36px; padding: 0 11px; font-size: 12px; gap: 5px; }
 .ws-layout-article:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 .ws-feed { flex: 1; min-height: 0; display: flex; flex-direction: column; }

@@ -32,13 +32,15 @@ export function StyleRow({ label, ariaLabel, status, note, meta, actions, childr
   )
 }
 
-export function MoreMenu({ label, items, triggerRef: outerRef, disabled = false }) {
+export function MoreMenu({ label, title, items, triggerRef: outerRef, disabled = false }) {
   const [open, setOpen] = React.useState(false)
   const wrapRef = React.useRef(null)
   const ownRef = React.useRef(null)
   const triggerRef = outerRef ?? ownRef
   const menuRef = React.useRef(null)
   useKeepInView(menuRef, open)
+
+  React.useEffect(() => { if (disabled) setOpen(false) }, [disabled])
 
   React.useEffect(() => {
     if (!open) return undefined
@@ -78,6 +80,7 @@ export function MoreMenu({ label, items, triggerRef: outerRef, disabled = false 
         ref={triggerRef}
         className="ws-sk-more"
         aria-label={label}
+        title={title}
         aria-haspopup="menu"
         aria-expanded={open && !disabled}
         disabled={disabled}
