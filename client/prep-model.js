@@ -265,9 +265,8 @@ export function prepOverview(summary, now = Date.now()) {
   const line = kind => {
     const list = groups[kind]
     const name = short(list[0].bag.title || '')
-    if (list.length > 1) {
-      const tail = { overdue: '已经过了交稿日', today: '今天交', soon: '3 天内要交' }[kind]
-      return `${name}等 ${list.length} 袋${tail}。`
+    if (list.length > 1 && kind !== 'soon') {
+      return `${name}等 ${list.length} 袋${kind === 'overdue' ? '已经过了交稿日' : '今天交'}。`
     }
     if (kind === 'overdue') return `${name}已经过了交稿日。`
     if (kind === 'soon') return `${name}还剩 ${list[0].days} 天交。`
@@ -277,11 +276,13 @@ export function prepOverview(summary, now = Date.now()) {
 
   const kinds = ['overdue', 'today', 'soon'].filter(k => groups[k].length > 0)
   if (kinds.length) {
-    const rest = bags.length - kinds.slice(0, 2).reduce((n, k) => n + groups[k].length, 0)
+    const pairsToday = kinds[0] === 'overdue' && groups.today.length > 0
+    const named = (kinds[0] === 'soon' ? 1 : groups[kinds[0]].length) + (pairsToday ? groups.today.length : 0)
+    const rest = bags.length - named
     const tail = [rest > 0 ? `另有 ${rest} 袋在攒料` : '', notesClause].filter(Boolean).join('，')
     return {
       first: line(kinds[0]),
-      second: (kinds[1] ? line(kinds[1]) : '') + (tail ? `${tail}。` : ''),
+      second: (pairsToday ? line('today') : '') + (tail ? `${tail}。` : ''),
     }
   }
   if (bags.length) return { first: `有 ${bags.length} 袋在攒料。`, second: notesClause ? `${notesClause}。` : '' }

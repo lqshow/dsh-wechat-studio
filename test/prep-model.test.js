@@ -357,5 +357,15 @@ test('prepOverview 按紧急程度写两行概况', () => {
   assert.deepEqual(run([bag('a', '一二三四五六七八九十一二三四五六七八', 'topic', '2026-12-03')]),
     { first: '一二三四五六七八九十一二三四五六…今天交。', second: '' })
 
+  // 今天交在前，3 天内的袋子不单独点名，计入"另有"
+  assert.deepEqual(run([bag('a', '甲', 'topic', '2026-12-03'), bag('b', '乙', 'topic', '2026-12-05')]),
+    { first: '甲今天交。', second: '另有 1 袋在攒料。' })
+  // 过期在前、无今天交：第二行不点名 3 天内的袋子
+  assert.deepEqual(run([bag('a', '甲', 'topic', '2026-12-01'), bag('b', '乙', 'topic', '2026-12-05')]),
+    { first: '甲已经过了交稿日。', second: '另有 1 袋在攒料。' })
+  // 多个 3 天内：只点名最近的一袋
+  assert.deepEqual(run([bag('a', '甲', 'topic', '2026-12-05'), bag('b', '乙', 'topic', '2026-12-04')]),
+    { first: '乙还剩 1 天交。', second: '另有 1 袋在攒料。' })
+
   assert.deepEqual(run([bag('a', '甲', 'topic', '2026-13-45')]), { first: '有 1 袋在攒料。', second: '' })
 })
