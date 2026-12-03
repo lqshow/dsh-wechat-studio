@@ -102,13 +102,13 @@ export function CreateBagDialog({ initialTitle = '', noteIds = null, onCreated, 
           <h2 id={headingId} className="ws-dialog-title">
             {noteIds?.length ? `合成新选题袋（${noteIds.length} 条纸条）` : '新建选题袋'}
           </h2>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={submitting} onClick={requestClose}>
+          <button type="button" className="ws-prep-icon-btn" aria-label="关闭" disabled={submitting} onClick={requestClose}>
             <PrepIcon name="close" />
           </button>
         </div>
 
         <div className="ws-prep-type-row">
-          <SlidingTabs activeKey={type} className="ws-tabs" role="tablist" aria-label="袋子类型">
+          <SlidingTabs activeKey={type} className="ws-tabs ws-prep-seg" role="tablist" aria-label="袋子类型">
             <button type="button" role="tab" aria-selected={type === 'topic'} className={type === 'topic' ? 'is-on' : ''} onClick={() => setType('topic')}>
               普通选题
             </button>
@@ -153,14 +153,14 @@ export function CreateBagDialog({ initialTitle = '', noteIds = null, onCreated, 
           <div className="ws-prep-date-inline">
             <input type="date" value={targetDate} min="2000-01-01" max="2100-12-31" onChange={e => setTargetDate(e.target.value)} />
             {targetDate ? (
-              <button type="button" className="ws-link" onClick={() => setTargetDate('')}>清除日期</button>
+              <button type="button" className="ws-prep-text-btn" onClick={() => setTargetDate('')}>清除日期</button>
             ) : null}
           </div>
         </label>
 
         <div className="ws-dialog-foot">
-          <button type="button" className="ws-btn" disabled={submitting} onClick={requestClose}>取消</button>
-          <button type="submit" className="ws-btn is-primary" disabled={submitting || !title.trim()}>
+          <button type="button" className="ws-prep-btn is-ghost" disabled={submitting} onClick={requestClose}>取消</button>
+          <button type="submit" className="ws-prep-btn is-primary" disabled={submitting || !title.trim()}>
             {submitting ? '正在创建…' : '创建并打开'}
           </button>
         </div>
@@ -283,7 +283,7 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
             <h2 id={headingId} className="ws-dialog-title">✦ 贴甲方原文提炼</h2>
             <p className="ws-muted ws-small">粘贴原文或导入文件。预览提炼结果后，确认回填要点卡。</p>
           </div>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={importing || extracting || applying} onClick={requestClose}>
+          <button type="button" className="ws-prep-icon-btn" aria-label="关闭" disabled={importing || extracting || applying} onClick={requestClose}>
             <PrepIcon name="close" />
           </button>
         </div>
@@ -304,15 +304,15 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
             </label>
             <div>
               <input ref={fileRef} type="file" accept=".pdf,.docx" hidden onChange={importFile} />
-              <button type="button" className="ws-btn" disabled={importing || extracting} onClick={() => fileRef.current?.click()}>
+              <button type="button" className="ws-prep-btn is-ghost" disabled={importing || extracting} onClick={() => fileRef.current?.click()}>
                 {importing ? '正在读取文件…' : '上传 PDF / Word'}
               </button>
-              {importFeedback?.error ? <p className="ws-banner is-error" role="alert">{importFeedback.error}</p> : null}
+              {importFeedback?.error ? <p className="ws-warn" role="alert">{importFeedback.error}</p> : null}
               {importFeedback?.message ? <p className="ws-small ws-muted" role="status">{importFeedback.message}</p> : null}
             </div>
             <div className="ws-dialog-foot">
-              <button type="button" className="ws-btn" disabled={importing || extracting} onClick={requestClose}>取消</button>
-              <button type="submit" className="ws-btn is-primary" disabled={importing || extracting || !rawText.trim()}>
+              <button type="button" className="ws-prep-btn is-ghost" disabled={importing || extracting} onClick={requestClose}>取消</button>
+              <button type="submit" className="ws-prep-btn is-primary" disabled={importing || extracting || !rawText.trim()}>
                 {extracting ? '正在提炼要点…' : '✦ 开始提炼'}
               </button>
             </div>
@@ -360,9 +360,9 @@ export function ExtractBriefDialog({ bag, onApplied, onClose }) {
               ) : null}
             </div>
             <div className="ws-dialog-foot">
-              <button type="button" className="ws-btn" disabled={applying} onClick={() => setPreview(null)}>返回修改原文</button>
-              <button type="button" className="ws-btn" disabled={applying} onClick={requestClose}>取消</button>
-              <button type="button" className="ws-btn is-primary" disabled={applying} onClick={confirmApply}>
+              <button type="button" className="ws-prep-btn is-ghost" disabled={applying} onClick={() => setPreview(null)}>返回修改原文</button>
+              <button type="button" className="ws-prep-btn is-ghost" disabled={applying} onClick={requestClose}>取消</button>
+              <button type="button" className="ws-prep-btn is-primary" disabled={applying} onClick={confirmApply}>
                 {applying ? '正在回填…' : '确认回填要点卡'}
               </button>
             </div>
@@ -473,7 +473,7 @@ export function ClusterNotesDialog({ notes, onCreated, onClose }) {
             <h2 id={headingId} className="ws-dialog-title">✦ 理出可写角度</h2>
             <p className="ws-muted ws-small">仅给出聚类建议，勾选确认后才会把对应自由纸条收进新选题袋。</p>
           </div>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={creating} onClick={requestClose}>
+          <button type="button" className="ws-prep-icon-btn" aria-label="关闭" disabled={creating} onClick={requestClose}>
             <PrepIcon name="close" />
           </button>
         </div>
@@ -529,11 +529,11 @@ export function ClusterNotesDialog({ notes, onCreated, onClose }) {
         )}
 
         <div className="ws-dialog-foot">
-          <button type="button" className="ws-btn" disabled={creating} onClick={requestClose}>关闭</button>
+          <button type="button" className="ws-prep-btn is-ghost" disabled={creating} onClick={requestClose}>关闭</button>
           {clusters.length > 0 ? (
             <button
               type="button"
-              className="ws-btn is-primary"
+              className="ws-prep-btn is-primary"
               disabled={creating || selectedClusters.length === 0}
               onClick={confirmCreate}
             >

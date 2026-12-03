@@ -233,7 +233,7 @@ export function ImageLightbox({ src, alt, onClose }) {
       <div className="ws-dialog ws-prep-lightbox" role="dialog" aria-modal="true" aria-label="图片预览">
         <div className="ws-dialog-head">
           <span className="ws-muted ws-small">{alt || '截图预览'}</span>
-          <button type="button" className="ws-icon-btn" aria-label="关闭预览" onClick={requestClose}>
+          <button type="button" className="ws-prep-icon-btn" aria-label="关闭预览" onClick={requestClose}>
             <PrepIcon name="close" />
           </button>
         </div>

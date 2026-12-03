@@ -3,7 +3,7 @@ import React from 'react'
 import { formatSellingPoints } from '../src/prep-brief-text.js'
 import { usePresence } from './motion.jsx'
 import { summarizePrep } from './prep-model.js'
-import { copyText, openPrepBag, prepAct, refresh, setQuickCaptureOpen, toast, uploadPrepAsset, useStudio } from './state.js'
+import { copyText, openPrepBag, prepAct, setQuickCaptureOpen, toast, uploadPrepAsset, useStudio } from './state.js'
 import { PrepIcon, quickShortcutLabel, prepAssetUrl, extractImageFromTransfer, validateImageFile, useFilePreview, ImageLightbox } from './prep-shared.jsx'
 
 export { PrepView } from './prep-page.jsx'
@@ -28,6 +28,7 @@ export function QuickCaptureModal() {
   const headingId = React.useId()
 
   const capsules = React.useMemo(() => summarizePrep(prep).capsules, [prep])
+  const targetBag = capsules.find(b => b.id === targetBagId) ?? null
 
   // Save prior focus & selection on open, restore on close
   React.useLayoutEffect(() => {
@@ -174,7 +175,7 @@ export function QuickCaptureModal() {
             <h2 id={headingId} className="ws-dialog-title">随手记</h2>
             <kbd className="ws-prep-kbd">{quickShortcutLabel()}</kbd>
           </div>
-          <button type="button" className="ws-icon-btn" aria-label="关闭随手记" disabled={submitting} onClick={close}>
+          <button type="button" className="ws-prep-icon-btn" aria-label="关闭随手记" disabled={submitting} onClick={close}>
             <PrepIcon name="close" />
           </button>
         </div>
@@ -209,41 +210,14 @@ export function QuickCaptureModal() {
           <div className="ws-prep-pending-img">
             <img src={previewUrl} alt="待上传截图" />
             <span>{file.name || '剪贴板截图'}</span>
-            <button type="button" className="ws-icon-btn" aria-label="移除截图" onClick={() => setFile(null)}>
+            <button type="button" className="ws-prep-icon-btn" aria-label="移除截图" onClick={() => setFile(null)}>
               <PrepIcon name="close" size={13} />
             </button>
           </div>
         ) : null}
 
-        <div className="ws-prep-capsules" role="radiogroup" aria-label="投递目标">
-          <span className="ws-prep-capsules-label">投递至</span>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={targetBagId === null}
-            className={`ws-prep-capsule${targetBagId === null ? ' is-on' : ''}`}
-            onClick={() => setTargetBagId(null)}
-          >
-            自由纸条
-          </button>
-          {capsules.map(bag => (
-            <button
-              key={bag.id}
-              type="button"
-              role="radio"
-              aria-checked={targetBagId === bag.id}
-              className={`ws-prep-capsule${targetBagId === bag.id ? ' is-on' : ''}${bag.type === 'sponsored' ? ' is-sponsored' : ''}`}
-              title={bag.title}
-              onClick={() => setTargetBagId(bag.id)}
-            >
-              {bag.type === 'sponsored' ? <i className="ws-prep-capsule-dot" aria-hidden="true" /> : null}
-              <span>{bag.title}</span>
-            </button>
-          ))}
-        </div>
-
         <div className="ws-prep-qc-foot">
-          <button type="button" className="ws-btn ws-prep-mini-btn" disabled={submitting} onClick={() => fileRef.current?.click()}>
+          <button type="button" className="ws-prep-small-btn" disabled={submitting} onClick={() => fileRef.current?.click()}>
             <PrepIcon name="image" size={13} />附截图
           </button>
           <input
@@ -257,11 +231,24 @@ export function QuickCaptureModal() {
               e.target.value = ''
             }}
           />
+          <label className="ws-prep-cap-target">
+            <span className="ws-prep-cap-target-text" aria-hidden="true">投递至 <b>{targetBag ? targetBag.title : '纸条'}</b></span>
+            <PrepIcon name="down" size={12} />
+            <select
+              aria-label="投递目标"
+              value={targetBagId ?? ''}
+              disabled={submitting}
+              onChange={e => setTargetBagId(e.target.value || null)}
+            >
+              <option value="">纸条</option>
+              {capsules.map(bag => <option key={bag.id} value={bag.id}>{bag.type === 'sponsored' ? `商单 · ${bag.title}` : bag.title}</option>)}
+            </select>
+          </label>
           <span className="ws-muted ws-small ws-grow">Enter 记下 · Shift+Enter 换行 · Esc 关闭</span>
-          <button type="button" className="ws-btn" disabled={submitting} onClick={close}>取消</button>
+          <button type="button" className="ws-prep-btn is-ghost" disabled={submitting} onClick={close}>取消</button>
           <button
             type="button"
-            className="ws-btn is-primary"
+            className="ws-prep-btn is-primary"
             disabled={submitting || (!text.trim() && !file)}
             onClick={() => void submit()}
           >
