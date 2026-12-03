@@ -3,7 +3,7 @@ import React from 'react'
 import { buildFeedCardModel, FEED_PREVIEW_WIDTHS, MAX_FEED_DRAFT_TITLE_CHARS, MAX_FEED_MP_TITLE_CHARS } from './feed-preview-model.js'
 import { SlidingTabs } from './motion.jsx'
 
-export function FeedCardPreview({ article, brand, mp }) {
+export function FeedCardPreview({ article, brand, mp, lead }) {
   const [widthId, setWidthId] = React.useState('375')
   const [avatarFailed, setAvatarFailed] = React.useState(false)
   const [coverFailed, setCoverFailed] = React.useState(false)
@@ -52,6 +52,7 @@ export function FeedCardPreview({ article, brand, mp }) {
   return (
     <section className="ws-feed" aria-label="信息流卡片预览">
       <div className="ws-feed-toolbar">
+        {lead}
         <SlidingTabs activeKey={selectedWidth.id} className="ws-tabs" role="radiogroup" aria-label="模拟手机屏宽">
           {FEED_PREVIEW_WIDTHS.map(option => (
             <button

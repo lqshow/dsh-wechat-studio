@@ -22,6 +22,7 @@ import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
 import { buildDraftHome, canDeleteDraft, HOME_TABS, readinessHint, readMinutes } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
+import { LayoutPanel, runSectionSubtitles } from './layout-panel.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MoreMenu, useKeepInView } from './style-row.jsx'
@@ -36,8 +37,7 @@ import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
 import { TodayStrip, useMinuteNow } from './today.jsx'
 import { InsightsContextCard } from './insights-context.jsx'
-import { END_MARK_STYLES } from '../src/end-mark.js'
-import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
+import { sectionSubtitleStats } from './layout-panel-model.js'
 import { WritingStyleWizard } from './writing-style.jsx'
 
 const ICONS = {
@@ -1220,73 +1220,28 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
   )
 }
 
-function BannerBar({ article }) {
-  const banner = article.banner
-  const job = article.job
-  const making = job?.kind === 'banner'
-  const failed = !making && !banner.ready && article.notice?.error && article.notice.text.startsWith('做开头横幅')
-  return (
-    <div className="ws-bannerbar">
-      <span className="ws-pane-title">开头横幅</span>
-      <SlidingTabs activeKey={banner.style} className="ws-tabs" role="radiogroup" aria-label="开头横幅风格">
-        {banner.choices.map(choice => (
-          <button type="button" role="radio" key={choice.id} aria-checked={banner.style === choice.id} className={banner.style === choice.id ? 'is-on' : ''} disabled={Boolean(job)}
-            onClick={() => { if (choice.id !== banner.style) act('banner/style', { style: choice.id }) }}>{choice.name}</button>
-        ))}
-      </SlidingTabs>
-      <span className="ws-bannerbar-status">
-        {making ? <span className="ws-shimmer">正在按文章做横幅…</span>
-          : failed ? <span className="ws-warn">横幅没做出来</span>
-          : banner.style !== 'none' && banner.ready ? (banner.warnings.length ? <span className="ws-warn" title={banner.warnings.join('\n')}>有 {banner.warnings.length} 处超字数，可能挤在一起</span> : <span className="ws-ok"><Icon name="check" size={13} />已生成</span>) : null}
-      </span>
-      <span className="ws-grow" />
-      {banner.style !== 'none' ? <button type="button" className="ws-link" disabled={Boolean(job)} onClick={() => act('banner/generate')}>{banner.ready || failed ? '重新生成' : '生成'}</button> : null}
-    </div>
-  )
-}
-
-function sectionSubtitleStats(article) {
-  if (article?.sectionSubtitles && typeof article.sectionSubtitles.total === 'number') {
-    return article.sectionSubtitles
-  }
-  let total = 0
-  let withSubtitle = 0
-  for (const block of article?.blocks ?? []) {
-    const line = String(block?.text ?? '').trim()
-    if (!line || line.includes('\n') || !/^##[ \t]+\S/.test(line)) continue
-    total += 1
-    const rest = line.replace(/^##[ \t]+/, '')
-    const pipe = rest.indexOf('|')
-    if (pipe !== -1 && rest.slice(pipe + 1).trim()) withSubtitle += 1
-  }
-  return { total, withSubtitle, missing: total - withSubtitle }
-}
-
-async function runSectionSubtitles(article) {
-  await act('headings/subtitles', { id: article.id })
-}
-
 function LayoutView({ article, brand, mp }) {
   const pending = useStudio(s => s.pending)
   const layout = useStudio(s => s.layout)
   const tried = useStudio(s => s.bannerTried)
-  const hasDirectModel = useStudio(s => Boolean(s.data?.model))
-  const h2Stats = sectionSubtitleStats(article)
-  const generatingSubtitles = article.job?.kind === 'subtitles' || pending === 'headings/subtitles'
   const [previewMode, setPreviewMode] = React.useState('article')
+  const [info, setInfo] = React.useState(null) // 最近一次成功读到的 studioLayout.info()
+  const [ready, setReady] = React.useState(false) // 当前 iframe 的接口是否就绪
+  const [picked, setPicked] = React.useState(null) // 风格 / 配色点下去、保存结果回来之前的选中态
   const frame = React.useRef(null)
-  React.useEffect(() => { setPreviewMode('article') }, [article.id])
-  React.useEffect(() => {
-    const dismiss = () => frame.current?.contentWindow?.dismissLayoutPopovers?.()
-    const onKeyDown = event => { if (event.key === 'Escape') dismiss() }
-    document.addEventListener('pointerdown', dismiss, true)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', dismiss, true)
-      document.removeEventListener('keydown', onKeyDown)
+  React.useEffect(() => { setPreviewMode('article'); setInfo(null); setPicked(null) }, [article.id])
+  const showFrame = Boolean(layout?.html) && !layout.loading && !layout.error
+  const legacy = showFrame && !layout.html.includes('window.studioLayout=')
+  const readInfo = () => {
+    try {
+      const bridge = frame.current?.contentWindow?.studioLayout
+      if (!bridge) return
+      setInfo(bridge.info())
+      setReady(true)
+    } catch {
+      // The frame is replaced when a new preview arrives.
     }
-  }, [])
-  const enhanced = layout?.html?.includes('window.setStudioOptions=')
+  }
   const syncOptions = () => {
     const banner = article.banner
     try {
@@ -1303,12 +1258,35 @@ function LayoutView({ article, brand, mp }) {
       // The frame is replaced when a new preview arrives.
     }
   }
+  const connect = () => { syncOptions(); readInfo() }
   React.useLayoutEffect(() => {
     syncOptions()
     const iframe = frame.current
     iframe?.addEventListener('studio-options-ready', syncOptions)
     return () => iframe?.removeEventListener('studio-options-ready', syncOptions)
   }, [article, layout, pending])
+  React.useEffect(() => {
+    const iframe = frame.current
+    setReady(false)
+    if (!iframe) return undefined
+    iframe.addEventListener('studio-options-ready', readInfo)
+    iframe.addEventListener('studio-layout-change', readInfo)
+    return () => {
+      iframe.removeEventListener('studio-options-ready', readInfo)
+      iframe.removeEventListener('studio-layout-change', readInfo)
+    }
+  }, [showFrame, layout?.key])
+  const onSelect = async (style, theme) => {
+    const bridge = frame.current?.contentWindow?.studioLayout
+    if (!bridge) return
+    setPicked({ style, theme })
+    try {
+      await bridge.select(style, theme)
+    } finally {
+      setPicked(null)
+      readInfo()
+    }
+  }
   const banner = article.banner
   const tryKey = `${article.id}:${banner.style}`
   // 第一次打开排版、当前风格还没有横幅时，自动做一次；失败了不再自动重试
@@ -1322,112 +1300,26 @@ function LayoutView({ article, brand, mp }) {
   if (article.job?.kind === 'banner' && !layout?.html) content = <div className="ws-center"><span className="ws-shimmer">先按文章做开头横幅，做好就排版…</span></div>
   else if (!layout || layout.loading) content = <div className="ws-center"><span className="ws-shimmer">正在排版…</span></div>
   else if (layout.error) content = <div className="ws-center"><p className="ws-muted">排版失败：{layout.error}</p><button type="button" className="ws-btn" onClick={loadLayout}>重试</button></div>
-  else {
-    content = (
-      <>
-        {!layout.html.includes('id="review-panel"') ? (
-          <details className="ws-layout-report"><summary>自查报告</summary><pre>{layout.report}</pre></details>
-        ) : null}
-        <iframe key={layout.key} ref={frame} onLoad={syncOptions} className="ws-frame" title="公众号排版预览" srcDoc={layout.html} allow="clipboard-write" />
-      </>
-    )
-  }
+  else content = <iframe key={layout.key} ref={frame} onLoad={connect} className="ws-frame" title="公众号排版预览" srcDoc={layout.html} allow="clipboard-write" />
+  const modeSwitch = (
+    <SlidingTabs activeKey={previewMode} className="ws-tabs ws-lp-mode" role="tablist" aria-label="排版预览模式">
+      <button type="button" role="tab" aria-selected={previewMode === 'article'} className={previewMode === 'article' ? 'is-on' : ''} onClick={() => setPreviewMode('article')}>正文</button>
+      <button type="button" role="tab" aria-selected={previewMode === 'feed'} className={previewMode === 'feed' ? 'is-on' : ''} onClick={() => setPreviewMode('feed')}>信息流卡片</button>
+    </SlidingTabs>
+  )
   return (
     <div className="ws-layout">
-      <div className="ws-layout-modebar">
-        <SlidingTabs activeKey={previewMode} className="ws-tabs" role="tablist" aria-label="排版预览模式">
-          <button type="button" role="tab" aria-selected={previewMode === 'article'} className={previewMode === 'article' ? 'is-on' : ''} onClick={() => setPreviewMode('article')}>正文预览</button>
-          <button type="button" role="tab" aria-selected={previewMode === 'feed'} className={previewMode === 'feed' ? 'is-on' : ''} onClick={() => setPreviewMode('feed')}>信息流卡片</button>
-        </SlidingTabs>
-        {previewMode === 'article' ? (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <div className="ws-endmark-picker">
-              <span className="ws-endmark-label">配图框</span>
-              <SlidingTabs activeKey={article.imageFrame ?? 'tab'} className="ws-tabs" role="radiogroup" aria-label="配图外框样式">
-                {IMAGE_FRAME_STYLES.map(item => {
-                  const active = (article.imageFrame ?? 'tab') === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={active ? 'is-on' : ''}
-                      title={item.desc}
-                      disabled={pending === 'layout/image-frame'}
-                      onClick={() => { if (!active) void act('layout/image-frame', { id: article.id, style: item.id }) }}
-                    >
-                      {item.name}
-                    </button>
-                  )
-                })}
-              </SlidingTabs>
-            </div>
-            <div className="ws-endmark-picker">
-              <span className="ws-endmark-label">文末标识</span>
-              <SlidingTabs activeKey={article.endMark ?? 'horizon'} className="ws-tabs" role="radiogroup" aria-label="文末标识样式">
-                {END_MARK_STYLES.map(item => {
-                  const active = (article.endMark ?? 'horizon') === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={active ? 'is-on' : ''}
-                      title={item.desc}
-                      disabled={pending === 'layout/end-mark'}
-                      onClick={() => { if (!active) void act('layout/end-mark', { id: article.id, style: item.id }) }}
-                    >
-                      {item.name}
-                    </button>
-                  )
-                })}
-              </SlidingTabs>
-            </div>
-            {h2Stats.total > 0 ? (
-              <div className="ws-endmark-picker">
-                <span className="ws-endmark-label">小节副标题</span>
-                <button
-                  type="button"
-                  className="ws-btn ws-subtitles-btn"
-                  disabled={Boolean(article.job) || generatingSubtitles}
-                  title="按各小节正文内容，用 AI 自动生成或更新 ## 后的英文副标题（替代固定的 PART 01）"
-                  onClick={() => void runSectionSubtitles(article, hasDirectModel)}
-                >
-                  <Icon name="spark" size={13} />
-                  {generatingSubtitles
-                    ? '正在生成…'
-                    : h2Stats.withSubtitle === h2Stats.total
-                      ? `重生成英文副标题（${h2Stats.total}）`
-                      : h2Stats.withSubtitle > 0
-                        ? `补全英文副标题（${h2Stats.withSubtitle}/${h2Stats.total}）`
-                        : `生成英文副标题（${h2Stats.total}）`}
-                </button>
-              </div>
-            ) : null}
+      <div className="ws-lp-stage">
+        <div className="ws-layout-article" hidden={previewMode !== 'article'}>
+          <div className="ws-lp-top">
+            {modeSwitch}
+            <span className="ws-lp-hint">贴进公众号后就是这样</span>
           </div>
-        ) : null}
-      </div>
-      <div className="ws-layout-article" hidden={previewMode !== 'article'}>
-        {!enhanced ? <>
-        <BannerBar article={article} />
-        <div className="ws-bannerbar">
-          {typeof article.followCard === 'boolean' ? (
-            <label className="ws-follow-toggle">
-              <span>文末关注卡</span>
-              <input type="checkbox" role="switch" checked={article.followCard} disabled={pending === 'layout/follow-card'}
-                onChange={e => act('layout/follow-card', { id: article.id, enabled: e.target.checked })} />
-              <span className="ws-follow-track" aria-hidden="true" />
-            </label>
-          ) : (
-            <span className="ws-muted">文末关注卡 · 完全退出 DSH（⌘Q）并重新打开后可设置</span>
-          )}
+          {content}
         </div>
-        </> : null}
-        {content}
+        {previewMode === 'feed' ? <FeedCardPreview article={article} brand={brand} mp={mp} lead={modeSwitch} /> : null}
       </div>
-      {previewMode === 'feed' ? <FeedCardPreview article={article} brand={brand} mp={mp} /> : null}
+      <LayoutPanel article={article} frameRef={frame} info={info && picked ? { ...info, ...picked } : info} ready={ready && !picked} legacy={legacy} onSelect={onSelect} />
     </div>
   )
 }

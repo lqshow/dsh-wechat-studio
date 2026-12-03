@@ -35,3 +35,20 @@ export function nextPending(pending, event) {
   if (event.type === 'confirm') return { pending: null, run: pending }
   return { pending: null, run: null }
 }
+
+export function sectionSubtitleStats(article) {
+  if (article?.sectionSubtitles && typeof article.sectionSubtitles.total === 'number') {
+    return article.sectionSubtitles
+  }
+  let total = 0
+  let withSubtitle = 0
+  for (const block of article?.blocks ?? []) {
+    const line = String(block?.text ?? '').trim()
+    if (!line || line.includes('\n') || !/^##[ \t]+\S/.test(line)) continue
+    total += 1
+    const rest = line.replace(/^##[ \t]+/, '')
+    const pipe = rest.indexOf('|')
+    if (pipe !== -1 && rest.slice(pipe + 1).trim()) withSubtitle += 1
+  }
+  return { total, withSubtitle, missing: total - withSubtitle }
+}
