@@ -1132,6 +1132,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const paletteTriggerRef = React.useRef(null)
   const exportMenuRef = React.useRef(null)
   const exportTriggerRef = React.useRef(null)
+  const warningsTriggerRef = React.useRef(null)
+  const warningsPopoverRef = React.useRef(null)
   const canvasRef = React.useRef(null)
   const worldRef = React.useRef(null)
   const panRef = React.useRef(pan)
@@ -1259,6 +1261,30 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     }
   }, [exportMenuOpen])
 
+  React.useEffect(() => {
+    if (!warningsOpen) return undefined
+    const onPointerDown = event => {
+      const target = event.target
+      if (!target || typeof target.nodeType !== 'number') return
+      if (warningsPopoverRef.current?.contains(target) || warningsTriggerRef.current?.contains(target)) return
+      setWarningsOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault()
+        event.stopPropagation()
+        setWarningsOpen(false)
+        warningsTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [warningsOpen])
+
   // 「换个风格」浮层挂在触发按钮正下方
   React.useLayoutEffect(() => {
     const pop = promptPopoverRef.current
@@ -1323,6 +1349,8 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     setLightboxIndex(null)
     setLightboxRunId(null)
     setCropImageSrc('')
+    setInspectorOpen(false)
+    setPanelMode('card')
   }, [article.id])
 
   React.useEffect(() => () => dismissXhsError(errorOnExit.articleId, errorOnExit.text), [errorOnExit])
@@ -2062,7 +2090,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       const zH = (availH - 64) / 1440
       nextZoom = clampZoom(Math.min(zW, zH, 0.34), 0.11, 0.52)
       totalW = totalCount * Math.round(1080 * nextZoom) + Math.max(0, totalCount - 1) * gap
-      totalH = 34 + 26 + Math.round(1440 * nextZoom)
+      totalH = 26 + Math.round(1440 * nextZoom)
     }
     const nextX = Math.max(24, Math.round((cw - totalW) / 2))
     let nextY = Math.max(padTop, Math.round(padTop + (availH - totalH) / 2))
@@ -2071,7 +2099,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       nextY = padTop
       if (revealIndex !== null) {
         const unitH = 30 + Math.round(1440 * nextZoom)
-        const rel = 34 + Math.floor(revealIndex / gridCols) * (unitH + 24)
+        const rel = Math.floor(revealIndex / gridCols) * (unitH + 24)
         nextY = Math.min(nextY, ch - 24 - rel - unitH)
         nextY = Math.max(nextY, 16 - rel)
       }
@@ -2114,21 +2142,28 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     return () => window.cancelAnimationFrame(raf)
   }, [fitKey, fitCanvas, isPlanningStage])
 
-  // 网格模式下画布宽度变化（如右侧面板开合）时重新铺满，并让选中卡片保持在可视范围内
+  // 网格模式下画布宽度变化（如右侧面板开合）时重新铺满，并让选中卡片保持在可视范围内；
+  // 等面板收展动画停稳后只铺一次。规划阶段是单行骨架，自有适配，不按网格重铺
   const safeSelectedRef = React.useRef(safeSelected)
   safeSelectedRef.current = safeSelected
   React.useEffect(() => {
     const el = canvasRef.current
     if (!el || stageMode !== 'grid' || typeof ResizeObserver === 'undefined') return undefined
+    if (isPlanningStage) return undefined
     let lastW = el.clientWidth
+    let timer = 0
     const ro = new ResizeObserver(() => {
       if (el.clientWidth === lastW) return
       lastW = el.clientWidth
-      fitCanvas('grid', null, { animate: true, revealIndex: safeSelectedRef.current })
+      clearTimeout(timer)
+      timer = setTimeout(() => fitCanvas('grid', null, { animate: true, revealIndex: safeSelectedRef.current }), 120)
     })
     ro.observe(el)
-    return () => ro.disconnect()
-  }, [stageMode, fitCanvas])
+    return () => {
+      clearTimeout(timer)
+      ro.disconnect()
+    }
+  }, [stageMode, fitCanvas, isPlanningStage])
 
   // 绑定非 passive 滚轮事件：双指滑动直接 rAF 跟手平移，双指捏合 / Ctrl(Cmd)+滚轮 围绕光标平滑缩放
   React.useEffect(() => {
@@ -2406,6 +2441,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
             {record?.warnings?.length ? (
               <button
+                ref={warningsTriggerRef}
                 type="button"
                 className="ws-xe-btn is-muted"
                 aria-expanded={warningsOpen}
@@ -2439,7 +2475,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               aria-expanded={exportMenuOpen}
               onClick={() => setExportMenuOpen(v => !v)}
             >
-              {packing ? '打包中…' : '导出'}
+              {packing && exportingRunId === (activeRun?.id ?? 'active') ? '打包中…' : '导出'}
               <XeIcon d={XE_ICON.chevron} size={14} />
             </button>
           </div>
@@ -2924,7 +2960,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               ) : null}
 
               {warningsMounted && record?.warnings?.length ? (
-                <div className={`ws-cd-warnings-popover ws-cd-hud-scrollable${warningsClosing ? ' is-closing' : ''}`} role="status">
+                <div ref={warningsPopoverRef} className={`ws-cd-warnings-popover ws-cd-hud-scrollable${warningsClosing ? ' is-closing' : ''}`} role="status">
                   <div className="ws-cd-warnings-head">
                     <span>排版建议（可选，不影响导出）</span>
                     <button type="button" className="ws-cd-icon-btn" aria-label="关闭建议" onClick={() => setWarningsOpen(false)}>×</button>
@@ -3144,10 +3180,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           <div className="ws-cd-compare-row-head">
                             <span className="ws-cd-history-seq">#{runOrder}</span>
                             <strong>{run.styleLabel || '未命名风格'}</strong>
-                            {isActiveRun ? <span className="ws-cd-badge is-active">当前精修</span> : null}
+                            {isActiveRun ? <span className="ws-cd-badge is-active">当前</span> : null}
                             {runHasUnsaved ? <span className="ws-cd-badge is-dirty">未保存</span> : null}
-                            {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">已手改</span> : null}
-                            {run.stale ? <span className="ws-cd-badge is-stale">母稿已改</span> : null}
+                            {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">改过</span> : null}
+                            {run.stale ? <span className="ws-cd-badge is-stale">原文已改</span> : null}
                             <span className="ws-muted">
                               《{runPayload.title || article.title || '未命名'}》 · {runCards.length} 页 · {formatXhsRunTime(run.createdAt)}
                             </span>
@@ -3155,7 +3191,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               {!isActiveRun ? (
                                 <button
                                   type="button"
-                                  className="ws-btn is-primary"
+                                  className="ws-btn"
                                   disabled={busy || archived}
                                   onClick={() => void handleSelectRun(run.id)}
                                 >
@@ -4525,7 +4561,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           )}
                     {mode === 'image' ? (
                       <section className="ws-xe-panel-sec" aria-label="截图位样式">
-                        {fold('更多样式：大小、背景、圆角', renderRows(['width', 'height', 'grow', 'padding', 'fill', 'opacity', 'radius']), { inline: true })}
+                        {fold('更多样式：大小、背景、圆角、文字', renderRows(['width', 'height', 'grow', 'padding', 'fill', 'opacity', 'radius', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align']), { inline: true })}
                         {deleteButton}
                       </section>
                     ) : (

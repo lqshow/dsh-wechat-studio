@@ -175,7 +175,7 @@ test('Esc 先关浮层再关面板，对话框和剪裁时不动，输入法期�
   const i = s.indexOf('const panelEscBlocked =')
   assert.ok(i > 0)
   const eff = s.slice(i, s.indexOf('}, [inspectorOpen, panelEscBlocked])', i))
-  for (const t of ['cropImageSrc', 'redesignConfirmMounted', 'runDeleteMounted', 'promptPopoverOpen', 'historyPopoverOpen', 'paletteOpen', 'exportMenuOpen', 'if (!inspectorOpen || panelEscBlocked) return', 'setInspectorOpen(false)']) {
+  for (const t of ['cropImageSrc', 'redesignConfirmMounted', 'runDeleteMounted', 'promptPopoverOpen', 'historyPopoverOpen', 'paletteOpen', 'exportMenuOpen', 'warningsOpen', 'if (!inspectorOpen || panelEscBlocked) return', 'setInspectorOpen(false)']) {
     assert.ok(eff.includes(t), t)
   }
   assert.match(eff, /isComposing[\s\S]{0,200}keyCode !== 229/)
@@ -219,4 +219,70 @@ test('顶栏窄时版本灰字省略号、未保存提示让位，导出不被�
   assert.match(c, /@container xe-topbar \([^)]*\)\s*\{\s*\.ws-xe-status\s*\{\s*display:\s*none/)
   const s = await jsx()
   assert.ok(s.includes('ws-xe-muted ws-xe-ver-sub'))
+})
+
+test('规划阶段不按网格重铺，面板开合只在宽度稳定后重铺一次', async () => {
+  const s = await jsx()
+  const i = s.indexOf('new ResizeObserver(')
+  assert.ok(i > 0)
+  const eff = s.slice(s.lastIndexOf('React.useEffect(', i), s.indexOf('ro.disconnect()', i))
+  assert.match(eff, /isPlanningStage[\s\S]{0,80}return/)
+  assert.match(eff, /clearTimeout[\s\S]*setTimeout/)
+})
+
+test('建议浮层可按 Esc 和点外面关闭', async () => {
+  const s = await jsx()
+  const i = s.indexOf('if (!warningsOpen) return undefined')
+  assert.ok(i > 0)
+  const eff = s.slice(i, s.indexOf('}, [warningsOpen])', i))
+  for (const t of ['pointerdown', 'setWarningsOpen(false)', 'warningsTriggerRef.current?.focus()', 'warningsPopoverRef.current?.contains']) {
+    assert.ok(eff.includes(t), t)
+  }
+  assert.match(eff, /isComposing[\s\S]{0,200}keyCode !== 229/)
+  assert.ok(s.includes('ref={warningsTriggerRef}') && s.includes('ref={warningsPopoverRef}'))
+})
+
+test('截图位的更多样式也能改文字', async () => {
+  const p = await panel()
+  const i = p.indexOf('aria-label="截图位样式"')
+  const sec = p.slice(i, p.indexOf('</section>', i))
+  for (const t of ['textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align']) {
+    assert.ok(sec.includes(`'${t}'`), t)
+  }
+})
+
+test('导出按钮只在打包当前这套时显示打包中', async () => {
+  const bar = await topbar()
+  assert.ok(bar.includes("packing && exportingRunId === (activeRun?.id ?? 'active') ? '打包中…' : '导出'"))
+})
+
+test('网格定位不再算已删的套标题高度', async () => {
+  const s = await jsx()
+  assert.ok(!s.includes('rel = 34 +'))
+  assert.ok(!s.includes('totalH = 34 + 26'))
+})
+
+test('对比视图只用描边按钮，标签与版本菜单一致', async () => {
+  const s = await jsx()
+  const i = s.indexOf('className="ws-cd-compare-row-head"')
+  const head = s.slice(i, s.indexOf('</div>', s.indexOf('ws-cd-compare-row-actions', i) + 2000))
+  assert.ok(!head.includes('is-primary'))
+  assert.ok(head.includes('>改过<') && head.includes('>原文已改<'))
+  assert.ok(!s.includes('已手改') && !s.includes('母稿已改'))
+})
+
+test('切换稿件时面板收起并回到卡片模式', async () => {
+  const s = await jsx()
+  const end = s.indexOf('}, [article.id])')
+  const eff = s.slice(s.lastIndexOf('React.useEffect(', end), end)
+  assert.ok(eff.includes('setSelectedIndex(0)'))
+  assert.ok(eff.includes('setInspectorOpen(false)'))
+  assert.ok(eff.includes("setPanelMode('card')"))
+})
+
+test('改版后遗留的样式已删除', async () => {
+  const c = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  const left = c.match(/\.ws-cd-(preset-(grid|card|top|sub)|redesign-(box|row|tools)|sec|sec-head|tree-section|tree-head|artboard-grid)\b(?!-)/g) || []
+  assert.deepEqual(left, [])
+  assert.ok(!c.includes('.ws-cd-zoom-pill button[data-tip'))
 })
