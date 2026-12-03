@@ -1447,7 +1447,7 @@ function FixAll({ article }) {
   const skipped = plan.skipped.twice + plan.skipped.worse + plan.skipped.noise
   return (
     <div className="ws-batch">
-      <button type="button" className="ws-btn is-wide" disabled={Boolean(job)} onClick={() => act('block/fix-all')}>一键处理 {plan.count} 段</button>
+      <button type="button" className="ws-btn is-primary is-wide" disabled={Boolean(job)} onClick={() => act('block/fix-all')}>一键处理 {plan.count} 段</button>
       <p className="ws-muted ws-small">AI 特征先改，疑似 AI 后改{skipped ? `；${skipped} 段不在其中（改过两轮、该退回上一版或在噪声带）` : ''}。</p>
     </div>
   )
@@ -1958,10 +1958,10 @@ function ReviewQueue({ article, target, onJump }) {
   return (
     <section className="ws-review-queue" aria-label="待处理段落">
       <div className="ws-sec-head">
-        <h3>待处理段落 <span>{rows.length}</span></h3>
+        <h3 className="ws-pane-title">待处理</h3>
         <div className="ws-review-nav">
-          <button type="button" className="ws-btn" disabled={current <= 0} onClick={() => onJump(rows[current - 1].block.id)}>上一处</button>
-          <button type="button" className="ws-btn" disabled={current >= rows.length - 1} onClick={() => onJump(rows[current + 1].block.id)}>下一处</button>
+          <button type="button" className="ws-icon-btn" aria-label="上一处" title="上一处" disabled={current <= 0} onClick={() => onJump(rows[current - 1].block.id)}><Icon name="up" /></button>
+          <button type="button" className="ws-icon-btn" aria-label="下一处" title="下一处" disabled={current >= rows.length - 1} onClick={() => onJump(rows[current + 1].block.id)}><Icon name="down" /></button>
         </div>
       </div>
       <div className="ws-review-list">
@@ -1971,8 +1971,8 @@ function ReviewQueue({ article, target, onJump }) {
           const excerpt = block.text.replace(/\s+/g, ' ').trim()
           return (
             <button type="button" key={block.id} className="ws-review-item" aria-current={target === block.id ? 'true' : undefined}
-              onClick={() => onJump(block.id)}>
-              <span className="ws-review-item-head"><strong>第 {number} 段</strong><span className={check.status === 'fixed' ? 'ws-muted' : 'ws-warn'}>{status}</span></span>
+              aria-label={`第 ${number} 段，${status}`} title={`第 ${number} 段，${status}`} onClick={() => onJump(block.id)}>
+              <span className={`ws-review-no ${check.status === 'fixed' ? 'is-retest' : 'is-flag'}`}>第 {number} 段</span>
               <span className="ws-review-excerpt">{excerpt}</span>
             </button>
           )
@@ -2146,24 +2146,25 @@ function PreflightPane({ preflight, unsavedCount, onReviewJump }) {
   if (!preflight) return null
   const { counts, stats, items, ok } = preflight
   const clean = ok && counts.warn === 0 && counts.info === 0
+  const tally = [['阻断', counts.blocking, true], ['提醒', counts.warn], ['提示', counts.info]].filter(([, n]) => n > 0)
   return (
-    <section className="ws-sec ws-preflight" aria-label="发布防踩坑体检">
+    <section className="ws-sec ws-preflight" aria-label="发布体检">
       <div className="ws-sec-head">
-        <h2 className="ws-pane-title">发布防踩坑体检</h2>
-        <span className="ws-preflight-badge">本地即时 · 零成本</span>
+        <h2 className="ws-pane-title">发布体检 · 本地检查</h2>
+        <button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'preflight' })}>提醒词</button>
       </div>
       {unsavedCount > 0 ? (
         <p className="ws-preflight-unsaved ws-small" role="status">有 {unsavedCount} 段未保存，保存后更新体检结果。</p>
       ) : null}
       {clean ? (
-        <p className="ws-preflight-pass"><Icon name="check" size={14} />未发现明显发布风险（标题 {stats.titleChars} 字 · 正文 {stats.chars} 字）</p>
+        <>
+          <p className="ws-preflight-pass"><Icon name="check" size={14} />没发现明显的发布风险</p>
+          <p className="ws-muted ws-small">标题 {stats.titleChars} 字 · 正文 {stats.chars} 字。仅供人工复核，不代表微信审核结论。</p>
+        </>
       ) : (
-        <div className="ws-preflight-summary">
-          {counts.blocking > 0 ? <span className="ws-preflight-pill is-blocking">阻断 {counts.blocking}</span> : null}
-          {counts.warn > 0 ? <span className="ws-preflight-pill is-warn">提醒 {counts.warn}</span> : null}
-          {counts.info > 0 ? <span className="ws-preflight-pill is-info">提示 {counts.info}</span> : null}
-          <span className="ws-muted ws-small">标题 {stats.titleChars} 字 · 正文 {stats.chars} 字</span>
-        </div>
+        <p className="ws-preflight-summary">
+          {tally.map(([label, n, bad], i) => <React.Fragment key={label}>{i ? ' · ' : null}{label} {bad ? <span className="ws-pp-bad">{n}</span> : n}</React.Fragment>)}
+        </p>
       )}
       {items.length ? (
         <div className="ws-preflight-list">
@@ -2185,10 +2186,7 @@ function PreflightPane({ preflight, unsavedCount, onReviewJump }) {
           })}
         </div>
       ) : null}
-      <div className="ws-preflight-foot">
-        <button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'preflight' })}>自定义提醒词</button>
-        <p className="ws-muted ws-small">风险词检查仅供人工复核，不代表微信官方审核结论。</p>
-      </div>
+      {clean ? null : <p className="ws-muted ws-small">风险词检查仅供人工复核，不代表微信官方审核结论。</p>}
     </section>
   )
 }
@@ -2202,6 +2200,10 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   const metricNote = zhuque.source === 'api'
     ? 'API 分类置信度与 PDF 报告得分含义不同，不直接比较。'
     : `${zhuque.overallDerived ? '总体占比按 PDF 片段计算；' : ''}报告得分是所属片段的分数，不与 API 分类置信度直接比较。`
+  const flagCount = article.blocks.filter(block => block.check?.status === 'flag').length
+  const retestCount = article.blocks.filter(block => block.check?.status === 'fixed').length
+  const verdict = flagCount ? `${flagCount} 段待处理` : retestCount ? `${retestCount} 段待复测` : !zhuque.round ? '还没检测' : '这一轮都通过了'
+  const hasFix = Boolean(article.fixPlan?.count)
   const drop = event => {
     event.preventDefault()
     setOver(false)
@@ -2209,21 +2211,22 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   }
   return (
     <>
-      <PreflightPane preflight={article.preflight} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
       <section className="ws-sec ws-quality-ai">
-        <h2 className="ws-pane-title">AI 味检测（朱雀）{zhuque.round ? <span className="ws-round">第 {zhuque.round} 轮</span> : null}</h2>
+        <h2 className="ws-pane-title">AI 味检测 · 朱雀{zhuque.round ? `第 ${zhuque.round} 轮` : ''}</h2>
+        <p className="ws-pp-verdict">{verdict}</p>
+        <FixAll article={article} />
         {ready ? (
-          <button type="button" className="ws-btn is-primary is-wide" disabled={busy || !article.blocks.length} onClick={() => act('zhuque/detect')}>
+          <button type="button" className={`ws-btn is-wide${hasFix ? '' : ' is-primary'}`} disabled={busy || !article.blocks.length} onClick={() => act('zhuque/detect')}>
             <Icon name="scan" />{article.job?.kind === 'report' ? '正在检测…' : zhuque.round ? '再检测一轮' : '一键检测'}
           </button>
-        ) : (
-          <p className="ws-hint">设置朱雀 API Key 后可以一键检测，不用来回复制和下载。<button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'quality' })}>去设置</button></p>
-        )}
+        ) : null}
         {overall?.length ? <p className="ws-overall">{overall.map(([name, value]) => <span key={name}>{name} {value}%</span>)}</p> : null}
         {zhuque.round ? <p className="ws-muted ws-small">{metricNote}</p> : null}
-        <FixAll article={article} />
         <ReviewQueue article={article} target={reviewTarget} onJump={id => onReviewJump(id, true)} />
-        <details className="ws-manual" open={!ready}>
+        {ready ? null : (
+          <p className="ws-muted ws-small">还没设朱雀 API Key，现在要手动上传报告。<button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'quality' })}>去设置</button></p>
+        )}
+        <details className="ws-manual">
           <summary>{ready ? '更多检测方式 · 上传 PDF' : '手动上传报告'}</summary>
           <ol className="ws-steps">
             <li><button type="button" className="ws-btn is-wide" disabled={!article.blocks.length} onClick={copyDetectionText}><Icon name="doc" />复制检测文本</button></li>
@@ -2239,6 +2242,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
         </details>
         <p className="ws-muted ws-small">不保证具体分数，结果以朱雀为准。</p>
       </section>
+      <PreflightPane preflight={article.preflight} unsavedCount={unsavedCount} onReviewJump={onReviewJump} />
     </>
   )
 }
