@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  STAGE_ACTIONS, STAGE_LABELS, articleVerdicts, buildGaps, latestDetails, overviewLine, safeWindow, scoreFeedback, verdictLabel,
+  STAGE_ACTIONS, STAGE_LABELS, articleVerdicts, buildGaps, dayNote, latestDetails, overviewLine, safeWindow, scoreFeedback, trendSeries, verdictLabel,
 } from '../client/review-model.js'
 
 const row = (key, reads, extra = {}) => ({ key, title: key, reads, publishedAt: '2026-11-03', hook: null, ...extra })
@@ -175,4 +175,46 @@ test('scoreFeedback 四种符号组合和默认', () => {
   assert.equal(scoreFeedback(-1, -1), '阅读和分享比例都低于同类中位数。先和一篇表现较好的同类稿比选题切口，再决定是否继续写这个题。')
   assert.equal(scoreFeedback(0, 1), '对照同类稿的标题和开头，挑一个差异留到下一篇验证。')
   assert.equal(STAGE_ACTIONS.open, '下一篇同题材稿可以只改标题的具体承诺，再观察公众号消息打开比例。')
+})
+
+test('trendSeries 跳过 reads 为空的日子并按日期排序', () => {
+  const daily = [
+    { date: '2026-11-03', reads: 300, shares: 5 },
+    { date: '2026-11-01', reads: 100, shares: null },
+    { date: '2026-11-02', reads: null, shares: 4 },
+    { date: '2026-11-04', reads: 'x', shares: 1 },
+    { date: '2026-11-05', reads: 0, shares: 0 },
+  ]
+  const s = trendSeries(daily, [])
+  assert.deepEqual(s.points.map(p => p.date), ['2026-11-01', '2026-11-03', '2026-11-05'])
+  assert.deepEqual(s.points[1], { date: '2026-11-03', reads: 300, shares: 5 })
+  assert.equal(s.max, 300)
+  assert.deepEqual(trendSeries([], []), { points: [], max: 0, markers: [] })
+  assert.deepEqual(trendSeries(undefined, undefined), { points: [], max: 0, markers: [] })
+})
+
+test('trendSeries 只标出图内日期范围里的发文日，同日合并', () => {
+  const daily = ['2026-11-01', '2026-11-02', '2026-11-03'].map((date, i) => ({ date, reads: i * 10, shares: 0 }))
+  const articles = [
+    { title: '早于范围', publishedAt: '2026-10-31' },
+    { title: 'B', publishedAt: '2026-11-02' },
+    { title: 'A', publishedAt: '2026-11-01' },
+    { title: 'C', publishedAt: '2026-11-02' },
+    { title: 'C', publishedAt: '2026-11-02' },
+    { title: '晚于范围', publishedAt: '2026-11-04' },
+    { title: '坏日期', publishedAt: null },
+  ]
+  assert.deepEqual(trendSeries(daily, articles).markers, [
+    { date: '2026-11-01', titles: ['A'] },
+    { date: '2026-11-02', titles: ['B', 'C'] },
+  ])
+})
+
+test('dayNote 当天优先，其次前一天，都没有返回空串', () => {
+  const markers = [{ date: '2026-11-24', titles: ['一个人做公众号的发布流程'] }]
+  assert.equal(dayNote('2026-11-24', markers), '发了《一个人做公众号的发布流程》')
+  assert.equal(dayNote('2026-11-25', markers), '前一天发了《一个人做公众号的发布流程》')
+  assert.equal(dayNote('2026-11-27', markers), '')
+  assert.equal(dayNote('2026-12-01', [{ date: '2026-11-30', titles: ['A', 'B'] }]), '前一天发了《A》、《B》')
+  assert.equal(dayNote('bad', markers), '')
 })

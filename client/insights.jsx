@@ -7,6 +7,7 @@ import { AnimatedNumber, SlidingTabs, useDialogClose } from './motion.jsx'
 import { STAGE_ACTIONS, articleVerdicts, buildGaps, overviewLine, scoreFeedback } from './review-model.js'
 import { ArticleList } from './review-articles.jsx'
 import { GapsPanel } from './review-gaps.jsx'
+import { DailyReads, SourceBar } from './review-trend.jsx'
 
 const ICONS = {
   upload: 'M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10',
@@ -39,27 +40,6 @@ function Grid({ max }) {
       <text x={PLOT.l - 6} y={y + 3} textAnchor="end" className="ws-ins-axis">{fmt(Math.round(max * f))}</text>
     </g>
   })
-}
-
-function TrafficSources({ daily }) {
-  const counts = new Map()
-  for (const day of daily) {
-    for (const [channel, reads] of Object.entries(day.channels ?? {})) {
-      if (channel !== '全部') counts.set(channel, (counts.get(channel) ?? 0) + reads)
-    }
-  }
-  const total = [...counts.values()].reduce((sum, value) => sum + value, 0)
-  if (!total) return null
-  const channels = [...counts].sort((a, b) => b[1] - a[1])
-  return <section className="ws-ins-block">
-    <div className="ws-ins-block-head"><h3>流量来源</h3><span className="ws-muted ws-small">各渠道阅读日累计及占比</span></div>
-    <div className="ws-ins-source-list">{channels.map(([name, reads]) => <div key={name}>
-      <span>{name}</span>
-      <span className="ws-ins-row-bar" aria-hidden="true"><i style={{ width: formatShare(reads / total) }} /></span>
-      <span className="ws-muted">{fmt(reads)}</span>
-      <strong>{formatShare(reads / total)}</strong>
-    </div>)}</div>
-  </section>
 }
 
 function DailyTrend({ daily, label = '每日阅读趋势' }) {
@@ -583,6 +563,10 @@ export function InsightsView() {
     </section>
     <div className="ws-review-body">
       <div className="ws-review-main">
+        {tendency ? <div className="ws-review-trend-wrap">
+          <DailyReads daily={insights.daily} articles={insights.articles} window={tendency.window} onImport={chooseFile} />
+          <SourceBar daily={insights.daily} />
+        </div> : null}
         {tendency ? <ArticleList rows={rows} verdicts={verdicts} drafts={insights.drafts} sort={sort} onSort={setSort}
           filterGroup={filterGroup} onClearFilter={() => setFilter(null)} openKey={openKey} onToggle={setOpenKey}
           onOpenDetail={key => openDetail(key)} onImport={chooseFile}
@@ -608,11 +592,6 @@ export function InsightsView() {
               })}</div>
             </details>
           </section> : null}
-          {tendency ? <section className="ws-ins-block">
-            <div className="ws-ins-block-head"><h3>账号每日趋势</h3><span className="ws-muted ws-small">{tendency.window.from} 至 {tendency.window.to}</span></div>
-            <DailyTrend daily={insights.daily} label="账号每日阅读与分享趋势" />
-          </section> : null}
-          {tendency ? <TrafficSources daily={insights.daily} /> : null}
           {tendency ? <>
             <div className="ws-ins-compares">
               <CompareBlock title="标题套路" hint="点一条可筛选上方文章" groups={insights.compare.hook} dimension="hook" filter={filter} onPick={pick} />

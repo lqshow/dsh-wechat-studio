@@ -965,9 +965,6 @@ body[data-ds-dark-theme] .ws-root {
 .ws-ins-trend-tooltip dt { color: var(--ink2); }
 .ws-ins-trend-tooltip dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ws-ins-trend-sources { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-.ws-ins-source-list { display: grid; gap: 7px; font-size: 13px; }
-.ws-ins-source-list > div { display: grid; grid-template-columns: minmax(66px, 110px) minmax(20px, 1fr) auto minmax(54px, auto); align-items: center; gap: 8px; }
-.ws-ins-source-list > div > :nth-last-child(-n+2) { text-align: right; font-variant-numeric: tabular-nums; }
 .ws-ins-legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink2); }
 .ws-ins-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .ws-ins-key { width: 14px; height: 3px; border-radius: 2px; background: var(--accent); }
@@ -1167,6 +1164,43 @@ body[data-ds-dark-theme] .ws-root {
 .ws-review-hook { display: inline-flex; align-items: center; gap: 6px; }
 .ws-review-hook select { min-height: 36px; max-width: 220px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--card); color: var(--ink); font-size: 12px; }
 .ws-review-empty { margin: 0; padding: 14px 0; font-size: 13px; color: var(--ink2); }
+.ws-review-trend-wrap { display: flex; flex-direction: column; gap: 18px; }
+.ws-review-trend-legend { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 16px; font-size: 12px; color: var(--ink2); }
+.ws-review-trend-legend span, .ws-review-trend-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.ws-review-trend-legend i { flex: none; display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--ink); }
+.ws-review-trend-legend i.is-mark { width: 0; height: 12px; border-top: 0; border-left: 1.5px dashed var(--ink2); }
+.ws-review-trend-legend i.is-shares { border-top: 2px dashed var(--ink2); }
+.ws-review-trend-toggle { min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink2); font-size: 12px; font-weight: 500; }
+.ws-review-trend-toggle:hover { background: var(--hover); }
+.ws-review-trend-toggle[aria-pressed="true"] { border-color: var(--ink2); color: var(--ink); }
+.ws-review-trend-plot { position: relative; outline: 0; border-radius: var(--calm-r-row); touch-action: pan-y; }
+.ws-review-trend-plot:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+.ws-review-trend-plot > svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ws-review-trend-grid { stroke: var(--line); stroke-width: 1; }
+.ws-review-trend-axis { fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ws-review-trend-mark { stroke: var(--ink2); stroke-width: 1; stroke-dasharray: 3 4; opacity: .55; }
+.ws-review-trend-line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ws-review-trend-shares { fill: none; stroke: var(--ink2); stroke-width: 1.5; stroke-dasharray: 4 4; stroke-linejoin: round; }
+.ws-review-trend-dot { fill: var(--ink); stroke: var(--bg); stroke-width: 2; }
+.ws-review-trend-focus { pointer-events: none; }
+.ws-review-trend-focus line { stroke: var(--ink2); stroke-width: 1; opacity: .4; }
+.ws-review-trend-focus circle { fill: var(--bg); stroke: var(--ink); stroke-width: 2; }
+.ws-review-trend-card { position: absolute; z-index: 2; transform: translate(-50%, calc(-100% - 14px)); display: flex; flex-direction: column; gap: 2px; width: max-content; max-width: 240px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--card); color: var(--ink); box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 12%, transparent); pointer-events: none; white-space: nowrap; }
+.ws-review-trend-card.is-below { transform: translate(-50%, 14px); }
+.ws-review-trend-card > span { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-review-trend-card > b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ws-review-trend-card > small { font-size: 12px; color: var(--ink2); white-space: normal; }
+.ws-review-trend.is-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.ws-review-trend.is-empty > p { margin: 0; font-size: 13px; color: var(--ink2); }
+.ws-review-trend-import { min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.ws-review-source { display: flex; flex-direction: column; gap: 10px; }
+.ws-review-source-bar { display: flex; gap: 2px; height: 8px; border-radius: 999px; overflow: hidden; }
+.ws-review-source-bar > i, .ws-review-source-keys i { background: color-mix(in srgb, var(--ink) calc(var(--o) * 100%), transparent); }
+.ws-review-source-bar > i { flex: 1 1 0; min-width: 2px; }
+.ws-review-source-keys { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; font-size: 12px; color: var(--ink2); }
+.ws-review-source-keys li { display: inline-flex; align-items: center; gap: 6px; }
+.ws-review-source-keys i { width: 8px; height: 8px; border-radius: 2px; }
+.ws-review-source-keys b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
   .ws-review-gaps-fold, .ws-review-gaps-collapse, .ws-review-gaps-toggle > span, .ws-review-expand, .ws-review-row, .ws-review-row:not(.is-open) > .ws-review-expand > div { transition: none; }
 }

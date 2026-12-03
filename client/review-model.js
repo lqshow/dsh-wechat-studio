@@ -126,3 +126,37 @@ export function buildGaps({ rows, details, unmatched, range }) {
   if (hook.length) gaps.push({ type: 'hook', items: hook })
   return gaps
 }
+
+// 每日阅读图：只收阅读是有限数的日子；发文日取落在图首尾日期之间的，同日合并。
+export function trendSeries(daily, articles) {
+  const points = (daily ?? []).filter(d => typeof d?.date === 'string' && Number.isFinite(d.reads))
+    .map(d => ({ date: d.date, reads: d.reads, shares: Number.isFinite(d.shares) ? d.shares : null }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+  if (!points.length) return { points, max: 0, markers: [] }
+  const from = points[0].date, to = points.at(-1).date
+  const byDay = new Map()
+  for (const a of articles ?? []) {
+    const day = a?.publishedAt
+    if (typeof day !== 'string' || day < from || day > to) continue
+    if (!byDay.has(day)) byDay.set(day, [])
+    if (!byDay.get(day).includes(a.title)) byDay.get(day).push(a.title)
+  }
+  const markers = [...byDay].sort((a, b) => a[0].localeCompare(b[0])).map(([date, titles]) => ({ date, titles }))
+  return { points, max: Math.max(...points.map(p => p.reads)), markers }
+}
+
+const prevDay = date => {
+  const d = new Date(date + 'T00:00:00Z')
+  if (Number.isNaN(d.getTime())) return null
+  d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
+}
+const titled = titles => titles.map(t => `《${t}》`).join('、')
+
+export function dayNote(date, markers) {
+  const on = markers.find(m => m.date === date)
+  if (on) return `发了${titled(on.titles)}`
+  const prev = prevDay(date)
+  const before = prev && markers.find(m => m.date === prev)
+  return before ? `前一天发了${titled(before.titles)}` : ''
+}
