@@ -28,6 +28,8 @@ const PREP_ICONS = {
   send: 'M8 13V3M3.5 7.5L8 3l4.5 4.5',
   edit: 'M10.8 2.8l2.4 2.4-7.4 7.4-2.8.4.4-2.8z',
   out: 'M9 3h4v4M13 3L7.5 8.5M12 9.5V13H3V4h3.5',
+  calendar: 'M2.5 3.5h11v10h-11zM2.5 6.5h11M5.5 2v3M10.5 2v3',
+  more: 'M2.6 8a1.2 1.2 0 102.4 0 1.2 1.2 0 10-2.4 0zM6.8 8a1.2 1.2 0 102.4 0 1.2 1.2 0 10-2.4 0zM11 8a1.2 1.2 0 102.4 0 1.2 1.2 0 10-2.4 0z',
 }
 
 export function PrepIcon({ name, size = 15, filled = false }) {

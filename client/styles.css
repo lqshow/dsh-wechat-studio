@@ -3059,6 +3059,94 @@ dialog.ws-dialog.is-closing::backdrop {
 .ws-prep-dock-list > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-prep-dock-list > button > small { flex: none; font-size: 12px; color: var(--ink2); }
 
+/* 袋子详情抽屉 */
+.ws-prep-dr-head { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 16px 24px 18px; border-bottom: 1px solid var(--line); }
+.ws-prep-dr-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ws-prep-dr-type button { min-height: 32px; }
+.ws-prep-dr-top-acts { display: flex; align-items: center; gap: 2px; }
+.ws-prep-menu > button:disabled { color: var(--ink2); cursor: default; }
+.ws-prep-menu > button.is-bad { color: var(--bad); }
+.ws-prep-menu.is-up { top: auto; bottom: calc(100% + 4px); }
+.ws-prep-dr-confirm { width: 280px; gap: 10px; padding: 12px; font-size: 13px; line-height: 1.6; }
+.ws-prep-dr-confirm > p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.ws-prep-dr-confirm-check { display: flex; align-items: flex-start; gap: 8px; color: var(--ink2); cursor: pointer; }
+.ws-prep-dr-confirm-check > input { flex: none; width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--ink); }
+.ws-prep-dr-confirm-acts { display: flex; justify-content: flex-end; gap: 6px; }
+.ws-prep-small-btn.is-bad { background: var(--bad); color: var(--bg); }
+.ws-prep-small-btn.is-bad:hover:not(:disabled) { background: var(--bad); opacity: .88; }
+.ws-prep-dr-title { width: calc(100% + 16px); margin: 0 -8px; padding: 2px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-family: var(--dh-serif); font-size: 24px; font-weight: 500; line-height: 1.35; outline: 0; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-title:hover, .ws-prep-dr-title:focus { background: var(--hover); }
+.ws-prep-dr-title::placeholder { color: var(--ink2); }
+.ws-prep-dr-date { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 32px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-prep-dr-date-pick { position: relative; display: inline-flex; margin-left: -8px; }
+.ws-prep-dr-date-pick > input { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.ws-prep-dr-date-btn { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 8px; color: var(--ink2); font-size: 13px; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-date-btn:hover { background: var(--hover); }
+.ws-prep-dr-date-btn > b { color: var(--ink); font-weight: 500; }
+.ws-prep-dr-date-btn.is-bad, .ws-prep-dr-date-btn.is-bad > b { color: var(--bad); }
+.ws-prep-dr-date-btn.is-strong { color: var(--ink); }
+.ws-prep-dr-date .ws-prep-text-btn { color: var(--ink2); }
+.ws-prep-dr-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 32px; padding: 20px 24px 28px; }
+.ws-prep-dr-linked { margin: 0; }
+.ws-prep-dr-linked .is-bad { color: var(--bad); font-weight: 500; }
+.ws-prep-dr-section { display: flex; flex-direction: column; gap: 12px; }
+.ws-prep-dr-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 32px; }
+.ws-prep-dr-section-head > h3 { margin: 0 auto 0 0; font-size: 15px; font-weight: 600; }
+.ws-prep-dr-section-head > h3 > span { font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-prep-dr-section-head > small { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-prep-dr-extract { margin-right: -10px; color: var(--ink2); font-size: 13px; }
+.ws-prep-dr-extract:hover:not(:disabled) { color: var(--ink); }
+.ws-prep-dr-extract:disabled { opacity: .5; cursor: not-allowed; }
+
+/* 甲方要点表 */
+.ws-prep-dr-brief { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
+.ws-prep-dr-field, .ws-prep-dr-brief .ws-prep-token-field { display: grid; grid-template-columns: 72px minmax(0, 1fr); column-gap: 12px; align-items: start; padding: 6px 0; border-top: 1px solid var(--line); }
+.ws-prep-dr-field-label, .ws-prep-dr-brief .ws-prep-token-label { display: flex; align-items: baseline; justify-content: flex-start; gap: 4px; padding-top: 6px; line-height: 1.6; font-size: 13px; font-weight: 400; color: var(--ink2); }
+.ws-prep-dr-brief .ws-prep-token-label > small { visibility: hidden; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ws-prep-dr-brief .ws-prep-token-field:focus-within .ws-prep-token-label > small { visibility: visible; }
+.ws-prep-dr-field > input, .ws-prep-dr-field > textarea { width: calc(100% + 8px); min-width: 0; margin-left: -8px; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.6; outline: 0; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-field > textarea { resize: none; field-sizing: content; min-height: 52px; max-height: 240px; }
+.ws-prep-dr-field > input:hover, .ws-prep-dr-field > textarea:hover, .ws-prep-dr-field > input:focus, .ws-prep-dr-field > textarea:focus { background: var(--hover); }
+.ws-prep-dr-field > input::placeholder, .ws-prep-dr-field > textarea::placeholder, .ws-prep-dr-brief .ws-prep-token-box input::placeholder { color: var(--ink2); }
+.ws-prep-dr-brief .ws-prep-token-box { min-height: 36px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: -8px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-brief .ws-prep-token-box:focus-within { background: var(--hover); box-shadow: none; }
+.ws-prep-dr-brief .ws-prep-token-box input { flex: 1; min-width: 80px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: 13px; outline: 0; }
+.ws-prep-dr-brief .ws-prep-brief-pill { height: 28px; gap: 2px; padding: 0 2px 0 10px; border: 0; border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 13px; }
+.ws-prep-dr-brief .ws-prep-brief-pill.is-taboo { background: var(--bg); color: var(--bad); }
+.ws-prep-dr-brief .ws-prep-brief-pill button { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border-radius: 4px; color: var(--ink2); font-size: 15px; }
+.ws-prep-dr-brief .ws-prep-brief-pill button:hover { background: var(--hover); color: var(--ink); }
+
+/* 备料 */
+.ws-prep-dr-add { display: flex; flex-direction: column; border-radius: var(--calm-r-row); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-add:focus-within, .ws-prep-dr-add.is-drag-over { box-shadow: inset 0 0 0 1px var(--ink); }
+.ws-prep-dr-add-row { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 6px 0 12px; }
+.ws-prep-dr-add-row > textarea { flex: 1; min-width: 0; padding: 11px 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; resize: none; outline: 0; field-sizing: content; max-height: 160px; }
+.ws-prep-dr-add-row > textarea::placeholder { color: var(--ink2); }
+.ws-prep-dr-add > .ws-prep-cap-img { margin: 0 8px 8px; }
+.ws-prep-dr-notes { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ws-prep-dr-note { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 10px 8px 4px; border-radius: var(--calm-r-row); transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-note:hover, .ws-prep-dr-note:focus-within { background: var(--hover); }
+.ws-prep-dr-note-check { width: 16px; height: 16px; margin: 4px 0 0 2px; accent-color: var(--ink); cursor: pointer; }
+.ws-prep-dr-note-text { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
+.ws-prep-dr-note-text.is-muted, .ws-prep-dr-note.is-excluded .ws-prep-dr-note-text { color: var(--ink2); }
+.ws-prep-dr-note.is-excluded .ws-prep-note-thumb { opacity: .55; }
+.ws-prep-dr-note:hover .ws-prep-note-acts, .ws-prep-dr-note:focus-within .ws-prep-note-acts { opacity: 1; }
+.ws-prep-dr-note .ws-prep-note-acts .ws-prep-icon-btn:hover:not(:disabled) { background: var(--card); }
+.ws-prep-dr-note .ws-prep-note-acts .ws-prep-icon-btn[aria-pressed="true"] { color: var(--ink); }
+.ws-prep-dr-pin { display: inline-flex; align-items: center; gap: 4px; padding-top: 3px; font-size: 12px; color: var(--ink2); white-space: nowrap; }
+
+/* 底栏 */
+.ws-prep-dr-foot { flex: none; display: flex; align-items: center; gap: 6px; min-height: 73px; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--card); transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-foot.is-drag-over { background: var(--hover); }
+.ws-prep-dr-main { flex: 1; min-width: 0; }
+.ws-prep-dr-main:disabled { border-color: var(--line); background: var(--hover); color: var(--ink2); cursor: not-allowed; }
+.ws-prep-dr-ghost { flex: none; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 14px; border-radius: var(--calm-r-row); color: var(--ink); font-size: 14px; font-weight: 500; white-space: nowrap; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dr-ghost.is-icon { width: 44px; padding: 0; color: var(--ink2); }
+.ws-prep-dr-ghost:hover:not(:disabled), .ws-prep-dr-ghost[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+.ws-prep-dr-ghost:disabled { color: var(--ink2); cursor: default; }
+.ws-prep-dr-drop { flex: 1; margin: 0; text-align: center; font-size: 14px; font-weight: 500; color: var(--ink); }
+.ws-prep-dr-date-btn:focus-visible, .ws-prep-dr-ghost:focus-visible, .ws-prep-dr-title:focus-visible, .ws-prep-dr-note-check:focus-visible, .ws-prep-btn:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--ink); }
+
 @container prep (max-width: 760px) {
   .ws-prep-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "capture" "bags" "notes"; row-gap: 40px; }
   .ws-prep-bag { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 4px 12px; }

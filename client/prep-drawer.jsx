@@ -1,10 +1,11 @@
 import React from 'react'
 import { formatSellingPoints, MAX_SELLING_POINTS } from '../src/prep-brief-text.js'
 import { SlidingTabs, usePresence } from './motion.jsx'
-import { copyText, prepAct, refresh, setState, toast, uploadPrepAsset, useStudio } from './state.js'
+import { copyText, prepAct, setState, toast, uploadPrepAsset, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
-import { PrepIcon, prepAssetUrl, submitPromotion, formatRelativeTime, formatDueBadge, extractImageFromTransfer, validateImageFile, openArticleInPaper, useFilePreview } from './prep-shared.jsx'
+import { PrepIcon, prepAssetUrl, submitPromotion, formatRelativeTime, extractImageFromTransfer, validateImageFile, openArticleInPaper, useFilePreview } from './prep-shared.jsx'
 import { ExtractBriefDialog, BriefTokenField } from './prep-dialogs.jsx'
+import { bagDue, noteDisplayText } from './prep-model.js'
 
 const MAX_MD_BYTES = 2 * 1024 * 1024
 
@@ -28,7 +29,6 @@ function formatArticleSchedule(article) {
 function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, onPreviewImage }) {
   const pending = useStudio(s => s.pending)
   const [title, setTitle] = React.useState(bag.title)
-  const [briefOpen, setBriefOpen] = React.useState(true)
   const [partner, setPartner] = React.useState(bag.brief?.partner ?? '')
   const savedSellingPoints = bag.brief?.sellingPoints ?? ''
   const displaySellingPoints = formatSellingPoints(savedSellingPoints)
@@ -44,13 +44,16 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
   const [editingNoteId, setEditingNoteId] = React.useState(null)
   const [editingNoteText, setEditingNoteText] = React.useState('')
 
-  const [confirmDelete, setConfirmDelete] = React.useState(false)
+  const [menu, setMenu] = React.useState(null) // 'more' | 'delete' | 'foot'
   const [deleteNotesToo, setDeleteNotesToo] = React.useState(false)
   const [promoting, setPromoting] = React.useState('')
   const [mdDragOver, setMdDragOver] = React.useState(false)
 
   const fileInputRef = React.useRef(null)
   const mdInputRef = React.useRef(null)
+  const dateRef = React.useRef(null)
+  const moreMenuRef = React.useRef(null)
+  const footMenuRef = React.useRef(null)
   const previewUrl = useFilePreview(pendingFile)
 
   // Sync external updates (e.g. from extract-brief or window focus refresh) when values change from server
@@ -71,21 +74,32 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
   }, [serverBriefKey])
 
   React.useEffect(() => {
+    if (!menu) return undefined
+    const dismiss = event => {
+      const wrap = menu === 'foot' ? footMenuRef.current : moreMenuRef.current
+      if (!wrap?.contains(event.target)) setMenu(null)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [menu])
+
+  React.useEffect(() => {
     const onKey = event => {
       if (event.key === 'Escape' && !extractOpen) {
         event.preventDefault()
+        if (menu) { setMenu(null); return }
         void flushPendingEdits().finally(onClose)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, extractOpen, title, partner, sellingPoints, mustInclude, taboo])
+  }, [onClose, extractOpen, menu, title, partner, sellingPoints, mustInclude, taboo])
 
   const isSponsored = bag.type === 'sponsored'
   const isPromoted = Boolean(bag.articleId)
   const isArchived = Boolean(bag.archivedAt)
   const linkedStatus = bag.linkedArticleStatus
-  const dueBadge = !isPromoted ? formatDueBadge(bag.targetDate, isSponsored) : null
+  const due = bagDue(bag.targetDate)
 
   const saveTitle = async () => {
     const trimmed = title.trim()
@@ -99,8 +113,7 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
 
   const switchType = async nextType => {
     if (nextType === bag.type) return
-    const res = await prepAct('prep/bags/update', { id: bag.id, type: nextType })
-    if (res?.bag && nextType === 'sponsored') setBriefOpen(true)
+    await prepAct('prep/bags/update', { id: bag.id, type: nextType })
   }
 
   const updateDate = async nextDate => {
@@ -301,56 +314,72 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
     }
   }
 
+  const includedCount = bag.includedCount ?? bag.notes.filter(n => n.included !== false).length
+  const canDelete = !isPromoted && !bag.pendingPromotion
+  const busy = Boolean(promoting || pending)
+  const openDatePicker = () => {
+    const input = dateRef.current
+    if (!input) return
+    try { input.showPicker() } catch { input.focus(); input.click() }
+  }
+
   return (
     <div className="ws-prep-drawer-inner">
-      <header className={`ws-prep-drawer-head${isSponsored ? ' is-sponsored' : ''}`}>
-        <div className="ws-prep-drawer-topbar">
-          <SlidingTabs activeKey={bag.type} className="ws-tabs ws-prep-drawer-type" role="tablist" aria-label="选题袋类型">
+      <header className="ws-prep-dr-head">
+        <div className="ws-prep-dr-top">
+          <SlidingTabs activeKey={bag.type} className="ws-tabs ws-prep-seg ws-prep-dr-type" role="tablist" aria-label="选题袋类型">
             <button type="button" role="tab" aria-selected={!isSponsored} className={!isSponsored ? 'is-on' : ''} onClick={() => switchType('topic')}>
-              普通选题
+              选题
             </button>
             <button type="button" role="tab" aria-selected={isSponsored} className={isSponsored ? 'is-on' : ''} onClick={() => switchType('sponsored')}>
               商单
             </button>
           </SlidingTabs>
-          <div className="ws-prep-drawer-top-actions">
-            <button type="button" className="ws-btn ws-prep-mini-btn" disabled={Boolean(pending)} onClick={handleToggleArchive}>
-              <PrepIcon name="archive" size={13} />{isArchived ? '恢复' : '归档'}
-            </button>
-            {!isPromoted && !bag.pendingPromotion ? (
+          <div className="ws-prep-dr-top-acts">
+            <span className="ws-prep-menu-wrap" ref={moreMenuRef}>
               <button
                 type="button"
-                className="ws-btn ws-prep-mini-btn is-danger"
-                disabled={Boolean(pending)}
-                onClick={() => setConfirmDelete(v => !v)}
+                className="ws-prep-icon-btn is-lg"
+                aria-label={canDelete ? '更多操作：归档、删除' : '更多操作'}
+                aria-haspopup="menu"
+                aria-expanded={menu === 'more' || menu === 'delete'}
+                onClick={() => { setMenu(m => (m === 'more' || m === 'delete') ? null : 'more'); setDeleteNotesToo(false) }}
               >
-                <PrepIcon name="trash" size={13} />删除
+                <PrepIcon name="more" size={16} filled />
               </button>
-            ) : null}
-            <button type="button" className="ws-icon-btn" aria-label="关闭抽屉" onClick={onClose}>
-              <PrepIcon name="close" />
+              {menu === 'more' ? (
+                <div className="ws-prep-menu" role="menu">
+                  <button type="button" role="menuitem" disabled={Boolean(pending)} onClick={() => { setMenu(null); void handleToggleArchive() }}>
+                    {isArchived ? '恢复' : '归档'}
+                  </button>
+                  {canDelete ? (
+                    <button type="button" role="menuitem" className="is-bad" onClick={() => setMenu('delete')}>删除</button>
+                  ) : null}
+                </div>
+              ) : menu === 'delete' && canDelete ? (
+                <div className="ws-prep-menu ws-prep-dr-confirm" role="dialog" aria-label="确认删除">
+                  <p>确认删除「{bag.title}」？{bag.notes.length > 0 ? '袋内想法默认退回自由纸条。' : ''}</p>
+                  {bag.notes.length > 0 ? (
+                    <label className="ws-prep-dr-confirm-check">
+                      <input type="checkbox" checked={deleteNotesToo} onChange={e => setDeleteNotesToo(e.target.checked)} />
+                      <span>同时物理删除袋内 {bag.notes.length} 条想法</span>
+                    </label>
+                  ) : null}
+                  <div className="ws-prep-dr-confirm-acts">
+                    <button type="button" className="ws-prep-small-btn" onClick={() => { setMenu(null); setDeleteNotesToo(false) }}>取消</button>
+                    <button type="button" className="ws-prep-small-btn is-bad" disabled={Boolean(pending)} onClick={handleDeleteBag}>确认删除</button>
+                  </div>
+                </div>
+              ) : null}
+            </span>
+            <button type="button" className="ws-prep-icon-btn is-lg" aria-label="关闭抽屉" onClick={onClose}>
+              <PrepIcon name="close" size={16} />
             </button>
           </div>
         </div>
 
-        {confirmDelete && !isPromoted ? (
-          <div className="ws-prep-delete-confirm">
-            <p>确认删除「{bag.title}」？{bag.notes.length > 0 ? '袋内想法默认退回自由纸条。' : ''}</p>
-            {bag.notes.length > 0 ? (
-              <label className="ws-prep-delete-check">
-                <input type="checkbox" checked={deleteNotesToo} onChange={e => setDeleteNotesToo(e.target.checked)} />
-                <span>同时物理删除袋内 {bag.notes.length} 条想法</span>
-              </label>
-            ) : null}
-            <div className="ws-prep-delete-actions">
-              <button type="button" className="ws-btn ws-prep-mini-btn" onClick={() => { setConfirmDelete(false); setDeleteNotesToo(false) }}>取消</button>
-              <button type="button" className="ws-btn ws-prep-mini-btn is-danger-solid" disabled={Boolean(pending)} onClick={handleDeleteBag}>确认删除</button>
-            </div>
-          </div>
-        ) : null}
-
         <input
-          className="ws-prep-drawer-title"
+          className="ws-prep-dr-title"
           aria-label="选题方向标题"
           value={title}
           maxLength={120}
@@ -366,140 +395,90 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
           }}
         />
 
-        <div className="ws-prep-drawer-date-row">
+        <div className="ws-prep-dr-date">
           {!isPromoted ? (
             <>
-              <label className="ws-prep-date-picker">
-                <span>目标日</span>
+              <span className="ws-prep-dr-date-pick">
+                <button type="button" className={`ws-prep-dr-date-btn is-${due.tone}`} onClick={openDatePicker}>
+                  <PrepIcon name="calendar" size={14} />
+                  {bag.targetDate ? <><b>{due.date}交</b> · {due.primary}</> : <b>设交稿日</b>}
+                </button>
                 <input
+                  ref={dateRef}
                   type="date"
+                  tabIndex={-1}
+                  aria-hidden="true"
                   value={bag.targetDate ?? ''}
                   min="2000-01-01"
                   max="2100-12-31"
                   onChange={e => void updateDate(e.target.value)}
                 />
-              </label>
+              </span>
               {bag.targetDate ? (
                 <>
-                  <span className="ws-prep-sched-badge">● 已占排期</span>
-                  {dueBadge ? (
-                    <span className={`ws-prep-due-chip${dueBadge.overdue ? ' is-overdue' : dueBadge.urgent ? ' is-urgent' : ''}`}>
-                      {dueBadge.text}
-                    </span>
-                  ) : null}
-                  <button type="button" className="ws-link ws-prep-clear-date" onClick={() => void updateDate('')}>清除</button>
+                  <span>已占排期</span>
+                  <button type="button" className="ws-prep-text-btn" onClick={() => void updateDate('')}>清除</button>
                 </>
-              ) : (
-                <span className="ws-muted ws-small">选定日期后自动在排期虚线占位</span>
-              )}
+              ) : null}
             </>
           ) : (
-            <div className="ws-prep-promoted-schedule">
-              {bag.targetDate ? <span className="ws-muted ws-small">原目标日 {bag.targetDate}</span> : null}
-              {bag.linkedArticle ? (
-                <span className="ws-prep-sched-live">{formatArticleSchedule(bag.linkedArticle)}</span>
-              ) : null}
+            <>
+              {bag.targetDate ? <span>原目标日 {bag.targetDate}</span> : null}
+              {bag.linkedArticle ? <span>{formatArticleSchedule(bag.linkedArticle)}</span> : null}
               {linkedStatus === 'active' ? (
-                <button type="button" className="ws-link" onClick={() => setState({ module: 'schedule', activeBagId: null })}>
-                  去排期 →
+                <button type="button" className="ws-prep-text-btn" onClick={() => setState({ module: 'schedule', activeBagId: null })}>
+                  去排期
                 </button>
               ) : null}
-            </div>
+            </>
           )}
         </div>
       </header>
 
-      <div className="ws-prep-drawer-body">
+      <div className="ws-prep-dr-body">
         {isPromoted ? (
-          <section className={`ws-prep-linked-banner is-${linkedStatus || 'active'}`} aria-label="关联稿件状态">
+          <p className="ws-prep-notice ws-prep-dr-linked" aria-label="关联稿件状态">
             {linkedStatus === 'active' ? (
               <>
-                <div className="ws-prep-linked-copy">
-                  <span className="ws-prep-linked-tag">已成稿</span>
-                  <strong>{bag.linkedArticle?.title || '对应稿面文章'}</strong>
-                </div>
-                <button
-                  type="button"
-                  className="ws-btn is-primary ws-prep-mini-btn"
-                  disabled={Boolean(pending)}
-                  onClick={() => void openArticleInPaper(bag.articleId)}
-                >
-                  打开稿面 →
+                <span>已成稿 · {bag.linkedArticle?.title || '对应稿面文章'}</span>
+                <button type="button" className="ws-prep-text-btn" disabled={Boolean(pending)} onClick={() => void openArticleInPaper(bag.articleId)}>
+                  打开稿面
                 </button>
               </>
             ) : linkedStatus === 'archived' ? (
               <>
-                <div className="ws-prep-linked-copy">
-                  <span className="ws-prep-linked-tag is-muted">对应稿件已归档</span>
-                  <strong>{bag.linkedArticle?.title || '已归档稿件'}</strong>
-                  <p className="ws-muted ws-small">恢复后可继续在稿面编辑或排版。</p>
-                </div>
-                <div className="ws-prep-linked-actions">
-                  <button
-                    type="button"
-                    className="ws-btn is-primary ws-prep-mini-btn"
-                    disabled={Boolean(pending)}
-                    onClick={() => void openArticleInPaper(bag.articleId, { restore: true })}
-                  >
-                    恢复并打开稿件
-                  </button>
-                  <button
-                    type="button"
-                    className="ws-link"
-                    onClick={() => setState({ module: 'paper', paperHome: true, activeBagId: null })}
-                  >
-                    去稿面查看已归档
-                  </button>
-                </div>
+                <span>对应稿件已归档 · {bag.linkedArticle?.title || '已归档稿件'}。恢复后可继续在稿面编辑或排版。</span>
+                <button type="button" className="ws-prep-text-btn" disabled={Boolean(pending)} onClick={() => void openArticleInPaper(bag.articleId, { restore: true })}>
+                  恢复并打开
+                </button>
+                <button type="button" className="ws-prep-text-btn" onClick={() => setState({ module: 'paper', paperHome: true, activeBagId: null })}>
+                  去稿面查看已归档
+                </button>
               </>
             ) : (
               <>
-                <div className="ws-prep-linked-copy">
-                  <span className="ws-prep-linked-tag is-warn">原稿已删除</span>
-                  <p className="ws-muted ws-small">原关联稿件已从稿面删除，袋内想法与商单要点仍完整保留。</p>
-                </div>
-                <div className="ws-prep-linked-actions">
-                  <button
-                    type="button"
-                    className="ws-btn is-primary ws-prep-mini-btn"
-                    disabled={Boolean(pending)}
-                    onClick={handleResetLink}
-                  >
-                    重新升格成稿
+                <span><b className="is-bad">原稿已删除</b> · 袋内想法与商单要点仍完整保留。</span>
+                <button type="button" className="ws-prep-text-btn" disabled={Boolean(pending)} onClick={handleResetLink}>
+                  重新关联
+                </button>
+                {!isArchived ? (
+                  <button type="button" className="ws-prep-text-btn" disabled={Boolean(pending)} onClick={handleToggleArchive}>
+                    归档此袋
                   </button>
-                  {!isArchived ? (
-                    <button
-                      type="button"
-                      className="ws-btn ws-prep-mini-btn"
-                      disabled={Boolean(pending)}
-                      onClick={handleToggleArchive}
-                    >
-                      归档此袋
-                    </button>
-                  ) : null}
-                </div>
+                ) : null}
               </>
             )}
-          </section>
+          </p>
         ) : null}
 
         {isSponsored ? (
-          <section className="ws-prep-brief-card" aria-label="甲方要点卡">
-            <div className="ws-prep-brief-head">
+          <section className="ws-prep-dr-section" aria-labelledby={`${bag.id}-brief`}>
+            <div className="ws-prep-dr-section-head">
+              <h3 id={`${bag.id}-brief`}>甲方要点</h3>
+              {isPromoted ? <small>修订后实时同步稿面与体检</small> : null}
               <button
                 type="button"
-                className="ws-prep-brief-toggle"
-                aria-expanded={briefOpen}
-                onClick={() => setBriefOpen(v => !v)}
-              >
-                <span className="ws-prep-stamp">商单</span>
-                <strong>甲方要点卡</strong>
-                {isPromoted ? <small className="ws-muted">修订后实时同步稿面与体检</small> : null}
-                <PrepIcon name="down" size={14} />
-              </button>
-              <button
-                type="button"
-                className="ws-btn ws-prep-ai-btn ws-prep-mini-btn"
+                className="ws-prep-small-btn ws-prep-dr-extract"
                 disabled={!hasModel}
                 title={hasModel
                   ? '粘贴微信聊天记录或 Brief 原文，自动提炼结构化字段'
@@ -508,67 +487,62 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
                     : '未配置可用模型，请先在 DeepSeek Harness 配置模型后再使用 AI 提炼'}
                 onClick={onOpenExtract}
               >
-                <PrepIcon name="spark" size={13} />贴甲方原文提炼
+                <PrepIcon name="spark" size={13} />贴原文提炼
               </button>
             </div>
-            {briefOpen ? (
-              <div className="ws-prep-brief-fields">
-                <label className="ws-field">
-                  <span>合作方 / 产品名</span>
-                  <input
-                    value={partner}
-                    maxLength={60}
-                    placeholder="例如：Cursor"
-                    onChange={e => setPartner(e.target.value)}
-                    onBlur={() => void saveBriefPatch({ partner })}
-                  />
-                </label>
-                <label className="ws-field">
-                  <span>核心卖点</span>
-                  <textarea
-                    className="ws-prep-selling-points"
-                    rows={4}
-                    value={sellingPoints}
-                    maxLength={MAX_SELLING_POINTS}
-                    placeholder="记下产品亮点和核心场景，可以分行填写…"
-                    onChange={e => setSellingPoints(e.target.value)}
-                    onBlur={() => void saveBriefPatch({ sellingPoints })}
-                  />
-                </label>
-                <BriefTokenField
-                  label="必带信息"
-                  placeholder="输入链接、口令或引导语，回车添加（支持逗号分隔）"
-                  items={mustInclude}
-                  onChange={next => {
-                    setMustInclude(next)
-                    void saveBriefPatch({ mustInclude: next })
-                  }}
+            <div className="ws-prep-dr-brief">
+              <label className="ws-prep-dr-field">
+                <span className="ws-prep-dr-field-label">合作方</span>
+                <input
+                  value={partner}
+                  maxLength={60}
+                  placeholder="例如：Cursor"
+                  onChange={e => setPartner(e.target.value)}
+                  onBlur={() => void saveBriefPatch({ partner })}
                 />
-                <BriefTokenField
-                  label="禁忌红线"
-                  tone="taboo"
-                  placeholder="输入禁用词或避雷表述，回车添加（发布体检将自动核对）"
-                  items={taboo}
-                  onChange={next => {
-                    setTaboo(next)
-                    void saveBriefPatch({ taboo: next })
-                  }}
+              </label>
+              <label className="ws-prep-dr-field">
+                <span className="ws-prep-dr-field-label">核心卖点</span>
+                <textarea
+                  rows={3}
+                  value={sellingPoints}
+                  maxLength={MAX_SELLING_POINTS}
+                  placeholder="产品亮点和核心场景，可以分行写…"
+                  onChange={e => setSellingPoints(e.target.value)}
+                  onBlur={() => void saveBriefPatch({ sellingPoints })}
                 />
-              </div>
-            ) : null}
+              </label>
+              <BriefTokenField
+                label="必带"
+                placeholder="输入后回车添加"
+                items={mustInclude}
+                onChange={next => {
+                  setMustInclude(next)
+                  void saveBriefPatch({ mustInclude: next })
+                }}
+              />
+              <BriefTokenField
+                label="红线"
+                tone="taboo"
+                placeholder="输入后回车添加"
+                items={taboo}
+                onChange={next => {
+                  setTaboo(next)
+                  void saveBriefPatch({ taboo: next })
+                }}
+              />
+            </div>
           </section>
         ) : null}
 
-        <section className="ws-prep-drawer-ideas" aria-label="袋内想法">
-          <div className="ws-prep-drawer-ideas-head">
-            <h3>备料想法</h3>
-            <span className="ws-muted ws-small">
-              共 {bag.notes.length} 条 · 已纳入 {bag.includedCount} 条
-            </span>
+        <section className="ws-prep-dr-section" aria-labelledby={`${bag.id}-notes`}>
+          <div className="ws-prep-dr-section-head">
+            <h3 id={`${bag.id}-notes`}>备料 <span>{bag.notes.length}</span></h3>
+            <small>勾选的会带上稿面 · {includedCount}/{bag.notes.length}</small>
           </div>
 
           <div
-            className={`ws-prep-inbag-input${noteDragOver ? ' is-drag-over' : ''}`}
+            className={`ws-prep-dr-add${noteDragOver ? ' is-drag-over' : ''}`}
             onDragOver={e => {
               if (!e.dataTransfer.types.includes('Files')) return
               e.preventDefault()
@@ -585,41 +559,38 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
               if (file) pickPendingImage(file)
             }}
           >
-            <textarea
-              rows={2}
-              value={noteText}
-              maxLength={4000}
-              disabled={addingNote}
-              placeholder="向本袋追加想法、链接，或 ⌘V 粘贴/拖入截图…（Enter 追加，Shift+Enter 换行）"
-              onChange={e => setNoteText(e.target.value)}
-              onPaste={e => {
-                const file = extractImageFromTransfer(e.clipboardData)
-                if (file) {
-                  e.preventDefault()
-                  pickPendingImage(file)
-                }
-              }}
-              onKeyDown={e => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  void submitInBagNote()
-                }
-              }}
-            />
-            {pendingFile && previewUrl ? (
-              <div className="ws-prep-pending-img">
-                <img src={previewUrl} alt="待附截图" />
-                <span>{pendingFile.name || '剪贴板截图'}</span>
-                <button type="button" className="ws-icon-btn" aria-label="移除截图" onClick={() => setPendingFile(null)}>
-                  <PrepIcon name="close" size={13} />
-                </button>
-              </div>
-            ) : null}
-            <div className="ws-prep-inbag-tools">
-              <button type="button" className="ws-btn ws-prep-mini-btn" disabled={addingNote} onClick={() => fileInputRef.current?.click()}>
-                <PrepIcon name="image" size={13} />附截图
+            <div className="ws-prep-dr-add-row">
+              <textarea
+                rows={1}
+                value={noteText}
+                maxLength={4000}
+                disabled={addingNote}
+                aria-label="往这袋加料"
+                placeholder="加一条料、链接或截图"
+                onChange={e => setNoteText(e.target.value)}
+                onPaste={e => {
+                  const file = extractImageFromTransfer(e.clipboardData)
+                  if (file) {
+                    e.preventDefault()
+                    pickPendingImage(file)
+                  }
+                }}
+                onKeyDown={e => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void submitInBagNote()
+                  }
+                }}
+              />
+              <button type="button" className="ws-prep-icon-btn" aria-label="添加截图" title="添加截图" disabled={addingNote} onClick={() => fileInputRef.current?.click()}>
+                <PrepIcon name="image" size={15} />
               </button>
+              {noteText.trim() || pendingFile ? (
+                <button type="button" className="ws-prep-small-btn is-primary" disabled={addingNote} onClick={() => void submitInBagNote()}>
+                  {addingNote ? '正在写入…' : '记下'}
+                </button>
+              ) : null}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -631,58 +602,55 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
                   e.target.value = ''
                 }}
               />
-              <span className="ws-grow" />
-              <button
-                type="button"
-                className="ws-btn is-primary ws-prep-mini-btn"
-                disabled={addingNote || (!noteText.trim() && !pendingFile)}
-                onClick={() => void submitInBagNote()}
-              >
-                {addingNote ? '正在写入…' : '追加想法'}
-              </button>
             </div>
+            {pendingFile && previewUrl ? (
+              <div className="ws-prep-cap-img">
+                <img src={previewUrl} alt="待附截图" />
+                <span>{pendingFile.name || '剪贴板截图'}</span>
+                <button type="button" className="ws-prep-icon-btn" aria-label="移除截图" onClick={() => setPendingFile(null)}>
+                  <PrepIcon name="close" size={13} />
+                </button>
+              </div>
+            ) : null}
           </div>
 
           {bag.notes.length === 0 ? (
-            <p className="ws-prep-drawer-empty ws-muted">
-              袋子里还没有想法。在上方直接记几条，或者从主界面把自由纸条拖进来。
-            </p>
+            <p className="ws-prep-empty">还没有料。在上面记一条，或者把右边的纸条拖进这袋。</p>
           ) : (
-            <ul className="ws-prep-idea-list">
+            <ul className="ws-prep-dr-notes">
               {bag.notes.map(note => {
                 const isEditing = editingNoteId === note.id
                 const excluded = note.included === false
+                const time = formatRelativeTime(note.createdAt)
                 return (
-                  <li key={note.id} className={`ws-prep-idea-item${note.pinned ? ' is-pinned' : ''}${excluded ? ' is-excluded' : ''}`}>
-                    <label className="ws-prep-idea-check" title={excluded ? '本次写作暂不纳入' : '本次写作纳入此条'}>
-                      <input
-                        type="checkbox"
-                        checked={!excluded}
-                        onChange={() => void prepAct('prep/notes/update', { id: note.id, included: excluded })}
-                      />
-                    </label>
-                    <div className="ws-prep-idea-content">
+                  <li key={note.id} className={`ws-prep-dr-note${excluded ? ' is-excluded' : ''}`}>
+                    <input
+                      type="checkbox"
+                      className="ws-prep-dr-note-check"
+                      aria-label="带上稿面"
+                      title={excluded ? '本次写作暂不纳入' : '本次写作纳入此条'}
+                      checked={!excluded}
+                      onChange={() => void prepAct('prep/notes/update', { id: note.id, included: excluded })}
+                    />
+                    <div className="ws-prep-note-main">
                       {note.kind === 'image' && note.image ? (
                         <button
                           type="button"
-                          className="ws-prep-idea-thumb"
+                          className="ws-prep-note-thumb"
+                          aria-label="放大截图"
                           onClick={() => onPreviewImage?.({ src: prepAssetUrl(note.image), alt: note.text || note.image.name || '截图' })}
                         >
                           <img src={prepAssetUrl(note.image)} alt={note.text || note.image.name || '备稿截图'} loading="lazy" />
                         </button>
                       ) : null}
-                      {note.kind === 'link' && note.link ? (
-                        <a className="ws-prep-link-pill" href={note.link.url} target="_blank" rel="noopener noreferrer">
-                          <PrepIcon name="link" size={12} />{note.link.host}
-                        </a>
-                      ) : null}
                       {isEditing ? (
-                        <div className="ws-prep-inline-edit">
+                        <div className="ws-prep-note-edit">
                           <textarea
                             rows={3}
                             maxLength={4000}
                             value={editingNoteText}
                             autoFocus
+                            aria-label="编辑这条料"
                             onChange={e => setEditingNoteText(e.target.value)}
                             onKeyDown={e => {
                               if (e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -693,64 +661,76 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
                               }
                             }}
                           />
-                          <div className="ws-prep-inline-edit-foot">
-                            <button type="button" className="ws-btn ws-prep-mini-btn" onClick={() => setEditingNoteId(null)}>取消</button>
-                            <button type="button" className="ws-btn is-primary ws-prep-mini-btn" onClick={() => void saveEditedNote(note.id)}>保存</button>
+                          <div className="ws-prep-note-edit-foot">
+                            <button type="button" className="ws-prep-small-btn" onClick={() => setEditingNoteId(null)}>取消</button>
+                            <button type="button" className="ws-prep-small-btn is-primary" onClick={() => void saveEditedNote(note.id)}>保存</button>
                           </div>
                         </div>
                       ) : note.text ? (
-                        <p className="ws-prep-idea-text">{note.text}</p>
+                        <p className="ws-prep-dr-note-text">{noteDisplayText(note)}</p>
                       ) : note.image?.name ? (
-                        <p className="ws-prep-idea-text ws-muted">{note.image.name}</p>
+                        <p className="ws-prep-dr-note-text is-muted">{note.image.name}</p>
                       ) : null}
-                      <div className="ws-prep-idea-meta">
-                        <span>{formatRelativeTime(note.createdAt)}</span>
-                        {note.pinned ? <span className="ws-prep-pin-label">★ 核心切入点</span> : null}
-                        {excluded ? <span className="ws-muted">已排除</span> : null}
+                      <div className="ws-prep-note-bottom">
+                        {note.kind === 'link' && note.link ? (
+                          <span className="ws-prep-note-meta">
+                            <a href={note.link.url} target="_blank" rel="noopener noreferrer">
+                              <PrepIcon name="link" size={12} /><span>{note.link.host}</span>
+                            </a>
+                            <span> · {time}</span>
+                          </span>
+                        ) : (
+                          <span className="ws-prep-note-meta">{time}</span>
+                        )}
+                        {isEditing ? null : (
+                          <span className="ws-prep-note-acts">
+                            <button
+                              type="button"
+                              className="ws-prep-icon-btn"
+                              title={note.pinned ? '取消置顶' : '置顶'}
+                              aria-label={note.pinned ? '取消置顶' : '置顶'}
+                              aria-pressed={Boolean(note.pinned)}
+                              onClick={() => void prepAct('prep/notes/update', { id: note.id, pinned: !note.pinned })}
+                            >
+                              <PrepIcon name="pin" size={14} filled={Boolean(note.pinned)} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ws-prep-icon-btn"
+                              title="编辑"
+                              aria-label="编辑这条料"
+                              onClick={() => { setEditingNoteId(note.id); setEditingNoteText(note.text ?? '') }}
+                            >
+                              <PrepIcon name="edit" size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ws-prep-icon-btn"
+                              title="移回纸条"
+                              aria-label="移回纸条"
+                              onClick={async () => {
+                                const res = await prepAct('prep/notes/update', { id: note.id, bagId: null })
+                                if (res?.note) toast('已移回自由纸条')
+                              }}
+                            >
+                              <PrepIcon name="out" size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ws-prep-icon-btn"
+                              title="删除"
+                              aria-label="删除这条料"
+                              onClick={() => void prepAct('prep/notes/delete', { ids: [note.id] })}
+                            >
+                              <PrepIcon name="trash" size={14} />
+                            </button>
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div className="ws-prep-idea-actions">
-                      <button
-                        type="button"
-                        className={`ws-icon-btn${note.pinned ? ' is-pinned' : ''}`}
-                        title={note.pinned ? '取消置顶' : '标为核心切入点'}
-                        aria-label={note.pinned ? '取消置顶' : '标为核心切入点'}
-                        aria-pressed={Boolean(note.pinned)}
-                        onClick={() => void prepAct('prep/notes/update', { id: note.id, pinned: !note.pinned })}
-                      >
-                        <PrepIcon name="pin" size={14} filled={Boolean(note.pinned)} />
-                      </button>
-                      <button
-                        type="button"
-                        className="ws-icon-btn"
-                        title="编辑内容"
-                        aria-label="编辑内容"
-                        onClick={() => { setEditingNoteId(note.id); setEditingNoteText(note.text ?? '') }}
-                      >
-                        <PrepIcon name="edit" size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="ws-icon-btn"
-                        title="移回自由纸条"
-                        aria-label="移回自由纸条"
-                        onClick={async () => {
-                          const res = await prepAct('prep/notes/update', { id: note.id, bagId: null })
-                          if (res?.note) toast('已移回自由纸条')
-                        }}
-                      >
-                        <PrepIcon name="out" size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="ws-icon-btn"
-                        title="删除纸条"
-                        aria-label="删除纸条"
-                        onClick={() => void prepAct('prep/notes/delete', { ids: [note.id] })}
-                      >
-                        <PrepIcon name="trash" size={14} />
-                      </button>
-                    </div>
+                    {note.pinned ? (
+                      <span className="ws-prep-dr-pin"><PrepIcon name="pin" size={12} filled />置顶</span>
+                    ) : <span />}
                   </li>
                 )
               })}
@@ -760,7 +740,7 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
       </div>
 
       <footer
-        className={`ws-prep-drawer-foot${mdDragOver ? ' is-drag-over' : ''}`}
+        className={`ws-prep-dr-foot${mdDragOver ? ' is-drag-over' : ''}`}
         onDragOver={e => {
           if (isPromoted || isArchived || !e.dataTransfer.types.includes('Files')) return
           e.preventDefault()
@@ -776,87 +756,81 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
           void importMarkdownFiles(e.dataTransfer.files)
         }}
       >
-        {!isPromoted && !isArchived ? (
+        {mdDragOver ? (
+          <p className="ws-prep-dr-drop">松手原地成稿</p>
+        ) : !isPromoted && !isArchived ? (
           <>
-            <div className="ws-prep-foot-primary">
-              <button
-                type="button"
-                className="ws-btn is-primary"
-                disabled={!hasModel || Boolean(promoting || pending)}
-                title={hasModel ? '把商单要点与已纳入想法整理后交给 AI 起草初稿' : '未配置可用模型，请改用「开空白稿面」或「拖入 .md 原地成稿」'}
-                onClick={() => void handlePromote('ai')}
-              >
-                <PrepIcon name="spark" size={14} />
-                {promoting === 'ai' ? '正在放上稿面…' : 'AI 带料放上稿面'}
-              </button>
-              <button
-                type="button"
-                className="ws-btn"
-                disabled={Boolean(promoting || pending)}
-                title="不调用 AI，直接创建空白稿件并在侧栏挂接此备料袋"
-                onClick={() => void handlePromote('blank')}
-              >
-                {promoting === 'blank' ? '正在创建…' : '开空白稿面'}
-              </button>
-            </div>
-            <div className="ws-prep-foot-secondary">
-              <button
-                type="button"
-                className="ws-btn ws-prep-mini-btn"
-                disabled={Boolean(promoting || pending)}
-                onClick={handleCopyBriefMarkdown}
-              >
-                <PrepIcon name="copy" size={13} />复制备料单
-              </button>
-              <button
-                type="button"
-                className="ws-btn ws-prep-mini-btn ws-prep-md-drop-btn"
-                disabled={Boolean(promoting || pending)}
-                onClick={() => mdInputRef.current?.click()}
-              >
-                <PrepIcon name="upload" size={13} />
-                {mdDragOver ? '松手原地成稿' : promoting === 'import' ? '正在导入…' : '拖入 .md 原地成稿'}
-              </button>
-              <input
-                ref={mdInputRef}
-                type="file"
-                accept=".md,.markdown"
-                hidden
-                onChange={e => {
-                  void importMarkdownFiles(e.target.files)
-                  e.target.value = ''
-                }}
-              />
-            </div>
-          </>
-        ) : isPromoted ? (
-          <div className="ws-prep-foot-promoted">
-            <button type="button" className="ws-btn" disabled={Boolean(pending)} onClick={handleCopyBriefMarkdown}>
-              <PrepIcon name="copy" size={13} />复制备料单
+            <button
+              type="button"
+              className="ws-prep-btn is-primary ws-prep-dr-main"
+              disabled={!hasModel || busy}
+              title={hasModel ? '把商单要点与已纳入想法整理后交给 AI 起草初稿' : '未配置可用模型，请改用「空白开写」或「导入 .md 原稿」'}
+              onClick={() => void handlePromote('ai')}
+            >
+              <PrepIcon name="spark" size={14} />
+              {promoting === 'ai' ? '正在放上稿面…' : promoting === 'import' ? '正在导入…' : '带着料放上稿面'}
             </button>
-            {linkedStatus === 'active' ? (
-              <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={() => void openArticleInPaper(bag.articleId)}>
-                打开对应稿面文章 →
+            <button
+              type="button"
+              className="ws-prep-dr-ghost"
+              disabled={busy}
+              title="不调用 AI，直接创建空白稿件并在侧栏挂接此备料袋"
+              onClick={() => void handlePromote('blank')}
+            >
+              {promoting === 'blank' ? '正在创建…' : '空白开写'}
+            </button>
+            <span className="ws-prep-menu-wrap" ref={footMenuRef}>
+              <button
+                type="button"
+                className="ws-prep-dr-ghost is-icon"
+                aria-label="更多：复制备料单、导入 .md 原稿"
+                aria-haspopup="menu"
+                aria-expanded={menu === 'foot'}
+                onClick={() => setMenu(m => m === 'foot' ? null : 'foot')}
+              >
+                <PrepIcon name="more" size={16} filled />
+              </button>
+              {menu === 'foot' ? (
+                <div className="ws-prep-menu is-up" role="menu">
+                  <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenu(null); void handleCopyBriefMarkdown() }}>复制备料单</button>
+                  <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenu(null); mdInputRef.current?.click() }}>导入 .md 原稿</button>
+                </div>
+              ) : null}
+            </span>
+            <input
+              ref={mdInputRef}
+              type="file"
+              accept=".md,.markdown"
+              hidden
+              onChange={e => {
+                void importMarkdownFiles(e.target.files)
+                e.target.value = ''
+              }}
+            />
+          </>
+        ) : (
+          <>
+            {!isPromoted ? (
+              <button type="button" className="ws-prep-btn is-primary ws-prep-dr-main" disabled={Boolean(pending)} onClick={handleToggleArchive}>
+                恢复
+              </button>
+            ) : linkedStatus === 'active' ? (
+              <button type="button" className="ws-prep-btn is-primary ws-prep-dr-main" disabled={Boolean(pending)} onClick={() => void openArticleInPaper(bag.articleId)}>
+                打开稿面
               </button>
             ) : linkedStatus === 'archived' ? (
-              <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={() => void openArticleInPaper(bag.articleId, { restore: true })}>
-                恢复并打开稿件
+              <button type="button" className="ws-prep-btn is-primary ws-prep-dr-main" disabled={Boolean(pending)} onClick={() => void openArticleInPaper(bag.articleId, { restore: true })}>
+                恢复并打开
               </button>
             ) : (
-              <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={handleResetLink}>
-                重新升格成稿
+              <button type="button" className="ws-prep-btn is-primary ws-prep-dr-main" disabled={Boolean(pending)} onClick={handleResetLink}>
+                重新关联
               </button>
             )}
-          </div>
-        ) : (
-          <div className="ws-prep-foot-promoted">
-            <button type="button" className="ws-btn" disabled={Boolean(pending)} onClick={handleCopyBriefMarkdown}>
-              <PrepIcon name="copy" size={13} />复制备料单
+            <button type="button" className="ws-prep-dr-ghost" disabled={Boolean(pending)} onClick={handleCopyBriefMarkdown}>
+              复制备料单
             </button>
-            <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)} onClick={handleToggleArchive}>
-              恢复为活跃选题袋
-            </button>
-          </div>
+          </>
         )}
       </footer>
     </div>
