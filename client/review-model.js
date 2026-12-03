@@ -118,7 +118,7 @@ export function buildGaps({ rows, details, unmatched, range }) {
   const inRange = d => !range || typeof d.publishedAt !== 'string' || (d.publishedAt >= range.from && d.publishedAt <= range.to)
   const gaps = []
   for (const row of rows.filter(r => !linked.has(r.key)).sort((a, b) => (b.reads ?? 0) - (a.reads ?? 0))) gaps.push({ type: 'detail-missing', row })
-  for (const detail of details.filter(d => !d.articleKey)) gaps.push({ type: 'detail-unlinked', detail })
+  for (const detail of details.filter(d => !d.articleKey && !d.manual)) gaps.push({ type: 'detail-unlinked', detail })
   for (const row of unmatched) gaps.push({ type: 'unmatched', row })
   const topic = details.filter(d => d.articleKey && !d.topic && inRange(d))
   if (topic.length) gaps.push({ type: 'topic', items: topic })

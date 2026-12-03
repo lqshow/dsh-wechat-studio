@@ -136,6 +136,6 @@ export function ArticleList({ rows, verdicts, drafts, sort, onSort, filterGroup,
           </div>
         </li>
       })}
-    </ul> : <p className="ws-review-empty">没有符合筛选的文章。</p>}
+    </ul> : <p className="ws-review-empty">{filterGroup ? '没有符合筛选的文章。' : '这个范围里没有文章。'}</p>}
   </section>
 }

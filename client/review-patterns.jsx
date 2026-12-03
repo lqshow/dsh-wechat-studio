@@ -1,6 +1,6 @@
 // 复盘页下半部分：写作尝试列表、整体规律（规则 / 写法对比 / 哪天发更好）。
 import React from 'react'
-import { experimentProgress, patternProgress } from './review-model.js'
+import { MIN_POOL, experimentProgress, patternProgress } from './review-model.js'
 
 const fmt = n => Number(n ?? 0).toLocaleString('zh-CN')
 const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -65,10 +65,11 @@ function Compare({ title, groups, dimension, filter, onPick }) {
       <h4>{title}</h4>
       {groups.length ? <ul>{groups.map(g => {
         const active = Boolean(filter && filter.dimension === dimension && filter.id === g.id)
+        const thin = g.recorded && g.count < MIN_POOL
         return <li key={g.id ?? 'none'}>
-          <button type="button" className={`ws-review-compare-row${active ? ' is-on' : ''}`} disabled={!g.recorded}
+          <button type="button" className={`ws-review-compare-row${active ? ' is-on' : ''}`} disabled={!g.recorded || thin}
             aria-pressed={active} onClick={() => onPick(dimension, g.id)}>
-            <span>{g.name}</span><small>{g.count} 篇</small><b>{g.recorded ? fmt(g.avgReads) : '—'}</b>
+            <span>{g.name}</span><small>{g.count} 篇{thin ? ' · 样本不足' : ''}</small><b>{g.recorded && !thin ? fmt(g.avgReads) : '—'}</b>
           </button>
         </li>
       })}</ul> : <p className="ws-review-empty">还没有数据。</p>}

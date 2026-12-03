@@ -164,6 +164,7 @@ test('buildGaps 类型顺序和排序', () => {
   assert.equal(gaps.find(g => g.type === 'detail-unlinked').detail.key, 'loose')
   assert.deepEqual(gaps.find(g => g.type === 'topic').items.map(d => d.articleKey), ['d'])
   assert.deepEqual(gaps.find(g => g.type === 'hook').items.map(r => r.key), ['a', 'b'])
+  assert.equal(buildGaps({ rows: [], details: [detail('', 1000, { key: 'solo', manual: true })], unmatched: [], range: null }).length, 0)
   assert.equal(buildGaps({ rows, details, unmatched, range: null }).find(g => g.type === 'topic').items.length, 2)
   assert.deepEqual(buildGaps({ rows: [row('c', 1, { hook: 'H' })], details: [detail('c', 1000, { topic: 'AI' })], unmatched: [], range: null }), [])
 })

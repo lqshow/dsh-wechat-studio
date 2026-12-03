@@ -474,7 +474,7 @@ export function InsightsView() {
     <div className="ws-review-body">
       <div className="ws-review-main">
         {tendency ? <div className="ws-review-trend-wrap">
-          <DailyReads daily={insights.daily} articles={insights.articles} window={tendency.window} onImport={chooseFile} />
+          <DailyReads daily={insights.daily} articles={insights.detailTargets} window={tendency.window} onImport={chooseFile} />
           <SourceBar daily={insights.daily} />
         </div> : null}
         {tendency ? <ArticleList rows={rows} verdicts={verdicts} drafts={insights.drafts} sort={sort} onSort={setSort}
@@ -493,7 +493,7 @@ export function InsightsView() {
             </table></div>
           </details> : null}
           <details className="ws-review-fold" open={!tendency && details.length > 0}>
-            <summary>已导入的数据 <small>账号统计 {accountFiles.length} 份 · 单篇明细 {details.length} 份</small> <span aria-hidden="true">›</span></summary>
+            <summary>已导入的数据 <small>账号统计 {tendency ? 1 : 0} 份 · 单篇明细 {details.length} 份</small> <span aria-hidden="true">›</span></summary>
             <ul className="ws-review-lines">
               {accountFiles.map(([label, file]) => <li key={label}><div className="ws-review-line">
                 <span className="ws-review-line-copy"><b title={file.fileName}>{label} · {file.fileName}</b><small>{file.window.from} 至 {file.window.to} · 导入于 {stamp(file.importedAt)}</small></span>
