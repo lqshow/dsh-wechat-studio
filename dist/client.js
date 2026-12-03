@@ -6913,7 +6913,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   .ws-sk-skill { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
   .ws-sk-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
   .ws-sk-row-acts { justify-content: flex-start; margin-top: 10px; }
-  .ws-sk-row-acts .ws-prep-menu { right: auto; left: 0; }
+  .ws-sk-row-acts > .ws-prep-menu-wrap:first-child .ws-prep-menu { right: auto; left: 0; }
   .ws-sk-thumbs { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 }
 `;var Qg="wechat-studio",Oy="\u516C\u4F17\u53F7\u6210\u7A3F\u53F0";function Hy({onOpenPlugin:e}){return Kn.default.useEffect(()=>{Ht()},[]),Kn.default.createElement("div",{className:"ws-root"},Kn.default.createElement("style",null,Zg),Kn.default.createElement(Vg,{onOpenPlugin:e}))}function Uy({size:e}){return Kn.default.createElement(ke,{name:"doc",size:e})}var Wy=["slots"];function qy(e){let t=()=>{try{let s=e.get("pluginNavigation");return typeof s?.openBundle!="function"?!1:(s.openBundle("dsh-wechat-studio"),!0)}catch{return!1}};e.slots.inject("main",()=>e.slots.register({name:"main",key:Qg},s=>Kn.default.createElement(Hy,{...s,onOpenPlugin:t}))),e.slots.inject("sidebar.panellist",()=>e.slots.register({name:"sidebar.panellist",id:Qg,order:6,label:()=>Oy},Uy))}

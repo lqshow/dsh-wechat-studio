@@ -4401,6 +4401,6 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   .ws-sk-skill { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
   .ws-sk-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
   .ws-sk-row-acts { justify-content: flex-start; margin-top: 10px; }
-  .ws-sk-row-acts .ws-prep-menu { right: auto; left: 0; }
+  .ws-sk-row-acts > .ws-prep-menu-wrap:first-child .ws-prep-menu { right: auto; left: 0; }
   .ws-sk-thumbs { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 }

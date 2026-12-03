@@ -119,7 +119,7 @@
 
 **行布局**
 
-- 每行用网格 `112px minmax(0,1fr) auto`，列间距 24px，上下各留 22px，行下 1px `--line`。
+- 每行用网格 `var(--sk-label) minmax(0,1fr) auto`，列间距 24px，上下各留 22px，行下 1px `--line`。
 - 左列：名称，14px、500。
 - 中列：
   - 状态一行，14px、`--ink`。
@@ -185,7 +185,7 @@
 
 **展开列表**
 
-- 每行用网格 `112px minmax(0,1fr) auto`，上下各留 12px，行下 1px `--line`，列表顶上也有一条 1px `--line`。
+- 每行用网格 `var(--sk-label) minmax(0,1fr) auto`，上下各留 12px，行下 1px `--line`，列表顶上也有一条 1px `--line`。
 - 左列：名称，14px、500。
 - 中列：用途，13px、`--ink2`。
 - 右列分三种情况：
@@ -298,3 +298,4 @@
 - `skills-model.js` 里纯函数的签名和单测写法，沿用 `prep-model.js`。
 - 三张风格卡共用一个风格行组件 `StyleRow`，放在新文件 `client/style-row.jsx`。不能放进 `skills-page.jsx`，否则会和三张卡的文件互相导入。`StyleRow` 的 props 由实现者定，但三行的 DOM 和类名必须一致。
 - `···` 菜单是复用备稿页的菜单样式，还是写一个小的共享组件：由实现者决定。
+- 实现中的决定：行网格第一列由 112px 加宽到 136px（`--sk-label`），让「一稿多发 · 小红书」在一行里放得下。
