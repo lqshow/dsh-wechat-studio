@@ -2106,24 +2106,51 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const renderPromptBar = () => (
     <div className="ws-cd-prompt-bar" aria-label="视觉设计想法">
+      <span className="ws-cd-prompt-label">版式</span>
+      <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
+        {DESIGN_PROMPT_CHIPS.map(chip => {
+          const active = designPrompt.trim() === chip.value
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              className={`ws-style-card ${active ? 'is-on' : ''}`}
+              disabled={busy || archived}
+              onClick={() => setDesignPrompt(chip.value)}
+            >
+              <div className="ws-style-thumb-frame">
+                <StyleTemplateThumbnail id={chip.id} />
+                {active ? (
+                  <span className="ws-style-thumb-check">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                  </span>
+                ) : null}
+              </div>
+              <span className="ws-style-card-title">{chip.label}</span>
+            </button>
+          )
+        })}
+      </div>
+      <span className="ws-cd-prompt-label">设计想法（可选）</span>
+      <textarea
+        className="ws-cd-prompt-input"
+        rows={3}
+        maxLength={DERIVE_LIMITS.xhs.designPrompt}
+        placeholder="比如：深色底，大号数字，少用图标。不写就按文章内容自己定。"
+        value={designPrompt}
+        disabled={busy || archived}
+        onChange={e => setDesignPrompt(e.target.value)}
+        onPaste={event => {
+          const files = extractClipboardImageFiles(event)
+          if (files.length) {
+            event.preventDefault()
+            void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
+          }
+        }}
+      />
       <div className="ws-cd-prompt-row">
-        <span className="ws-cd-prompt-label">设计想法（可选）</span>
-        <input
-          type="text"
-          className="ws-cd-prompt-input"
-          maxLength={DERIVE_LIMITS.xhs.designPrompt}
-          placeholder="留空则按文章内容自由定制风格；可输入视觉想法，或直接粘贴/上传参考图…"
-          value={designPrompt}
-          disabled={busy || archived}
-          onChange={e => setDesignPrompt(e.target.value)}
-          onPaste={event => {
-            const files = extractClipboardImageFiles(event)
-            if (files.length) {
-              event.preventDefault()
-              void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
-            }
-          }}
-        />
         <input
           ref={deckRefInputRef}
           type="file"
@@ -2139,22 +2166,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         <button
           type="button"
           className="ws-btn"
-          style={{ fontSize: '12px', padding: '5px 10px', whiteSpace: 'nowrap' }}
           disabled={busy || archived || deckRefImages.length >= DERIVE_LIMITS.xhs.referenceImages}
           onClick={() => deckRefInputRef.current?.click()}
-          title={`上传视觉参考图（最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可在输入框内直接粘贴截图）`}
         >
-          🖼 参考图 ({deckRefImages.length}/{DERIVE_LIMITS.xhs.referenceImages})
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><polyline points="21 15 16 10 5 21" /></svg>
+          {' '}添加参考图{deckRefImages.length > 0 ? ` ${deckRefImages.length}/${DERIVE_LIMITS.xhs.referenceImages}` : ''}
         </button>
+        <span className="ws-cd-vision-hint">{`最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可以直接粘贴截图`}</span>
         {designPrompt ? (
           <button type="button" className="ws-link" disabled={busy} onClick={() => setDesignPrompt('')}>
             清空
           </button>
         ) : null}
       </div>
-      <span className="ws-cd-vision-hint">
-        最多上传 {DERIVE_LIMITS.xhs.referenceImages} 张。模型会自动识别封面与内容版式并按页参考；参考图可复用，未分配页面将自由设计。
-      </span>
       {deckRefImages.length > 0 ? (
         <div className="ws-cd-ref-strip" aria-label="已上传的整套设计参考图">
           {deckRefImages.map((src, idx) => (
@@ -2174,10 +2198,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
             <span className={`ws-cd-vision-hint ${modelSupportsImages === false ? 'is-warn' : modelSupportsImages === true ? 'is-ok' : ''}`}>
               {modelSupportsImages === false
-                ? '⚠ 当前模型不支持识图，生成时将自动忽略参考图（请切换支持视觉的模型）'
+                ? '当前模型看不了图，生成时会忽略参考图。想用参考图请换一个能识图的模型。'
                 : modelSupportsImages === true
-                  ? '✓ 当前模型支持识图：将模仿参考图的版式构图与视觉气质（保留原文事实与可换肤变量）'
-                  : '已附带参考图：支持识图的模型将按此风格设计（若当前模型不支持识图会自动降级为纯文本）'}
+                  ? '当前模型能看图，会参考这些图的版式和气质，文字仍按原文。'
+                  : '能识图的模型会参考这些图；不能识图的只按文字生成。'}
             </span>
             <button
               type="button"
@@ -2191,29 +2215,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           </div>
         </div>
       ) : null}
-      <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
-        {DESIGN_PROMPT_CHIPS.map(chip => {
-          const active = designPrompt.trim() === chip.value
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              className={`ws-style-card ${active ? 'is-on' : ''}`}
-              disabled={busy || archived}
-              onClick={() => setDesignPrompt(chip.value)}
-            >
-              <div className="ws-style-thumb-frame">
-                <StyleTemplateThumbnail id={chip.id} />
-                {active ? <span className="ws-style-thumb-check">✓</span> : null}
-              </div>
-              <span className="ws-style-card-title">{chip.label}</span>
-              <span className="ws-style-card-sub">{chip.tagline}</span>
-            </button>
-          )
-        })}
-      </div>
     </div>
   )
 
@@ -2617,21 +2618,21 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               <div className="ws-cd-empty-canvas">
                 <div className="ws-cd-empty-card">
                   <div className="ws-cd-empty-card-head">
-                    <h3>小红书自由设计画布（1080×1440）</h3>
+                    <h3>做一套小红书图文</h3>
                     <p className="ws-muted ws-small">
-                      像 Claude Design 一样在无限画布上自由缩放、拖拽浏览整套卡片。按文章内容、设计想法或参考图量身定制每页互不重样的 HTML/CSS 版式。
+                      按文章内容排成 1080 × 1440 的竖版卡片，先选一种版式。
                     </p>
                   </div>
                   {renderPromptBar()}
                   <div className="ws-cd-empty-card-foot">
-                    <span className="ws-muted ws-small">支持随时换肤、单页重设计与右侧 Properties / Code / Tweaks 精修</span>
+                    <span className="ws-muted ws-small">生成后可以逐页调整，也能换风格再出一套</span>
                     <button
                       type="button"
                       className="ws-btn is-primary"
                       disabled={busy || archived}
                       onClick={() => onGenerate('xhs', undefined, { dirty: false, record: null, designPrompt, referenceImages: deckRefImages })}
                     >
-                      {pending === 'derive/xhs' ? '正在启动设计…' : '✨ 生成小红书图文'}
+                      {pending === 'derive/xhs' ? '正在启动…' : '生成小红书图文'}
                     </button>
                   </div>
                 </div>

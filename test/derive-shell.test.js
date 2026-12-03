@@ -145,3 +145,73 @@ test('空状态卡为实线白卡', async () => {
   assert.doesNotMatch(r, /dashed/)
   assert.match(rule(c, '.ws-derive-empty p'), /text-wrap:\s*balance/)
 })
+
+async function xhsSlices() {
+  const s = await jsx()
+  const pStart = s.indexOf('const renderPromptBar')
+  const bar = s.slice(pStart, s.indexOf('\n  return (', pStart))
+  const cStart = s.indexOf('className="ws-cd-empty-card"')
+  const card = s.slice(cStart, cStart + 1500)
+  return { bar, card }
+}
+
+test('小红书生成前卡片没有开发者用语和符号', async () => {
+  const { bar, card } = await xhsSlices()
+  for (const t of ['做一套小红书图文', '按文章内容排成 1080 × 1440 的竖版卡片，先选一种版式。', '生成后可以逐页调整，也能换风格再出一套', '生成小红书图文', '正在启动…']) {
+    assert.ok(card.includes(t), t)
+  }
+  assert.doesNotMatch(card, /Claude Design|HTML\/CSS|Properties|Tweaks|✨|🖼|⚠|✓/)
+  assert.doesNotMatch(bar, /Claude Design|HTML\/CSS|Properties|Tweaks|✨|🖼|⚠|✓/)
+})
+
+test('版式在前、设计想法在后，且为多行输入', async () => {
+  const { bar } = await xhsSlices()
+  const g = bar.indexOf('ws-style-gallery')
+  const ta = bar.indexOf('<textarea')
+  assert.ok(g > -1 && ta > -1 && g < ta)
+  for (const t of ['>版式<', '设计想法（可选）', 'rows={3}', 'maxLength={DERIVE_LIMITS.xhs.designPrompt}', '比如：深色底，大号数字，少用图标。不写就按文章内容自己定。']) {
+    assert.ok(bar.includes(t), t)
+  }
+  const paste = bar.indexOf('onPaste')
+  assert.ok(ta < paste && paste < bar.indexOf('type="file"'))
+  assert.ok(bar.indexOf('extractClipboardImageFiles') > ta)
+  assert.ok(!bar.includes('ws-style-card-sub'))
+  assert.doesNotMatch(bar, /<input\s+type="text"\s+className="ws-cd-prompt-input"/)
+})
+
+test('版式与设计想法的联动保留', async () => {
+  const { bar } = await xhsSlices()
+  assert.ok(bar.includes('designPrompt.trim() === chip.value'))
+  assert.ok(bar.includes('setDesignPrompt(chip.value)'))
+})
+
+test('参考图按钮带图标与白话说明', async () => {
+  const { bar } = await xhsSlices()
+  for (const t of ['添加参考图', '<svg', 'aria-hidden="true"', '最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可以直接粘贴截图', '当前模型看不了图，生成时会忽略参考图。想用参考图请换一个能识图的模型。', '当前模型能看图，会参考这些图的版式和气质，文字仍按原文。', '能识图的模型会参考这些图；不能识图的只按文字生成。']) {
+    assert.ok(bar.includes(t), t)
+  }
+  assert.ok(!bar.includes('模型会自动识别封面与内容版式'))
+})
+
+test('版式卡片选中用墨色、名字两行、只用变量', async () => {
+  const c = await css()
+  const on = rule(c, '.ws-style-gallery .ws-style-card.is-on')
+  assert.match(on, /var\(--ink\)/)
+  assert.doesNotMatch(on, /--accent/)
+  const title = rule(c, '.ws-style-card-title')
+  assert.match(title, /-webkit-line-clamp:\s*2/)
+  assert.match(title, /font-size:\s*12px/)
+  assert.doesNotMatch(title, /white-space:\s*nowrap/)
+  const card = rule(c, '.ws-cd-empty-card')
+  assert.match(card, /min\(880px,\s*100%\)/)
+  assert.match(card, /border-radius:\s*16px/)
+  assert.ok(!c.includes('.ws-style-card-sub'))
+})
+
+test('设计想法浮层外框不变', async () => {
+  const [c, s] = await Promise.all([css(), jsx()])
+  assert.doesNotMatch(c, /\.ws-cd-floating-popover\s*\{[^}]*420px/)
+  assert.match(c, /\.ws-cd-floating-popover-body\s*\{[^}]*overflow-y:\s*auto/)
+  assert.match(c, /\.ws-cd-floating-popover\s+\.ws-cd-prompt-bar\s*\{[^}]*border:\s*none/)
+  assert.ok(s.includes('ws-cd-floating-popover-body'))
+})
