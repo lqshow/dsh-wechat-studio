@@ -32,7 +32,7 @@ export function StyleRow({ label, ariaLabel, status, note, meta, actions, childr
   )
 }
 
-export function MoreMenu({ label, items, triggerRef: outerRef }) {
+export function MoreMenu({ label, items, triggerRef: outerRef, disabled = false }) {
   const [open, setOpen] = React.useState(false)
   const wrapRef = React.useRef(null)
   const ownRef = React.useRef(null)
@@ -79,12 +79,13 @@ export function MoreMenu({ label, items, triggerRef: outerRef }) {
         className="ws-sk-more"
         aria-label={label}
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={open && !disabled}
+        disabled={disabled}
         onClick={() => setOpen(v => !v)}
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
       </button>
-      {open ? (
+      {open && !disabled ? (
         <div className="ws-prep-menu" role="menu" ref={menuRef}>
           {items.map(item => (
             <button

@@ -2,8 +2,9 @@
 import React from 'react'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
-import { act, useStudio } from './state.js'
-import { bannerStatus, sectionSubtitleStats, subtitleStatus } from './layout-panel-model.js'
+import { act, copyRichText, copyText, setState, toast, useStudio } from './state.js'
+import { bannerStatus, nextPending, reviewSummary, sectionSubtitleStats, subtitleStatus } from './layout-panel-model.js'
+import { MoreMenu } from './style-row.jsx'
 
 export async function runSectionSubtitles(article) {
   await act('headings/subtitles', { id: article.id })
@@ -34,7 +35,7 @@ function ChoiceGrid({ label, cols, items, value, onPick, disabled, small }) {
   )
 }
 
-function AvatarField({ frameRef, ready }) {
+function AvatarField({ frameRef, ready, bad, onEdit, onFallback }) {
   const [value, setValue] = React.useState('')
   const [help, setHelp] = React.useState(false)
   const touched = React.useRef(false)
@@ -42,19 +43,27 @@ function AvatarField({ frameRef, ready }) {
   // 新 iframe 就绪后：用户改过就把输入带过去，没改过就读页面里记着的值
   React.useEffect(() => {
     if (!ready) return
-    if (touched.current) bridge()?.setAvatar(value)
+    if (touched.current) bridge()?.setAvatar(value.trim())
     else setValue(bridge()?.avatar() ?? '')
   }, [ready])
   const onChange = event => {
     const next = event.target.value
     touched.current = true
+    onEdit()
     setValue(next)
     bridge()?.setAvatar(next.trim())
   }
   return (
     <Section className="is-last">
       <label htmlFor="ws-lp-avatar" className="ws-lp-label">公众号头像</label>
-      <input id="ws-lp-avatar" type="text" className="ws-lp-input" placeholder="https://mmbiz.qpic.cn/…" value={value} onChange={onChange} />
+      <input id="ws-lp-avatar" type="text" className="ws-lp-input" placeholder="https://mmbiz.qpic.cn/…" value={value} onChange={onChange}
+        aria-invalid={bad || undefined} aria-describedby={bad ? 'ws-lp-avatar-bad' : undefined} />
+      {bad ? (
+        <p id="ws-lp-avatar-bad" className="ws-lp-note is-bad" role="alert">
+          头像地址要以 https://mmbiz.qpic.cn/ 开头（公众号图库里的图）{' '}
+          <button type="button" className="ws-lp-text" onClick={onFallback}>改用默认徽章直接复制</button>
+        </p>
+      ) : null}
       <p className="ws-lp-note">
         不填就用作者首字做徽章。地址要从公众号素材库复制，
         <button type="button" className="ws-lp-text" aria-expanded={help} onClick={() => setHelp(open => !open)}>怎么拿</button>
@@ -70,7 +79,77 @@ function AvatarField({ frameRef, ready }) {
   )
 }
 
-export function LayoutPanel({ article, frameRef, info, ready, legacy = false, onSelect }) {
+const PART = { copy: null, draft: null, banner: 'banner', body: 'body' }
+const WHAT = { copy: '全文', banner: '横幅', body: '正文' }
+
+function SendSection({ info, ready, legacy, summary, open, queued, flash, drafting, onRequest, onToggle, onConfirm, onLook, confirmRef, hasBanner }) {
+  const gated = Boolean(queued)
+  const review = info?.review
+  const groups = review ? [
+    ['复制前确认', review.before],
+    ['到公众号编辑器处理', review.videos],
+    ['排版提示', review.notes],
+  ] : []
+  return (
+    <section className="ws-lp-section ws-lp-send" aria-label="发出去">
+      <button type="button" className={`ws-lp-copy${gated ? ' is-secondary' : ''}`} disabled={!ready} onClick={() => onRequest('copy')}>
+        {flash ? '已复制' : '复制全文到公众号'}
+      </button>
+      <div className="ws-lp-send-row">
+        <button type="button" className="ws-lp-push" disabled={!ready || drafting} onClick={() => onRequest('draft')}>
+          {drafting ? '推送中…' : '推送草稿箱'}
+        </button>
+        <MoreMenu label="其他复制方式" disabled={!ready} items={[
+          ...(hasBanner ? [{ label: '只复制横幅', onSelect: () => onRequest('banner') }] : []),
+          { label: '只复制正文', onSelect: () => onRequest('body') },
+          { label: '复制 Markdown', onSelect: () => onRequest('md') },
+        ]} />
+      </div>
+      {legacy ? null : (
+        <div className="ws-lp-review">
+          <button type="button" className={`ws-lp-review-row${summary.expandable ? '' : ' is-quiet'}`} aria-expanded={summary.expandable ? open : undefined}
+            disabled={!ready || !summary.expandable} onClick={onToggle}>
+            {summary.dot ? <i className="ws-lp-dot" aria-hidden="true" /> : null}
+            <span>{summary.text}</span>
+            {summary.expandable ? <span className="ws-lp-chev" aria-hidden="true">›</span> : null}
+          </button>
+          <div className="ws-lp-review-list" aria-live="polite">
+            {open ? (
+              <>
+                {groups.map(([title, items]) => (items.length ? (
+                  <div key={title} className="ws-lp-review-group">
+                    <h4>{title}</h4>
+                    <ul>
+                      {items.map((item, index) => (
+                        <li key={`${title}-${index}`}>
+                          {title === '到公众号编辑器处理' ? (
+                            <>
+                              <span>插入视频：{item}</span>
+                              <button type="button" className="ws-lp-text" disabled={!ready} onClick={() => onLook(index)}>在预览里看</button>
+                            </>
+                          ) : <span>{item}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null))}
+                {review?.stats ? <p className="ws-lp-review-stats">{review.stats}</p> : null}
+                {queued ? (
+                  <button type="button" ref={confirmRef} className="ws-lp-confirm" disabled={!ready || (queued.kind === 'draft' && drafting)} onClick={onConfirm}>
+                    {queued.kind === 'draft' ? '确认并推送草稿箱' : '确认并复制全文'}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+      {legacy ? <p className="ws-lp-note">这份排版是旧版本，重启 DSH 后可用</p> : null}
+    </section>
+  )
+}
+
+export function LayoutPanel({ article, frameRef, info, ready, legacy = false, onSelect, onLook }) {
   const pending = useStudio(s => s.pending)
   const banner = article.banner
   const job = article.job
@@ -83,13 +162,80 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
   const imageFrame = article.imageFrame ?? 'tab'
   const endMark = article.endMark ?? 'horizon'
   const paletteName = info?.palettes.find(item => item.id === info.theme)?.name
+  const bridge = () => frameRef.current?.contentWindow?.studioLayout
+  const [reviewOpen, setReviewOpen] = React.useState(false)
+  const [queued, setQueued] = React.useState(null) // { kind, fallback }：等自查确认的复制 / 推送
+  const [avatarBad, setAvatarBad] = React.useState(null) // 头像不合法时记下是哪个动作，好让「改用默认徽章」接着做
+  const [flash, setFlash] = React.useState(false)
+  const flashTimer = React.useRef(0)
+  const confirmRef = React.useRef(null)
+  React.useEffect(() => () => clearTimeout(flashTimer.current), [])
+  const summary = reviewSummary(info?.review)
+  const open = reviewOpen || Boolean(queued)
+  const collapse = () => { setReviewOpen(false); setQueued(nextPending(queued, { type: 'collapse' }).pending) }
+  React.useEffect(() => {
+    if (!open) return undefined
+    const onKey = event => { if (event.key === 'Escape') collapse() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, queued])
+  React.useEffect(() => { if (queued) confirmRef.current?.focus() }, [queued])
+  const names = () => {
+    const style = info?.styles.find(item => item.id === info.style)?.name ?? ''
+    return `${style} · ${paletteName ?? ''}`
+  }
+  // 点击到剪贴板写入之间不能 await：content() / markdown() 都是同步的
+  const perform = ({ kind, fallback }) => {
+    const studio = bridge()
+    if (!studio) return
+    if (kind === 'md') {
+      const text = studio.markdown()
+      void copyText(text, `已复制 Markdown（${text.length} 字），可以贴到朱雀做检测`, { onFail: () => setState({ manualCopy: text }) })
+      return
+    }
+    const made = studio.content(PART[kind], { fallback })
+    if (made.error) {
+      setAvatarBad({ kind })
+      document.getElementById('ws-lp-avatar')?.focus()
+      return
+    }
+    setAvatarBad(null)
+    if (kind === 'draft') {
+      void act('wechat/draft', { id: article.id, html: made.html }).then(ok => { if (ok) toast('已推送到公众号草稿箱，去后台「草稿箱」查看') })
+      return
+    }
+    void copyRichText(made.html, `已复制${WHAT[kind]}（${names()}），去公众号编辑器正文里粘贴`, { onFail: () => setState({ manualCopy: made.html }) }).then(ok => {
+      if (!ok || kind !== 'copy') return
+      setFlash(true)
+      clearTimeout(flashTimer.current)
+      flashTimer.current = setTimeout(() => setFlash(false), 1800)
+    })
+  }
+  const request = (kind, fallback = false) => {
+    if (kind === 'md' || (kind !== 'copy' && kind !== 'draft')) { perform({ kind, fallback }); return }
+    // 先校验头像，通过了才看自查拦截
+    const studio = bridge()
+    if (!studio) return
+    if (studio.content(null, { fallback }).error) { perform({ kind, fallback }); return }
+    setAvatarBad(null)
+    const next = nextPending(queued, { type: 'request', kind, fallback, gate: summary.gate })
+    setQueued(next.pending)
+    if (next.pending) setReviewOpen(true)
+    if (next.run) { setReviewOpen(false); perform(next.run) }
+  }
+  const confirm = () => {
+    const next = nextPending(queued, { type: 'confirm' })
+    setQueued(next.pending)
+    setReviewOpen(false)
+    if (next.run) perform(next.run)
+  }
 
   return (
     <aside className="ws-lp" aria-label="排版设置">
-      {/* 发出去（复制、推送、自查）：Task 4 在这里加 <Section aria-label="发出去"> */}
-      <div className="ws-lp-slot-send" data-slot="send">
-        {legacy ? <p className="ws-lp-note">这份排版是旧版本，重启 DSH 后可用</p> : null}
-      </div>
+      <SendSection info={info} ready={ready} legacy={legacy} summary={summary} open={open} queued={queued} flash={flash}
+        drafting={pending === 'wechat/draft'} hasBanner={Boolean(info?.hasBanner)} confirmRef={confirmRef}
+        onRequest={request} onConfirm={confirm} onLook={onLook}
+        onToggle={() => (open ? collapse() : setReviewOpen(true))} />
       {legacy ? null : (
         <>
           {info ? (
@@ -154,7 +300,8 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
               )}
             </div>
           </Section>
-          <AvatarField frameRef={frameRef} ready={ready} />
+          <AvatarField frameRef={frameRef} ready={ready} bad={Boolean(avatarBad)} onEdit={() => setAvatarBad(null)}
+            onFallback={() => request(avatarBad.kind, true)} />
         </>
       )}
     </aside>

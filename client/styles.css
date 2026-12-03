@@ -1616,7 +1616,38 @@ button.ws-preflight-item:hover { background: var(--hover); }
 .ws-lp-steps { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: var(--ink2); }
 .ws-lp-steps code { font-size: 11px; }
 .ws-lp-chip:focus-visible, .ws-lp-swatch:focus-visible, .ws-lp-switch:focus-visible, .ws-lp-text:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.ws-lp-slot-send:empty { display: none; }
+.ws-lp-send { display: flex; flex-direction: column; gap: 10px; }
+.ws-lp-copy, .ws-lp-confirm { width: 100%; height: 44px; padding: 0 16px; border: 1px solid var(--primary); border-radius: 10px; background: var(--primary); color: var(--on-primary); font-size: 14px; font-weight: 600; transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.ws-lp-confirm { height: 40px; margin-top: 10px; font-size: 13px; }
+.ws-lp-copy:hover:not(:disabled), .ws-lp-confirm:hover:not(:disabled) { opacity: .88; }
+.ws-lp-copy.is-secondary { border-color: var(--line); background: var(--card); color: var(--ink); font-weight: 400; }
+.ws-lp-copy.is-secondary:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); opacity: 1; }
+.ws-lp-copy:disabled, .ws-lp-confirm:disabled, .ws-lp-push:disabled { opacity: .55; cursor: default; }
+.ws-lp-send-row { display: flex; gap: 8px; }
+.ws-lp-push { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font-size: 13px; transition: border-color var(--dur-fast) var(--ease-out); }
+.ws-lp-push:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }
+.ws-lp-send-row .ws-prep-menu-wrap { flex: none; }
+.ws-lp-send-row .ws-sk-more { width: 44px; height: 40px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.ws-lp-send-row .ws-sk-more:hover:not(:disabled), .ws-lp-send-row .ws-sk-more[aria-expanded="true"] { border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); background: var(--hover); }
+.ws-lp-send-row .ws-sk-more:disabled { opacity: .55; cursor: default; }
+.ws-lp-copy:focus-visible, .ws-lp-confirm:focus-visible, .ws-lp-push:focus-visible, .ws-lp-review-row:focus-visible, .ws-lp-send-row .ws-sk-more:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ws-lp-review-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: 13px; text-align: left; }
+.ws-lp-review-row > span:first-of-type { flex: 1; min-width: 0; }
+.ws-lp-review-row.is-quiet { color: var(--ink2); }
+.ws-lp-review-row:disabled { cursor: default; }
+.ws-lp-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); }
+.ws-lp-chev { flex: none; color: var(--ink2); transition: transform var(--dur-fast) var(--ease-out); }
+.ws-lp-review-row[aria-expanded='true'] .ws-lp-chev { transform: rotate(90deg); }
+.ws-lp-review-group { margin-top: 10px; }
+.ws-lp-review-group h4 { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--ink2); }
+.ws-lp-review-group ul { margin: 0; padding: 0; list-style: none; }
+.ws-lp-review-group li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.ws-lp-review-group li .ws-lp-text { flex: none; }
+.ws-lp-review-stats { margin: 10px 0 0; font-size: 12px; color: var(--ink2); }
+.ws-lp-note.is-bad { color: var(--bad); }
+.ws-lp-note.is-bad .ws-lp-text { color: var(--bad); text-decoration: underline; text-underline-offset: 3px; }
+.ws-lp-input[aria-invalid='true'] { border-color: var(--bad); }
+.ws-lp-manual { width: 100%; min-height: 220px; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; line-height: 1.5; resize: vertical; }
 @container (max-width: 1080px) {
   .ws-layout { flex: none; display: block; }
   .ws-lp-stage { height: min(80vh, 900px); }

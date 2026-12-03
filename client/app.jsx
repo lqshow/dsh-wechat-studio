@@ -1258,7 +1258,27 @@ function LayoutView({ article, brand, mp }) {
       // The frame is replaced when a new preview arrives.
     }
   }
-  const connect = () => { syncOptions(); readInfo() }
+  // iframe 里的点击和按键到不了成稿台的文档：转发过来，让「···」菜单点外面就关、Esc 也能关菜单和自查
+  const forwardEvents = () => {
+    const doc = frame.current?.contentDocument
+    if (!doc) return
+    doc.addEventListener('pointerdown', () => document.dispatchEvent(new Event('pointerdown', { bubbles: true })))
+    doc.addEventListener('keydown', event => {
+      if (event.key === 'Escape') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+  }
+  const connect = () => { forwardEvents(); syncOptions(); readInfo() }
+  const lookAt = React.useRef(null)
+  const onLook = index => {
+    if (previewMode === 'article') frame.current?.contentWindow?.studioLayout?.focusVideo(index)
+    else { lookAt.current = index; setPreviewMode('article') }
+  }
+  React.useEffect(() => {
+    if (previewMode !== 'article' || lookAt.current == null) return
+    const index = lookAt.current
+    lookAt.current = null
+    frame.current?.contentWindow?.studioLayout?.focusVideo(index)
+  }, [previewMode])
   React.useLayoutEffect(() => {
     syncOptions()
     const iframe = frame.current
@@ -1319,7 +1339,7 @@ function LayoutView({ article, brand, mp }) {
         </div>
         {previewMode === 'feed' ? <FeedCardPreview article={article} brand={brand} mp={mp} lead={modeSwitch} /> : null}
       </div>
-      <LayoutPanel article={article} frameRef={frame} info={info && picked ? { ...info, ...picked } : info} ready={ready && !picked} legacy={legacy} onSelect={onSelect} />
+      <LayoutPanel key={article.id} article={article} frameRef={frame} onLook={onLook} info={info && picked ? { ...info, ...picked } : info} ready={ready && !picked} legacy={legacy} onSelect={onSelect} />
     </div>
   )
 }
@@ -2858,6 +2878,36 @@ function AntigravityCollabDialog({ req }) {
   )
 }
 
+function ManualCopyDialog({ text }) {
+  const area = React.useRef(null)
+  const close = () => setState({ manualCopy: null })
+  React.useEffect(() => {
+    area.current?.focus()
+    area.current?.select()
+    const onKey = event => {
+      if (event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault()
+        event.stopPropagation()
+        close()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+  return (
+    <div className="ws-scrim" style={{ zIndex: 90 }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+      <div className="ws-dialog" role="dialog" aria-modal="true" aria-label="浏览器没让我写剪贴板，请手动复制" style={{ maxWidth: 520 }}>
+        <h2 className="ws-dialog-title">浏览器没让我写剪贴板，请手动复制</h2>
+        <p className="ws-lp-note">已全选，按 ⌘C / Ctrl+C。</p>
+        <textarea ref={area} className="ws-lp-manual" readOnly value={text} aria-label="待复制的内容" onFocus={e => e.target.select()} />
+        <div className="ws-dialog-foot">
+          <button type="button" className="ws-btn is-primary" onClick={close}>关闭</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function ConfirmDialog({ req }) {
   React.useEffect(() => {
     const onKey = event => {
@@ -4091,6 +4141,7 @@ export function Studio({ onOpenPlugin }) {
   const paperHome = useStudio(s => s.paperHome)
   const dialog = useStudio(s => s.dialog)
   const confirmDialog = useStudio(s => s.confirmDialog)
+  const manualCopy = useStudio(s => s.manualCopy)
   const collabDialog = useStudio(s => s.collabDialog)
   const collabWatch = useStudio(s => s.collabWatch)
   const customCoverWizard = useStudio(s => s.customCoverWizard)
@@ -4150,6 +4201,7 @@ export function Studio({ onOpenPlugin }) {
       {collabDialog ? <AntigravityCollabDialog req={collabDialog} /> : null}
       {collabWatch ? <CollabWatchBar watch={collabWatch} /> : null}
       {confirmDialog ? <ConfirmDialog req={confirmDialog} /> : null}
+      {manualCopy != null ? <ManualCopyDialog text={manualCopy} /> : null}
       <QuickCaptureModal />
       {toastMounted && toastItem ? (
         <div key={toastItem.at} className={`ws-toast ${toastItem.error ? 'is-error' : ''}${toastClosing ? ' is-closing' : ''}`} role="status">
