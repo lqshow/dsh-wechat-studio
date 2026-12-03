@@ -2815,7 +2815,7 @@ body[data-ds-dark-theme] .ws-sheet.is-flag .ws-no { color: #b3312a; }
 .ws-sec-head { display: flex; align-items: center; justify-content: space-between; }
 .ws-choice { min-height: 40px; padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); overflow-wrap: anywhere; }
 .ws-choice:hover { background: var(--hover); }
-.ws-choice.is-on { border-color: var(--ink); background: var(--hover); font-weight: 600; }
+.ws-choice.is-on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .ws-steps { display: flex; flex-direction: column; gap: 8px; counter-reset: ws-step; }
 .ws-steps li { position: relative; padding-left: 26px; font-size: 13px; counter-increment: ws-step; }
 .ws-steps li::before { content: counter(ws-step); position: absolute; left: 0; top: 8px; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); font-size: 11px; line-height: 16px; text-align: center; color: var(--ink2); }
@@ -6563,7 +6563,7 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   background: var(--card);
 }
 .ws-findbar-input:focus-within {
-  border-color: var(--accent);
+  border-color: var(--ink2);
 }
 .ws-findbar-input input {
   flex: 1;
@@ -6589,9 +6589,9 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   color: var(--ink);
 }
 .ws-findbar-flag.is-on {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--line);
 }
 .ws-findbar-count {
   min-width: 96px;
@@ -6614,8 +6614,8 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
   font-size: 12.5px;
 }
 .ws-row.is-search-hit .ws-sheet {
-  box-shadow: inset 3px 0 0 var(--accent);
-  background: color-mix(in srgb, var(--accent) 5%, var(--paper));
+  box-shadow: none;
+  background: color-mix(in srgb, var(--ink) 4%, #fff);
 }
 
 /* \u6539\u7A3F\u5BF9\u8BDD\u5FEB\u6377\u6307\u4EE4\u80F6\u56CA */
