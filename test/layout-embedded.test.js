@@ -39,3 +39,10 @@ test('嵌入模式不读写 lq_layout_panel / lq_layout_style / lq_layout_theme'
     for (const l of hits) assert.match(l, /EMBED/, `${key} 的读写没有被 EMBED 判断包住`)
   }
 })
+
+test('studioLayout 在 studio-options-ready 派发之前就已定义', () => {
+  const bridge = embedded.indexOf('window.studioLayout=')
+  const ready = embedded.indexOf('studio-options-ready')
+  assert.ok(bridge >= 0 && ready >= 0)
+  assert.ok(bridge < ready)
+})

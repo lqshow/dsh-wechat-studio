@@ -1658,6 +1658,19 @@ function pick(k){selectLayout(style,k)}
 function pickS(k){selectLayout(k,theme)}
 G.addEventListener('input',()=>{ls('lq_banner_gif',G.value.trim());render()});
 render();booted=true;
+const videoSlots=()=>[...document.querySelectorAll('#pv [data-video-slot]')];
+window.studioLayout={
+  info:()=>({styles:Object.keys(D.styles).map(id=>({id,name:D.style_names[id],desc:D.style_desc[id]})),
+    palettes:Object.keys(D.palette).map(id=>({id,name:D.names[id],color:D.palette[id].main})),
+    style,theme,hasBanner:Boolean(parts('').banner),
+    review:{before:D.review?.before||[],notes:D.review?.notes||[],videos:videoSlots().map(el=>el.dataset.videoSlot),stats:D.review?.stats||''}}),
+  select:(nextStyle,nextTheme)=>selectLayout(nextStyle,nextTheme),
+  content:(part,{fallback}={})=>{const p=contentFor(part,fallback===true);return p?{html:part?p[part]:fullHtml(p)}:{error:'avatar'}},
+  markdown:()=>D.md||'',
+  avatar:()=>G.value.trim(),
+  setAvatar:url=>{G.value=url;ls('lq_banner_gif',G.value.trim());render()},
+  focusVideo:index=>{const el=videoSlots()[index];if(el){el.tabIndex=-1;el.focus({preventScroll:true});el.scrollIntoView({block:'center'})}},
+};
 if(D.studio_options){
   const options=D.studio_options;
   window.setStudioOptions({...options,busy:true,followPending:true,
@@ -1701,19 +1714,6 @@ async function pushDraft(b,confirmed=false,fallback=false){const p=need(null,fal
   if(ok){b.classList.add('ok');flash(b,'已推送 ✓');setTimeout(()=>b.classList.remove('ok'),1800);showToast('✓ 已推送到公众号草稿箱，去后台「草稿箱」查看')}
   else msg('推送没有成功，看页面上的提示',false)}
 document.getElementById('push-draft').onclick=()=>pushDraft(document.getElementById('push-draft'));
-const videoSlots=()=>[...document.querySelectorAll('#pv [data-video-slot]')];
-window.studioLayout={
-  info:()=>({styles:Object.keys(D.styles).map(id=>({id,name:D.style_names[id],desc:D.style_desc[id]})),
-    palettes:Object.keys(D.palette).map(id=>({id,name:D.names[id],color:D.palette[id].main})),
-    style,theme,hasBanner:Boolean(parts('').banner),
-    review:{before:D.review?.before||[],notes:D.review?.notes||[],videos:videoSlots().map(el=>el.dataset.videoSlot),stats:D.review?.stats||''}}),
-  select:(nextStyle,nextTheme)=>selectLayout(nextStyle,nextTheme),
-  content:(part,{fallback}={})=>{const p=contentFor(part,fallback===true);return p?{html:part?p[part]:fullHtml(p)}:{error:'avatar'}},
-  markdown:()=>D.md||'',
-  avatar:()=>G.value.trim(),
-  setAvatar:url=>{G.value=url;ls('lq_banner_gif',G.value.trim());render()},
-  focusVideo:index=>{const el=videoSlots()[index];if(el){el.tabIndex=-1;el.focus({preventScroll:true});el.scrollIntoView({block:'center'})}},
-};
 </script></body></html>`
 
 const ORDER = ['图片', '图注', '视频占位', '动画卡', '滑动卡']
