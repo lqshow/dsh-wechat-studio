@@ -67,34 +67,3 @@ export function compareArticle(detail, details, days) {
     shareMedian: shareRates.length >= 3 ? median(shareRates) : null,
   }
 }
-
-export function reviewHighlights(details, range) {
-  const recent = [...details].sort((a, b) => b.importedAt.localeCompare(a.importedAt))
-  const seen = new Set()
-  const highlights = new Map()
-  for (const detail of recent) {
-    if (!detail.articleKey || seen.has(detail.articleKey) || !detail.topic) continue
-    if (range && (detail.publishedAt < range.from || detail.publishedAt > range.to)) continue
-    const score = compareArticle(detail, details, 7)
-    const { current, readsMedian, shareMedian, peers } = score
-    if (current?.shareRate == null || readsMedian == null || shareMedian == null) continue
-    seen.add(detail.articleKey)
-    const reads = current.reads - readsMedian
-    const shares = current.shareRate - shareMedian
-    let kind
-    if (reads > 0 && shares > 0) kind = 'followup'
-    else if (reads < 0 && shares > 0) kind = 'angle'
-    else if (reads > 0 && shares < 0) kind = 'opening'
-    else if (reads < 0 && shares < 0) kind = 'review'
-    if (!kind) continue
-    const comparable = peers.filter(row => row.score.shareRate != null)
-    const peer = comparable.sort((a, b) => kind === 'opening'
-      ? b.score.shareRate - a.score.shareRate || b.score.reads - a.score.reads
-      : b.score.reads - a.score.reads)[0]
-    const strength = Math.abs(shares)
-    if (strength > (highlights.get(kind)?.strength ?? -1)) {
-      highlights.set(kind, { kind, detail, peerKey: peer.item.key, reads, shares, strength, count: score.shareCount })
-    }
-  }
-  return ['followup', 'angle', 'opening', 'review'].flatMap(kind => highlights.has(kind) ? [highlights.get(kind)] : [])
-}

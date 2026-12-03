@@ -1,17 +1,16 @@
-// 复盘页：导入公众号后台导出 → 数字卡 / 趋势 / 写法对比 / 星期热力 / 规则 / 文章卡。
+// 复盘页：导入公众号后台导出 → 概况 / 本期文章（就地诊断）/ 趋势 / 写法对比 / 星期热力 / 规则。
 // 只渲染导出里真有的指标；单篇阅读是导出窗口内的合计。显示名都由数据层算好，这里不引服务端模块。
 import React from 'react'
-import { articleWindow, compareArticle, diagnoseArticle, reviewHighlights } from './article-score.js'
-import { HOOKS, HOOK_IDS } from '../src/article.js'
-import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsight, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setInsightHook, setState, useStudio } from './state.js'
-import { apiUrl } from './runtime.js'
+import { articleWindow, compareArticle, diagnoseArticle } from './article-score.js'
+import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsight, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setState, useStudio } from './state.js'
 import { AnimatedNumber, SlidingTabs, useDialogClose } from './motion.jsx'
+import { STAGE_ACTIONS, articleVerdicts, overviewLine, scoreFeedback } from './review-model.js'
+import { ArticleList } from './review-articles.jsx'
 
 const ICONS = {
   upload: 'M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10',
   close: 'M4 4l8 8M12 4l-8 8',
   check: 'M3 8.5l3.2 3.2L13 5',
-  insights: 'M2.5 13.5h11M3.5 10.5l3-3.5 2.5 2 4-5',
 }
 function Icon({ name, size = 16 }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[name]} /></svg>
@@ -39,45 +38,6 @@ function Grid({ max }) {
       <text x={PLOT.l - 6} y={y + 3} textAnchor="end" className="ws-ins-axis">{fmt(Math.round(max * f))}</text>
     </g>
   })
-}
-
-function ArticleBars({ rows }) {
-  const [activeKey, setActiveKey] = React.useState(null)
-  if (!rows.length) return <p className="ws-muted ws-small">这个范围里没有文章。</p>
-  const max = Math.max(1, ...rows.map(r => r.reads))
-  const step = plotW / rows.length
-  const barW = Math.min(34, step * 0.62)
-  const labelEvery = Math.ceil(rows.length / 8)
-  const activeIndex = rows.findIndex(row => row.key === activeKey)
-  const active = rows[activeIndex]
-  const topChannel = active && Object.entries(active.channels ?? {}).sort((a, b) => b[1] - a[1])[0]
-  return (
-    <div className="ws-ins-trend-interactive" onPointerLeave={() => setActiveKey(null)}>
-    <svg viewBox={`0 0 ${PLOT.w} ${PLOT.h}`} className={`ws-ins-svg${active ? ' has-active' : ''}`} role="img" aria-label="每篇文章的阅读柱状图">
-      <Grid max={max} />
-      {rows.map((r, i) => {
-        const x = PLOT.l + step * (i + 0.5)
-        const y = yOf(r.reads, max)
-        return <g key={r.key}>
-          <rect x={x - barW / 2} y={y} width={barW} height={PLOT.t + plotH - y} rx="2"
-            className={`ws-ins-bar${r.matched ? '' : ' is-unmatched'}${r.key === activeKey ? ' is-active' : ''}`} />
-          {i % labelEvery === 0 ? <text x={x} y={PLOT.h - 8} textAnchor="middle" className="ws-ins-axis">{shortDate(r.publishedAt)}</text> : null}
-          <rect x={x - step / 2} y={PLOT.t} width={step} height={plotH} fill="transparent"
-            onPointerEnter={() => setActiveKey(r.key)} onClick={() => setActiveKey(r.key)} />
-        </g>
-      })}
-    </svg>
-    {active ? <div className="ws-ins-trend-tooltip ws-ins-article-tooltip" style={{ '--trend-x': `${(PLOT.l + step * (activeIndex + .5)) / PLOT.w * 100}%` }}>
-      <strong>{active.title}</strong>
-      <dl>
-        <div><dt>发表日期</dt><dd>{active.publishedAt}</dd></div>
-        <div><dt>{active.hasTotal ? '阅读人数' : '渠道阅读合计'}</dt><dd>{fmt(active.reads)}</dd></div>
-        {active.share != null ? <div><dt>阅读人数占比</dt><dd>{formatShare(active.share)}</dd></div> : null}
-        {topChannel ? <div><dt>{topChannel[0]}渠道阅读</dt><dd>{fmt(topChannel[1])}</dd></div> : null}
-      </dl>
-    </div> : null}
-    </div>
-  )
 }
 
 function TrafficSources({ daily }) {
@@ -230,54 +190,7 @@ function WeekdayHeat({ rows }) {
   )
 }
 
-// ---------- 文章卡 / 未匹配 ----------
-
-function HookSelect({ row }) {
-  return (
-    <label className="ws-ins-hook" title={row.hookSource === 'draft' ? '钩子来自稿件，改这里会覆盖' : '手动标注钩子'}>
-      <select value={row.hook ?? ''} onChange={e => setInsightHook(row.key, e.target.value || null)} aria-label={`给《${row.title}》标钩子`}>
-        <option value="">未记录</option>
-        {HOOK_IDS.map(id => <option key={id} value={id}>{id} · {HOOKS[id]}</option>)}
-      </select>
-    </label>
-  )
-}
-
-function ArticleCard({ row, drafts, details, onDetail }) {
-  const [failed, setFailed] = React.useState(false)
-  const cover = row.coverId && row.articleId && !failed
-    ? apiUrl(`cover/image?${new URLSearchParams({ id: row.articleId, asset: row.coverId })}`) : null
-  return (
-    <article className={`ws-ins-card${row.matched ? '' : ' is-unmatched'}`}>
-      <div className="ws-ins-card-art">
-        {cover ? <img src={cover} alt="" loading="lazy" onError={() => setFailed(true)} /> : <span aria-hidden="true">{row.title}</span>}
-      </div>
-      <div className="ws-ins-card-body">
-        <strong className="ws-ins-card-title">{row.title}</strong>
-        <span className="ws-muted ws-small">{row.publishedAt}{row.matched ? '' : ' · 未匹配'}</span>
-        <div className="ws-ins-card-metrics">
-          <div className="ws-ins-card-reads"><b>{fmt(row.reads)}</b><span>{row.hasTotal ? '窗口内阅读人数' : '窗口内渠道阅读合计'}</span></div>
-          {row.share != null ? <div className="ws-ins-card-reads"><b>{formatShare(row.share)}</b><span>阅读人数占比</span></div> : null}
-        </div>
-        {details.map(detail => <button type="button" className="ws-btn" key={detail.key} onClick={() => onDetail(detail.key)}>查看数据明细{details.length > 1 ? ` · ${detail.window?.from ?? detail.fileName}` : ''}</button>)}
-        <div className="ws-ins-tags">
-          <HookSelect row={row} />
-          <span className={`ws-ins-tag${row.banner ? '' : ' is-none'}`}>{row.bannerName ?? '横幅未记录'}</span>
-          <span className={`ws-ins-tag${row.skin ? '' : ' is-none'}`}>{row.skinName ?? '皮肤未记录'}</span>
-        </div>
-        {!row.matched ? (
-          <label className="ws-ins-match">
-            <span className="ws-muted ws-small">对应稿件</span>
-            <select value="" onChange={e => e.target.value && matchInsight(row.key, e.target.value)} aria-label={`给《${row.title}》选对应稿件`}>
-              <option value="">手动选一篇…</option>
-              {drafts.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
-          </label>
-        ) : null}
-      </div>
-    </article>
-  )
-}
+// ---------- 未匹配 ----------
 
 function UnmatchedList({ rows, drafts }) {
   if (!rows.length) return null
@@ -373,44 +286,10 @@ function RuleDialog({ preview, pending }) {
 
 const RANGES = [['7', '近 7 天'], ['30', '近 30 天'], ['all', '全部']]
 
-const REVIEW_LABELS = {
-  followup: '值得写续篇', angle: '值得换个切口', opening: '优先检查开头', review: '回看选题和正文',
-}
-
-function ReviewHighlights({ details, rows, range, onOpen, onImport }) {
-  const highlights = reviewHighlights(details, range)
-  const scopedDetails = details.filter(detail => !range || !detail.publishedAt ||
-    (detail.publishedAt >= range.from && detail.publishedAt <= range.to))
-  const linked = new Set(details.map(detail => detail.articleKey))
-  const missing = rows.filter(row => !linked.has(row.key))
-  const untagged = scopedDetails.filter(detail => !detail.topic)
-  const unlinked = scopedDetails.filter(detail => !detail.articleKey)
-  return <section className="ws-ins-block ws-ins-highlights">
-    <div className="ws-ins-block-head"><h3>本期值得看的文章</h3><span className="ws-muted ws-small">发表后 7 天 · 与同题材历史稿比较</span></div>
-    {highlights.length ? <div className="ws-ins-highlight-grid">
-      {highlights.map(({ kind, detail, peerKey, reads, shares, count }) => <article key={kind}>
-        <span className="ws-ins-highlight-label">{REVIEW_LABELS[kind]}</span>
-        <strong>{detail.title}</strong>
-        <p className="ws-muted ws-small">比同类中位数{reads > 0 ? '多' : '少'} {fmt(Math.abs(reads))} 阅读日累计，分享比例{shares > 0 ? '高' : '低'} {Math.abs(shares) < 0.0001 ? '不到 0.01' : (Math.abs(shares) * 100).toFixed(2)} 个百分点（{count} 篇分享样本）。</p>
-        <button type="button" className="ws-btn" onClick={() => onOpen(detail.key, 'score', peerKey)}>看对照</button>
-      </article>)}
-    </div> : <p className="ws-muted ws-small">本期暂无推荐。同题材至少需要 4 篇具备完整前 7 天阅读与分享数据的文章。每篇使用其余文章作为参照。</p>}
-    {missing.length || untagged.length || unlinked.length ? <details>
-      <summary>补齐复盘资料 <span className="ws-muted ws-small">{missing.length} 篇缺已关联明细 · {untagged.length} 份待标题材 · {unlinked.length} 份待关联</span></summary>
-      <div className="ws-ins-highlight-gaps">
-        {missing.length ? <div><strong>缺已关联的单篇明细</strong><ul>{missing.map(row => <li key={row.key}>{row.title}</li>)}</ul>
-          <button type="button" className="ws-btn" onClick={onImport}>导入单篇明细</button></div> : null}
-        {untagged.length ? <div><strong>待标题材</strong>{untagged.map(detail => <button type="button" key={detail.key} className="ws-link" onClick={() => onOpen(detail.key, 'score')}>{detail.title}</button>)}</div> : null}
-        {unlinked.length ? <div><strong>待关联趋势卡片</strong>{unlinked.map(detail => <button type="button" key={detail.key} className="ws-link" onClick={() => onOpen(detail.key, 'link')}>{detail.title}</button>)}</div> : null}
-      </div>
-    </details> : null}
-  </section>
-}
-
 export const EXPERIMENT_RESULTS = { repeat: '值得再试', observe: '继续观察', stop: '到此为止' }
 
-function ExperimentCard({ experiment, source, details, drafts, pending, onSaved, reveal }) {
-  const [action, setAction] = React.useState(experiment?.action ?? '')
+function ExperimentCard({ experiment, source, details, drafts, pending, onSaved, reveal, initialAction }) {
+  const [action, setAction] = React.useState(experiment ? experiment.action ?? '' : initialAction ?? '')
   const [draftId, setDraftId] = React.useState(experiment?.draftId ?? '')
   const [saved, setSaved] = React.useState(false)
   const cardRef = React.useRef(null)
@@ -484,15 +363,9 @@ function Scorecard({ detail, details, drafts, experiments, pending, initialPeer,
   const { current, peers, readsMedian, shareMedian, shareCount } = compareArticle(detail, details, days)
   const peer = peers.find(row => row.item.key === peerKey)
   const percent = value => value == null ? '—' : `${(value * 100).toFixed(2)}%`
-  const aboveReads = readsMedian != null && current?.reads > readsMedian
-  const belowReads = readsMedian != null && current?.reads < readsMedian
-  const aboveShare = shareMedian != null && current?.shareRate != null && current.shareRate > shareMedian
-  const belowShare = shareMedian != null && current?.shareRate != null && current.shareRate < shareMedian
-  let feedback = '对照同类稿的标题和开头，挑一个差异留到下一篇验证。'
-  if (aboveReads && aboveShare) feedback = '阅读和分享比例均高于同类中位数。可以从这篇的读者需求出发，试写一篇续篇。'
-  else if (belowReads && aboveShare) feedback = '阅读低于同类中位数，分享比例高于中位数。下一篇可保留核心内容，试一个更具体的标题切口。'
-  else if (aboveReads && belowShare) feedback = '阅读高于同类中位数，分享比例偏低。对照开头兑现标题承诺的速度，以及正文有没有读者愿意转给别人的结果。'
-  else if (belowReads && belowShare) feedback = '阅读和分享比例都低于同类中位数。先和一篇表现较好的同类稿比选题切口，再决定是否继续写这个题。'
+  const readsSign = readsMedian == null || current?.reads == null ? 0 : Math.sign(current.reads - readsMedian)
+  const shareSign = shareMedian == null || current?.shareRate == null ? 0 : Math.sign(current.shareRate - shareMedian)
+  const feedback = scoreFeedback(readsSign, shareSign)
   const column = (item, score) => <>
     <strong>{item.title}</strong>
     <p>阅读日累计 {fmt(score.reads)} · 分享比例 {percent(score.shareRate)}</p>
@@ -551,18 +424,18 @@ function ArticleDiagnosis({ detail }) {
         ['公众号消息阅读人数', data.opened], ['送达人数', data.delivered],
       ],
       note: data.openRate == null ? '有效的送达人数和消息阅读人数齐全时可计算打开比例。' : '计算口径为公众号消息阅读人数 ÷ 送达人数。',
-      action: data.openRate == null ? null : '下一篇同题材稿可以只改标题的具体承诺，再观察公众号消息打开比例。',
+      action: data.openRate == null ? null : STAGE_ACTIONS.open,
     },
     {
       title: '读下去', source: '单篇明细 · 数据概况',
       metrics: [['完读率', data.completion == null ? null : formatShare(data.completion)],
         ['平均停留时长', data.duration == null ? null : `${fmt(data.duration)} 秒`]],
-      action: '回看首屏在哪一段交付标题承诺的结果。下一篇可以把结果提前，再结合篇幅看完读与停留。',
+      action: STAGE_ACTIONS.read,
     },
     {
       title: '分享与关注', source: '单篇明细 · 数据概况',
       metrics: [['阅读人数', data.reads], ['分享人数', data.shares], ['新增关注人数', data.follows]],
-      action: '先选一个目标验证。想提高分享，可以试一张可转发的步骤图。想增加关注，可以在文末说清系列下一篇会解决什么问题。',
+      action: STAGE_ACTIONS.share,
     },
   ]
   return <div className="ws-ins-diagnosis">
@@ -661,6 +534,7 @@ export function InsightsView() {
   const preview = useStudio(s => s.insightsRulePreview)
   const [sort, setSort] = React.useState('reads')
   const [filter, setFilter] = React.useState(null)
+  const [openKey, setOpenKey] = React.useState(null)
   const [detailView, setDetailView] = React.useState(null)
   const openDetail = (key, section, peer, experiment) => setDetailView({ key, section, peer, experiment })
   const fileRef = React.useRef(null)
@@ -672,44 +546,40 @@ export function InsightsView() {
     openDetail(insightsOpen.key, insightsOpen.section, null, insightsOpen.experiment)
     setState({ insightsOpen: null })
   }, [insightsOpen, insights])
+  const verdicts = React.useMemo(() => insights?.articles ? articleVerdicts(insights.articles, insights.details ?? []) : new Map(), [insights])
 
   const pick = (dimension, id) => setFilter(cur => (cur && cur.dimension === dimension && cur.id === id ? null : { dimension, id }))
   const onFile = e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) importInsights(file) }
+  const chooseFile = () => fileRef.current?.click()
+  const importing = pending === 'insights/import'
 
   const head = (
-    <header className="ws-dh-masthead">
-      <div className="ws-dh-masthead-left">
-        <span className="ws-dh-kicker">ANALYTICS &amp; REVIEW · 数据复盘</span>
-        <div className="ws-dh-title-row">
-          <h1>复盘</h1>
-          <p className="ws-dh-dateline"><span>单篇阅读为导出窗口内合计，非历史总阅读</span></p>
-        </div>
-      </div>
-      <div className="ws-ins-tools">
-        <button type="button" className="ws-btn is-primary" disabled={pending === 'insights/import'} onClick={() => fileRef.current?.click()}>
-          <Icon name="upload" size={15} />{pending === 'insights/import' ? '导入中…' : '导入数据'}
+    <header className="ws-review-bar">
+      <span className="ws-review-wordmark">复盘</span>
+      <div className="ws-review-tools">
+        {insights?.tendency ? <SlidingTabs activeKey={range} className="ws-tabs ws-review-tabs" role="group" aria-label="文章发表范围">
+          {RANGES.map(([id, label]) => <button type="button" key={id} className={range === id ? 'is-on' : ''} aria-pressed={range === id}
+            onClick={() => { setFilter(null); setOpenKey(null); loadInsights(id) }}>{label}</button>)}
+        </SlidingTabs> : null}
+        <button type="button" className="ws-review-btn" disabled={importing} onClick={chooseFile}>
+          <Icon name="upload" size={15} />{importing ? '导入中…' : '导入数据'}
         </button>
         <input ref={fileRef} type="file" accept=".xls" hidden onChange={onFile} />
       </div>
     </header>
   )
+  const shell = children => <main className="ws-review"><div className="ws-review-shell">{head}{children}</div></main>
 
-  if (!insights && !insightsError) return <main className="ws-page"><div className="ws-dh-shell ws-ins">{head}<div className="ws-center"><span className="ws-shimmer">正在读取复盘数据…</span></div></div></main>
-  if (!insights) return <main className="ws-page"><div className="ws-dh-shell ws-ins">{head}<div className="ws-center"><p className="ws-muted">读取失败：{insightsError}</p><button type="button" className="ws-btn" onClick={() => loadInsights()}>重试</button></div></div></main>
-
+  if (!insights && !insightsError) return shell(<p className="ws-review-status"><span className="ws-shimmer">正在读取复盘数据…</span></p>)
+  if (!insights) return shell(<p className="ws-review-status">读取失败：{insightsError}<button type="button" className="ws-review-btn" onClick={() => loadInsights()}>重试</button></p>)
   if (!insights.hasData) {
-    return (
-      <main className="ws-page">
-        <div className="ws-dh-shell ws-ins">
-          {head}
-          <div className="ws-ins-onboard">
-            <Icon name="insights" size={28} />
-            <h2>先导入一份后台导出</h2>
-            <p>在公众号后台导出「数据趋势」「用户增长」或某篇文章的「数据明细」，再选择对应的 .xls 文件。</p>
-          </div>
-        </div>
-      </main>
-    )
+    return shell(<section className="ws-review-onboard">
+      <h1>先导入一份后台导出</h1>
+      <p>在公众号后台导出「数据趋势」「用户增长」或某篇文章的「数据明细」，再选择对应的 .xls 文件。</p>
+      <button type="button" className="ws-review-btn is-primary" disabled={importing} onClick={chooseFile}>
+        <Icon name="upload" size={15} />{importing ? '导入中…' : '导入数据'}
+      </button>
+    </section>)
   }
 
   const { cards, tendency, growth } = insights
@@ -720,109 +590,82 @@ export function InsightsView() {
   let rows = insights.articles
   if (filter) rows = rows.filter(r => (filter.dimension === 'skin' ? (r.skin ? `${r.skin.style}/${r.skin.theme}` : null) : r[filter.dimension]) === filter.id)
   rows = [...rows].sort(sort === 'reads' ? (a, b) => b.reads - a.reads : (a, b) => a.publishedAt.localeCompare(b.publishedAt) || b.reads - a.reads)
+  const overview = overviewLine({ count: cards.withReads, avgReads: cards.avgReads, range, verdicts, hasTendency: Boolean(tendency) })
 
   const numCards = [
-    ['已发篇数', cards.published, '窗口内账号发表'],
-    ['总阅读', cards.reads, '窗口内每日合计'],
-    ['分享', cards.shares, '账号每日合计'],
-    ['收藏', cards.favorites, '账号每日合计'],
-    ...(growth ? [['净增关注', cards.netFollows, `${growth.window.from} 至 ${growth.window.to}`], ['期末累计关注', cards.totalFollows, growth.window.to]] : []),
+    ['已发篇数', cards.published],
+    ['总阅读', cards.reads],
+    ['分享', cards.shares],
+    ['收藏', cards.favorites],
+    ...(growth ? [['净增关注', cards.netFollows], ['期末累计关注', cards.totalFollows]] : []),
   ].filter(([, value]) => value != null)
 
-  return (
-    <main className="ws-page">
-      <div className="ws-dh-shell ws-ins">
-        {head}
-      <ReviewHighlights details={details} rows={insights.articles} range={range === 'all' ? null : insights.articleRange}
-        onOpen={openDetail} onImport={() => fileRef.current?.click()} />
-      {experiments.length ? <section className="ws-ins-block ws-ins-experiments">
-        <details open><summary>写作尝试 <span className="ws-muted ws-small">{experiments.length} 条</span></summary>
-          <div className="ws-ins-experiment-list">{experiments.map(item => {
-            const source = details.find(detail => detail.key === item.sourceKey)
-            const draft = insights.drafts.find(row => row.id === item.draftId)
-            return <div key={item.id}>
-              <strong>{item.action}</strong>
-              <span className="ws-muted ws-small">{draft?.title ?? '待关联稿件'} · {EXPERIMENT_RESULTS[item.result] ?? '待复盘'}</span>
-              {source ? <button className="ws-link" type="button" onClick={() => openDetail(source.key, 'score', null, item.id)}>查看尝试</button> : null}
+  return shell(<>
+    <section className="ws-review-summary" aria-label="本期概况">
+      {tendency ? <span className="ws-review-dateline">{tendency.window.from} — {tendency.window.to} · 阅读统计导入于 {stamp(tendency.importedAt)}</span> : null}
+      <h1 className="ws-review-headline">{overview.first}{overview.first && overview.second ? <br /> : null}{overview.second ? <span>{overview.second}</span> : null}</h1>
+      {tendency && numCards.length ? <dl className="ws-review-nums">
+        {numCards.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><AnimatedNumber value={Number(value)} format={fmt} /></dd></div>)}
+      </dl> : null}
+    </section>
+    <div className="ws-review-body">
+      <div className="ws-review-main">
+        {tendency ? <ArticleList rows={rows} verdicts={verdicts} drafts={insights.drafts} sort={sort} onSort={setSort}
+          filterGroup={filterGroup} onClearFilter={() => setFilter(null)} openKey={openKey} onToggle={setOpenKey}
+          onOpenDetail={key => openDetail(key)} onImport={chooseFile}
+          renderExperiment={({ detail, initialAction, onDone }) => <ExperimentCard source={detail} initialAction={initialAction}
+            details={details} drafts={insights.drafts} pending={pending} onSaved={onDone} />} /> : null}
+
+        {/* 以下几块先保留原样，后续任务再换成新样式。 */}
+        <div className="ws-ins">
+          {growth ? <div className="ws-ins-meta">
+            {tendency ? <span>账号统计 · {tendency.fileName}</span> : null}
+            <span>用户增长 · {growth.fileName}（{growth.window.from} 至 {growth.window.to}）</span>
+          </div> : null}
+          {experiments.length ? <section className="ws-ins-block ws-ins-experiments">
+            <details open><summary>写作尝试 <span className="ws-muted ws-small">{experiments.length} 条</span></summary>
+              <div className="ws-ins-experiment-list">{experiments.map(item => {
+                const source = details.find(detail => detail.key === item.sourceKey)
+                const draft = insights.drafts.find(row => row.id === item.draftId)
+                return <div key={item.id}>
+                  <strong>{item.action}</strong>
+                  <span className="ws-muted ws-small">{draft?.title ?? '待关联稿件'} · {EXPERIMENT_RESULTS[item.result] ?? '待复盘'}</span>
+                  {source ? <button className="ws-link" type="button" onClick={() => openDetail(source.key, 'score', null, item.id)}>查看尝试</button> : null}
+                </div>
+              })}</div>
+            </details>
+          </section> : null}
+          {tendency ? <section className="ws-ins-block">
+            <div className="ws-ins-block-head"><h3>账号每日趋势</h3><span className="ws-muted ws-small">{tendency.window.from} 至 {tendency.window.to}</span></div>
+            <DailyTrend daily={insights.daily} label="账号每日阅读与分享趋势" />
+          </section> : null}
+          {tendency ? <TrafficSources daily={insights.daily} /> : null}
+          {tendency ? <>
+            <div className="ws-ins-compares">
+              <CompareBlock title="标题套路" hint="点一条可筛选上方文章" groups={insights.compare.hook} dimension="hook" filter={filter} onPick={pick} />
+              <CompareBlock title="开头横幅" hint="来自稿面记录" groups={insights.compare.banner} dimension="banner" filter={filter} onPick={pick} />
+              <CompareBlock title="正文皮肤" hint="来自稿面记录" groups={insights.compare.skin} dimension="skin" filter={filter} onPick={pick} />
             </div>
-          })}</div>
-        </details>
-      </section> : null}
-      <div className="ws-ins-meta">
-        {tendency ? <span>账号统计 · {tendency.window.from} 至 {tendency.window.to} · {tendency.fileName} · 导入于 {stamp(tendency.importedAt)}</span> : null}
-        {growth ? <span>用户增长 · {growth.fileName}（{growth.window.from} 至 {growth.window.to}）</span> : null}
-      </div>
-
-      <div className="ws-ins-cards">
-        {numCards.map(([label, value, note]) => (
-          <div className="ws-ins-num" key={label}><span>{label}</span><b><AnimatedNumber value={Number(value)} format={fmt} /></b><small>{note}</small></div>
-        ))}
-      </div>
-      {tendency ? <section className="ws-ins-block">
-        <div className="ws-ins-block-head"><h3>账号每日趋势</h3><span className="ws-muted ws-small">{tendency.window.from} 至 {tendency.window.to}</span></div>
-        <DailyTrend daily={insights.daily} label="账号每日阅读与分享趋势" />
-      </section> : null}
-      {tendency ? <TrafficSources daily={insights.daily} /> : null}
-      {growth ? <section className="ws-ins-block"><details><summary>用户增长每日数据</summary>
-        <div className="ws-ins-detail-table"><table><thead><tr><th>日期</th><th>新关注</th><th>取消关注</th><th>净增</th></tr></thead>
-          <tbody>{insights.growthDaily.map(day => <tr key={day.date}><td>{day.date}</td><td>{fmt(day.newFollows)}</td><td>{fmt(day.unfollows)}</td><td>{fmt(day.net)}</td></tr>)}</tbody>
-        </table></div>
-      </details></section> : null}
-      {details.length ? <section className="ws-ins-block"><details open={!tendency}><summary>已导入的单篇明细（{details.length} 份）</summary>
-        <div className="ws-ins-detail-links">{details.map(detail => <button className="ws-btn" type="button" key={detail.key} onClick={() => openDetail(detail.key)}>
-          {detail.title}{detail.articleKey ? '' : ' · 待匹配'}
-        </button>)}</div>
-      </details></section> : null}
-
-      {tendency ? <>
-      <div className="ws-ins-block-head">
-        <h3>文章发表范围</h3>
-        <SlidingTabs activeKey={range} className="ws-tabs" role="group" aria-label="文章发表范围">
-          {RANGES.map(([id, label]) => <button type="button" key={id} className={range === id ? 'is-on' : ''} aria-pressed={range === id} onClick={() => { setFilter(null); loadInsights(id) }}>{label}</button>)}
-        </SlidingTabs>
-      </div>
-      <p className="ws-muted ws-small">{range === 'all' ? '趋势表内全部文章' : `${insights.articleRange.from} 至 ${insights.articleRange.to} 发表`} · 阅读统计 {tendency.window.from} 至 {tendency.window.to}</p>
-      <section className="ws-ins-block">
-        <div className="ws-ins-block-head"><h3>单篇阅读</h3><span className="ws-muted ws-small">
-          {cards.withReads ? `${cards.withReads} 篇 · 平均阅读 ${fmt(cards.avgReads)} · ` : ''}按发表日期排 · 浅色为未匹配
-        </span></div>
-        <ArticleBars rows={insights.articles} />
-      </section>
-
-      <div className="ws-ins-compares">
-        <CompareBlock title="标题套路" hint="点一条可筛选下方文章" groups={insights.compare.hook} dimension="hook" filter={filter} onPick={pick} />
-        <CompareBlock title="开头横幅" hint="来自稿面记录" groups={insights.compare.banner} dimension="banner" filter={filter} onPick={pick} />
-        <CompareBlock title="正文皮肤" hint="来自稿面记录" groups={insights.compare.skin} dimension="skin" filter={filter} onPick={pick} />
-      </div>
-
-      <WeekdayHeat rows={insights.articles} />
-
-      <RulesPanel rules={insights.rules} insufficient={insights.rulesInsufficient} minSample={insights.minSample} onPreview={previewInsightRule} pending={pending} />
-
-      <UnmatchedList rows={insights.unmatched} drafts={insights.drafts} />
-
-      <section className="ws-ins-block">
-        <div className="ws-ins-block-head ws-ins-articles-head">
-          <h3>文章 <small>{rows.length}</small></h3>
-          <div className="ws-ins-articles-tools">
-            {filterGroup ? <button type="button" className="ws-ins-filter-chip" onClick={() => setFilter(null)}>{filterGroup.name} ✕</button> : null}
-            <SlidingTabs activeKey={sort} className="ws-tabs" role="group" aria-label="排序">
-              <button type="button" className={sort === 'reads' ? 'is-on' : ''} aria-pressed={sort === 'reads'} onClick={() => setSort('reads')}>按阅读</button>
-              <button type="button" className={sort === 'date' ? 'is-on' : ''} aria-pressed={sort === 'date'} onClick={() => setSort('date')}>按日期</button>
-            </SlidingTabs>
-          </div>
+            <WeekdayHeat rows={insights.articles} />
+            <RulesPanel rules={insights.rules} insufficient={insights.rulesInsufficient} minSample={insights.minSample} onPreview={previewInsightRule} pending={pending} />
+            <UnmatchedList rows={insights.unmatched} drafts={insights.drafts} />
+          </> : null}
+          {growth ? <section className="ws-ins-block"><details><summary>用户增长每日数据</summary>
+            <div className="ws-ins-detail-table"><table><thead><tr><th>日期</th><th>新关注</th><th>取消关注</th><th>净增</th></tr></thead>
+              <tbody>{insights.growthDaily.map(day => <tr key={day.date}><td>{day.date}</td><td>{fmt(day.newFollows)}</td><td>{fmt(day.unfollows)}</td><td>{fmt(day.net)}</td></tr>)}</tbody>
+            </table></div>
+          </details></section> : null}
+          {details.length ? <section className="ws-ins-block"><details open={!tendency}><summary>已导入的单篇明细（{details.length} 份）</summary>
+            <div className="ws-ins-detail-links">{details.map(detail => <button className="ws-btn" type="button" key={detail.key} onClick={() => openDetail(detail.key)}>
+              {detail.title}{detail.articleKey ? '' : ' · 待匹配'}
+            </button>)}</div>
+          </details></section> : null}
         </div>
-        {rows.length ? (
-          <div className="ws-ins-grid">
-              {rows.map(row => <ArticleCard key={row.key} row={row} drafts={insights.drafts} details={details.filter(detail => detail.articleKey === row.key)} onDetail={openDetail} />)}
-          </div>
-        ) : <p className="ws-muted ws-small">没有符合筛选的文章。</p>}
-      </section>
-      </> : null}
-
-      {selectedDetail ? <DetailDialog key={selectedDetail.key} detail={selectedDetail} details={details} drafts={insights.drafts} experiments={experiments} targets={insights.detailTargets} pending={pending} initialSection={detailView.section} initialPeer={detailView.peer} initialExperiment={detailView.experiment} onClose={() => setDetailView(null)} /> : null}
-      {preview ? <RuleDialog preview={preview} pending={pending} /> : null}
       </div>
-    </main>
-  )
+      <aside className="ws-review-side" aria-label="补资料" />
+    </div>
+
+    {selectedDetail ? <DetailDialog key={selectedDetail.key} detail={selectedDetail} details={details} drafts={insights.drafts} experiments={experiments} targets={insights.detailTargets} pending={pending} initialSection={detailView.section} initialPeer={detailView.peer} initialExperiment={detailView.experiment} onClose={() => setDetailView(null)} /> : null}
+    {preview ? <RuleDialog preview={preview} pending={pending} /> : null}
+  </>)
 }
