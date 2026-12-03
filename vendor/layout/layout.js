@@ -5,6 +5,7 @@ import { re } from './pyre.js'
 import * as B from './banner.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, isGalleryOpening, parseGalleryBlock } from '../../src/gallery.js'
 import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.js'
+import { deriveCustomTheme } from '../../src/custom-theme.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
 import { normalizeImageFrame, renderTabImageHtml } from '../../src/image-frame.js'
 
@@ -1725,10 +1726,11 @@ const jsonCopy = v => JSON.parse(JSON.stringify(v))
  * @param {{banner?: object, style?: string, theme?: string, studioOptions?: object, outro?: 'true'|'false', brandAuthor?: string, brandSlogan?: string, name?: string}} [options]
  * @returns {{html: string, report: string, filename: string}} 页面、自查报告（原脚本打印的内容）、原脚本会写出的文件名。
  */
-export function renderPage(source, { banner: bannerSpec, style: argStyle, theme: argTheme, studioOptions, outro, endMark, imageFrame, brandAuthor, brandSlogan, name = 'article.md' } = {}) {
+export function renderPage(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, studioOptions, outro, endMark, imageFrame, brandAuthor, brandSlogan, name = 'article.md' } = {}) {
+  const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
-  if (!Object.hasOwn(THEMES, argTheme)) argTheme = undefined
+  if (!Object.hasOwn(themeTable, argTheme)) argTheme = undefined
   let [meta, md] = frontMatter(cleanMd(source))
   const brand = {}
   if (brandAuthor) brand.author = brandAuthor
@@ -1744,7 +1746,7 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
   const slug = get(meta, 'slug') || strip(slice(re(String.raw`[^\w一-鿿-]+`).sub('-', title), 0, 30), '-') || 'article'
   let style = argStyle || get(meta, 'style', 'std'), theme = argTheme || get(meta, 'theme', 'orange')
   if (!Object.hasOwn(STYLES, style)) { warn(`没有「${style}」这个风格，用了标准。可选：${Object.keys(STYLES).join('、')}`); style = 'std' }
-  if (!Object.hasOwn(THEMES, theme)) { warn(`没有「${theme}」这个配色，用了品牌橙。可选：${Object.keys(THEMES).join('、')}`); theme = 'orange' }
+  if (!Object.hasOwn(themeTable, theme)) { warn(`没有「${theme}」这个配色，用了品牌橙。可选：${Object.keys(themeTable).join('、')}`); theme = 'orange' }
   const stat = {}, rendered = {}
   for (const k of [style, ...Object.keys(STYLES).filter(x => x !== style)]) { // 默认风格先渲染，统计和提示只记这一遍
     const n = WARN.length
@@ -1764,8 +1766,8 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
     }
     if (['card', 'poster', 'neo'].includes(get(spec, 'style')) && get(body, 'theme', 'all') === 'all') {
       const themes = { ...B.THEMES } // 标题卡 / 大字海报 / 潮酷横幅跟着配色换色
-      for (const [k, T] of Object.entries(THEMES)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
-      const perTheme = st => Object.fromEntries(Object.keys(THEMES).map(k => {
+      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
+      const perTheme = st => Object.fromEntries(Object.keys(themeTable).map(k => {
         const sp = jsonCopy(spec)
         sp.style = st
         if (!Object.hasOwn(sp, key)) throw new PyError('KeyError', `'${key}'`)
@@ -1790,8 +1792,8 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
     studio_options: studioOptions ?? null, review: { before, notes, stats }, styles,
     style_names: Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, v.name])),
     style_desc: Object.fromEntries(Object.entries(STYLES).map(([k, v]) => [k, v.desc])),
-    palette: Object.fromEntries(Object.entries(THEMES).map(([k, v]) => [k, Object.fromEntries(Object.keys(TOK).map(c => [c, v[c]]))])),
-    names: Object.fromEntries(Object.entries(THEMES).map(([k, v]) => [k, v.name])), tokens: TOK,
+    palette: Object.fromEntries(Object.entries(themeTable).map(([k, v]) => [k, Object.fromEntries(Object.keys(TOK).map(c => [c, v[c]]))])),
+    names: Object.fromEntries(Object.entries(themeTable).map(([k, v]) => [k, v.name])), tokens: TOK,
     banner, banner_neo: bannerNeo, default_theme: theme, default_style: style,
     avatar_initial: (() => { const ch = Array.from(String(get(meta, 'author', AUTHOR) || AUTHOR).trim())[0] || '文'; return /^[a-z]$/.test(ch) ? ch.toUpperCase() : ch })(),
     fixed_theme: Boolean(argTheme || get(meta, 'theme')), fixed_style: Boolean(argStyle || get(meta, 'style')), md: plainMd(md),
@@ -1799,7 +1801,7 @@ export function renderPage(source, { banner: bannerSpec, style: argStyle, theme:
   const html = (studioOptions ? PAGE.replace('</style></head><body>', '</style></head><body class="studio-embedded">') : PAGE).split('__TITLE__').join(esc(title)).split('__DATA__').join(dumps(data).split('</').join('<\\/'))
   const filename = `${slug}-公众号排版.html`
   const kb = Math.floor(Buffer.byteLength(html, 'utf8') / 1024)
-  const report = [`ok  out/${filename}  （${kb} KB，默认：${STYLES[style].name} · ${THEMES[theme].name}）`, '统计：' + stats]
+  const report = [`ok  out/${filename}  （${kb} KB，默认：${STYLES[style].name} · ${themeTable[theme].name}）`, '统计：' + stats]
   if (issues.length) report.push('发布前要处理：', ...issues.map(x => '  - ' + x))
   else report.push('自查通过：没有发现会在公众号里出问题的地方')
   return { html, report: report.join('\n'), filename }
@@ -1811,9 +1813,10 @@ export const SVG_CARD_KINDS = Object.keys(SVG_KINDS)
  * 单独画一张动画卡，用真实配色（不是占位色）。
  * @returns {{html: string, warnings: string[]}} 格式不对时 html 是普通代码框，原因在 warnings 里。
  */
-export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'orange' } = {}) {
+export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'orange', customColor } = {}) {
+  const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
-  const T = { ...THEMES[theme], st: style, r: STYLES[style].r }
+  const T = { ...themeTable[theme], st: style, r: STYLES[style].r }
   const html = svgCardHtml(kind, title, lines, T)
   return { html, warnings: [...WARN] }
 }
@@ -1821,10 +1824,11 @@ export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'oran
 /**
  * 渲染可直接推送到微信公众号草稿箱的 HTML 片段（与预览页「复制全文 / 推送草稿箱」一致）。
  */
-export function renderFragment(source, { banner: bannerSpec, style: argStyle, theme: argTheme, outro, endMark, imageFrame, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md' } = {}) {
+export function renderFragment(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, outro, endMark, imageFrame, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md' } = {}) {
+  const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
-  if (!Object.hasOwn(THEMES, argTheme)) argTheme = undefined
+  if (!Object.hasOwn(themeTable, argTheme)) argTheme = undefined
   let [meta, md] = frontMatter(cleanMd(source))
   const brand = {}
   if (brandAuthor) brand.author = brandAuthor
@@ -1840,11 +1844,11 @@ export function renderFragment(source, { banner: bannerSpec, style: argStyle, th
   const title = get(meta, 'title') || (m ? strip(m[1]) : nameTitle)
   let style = argStyle || get(meta, 'style', 'std'), theme = argTheme || get(meta, 'theme', 'orange')
   if (!Object.hasOwn(STYLES, style)) style = 'std'
-  if (!Object.hasOwn(THEMES, theme)) theme = 'orange'
+  if (!Object.hasOwn(themeTable, theme)) theme = 'orange'
   const stat = {}
   let body = fixEmpty(render(md, { ...TOK, st: style, r: STYLES[style].r }, Object.assign(Object.create(null), meta), stat))
   if (style === 'dark') body = darkFix(body)
-  const pal = THEMES[theme]
+  const pal = themeTable[theme]
   for (const [k, tok] of Object.entries(TOK)) body = body.split(tok).join(pal[k])
   let bannerHtml = ''
   if (bannerSpec) {
@@ -1854,7 +1858,7 @@ export function renderFragment(source, { banner: bannerSpec, style: argStyle, th
     const bBody = get(spec, key, {})
     if (['card', 'poster', 'neo'].includes(get(spec, 'style')) && get(bBody, 'theme', 'all') === 'all') {
       const themes = { ...B.THEMES }
-      for (const [k, T] of Object.entries(THEMES)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
+      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
       const sp = jsonCopy(spec)
       if (style === 'neo' && sp.style === 'poster') sp.style = 'neo'
       sp[key].theme = theme

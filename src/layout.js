@@ -2,6 +2,7 @@
 // 产物是一个自带风格、配色切换和复制按钮的完整 HTML 页面，前端放进 iframe 里用。
 import * as engine from '../vendor/layout/layout.js'
 import * as bannerEngine from '../vendor/layout/banner.js'
+import { deriveCustomTheme, normalizeHex } from './custom-theme.js'
 import { END_MARK_STYLES, END_MARK_STYLE_IDS, normalizeEndMark } from './end-mark.js'
 import { IMAGE_FRAME_STYLES, IMAGE_FRAME_STYLE_IDS, normalizeImageFrame } from './image-frame.js'
 
@@ -11,13 +12,32 @@ export const STYLES = ['std', 'mag', 'min', 'geek', 'bold', 'neo', 'note', 'zen'
 export const THEMES = ['orange', 'blue', 'teal', 'ink', 'navy', 'violet', 'rose', 'amber', 'morandi', 'forest', 'petrol', 'mist', 'matcha', 'cocoa', 'dusty']
 // 显示名与 vendor/layout/layout.js 的 STYLES/THEMES 保持一致，复盘对比块用
 export const STYLE_NAMES = { std: '标准', mag: '杂志', min: '极简', geek: '极客', bold: '醒目', neo: '质感', note: '手账', zen: '雅致', bento: '卡片', dark: '暗夜' }
-export const THEME_NAMES = { orange: '品牌橙', blue: '科技蓝', teal: '薄荷绿', ink: '墨黑', navy: '藏青金', violet: '葡萄紫', rose: '胭脂红', amber: '琥珀', morandi: '莫兰迪', forest: '松柏金', petrol: '孔雀青', mist: '雾霾蓝', matcha: '橄榄绿', cocoa: '可可棕', dusty: '豆沙粉' }
+export const THEME_NAMES = { orange: '品牌橙', blue: '科技蓝', teal: '薄荷绿', ink: '墨黑', navy: '藏青金', violet: '葡萄紫', rose: '胭脂红', amber: '琥珀', morandi: '莫兰迪', forest: '松柏金', petrol: '孔雀青', mist: '雾霾蓝', matcha: '橄榄绿', cocoa: '可可棕', dusty: '豆沙粉', custom: '自定义' }
 
 export function resolveLayoutPreferences(settings = {}, article = {}) {
   const preferred = article.layoutPreferences ?? {}
+  const color = normalizeHex(preferred.color)
+  const fallback = THEMES.includes(settings.theme) ? settings.theme : 'orange'
   return {
     style: STYLES.includes(preferred.style) ? preferred.style : STYLES.includes(settings.style) ? settings.style : 'std',
-    theme: THEMES.includes(preferred.theme) ? preferred.theme : THEMES.includes(settings.theme) ? settings.theme : 'orange',
+    theme: THEMES.includes(preferred.theme) ? preferred.theme : preferred.theme === 'custom' && color ? 'custom' : fallback,
+    color,
+  }
+}
+
+// 某个配色的五色；自定义时由原色推导。
+export function themeColors({ theme, color } = {}) {
+  const hex = normalizeHex(color)
+  const { main, soft, tint, line, mark } = theme === 'custom' && hex ? deriveCustomTheme(hex) : engine.THEMES[THEMES.includes(theme) ? theme : 'orange']
+  return { main, soft, tint, line, mark }
+}
+
+// 引擎入口的配色参数：合法颜色一律带上（页面里可切到自定义），custom 只在颜色合法时放行。
+function themeArgs(theme, color) {
+  const customColor = normalizeHex(color)
+  return {
+    theme: THEMES.includes(theme) || (theme === 'custom' && customColor) ? theme : undefined,
+    ...(customColor ? { customColor } : {}),
   }
 }
 
@@ -29,7 +49,7 @@ const jsonCopy = value => JSON.parse(JSON.stringify(value))
  * @param {{style?: string, theme?: string, banner?: object, followCard?: boolean, brand?: {author?: string, slogan?: string}}} [options] - 默认风格和配色（不合法的值忽略），横幅规格（没有就不画横幅）。
  * @returns {Promise<{html: string, report: string}>} 页面和排版引擎的自查报告。
  */
-export async function renderLayout(markdown, { style, theme, banner, followCard = false, endMark, imageFrame, brand, studioOptions } = {}) {
+export async function renderLayout(markdown, { style, theme, color, banner, followCard = false, endMark, imageFrame, brand, studioOptions } = {}) {
   const { html, report } = engine.renderPage(String(markdown), {
     outro: followCard ? 'true' : 'false',
     endMark: endMark !== undefined ? normalizeEndMark(endMark, 'none') : undefined,
@@ -39,7 +59,7 @@ export async function renderLayout(markdown, { style, theme, banner, followCard 
     studioOptions: studioOptions ? jsonCopy(studioOptions) : undefined,
     banner: banner ? jsonCopy(banner) : undefined,
     style: STYLES.includes(style) ? style : undefined,
-    theme: THEMES.includes(theme) ? theme : undefined,
+    ...themeArgs(theme, color),
   })
   return { html, report: report.trim() }
 }
@@ -47,7 +67,7 @@ export async function renderLayout(markdown, { style, theme, banner, followCard 
 /**
  * 渲染可直接推送到微信公众号草稿箱的正文 HTML 片段（不含预览页壳子）。
  */
-export async function renderWechatHtml(markdown, { style, theme, banner, followCard = false, endMark, imageFrame, brand, avatarUrl, name = '' } = {}) {
+export async function renderWechatHtml(markdown, { style, theme, color, banner, followCard = false, endMark, imageFrame, brand, avatarUrl, name = '' } = {}) {
   return engine.renderFragment(String(markdown), {
     outro: followCard ? 'true' : 'false',
     endMark: endMark !== undefined ? normalizeEndMark(endMark, 'none') : undefined,
@@ -57,7 +77,7 @@ export async function renderWechatHtml(markdown, { style, theme, banner, followC
     avatarUrl: avatarUrl || '',
     banner: banner ? jsonCopy(banner) : undefined,
     style: STYLES.includes(style) ? style : undefined,
-    theme: THEMES.includes(theme) ? theme : undefined,
+    ...themeArgs(theme, color),
     name,
   })
 }
@@ -92,13 +112,14 @@ export function assertSvgCardFragment(html) {
   return source
 }
 
-export async function renderSvgCard(card, { style = 'std', theme = 'orange' } = {}) {
+export async function renderSvgCard(card, { style = 'std', theme = 'orange', color } = {}) {
   if (!SVG_CARD_KINDS.includes(card?.kind) || typeof card.title !== 'string' || !Array.isArray(card.lines) || card.lines.some(line => typeof line !== 'string')) {
     throw Object.assign(new Error('卡片类型或内容格式无效。'), { status: 400 })
   }
   const safeStyle = STYLES.includes(style) ? style : 'std'
-  const safeTheme = THEMES.includes(theme) ? theme : 'orange'
-  const result = engine.renderSvgCard(card.kind, card.title, card.lines, { style: safeStyle, theme: safeTheme })
+  const customColor = normalizeHex(color)
+  const safeTheme = THEMES.includes(theme) || (theme === 'custom' && customColor) ? theme : 'orange'
+  const result = engine.renderSvgCard(card.kind, card.title, card.lines, { style: safeStyle, theme: safeTheme, ...(customColor ? { customColor } : {}) })
   if (!String(result.html).includes('<svg')) {
     throw Object.assign(new Error(`卡片格式无法渲染：${result.warnings.join('；') || '请检查条目和分隔符'}`), { status: 422 })
   }

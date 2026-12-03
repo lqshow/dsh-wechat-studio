@@ -214,9 +214,9 @@ function fullSvg(page, style, theme) {
 }
 
 for (const [name, settings, preferences, expected] of [
-  ['全局风格生效', { style: 'mag', theme: 'violet' }, null, { style: 'mag', theme: 'violet' }],
-  ['稿件偏好覆盖全局', { style: 'mag', theme: 'violet' }, { style: 'neo', theme: 'blue' }, { style: 'neo', theme: 'blue' }],
-  ['无偏好使用引擎默认', {}, null, { style: 'std', theme: 'orange' }],
+  ['全局风格生效', { style: 'mag', theme: 'violet' }, null, { style: 'mag', theme: 'violet', color: null }],
+  ['稿件偏好覆盖全局', { style: 'mag', theme: 'violet' }, { style: 'neo', theme: 'blue' }, { style: 'neo', theme: 'blue', color: null }],
+  ['无偏好使用引擎默认', {}, null, { style: 'std', theme: 'orange', color: null }],
 ]) {
   test(`单卡与全文配色一致：${name}`, async () => {
     const { store, article, request, candidate } = await setup()
