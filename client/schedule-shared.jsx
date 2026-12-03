@@ -46,4 +46,3 @@ export function ReadinessRing({ readiness, size = 22 }) {
     </svg>
   )
 }
-
