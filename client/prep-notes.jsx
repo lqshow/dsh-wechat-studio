@@ -2,6 +2,7 @@ import React from 'react'
 import { SlidingTabs } from './motion.jsx'
 import { prepAct, toast } from './state.js'
 import { getHostKind } from './runtime.js'
+import { noteDisplayText } from './prep-model.js'
 import { PrepIcon, prepAssetUrl, formatRelativeTime, extractImageFromTransfer } from './prep-shared.jsx'
 
 const NOTE_FILTER_TABS = [
@@ -329,7 +330,7 @@ export function NoteRow({
             </div>
           </div>
         ) : note.text ? (
-          <p className="ws-prep-note-text">{note.text}</p>
+          <p className="ws-prep-note-text">{noteDisplayText(note)}</p>
         ) : note.image?.name ? (
           <p className="ws-prep-note-text is-muted">{note.image.name}</p>
         ) : null}

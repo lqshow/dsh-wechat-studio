@@ -333,3 +333,11 @@ export function isEditableTarget(target) {
   }
   return false
 }
+
+// 链接纸条的正文去掉原链接（底行已显示 host）；只剩链接时仍显示链接。仅用于展示。
+export function noteDisplayText(note) {
+  const text = note?.text ?? ''
+  const url = note?.kind === 'link' ? note.link?.url : ''
+  if (!url || !text.includes(url)) return text
+  return text.split(url).join(' ').replace(/[ \t]{2,}/g, ' ').trim() || url
+}

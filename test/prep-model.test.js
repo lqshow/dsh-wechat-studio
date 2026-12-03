@@ -8,6 +8,7 @@ import {
   formatDueCountdown,
   isEditableTarget,
   isQuickCaptureShortcut,
+  noteDisplayText,
   prepDateline,
   prepOverview,
   summarizePrep,
@@ -368,4 +369,13 @@ test('prepOverview 按紧急程度写两行概况', () => {
     { first: '乙还剩 1 天交。', second: '另有 1 袋在攒料。' })
 
   assert.deepEqual(run([bag('a', '甲', 'topic', '2026-13-45')]), { first: '有 1 袋在攒料。', second: '' })
+})
+
+test('noteDisplayText 去掉链接纸条正文里的原链接，只剩链接时回退为链接，文字纸条不变', () => {
+  const url = 'https://www.notion.so/blog/ai-meeting-notes'
+  const link = text => ({ kind: 'link', text, link: { url, host: 'notion.so' } })
+  assert.equal(noteDisplayText(link(`${url} 官方博客的发布说明`)), '官方博客的发布说明')
+  assert.equal(noteDisplayText(link(`卖点可以对照着拆 ${url}`)), '卖点可以对照着拆')
+  assert.equal(noteDisplayText(link(`  ${url}\n`)), url)
+  assert.equal(noteDisplayText({ kind: 'text', text: `看看 ${url} 再说` }), `看看 ${url} 再说`)
 })
