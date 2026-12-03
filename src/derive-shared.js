@@ -3,7 +3,7 @@ export const THREAD_VARIANTS = ['jike', 'x']
 export const MARKDOWN_TARGETS = ['zhihu', 'juejin', 'blog']
 export const XHS_CARD_KINDS = ['cover', 'compare', 'steps', 'metrics', 'grid', 'list', 'quote', 'end']
 export const XHS_DECK_STYLES = ['tech', 'editorial', 'bold']
-export const XHS_STYLE_PRESETS = ['claude', 'editorial', 'tech', 'emerald', 'bold', 'theme']
+export const XHS_STYLE_PRESETS = ['claude', 'editorial', 'tech', 'emerald', 'bold', 'ink', 'cream', 'rose', 'matcha', 'theme']
 
 export const DERIVE_LIMITS = {
   thread: {

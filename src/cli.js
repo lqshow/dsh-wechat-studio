@@ -261,7 +261,7 @@ push 选项:
   --style <id>                         小红书视觉风格（${XHS_DESIGN_STYLE_OPTIONS.map(s => s.id).join('/')}）
   --design-prompt <text>               自定义小红书设计想法（可单独使用，也可与 --style 叠加）
   --ref-image <path>                   本地参考图路径（PNG/JPEG/WebP，可重复传入，最多 10 张）
-  --theme <preset>                     小红书配色主题（claude/editorial/tech/emerald/bold/theme）
+  --theme <preset>                     小红书配色主题（claude/editorial/tech/emerald/bold/ink/cream/rose/matcha/theme）
   --decor <preset>                     背景氛围装饰（auto/silk-dots/editorial-frame/orbital-arc/swiss-grid/ink-wash/blueprint-tech/none）
   --decor-scope <scope>                装饰作用范围（smart/cover/all/none）
   --out-dir <dir>                      导出目录：写入 post.txt、deck.json、preview.html 及 2× 高清 PNG（需本机 Chrome/Chromium）

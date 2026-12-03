@@ -464,7 +464,7 @@ test('threadClipboardText 与 xhsClipboardText 生成规范剪贴板文本', () 
 })
 
 test('sanitizeXhsCss 强制限定选择器在 .xhs-artboard 内并阻断外部请求与危险定位', () => {
-  assert.deepEqual(XHS_STYLE_PRESETS, ['claude', 'editorial', 'tech', 'emerald', 'bold', 'theme'])
+  assert.deepEqual(XHS_STYLE_PRESETS, ['claude', 'editorial', 'tech', 'emerald', 'bold', 'ink', 'cream', 'rose', 'matcha', 'theme'])
   const rawCss = `
     @import url("https://evil.com/x.css");
     @font-face { font-family: Evil; src: url(https://evil.com/f.woff2); }

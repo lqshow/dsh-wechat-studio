@@ -31,7 +31,7 @@ test('CLI derive xhs --options returns full style, theme, and ambient decor cata
   assert.equal(data.styles.length, 10)
   assert.ok(data.styles.some(s => s.id === 'vinyl'))
   assert.ok(data.styles.some(s => s.id === 'alpine' && s.label === '瑞士山岳海报'))
-  assert.equal(data.themes.length, 6)
+  assert.equal(data.themes.length, 10)
   assert.equal(data.decors.length, 8)
   assert.equal(data.decorScopes.length, 4)
   assert.ok(Array.isArray(data.interactionFlow) && data.interactionFlow.length >= 2)
@@ -66,7 +66,7 @@ test('CLI derive xhs without style/design-prompt/ref-image triggers NEEDS_STYLE_
     assert.equal(partial.needsConfirmation, true)
     assert.deepEqual(partial.missingFields, ['theme', 'decor'])
     assert.deepEqual(partial.requiredQuestions.map(q => q.field), ['theme', 'decor'])
-    assert.equal(data.options.themes.length, 6)
+    assert.equal(data.options.themes.length, 10)
     assert.equal(data.options.decors.length, 8)
   } finally {
     await rm(dir, { recursive: true, force: true })
