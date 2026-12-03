@@ -1,0 +1,54 @@
+// 稿面的纯函数：状态条、下一处待处理、模型标签、批注标签。不依赖 React 和运行时。
+
+export function paperStatus(article) {
+  const blocks = article?.blocks || []
+  if (!blocks.length) return null
+  const flagged = blocks.filter(b => b.check?.status === 'flag').length
+  if (flagged) return pack('bad', `${flagged} 段待处理`, '跳到下一处', 'next')
+  const blocking = article.preflight?.counts?.blocking ?? 0
+  if (blocking) return pack('bad', `${blocking} 处发布阻断`, '打开质检', 'quality')
+  const retest = blocks.filter(b => b.check?.status === 'fixed').length
+  if (retest) return pack('muted', `${retest} 段待复测`, '打开质检', 'quality')
+  if (!article.title) return pack('muted', '还没有标题', '打开文章信息', 'article')
+  if (!(article.zhuque?.round > 0)) return pack('muted', '还没质检', '打开质检', 'quality')
+  return pack('ok', '质检通过', '打开质检', 'quality')
+}
+
+function pack(tone, text, act, action) {
+  return { tone, text, label: `${text}，${act}`, action }
+}
+
+export function nextFlaggedId(blocks, fromId) {
+  const flagged = id => blocks.find(b => b.id === id)?.check?.status === 'flag'
+  const from = blocks.findIndex(b => b.id === fromId)
+  const after = blocks.slice(from + 1).find(b => flagged(b.id))
+  return (after || blocks.find(b => flagged(b.id)))?.id ?? null
+}
+
+export function modelLabel(data, host) {
+  const warn = data.modelOk === false
+  if (host.kind === 'antigravity') {
+    const { canSend, canHeadless, agyModel } = host
+    const label = data.model || (!canSend && canHeadless ? (agyModel || 'Antigravity 订阅') : 'Antigravity 对话')
+    const title = data.modelError
+      ? `上次直连调用失败：${data.modelError}`
+      : data.model
+        ? `当前已启用面板直连 API（${data.model}），点击切换或改用 Antigravity 订阅模型`
+        : !canSend && canHeadless
+          ? `当前已检测到本机 agy CLI，全屏自动用 Antigravity 订阅模型后台执行${agyModel ? `（${agyModel}）` : ''}（免 Key，点击切换模型或配置直连 API）`
+          : '当前使用 Antigravity 对话协作模式（零额外 Key，点击可配置面板直连 API）'
+    return { label, title, warn, warnText: warn ? '模型不可用' : '' }
+  }
+  const title = data.modelError ? `上次调用失败：${data.modelError}` : data.modelPinned ? '插件指定的模型，点击切换' : '跟随 DeepSeek Harness 默认模型，点击切换'
+  return {
+    label: data.model || '选择模型',
+    title,
+    warn: !data.model || warn,
+    warnText: !data.model ? '选择模型' : warn ? '模型不可用' : '',
+  }
+}
+
+export function noteLabel(check) {
+  const label = check.level === 'ai' ? 'AI 特征' : '疑似 AI'
+  return `${label} · ${check.source === 'api' ? `${Math.round(check.score * 100)}%` : `报告 ${check.score}`}`
+}

@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from '../client/paper-model.js'
+
+const blk = (status, extra = {}) => ({ id: Math.random().toString(36).slice(2), text: 'x', check: status ? { status, ...extra } : undefined })
+const art = (o = {}) => ({ title: 'T', blocks: [blk()], zhuque: { round: 1 }, preflight: { counts: { blocking: 0 } }, ...o })
+const bl = n => ({ preflight: { counts: { blocking: n } } })
+
+test('paperStatus: no blocks -> null', () => {
+  assert.equal(paperStatus(art({ blocks: [] })), null)
+})
+test('paperStatus: flagged wins', () => {
+  assert.deepEqual(
+    paperStatus(art({ title: '', blocks: [blk('flag'), blk('flag'), blk('fixed')], ...bl(1) })),
+    { tone: 'bad', text: '2 段待处理', label: '2 段待处理，跳到下一处', action: 'next' },
+  )
+})
+test('paperStatus: blocking', () => {
+  assert.deepEqual(paperStatus(art(bl(1))), { tone: 'bad', text: '1 处发布阻断', label: '1 处发布阻断，打开质检', action: 'quality' })
+})
+test('paperStatus: retest', () => {
+  assert.deepEqual(paperStatus(art({ blocks: [blk('fixed')] })), { tone: 'muted', text: '1 段待复测', label: '1 段待复测，打开质检', action: 'quality' })
+})
+test('paperStatus: no title', () => {
+  assert.deepEqual(paperStatus(art({ title: '' })), { tone: 'muted', text: '还没有标题', label: '还没有标题，打开文章信息', action: 'article' })
+})
+test('paperStatus: not checked', () => {
+  const want = { tone: 'muted', text: '还没质检', label: '还没质检，打开质检', action: 'quality' }
+  assert.deepEqual(paperStatus(art({ zhuque: { round: 0 } })), want)
+  assert.deepEqual(paperStatus(art({ zhuque: undefined })), want)
+})
+test('paperStatus: missing preflight = 0 blocking; all clear = ok', () => {
+  assert.deepEqual(paperStatus(art({ preflight: undefined })), { tone: 'ok', text: '质检通过', label: '质检通过，打开质检', action: 'quality' })
+})
+
+test('nextFlaggedId', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  const blocks = ids.map(id => ({ id, check: id === 'b' || id === 'd' ? { status: 'flag' } : undefined }))
+  const cases = [[null, 'b'], ['a', 'b'], ['b', 'd'], ['c', 'd'], ['d', 'b'], ['e', 'b'], ['不存在', 'b']]
+  for (const [from, want] of cases) assert.equal(nextFlaggedId(blocks, from), want, String(from))
+  assert.equal(nextFlaggedId(blocks.map(b => ({ id: b.id })), null), null)
+})
+
+const dsh = { kind: 'dsh', canSend: false, canHeadless: false, agyModel: '' }
+const agy = (o = {}) => ({ kind: 'antigravity', canSend: false, canHeadless: false, agyModel: '', ...o })
+
+test('modelLabel: dsh', () => {
+  assert.deepEqual(modelLabel({ model: 'deepseek-v4-pro' }, dsh), { label: 'deepseek-v4-pro', title: '跟随 DeepSeek Harness 默认模型，点击切换', warn: false, warnText: '' })
+  assert.equal(modelLabel({ model: 'x', modelPinned: true }, dsh).title, '插件指定的模型，点击切换')
+  assert.equal(modelLabel({ model: 'x', modelError: 'boom' }, dsh).title, '上次调用失败：boom')
+  const off = modelLabel({ model: '' }, dsh)
+  assert.equal(off.label, '选择模型')
+  assert.equal(off.warn, true)
+  assert.equal(off.warnText, '选择模型')
+  const bad = modelLabel({ model: 'x', modelOk: false }, dsh)
+  assert.equal(bad.warn, true)
+  assert.equal(bad.warnText, '模型不可用')
+})
+test('modelLabel: antigravity', () => {
+  const chat = modelLabel({ model: '' }, agy({ canSend: true }))
+  assert.deepEqual(chat, { label: 'Antigravity 对话', title: '当前使用 Antigravity 对话协作模式（零额外 Key，点击可配置面板直连 API）', warn: false, warnText: '' })
+  const cli = modelLabel({ model: '' }, agy({ canHeadless: true, agyModel: 'gemini-x' }))
+  assert.equal(cli.label, 'gemini-x')
+  assert.equal(cli.title, '当前已检测到本机 agy CLI，全屏自动用 Antigravity 订阅模型后台执行（gemini-x）（免 Key，点击切换模型或配置直连 API）')
+  assert.equal(modelLabel({ model: '' }, agy({ canHeadless: true })).label, 'Antigravity 订阅')
+  const direct = modelLabel({ model: 'm' }, agy())
+  assert.equal(direct.label, 'm')
+  assert.equal(direct.title, '当前已启用面板直连 API（m），点击切换或改用 Antigravity 订阅模型')
+  const bad = modelLabel({ model: '', modelOk: false }, agy())
+  assert.equal(bad.warn, true)
+  assert.equal(bad.warnText, '模型不可用')
+  assert.equal(modelLabel({ model: '', modelError: 'e' }, agy()).title, '上次直连调用失败：e')
+})
+
+test('noteLabel', () => {
+  assert.equal(noteLabel({ status: 'flag', level: 'suspect', source: 'api', score: 0.8 }), '疑似 AI · 80%')
+  assert.equal(noteLabel({ status: 'flag', level: 'ai', source: 'api', score: 0.876 }), 'AI 特征 · 88%')
+  assert.equal(noteLabel({ status: 'flag', level: 'suspect', source: 'pdf', score: 0.72 }), '疑似 AI · 报告 0.72')
+})
