@@ -602,7 +602,7 @@ export function InsightsView() {
 
   return shell(<>
     <section className="ws-review-summary" aria-label="本期概况">
-      {tendency ? <span className="ws-review-dateline">{tendency.window.from} — {tendency.window.to} · 阅读统计导入于 {stamp(tendency.importedAt)}</span> : null}
+      <span className="ws-review-dateline">{tendency ? `${tendency.window.from} — ${tendency.window.to} · 阅读统计导入于 ${stamp(tendency.importedAt)}` : `已导入 ${details.length} 份单篇明细`}</span>
       <h1 className="ws-review-headline">{overview.first}{overview.first && overview.second ? <br /> : null}{overview.second ? <span>{overview.second}</span> : null}</h1>
       {tendency && numCards.length ? <dl className="ws-review-nums">
         {numCards.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><AnimatedNumber value={Number(value)} format={fmt} /></dd></div>)}

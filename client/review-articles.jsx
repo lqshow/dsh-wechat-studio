@@ -98,7 +98,7 @@ function Diagnosis({ row, v, drafts, onOpenDetail, onImport, renderExperiment })
   </div>
 }
 
-const NO_VERDICT = { kind: 'unjudged', detail: null, delta: null, sameTopic: false, stages: [], stuck: null }
+const NO_VERDICT = { kind: 'none', detail: null, delta: null, sameTopic: false, stages: [], stuck: null }
 
 export function ArticleList({ rows, verdicts, drafts, sort, onSort, filterGroup, onClearFilter, openKey, onToggle, onOpenDetail, onImport, renderExperiment }) {
   const max = Math.max(1, ...rows.map(r => r.reads ?? 0))
