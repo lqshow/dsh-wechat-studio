@@ -1,13 +1,16 @@
-// 复盘页：导入公众号后台导出 → 概况 / 本期文章（就地诊断）/ 趋势 / 写法对比 / 星期热力 / 规则。
+// 复盘页：导入公众号后台导出 → 概况 / 每日阅读 / 本期文章（就地诊断）/ 写作尝试 / 整体规律 / 底部折叠。
 // 只渲染导出里真有的指标；单篇阅读是导出窗口内的合计。显示名都由数据层算好，这里不引服务端模块。
 import React from 'react'
-import { articleWindow, compareArticle, diagnoseArticle } from './article-score.js'
+import { compareArticle, diagnoseArticle } from './article-score.js'
 import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setState, useStudio } from './state.js'
 import { AnimatedNumber, SlidingTabs, useDialogClose } from './motion.jsx'
-import { STAGE_ACTIONS, articleVerdicts, buildGaps, overviewLine, scoreFeedback } from './review-model.js'
+import { EXPERIMENT_RESULTS, STAGE_ACTIONS, articleVerdicts, buildGaps, experimentProgress, overviewLine, scoreFeedback } from './review-model.js'
 import { ArticleList } from './review-articles.jsx'
 import { GapsPanel } from './review-gaps.jsx'
 import { DailyReads, SourceBar } from './review-trend.jsx'
+import { Experiments, Patterns } from './review-patterns.jsx'
+
+export { EXPERIMENT_RESULTS }
 
 const ICONS = {
   upload: 'M8 11V3M4.5 6.5L8 3l3.5 3.5M3 13h10',
@@ -21,8 +24,6 @@ function Icon({ name, size = 16 }) {
 const fmt = n => Number(n ?? 0).toLocaleString('zh-CN')
 const formatShare = value => new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 }).format(value)
 const shortDate = d => (d ? d.slice(5).replace('-', '/') : '')
-const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
-const weekdayIndex = date => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7
 const stamp = iso => (iso ? new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
 
 // ---------- 图表（手写 SVG，不引图表库） ----------
@@ -117,90 +118,7 @@ function DailyTrend({ daily, label = '每日阅读趋势' }) {
   )
 }
 
-// ---------- 写法对比 ----------
-
-function CompareBlock({ title, hint, groups, dimension, filter, onPick }) {
-  const recorded = groups.filter(g => g.recorded)
-  const max = Math.max(1, ...recorded.map(g => g.avgReads))
-  return (
-    <section className="ws-ins-block">
-      <div className="ws-ins-block-head"><h3>{title}</h3><span className="ws-muted ws-small">{hint}</span></div>
-      {groups.length ? groups.map(g => {
-        const active = filter && filter.dimension === dimension && filter.id === g.id
-        const clickable = g.recorded
-        return (
-          <button type="button" key={g.id ?? 'none'} disabled={!clickable}
-            className={`ws-ins-row${active ? ' is-active' : ''}${g.recorded ? '' : ' is-none'}`}
-            onClick={() => clickable && onPick(dimension, g.id)} aria-pressed={active}>
-            <span className="ws-ins-row-name">
-              <span>{g.name}</span>
-              <small>{g.count} 篇</small>
-              {g.recorded && !g.enough ? <em className="ws-ins-flag">样本不足</em> : null}
-            </span>
-            <span className="ws-ins-row-bar"><i style={{ width: `${g.recorded ? (g.avgReads / max) * 100 : 0}%` }} /></span>
-            <span className="ws-ins-row-val">{g.recorded ? fmt(g.avgReads) : '—'}</span>
-          </button>
-        )
-      }) : <p className="ws-muted ws-small">还没有数据。</p>}
-    </section>
-  )
-}
-
-function WeekdayHeat({ rows }) {
-  const cells = WEEKDAYS.map((label, i) => {
-    const list = rows.filter(r => weekdayIndex(r.publishedAt) === i)
-    const avg = list.length ? Math.round(list.reduce((s, r) => s + r.reads, 0) / list.length) : 0
-    return { label, count: list.length, avg, titles: list.map(r => r.title) }
-  })
-  const max = Math.max(1, ...cells.map(c => c.avg))
-  return (
-    <section className="ws-ins-block">
-      <div className="ws-ins-block-head"><h3>各星期的发文表现</h3><span className="ws-muted ws-small">按发表日统计 · 篇均阅读</span></div>
-      <div className="ws-ins-heat">
-        {cells.map(c => (
-          <div key={c.label} className={`ws-ins-heat-cell${c.avg === max ? ' is-peak' : ''}`} style={{ '--heat': `${c.avg / max * 100}%` }}
-            title={c.count ? `${c.label} · ${c.count} 篇 · 平均 ${fmt(c.avg)}\n${c.titles.join('、')}` : `${c.label} · 没有发文`}>
-            <strong>{c.label}</strong>
-            <span>{c.count ? fmt(c.avg) : '—'}</span>
-            <small>{c.count ? `${c.count} 篇` : '无发文'}</small>
-            <div className="ws-ins-heat-track" aria-hidden="true" />
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-// ---------- 规则 ----------
-
-function Evidence({ group }) {
-  return <p className="ws-ins-evidence">{group.articles.map(a => `《${a.title}》${fmt(a.reads)}`).join('；')}</p>
-}
-
-function RulesPanel({ rules, insufficient, minSample, onPreview, pending }) {
-  return (
-    <section className="ws-ins-block ws-ins-rules">
-      <div className="ws-ins-block-head"><h3>写作规则</h3><span className="ws-muted ws-small">每种写法至少 {minSample} 篇、至少两种够样本才出规则</span></div>
-      {insufficient ? (
-        <p className="ws-ins-empty-rule">暂时看不出规律。可以先给文章标钩子、多导入几期数据，等每种写法攒够 {minSample} 篇再来。</p>
-      ) : rules.map(rule => (
-        <div className="ws-ins-rule" key={rule.id}>
-          <div className="ws-ins-rule-head">
-            <span className="ws-ins-rule-dim">{rule.dimensionLabel}</span>
-            <p>{rule.text}</p>
-          </div>
-          <div className="ws-ins-rule-evidence">
-            <div><span className="ws-muted ws-small">高的那组</span><Evidence group={rule.top} /></div>
-            <div><span className="ws-muted ws-small">低的那组</span><Evidence group={rule.bottom} /></div>
-          </div>
-          {rule.target ? (
-            <button type="button" className="ws-btn" disabled={pending === 'insights/rule-preview'} onClick={() => onPreview(rule.id)}>写进写作 skill</button>
-          ) : <span className="ws-muted ws-small">皮肤对比只作参考，不写进 skill。</span>}
-        </div>
-      ))}
-    </section>
-  )
-}
+// ---------- 规则预览 ----------
 
 function RuleDialog({ preview, pending }) {
   const modal = React.useRef(null)
@@ -225,8 +143,8 @@ function RuleDialog({ preview, pending }) {
       <code className="ws-ins-rule-path">{preview.path}</code>
       <pre className="ws-ins-rule-pre">{preview.section}</pre>
       <div className="ws-dialog-foot">
-        <button type="button" className="ws-btn" onClick={requestClose}>取消</button>
-        <button type="button" className="ws-btn is-primary" disabled={pending === 'insights/rule-apply'} onClick={() => applyInsightRule(preview.ruleId)}>
+        <button type="button" className="ws-review-btn" onClick={requestClose}>取消</button>
+        <button type="button" className="ws-review-btn is-primary" disabled={pending === 'insights/rule-apply'} onClick={() => applyInsightRule(preview.ruleId)}>
           {pending === 'insights/rule-apply' ? '写入中…' : '确认写入'}
         </button>
       </div>
@@ -237,8 +155,6 @@ function RuleDialog({ preview, pending }) {
 // ---------- 主视图 ----------
 
 const RANGES = [['7', '近 7 天'], ['30', '近 30 天'], ['all', '全部']]
-
-export const EXPERIMENT_RESULTS = { repeat: '值得再试', observe: '继续观察', stop: '到此为止' }
 
 function ExperimentCard({ experiment, source, details, drafts, pending, onSaved, reveal, initialAction }) {
   const [action, setAction] = React.useState(experiment ? experiment.action ?? '' : initialAction ?? '')
@@ -255,12 +171,7 @@ function ExperimentCard({ experiment, source, details, drafts, pending, onSaved,
     })
     return () => cancelAnimationFrame(frame)
   }, [experiment?.id, reveal])
-  const savedDraft = drafts.find(draft => draft.id === draftId)
-  const sourceWindow = source && articleWindow(source, 7)
-  const nextDetails = details.filter(detail => savedDraft && detail.draftId === draftId && detail.key !== source?.key &&
-    (!source?.publishedAt || detail.publishedAt >= source.publishedAt))
-    .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
-  const next = nextDetails.map(detail => ({ detail, score: articleWindow(detail, 7) })).find(row => row.score)
+  const { savedDraft, sourceWindow, next, status } = experimentProgress({ experiment, draftId, source, details, drafts })
   const clean = action.trim()
   const dirty = clean !== experiment?.action || draftId !== (experiment?.draftId ?? '')
   const save = async result => {
@@ -271,8 +182,6 @@ function ExperimentCard({ experiment, source, details, drafts, pending, onSaved,
   }
   const ratio = value => value == null ? '—' : `${(value * 100).toFixed(2)}%`
   const signed = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${fmt(Math.abs(value))}`
-  const status = experiment?.result ? EXPERIMENT_RESULTS[experiment.result]
-    : !experiment?.draftId ? '待关联新稿' : sourceWindow && next ? '可以复盘' : '待补齐前 7 天数据'
   return <div className="ws-ins-experiment" ref={cardRef} tabIndex={-1}>
     {experiment ? <div className="ws-ins-block-head"><strong>已记录的尝试</strong><span className="ws-ins-highlight-label">{status}</span></div>
       : <p className="ws-muted ws-small">先记下一个具体改法。关联新稿并导入明细后，这里会对比两篇发表后 7 天的阅读与分享。</p>}
@@ -284,7 +193,7 @@ function ExperimentCard({ experiment, source, details, drafts, pending, onSaved,
         {draftId && !savedDraft ? <option value={draftId} disabled>稿件已不可用</option> : null}
         {drafts.filter(draft => draft.id !== source?.draftId).map(draft => <option key={draft.id} value={draft.id}>{draft.title}</option>)}
       </select></label>
-      <button className="ws-btn" type="submit" disabled={Boolean(pending) || !clean || !dirty || Boolean(draftId && !savedDraft)}>{experiment ? '保存修改' : '保存这条尝试'}</button>
+      <button className="ws-review-btn" type="submit" disabled={Boolean(pending) || !clean || !dirty || Boolean(draftId && !savedDraft)}>{experiment ? '保存修改' : '保存这条尝试'}</button>
     </form>
     {saved && !dirty ? <p className="ws-muted ws-small" role="status">已保存到复盘首页的「写作尝试」。</p> : null}
     {experiment && !dirty ? <>
@@ -327,7 +236,7 @@ function Scorecard({ detail, details, drafts, experiments, pending, initialPeer,
   return <div className="ws-ins-score">
     <form onSubmit={event => { event.preventDefault(); void setInsightDetailTopic(detail.key, topic) }}>
       <label>题材 <input value={topic} maxLength={40} placeholder="例如：微信聊天记录实测" onChange={event => setTopic(event.target.value)} /></label>
-      <button type="submit" className="ws-btn" disabled={Boolean(pending) || topic.trim() === (detail.topic ?? '')}>保存题材</button>
+      <button type="submit" className="ws-review-btn" disabled={Boolean(pending) || topic.trim() === (detail.topic ?? '')}>保存题材</button>
     </form>
     <p className="ws-muted ws-small">给同类文章填同一个题材。首日按发表当天计算，7 天含发表当天。阅读日累计可能重复计入跨天读者。</p>
     <SlidingTabs activeKey={days} className="ws-tabs" role="group" aria-label="发表后观察窗">
@@ -351,7 +260,7 @@ function Scorecard({ detail, details, drafts, experiments, pending, initialPeer,
       {peer ? <><p className="ws-muted ws-small">开头和写法标签来自当前稿件记录。</p>
         <div className="ws-ins-score-compare"><div>{column(detail, current)}</div><div>{column(peer.item, peer.score)}</div></div></> : null}
     </>}
-    <button type="button" className="ws-btn ws-ins-record-experiment" aria-expanded={recording} onClick={() => setRecording(!recording)}>
+    <button type="button" className="ws-review-btn ws-ins-record-experiment" aria-expanded={recording} onClick={() => setRecording(!recording)}>
       {recording ? '收起记录表单' : '记录下次尝试'}
     </button>
     {recording ? <ExperimentCard source={detail} details={details} drafts={drafts} pending={pending} onSaved={() => {
@@ -543,6 +452,7 @@ export function InsightsView() {
   if (filter) rows = rows.filter(r => (filter.dimension === 'skin' ? (r.skin ? `${r.skin.style}/${r.skin.theme}` : null) : r[filter.dimension]) === filter.id)
   rows = [...rows].sort(sort === 'reads' ? (a, b) => b.reads - a.reads : (a, b) => a.publishedAt.localeCompare(b.publishedAt) || b.reads - a.reads)
   const gaps = buildGaps({ rows: insights.articles, details, unmatched: insights.unmatched, range: insights.articleRange })
+  const accountFiles = [['账号统计', tendency], ['用户增长', growth]].filter(([, file]) => file)
   const overview = overviewLine({ count: cards.withReads, avgReads: cards.avgReads, range, verdicts, hasTendency: Boolean(tendency) })
 
   const numCards = [
@@ -573,44 +483,28 @@ export function InsightsView() {
           renderExperiment={({ detail, initialAction, onDone }) => <ExperimentCard source={detail} initialAction={initialAction}
             details={details} drafts={insights.drafts} pending={pending} onSaved={onDone} />} /> : null}
 
-        {/* 以下几块先保留原样，后续任务再换成新样式。 */}
-        <div className="ws-ins">
-          {growth ? <div className="ws-ins-meta">
-            {tendency ? <span>账号统计 · {tendency.fileName}</span> : null}
-            <span>用户增长 · {growth.fileName}（{growth.window.from} 至 {growth.window.to}）</span>
-          </div> : null}
-          {experiments.length ? <section className="ws-ins-block ws-ins-experiments">
-            <details open><summary>写作尝试 <span className="ws-muted ws-small">{experiments.length} 条</span></summary>
-              <div className="ws-ins-experiment-list">{experiments.map(item => {
-                const source = details.find(detail => detail.key === item.sourceKey)
-                const draft = insights.drafts.find(row => row.id === item.draftId)
-                return <div key={item.id}>
-                  <strong>{item.action}</strong>
-                  <span className="ws-muted ws-small">{draft?.title ?? '待关联稿件'} · {EXPERIMENT_RESULTS[item.result] ?? '待复盘'}</span>
-                  {source ? <button className="ws-link" type="button" onClick={() => openDetail(source.key, 'score', null, item.id)}>查看尝试</button> : null}
-                </div>
-              })}</div>
-            </details>
-          </section> : null}
-          {tendency ? <>
-            <div className="ws-ins-compares">
-              <CompareBlock title="标题套路" hint="点一条可筛选上方文章" groups={insights.compare.hook} dimension="hook" filter={filter} onPick={pick} />
-              <CompareBlock title="开头横幅" hint="来自稿面记录" groups={insights.compare.banner} dimension="banner" filter={filter} onPick={pick} />
-              <CompareBlock title="正文皮肤" hint="来自稿面记录" groups={insights.compare.skin} dimension="skin" filter={filter} onPick={pick} />
-            </div>
-            <WeekdayHeat rows={insights.articles} />
-            <RulesPanel rules={insights.rules} insufficient={insights.rulesInsufficient} minSample={insights.minSample} onPreview={previewInsightRule} pending={pending} />
-          </> : null}
-          {growth ? <section className="ws-ins-block"><details><summary>用户增长每日数据</summary>
-            <div className="ws-ins-detail-table"><table><thead><tr><th>日期</th><th>新关注</th><th>取消关注</th><th>净增</th></tr></thead>
+        <Experiments experiments={experiments} details={details} drafts={insights.drafts} onOpen={openDetail} />
+        {tendency ? <Patterns insights={insights} filter={filter} onPick={pick} onPreviewRule={previewInsightRule} pending={pending} /> : null}
+        <div className="ws-review-folds">
+          {growth ? <details className="ws-review-fold">
+            <summary>用户增长 <span aria-hidden="true">›</span></summary>
+            <div className="ws-review-fold-table"><table><thead><tr><th scope="col">日期</th><th scope="col">新关注</th><th scope="col">取消关注</th><th scope="col">净增</th></tr></thead>
               <tbody>{insights.growthDaily.map(day => <tr key={day.date}><td>{day.date}</td><td>{fmt(day.newFollows)}</td><td>{fmt(day.unfollows)}</td><td>{fmt(day.net)}</td></tr>)}</tbody>
             </table></div>
-          </details></section> : null}
-          {details.length ? <section className="ws-ins-block"><details open={!tendency}><summary>已导入的单篇明细（{details.length} 份）</summary>
-            <div className="ws-ins-detail-links">{details.map(detail => <button className="ws-btn" type="button" key={detail.key} onClick={() => openDetail(detail.key)}>
-              {detail.title}{detail.articleKey ? '' : ' · 待匹配'}
-            </button>)}</div>
-          </details></section> : null}
+          </details> : null}
+          <details className="ws-review-fold" open={!tendency && details.length > 0}>
+            <summary>已导入的数据 <small>账号统计 {accountFiles.length} 份 · 单篇明细 {details.length} 份</small> <span aria-hidden="true">›</span></summary>
+            <ul className="ws-review-lines">
+              {accountFiles.map(([label, file]) => <li key={label}><div className="ws-review-line">
+                <span className="ws-review-line-copy"><b title={file.fileName}>{label} · {file.fileName}</b><small>{file.window.from} 至 {file.window.to} · 导入于 {stamp(file.importedAt)}</small></span>
+              </div></li>)}
+              {details.map(detail => <li key={detail.key}><button type="button" className="ws-review-line ws-calm-row" onClick={() => openDetail(detail.key)}>
+                <span className="ws-review-line-copy"><b title={detail.fileName}>{detail.title}</b>
+                  <small>{[detail.fileName, detail.window ? `${detail.window.from} 至 ${detail.window.to}` : null, `导入于 ${stamp(detail.importedAt)}`].filter(Boolean).join(' · ')}</small></span>
+                <span className="ws-review-line-end">{detail.articleKey ? '打开' : '待匹配'}</span>
+              </button></li>)}
+            </ul>
+          </details>
         </div>
       </div>
       <GapsPanel gaps={gaps} drafts={insights.drafts} pending={pending} onImport={chooseFile} onOpenDetail={openDetail} />

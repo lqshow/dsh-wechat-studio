@@ -160,3 +160,24 @@ export function dayNote(date, markers) {
   const before = prev && markers.find(m => m.date === prev)
   return before ? `前一天发了${titled(before.titles)}` : ''
 }
+
+// 整体规律样本不够时的三列进度：各写法维度有记录的篇数。
+const PATTERNS = [['hook', '标题套路', '已标'], ['banner', '开头横幅', '有记录'], ['skin', '正文皮肤', '有记录']]
+export function patternProgress(rows) {
+  return PATTERNS.map(([id, label, unit]) => ({ id, label, unit, done: rows.filter(r => r[id] != null && r[id] !== '').length, total: rows.length }))
+}
+
+export const EXPERIMENT_RESULTS = { repeat: '值得再试', observe: '继续观察', stop: '到此为止' }
+
+// 写作尝试的进度：成绩单里的卡片和首页列表共用同一口径。draftId 默认取尝试已存的稿件，表单里改了就传当前值。
+export function experimentProgress({ experiment, draftId = experiment?.draftId ?? '', source, details, drafts }) {
+  const savedDraft = drafts.find(draft => draft.id === draftId)
+  const sourceWindow = source && articleWindow(source, 7)
+  const next = details.filter(detail => savedDraft && detail.draftId === draftId && detail.key !== source?.key &&
+    (!source?.publishedAt || detail.publishedAt >= source.publishedAt))
+    .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
+    .map(detail => ({ detail, score: articleWindow(detail, 7) })).find(row => row.score)
+  const status = experiment?.result ? EXPERIMENT_RESULTS[experiment.result]
+    : !experiment?.draftId ? '待关联新稿' : sourceWindow && next ? '可以复盘' : '待补齐前 7 天数据'
+  return { savedDraft, sourceWindow, next, status }
+}

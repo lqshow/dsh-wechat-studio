@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  STAGE_ACTIONS, STAGE_LABELS, articleVerdicts, buildGaps, dayNote, latestDetails, overviewLine, safeWindow, scoreFeedback, trendSeries, verdictLabel,
+  STAGE_ACTIONS, STAGE_LABELS, articleVerdicts, buildGaps, dayNote, experimentProgress, latestDetails, overviewLine, patternProgress, safeWindow, scoreFeedback, trendSeries, verdictLabel,
 } from '../client/review-model.js'
 
 const row = (key, reads, extra = {}) => ({ key, title: key, reads, publishedAt: '2026-11-03', hook: null, ...extra })
@@ -217,4 +217,33 @@ test('dayNote 当天优先，其次前一天，都没有返回空串', () => {
   assert.equal(dayNote('2026-11-27', markers), '')
   assert.equal(dayNote('2026-12-01', [{ date: '2026-11-30', titles: ['A', 'B'] }]), '前一天发了《A》、《B》')
   assert.equal(dayNote('bad', markers), '')
+})
+
+test('patternProgress 计数和顺序', () => {
+  const rows = Array.from({ length: 6 }, (_, i) => row('r' + i, 100, {
+    hook: i < 2 ? 'H1' : null, banner: i === 3 ? '' : null, skin: i === 5 ? { style: 's', theme: 't' } : null,
+  }))
+  assert.deepEqual(patternProgress(rows), [
+    { id: 'hook', label: '标题套路', unit: '已标', done: 2, total: 6 },
+    { id: 'banner', label: '开头横幅', unit: '有记录', done: 0, total: 6 },
+    { id: 'skin', label: '正文皮肤', unit: '有记录', done: 1, total: 6 },
+  ])
+  assert.deepEqual(patternProgress([]).map(p => [p.done, p.total]), [[0, 0], [0, 0], [0, 0]])
+})
+
+test('experimentProgress 状态口径：结论 > 待关联新稿 > 可以复盘 > 待补齐前 7 天数据', () => {
+  const source = detail('a', 700, { key: 'src', draftId: 'd0' })
+  const next = detail('b', 900, { key: 'nxt', draftId: 'd1', publishedAt: '2026-11-10', importedAt: '2026-11-25T00:00:00Z' })
+  const drafts = [{ id: 'd0', title: '原稿' }, { id: 'd1', title: '新稿' }]
+  const state = experiment => experimentProgress({ experiment, source, details: [source, next], drafts })
+  assert.equal(state({ id: 'e', draftId: null }).status, '待关联新稿')
+  assert.equal(state({ id: 'e', draftId: 'd1', result: 'repeat' }).status, '值得再试')
+  const ready = state({ id: 'e', draftId: 'd1' })
+  assert.equal(ready.status, '可以复盘')
+  assert.equal(ready.savedDraft.title, '新稿')
+  assert.equal(ready.next.detail.key, 'nxt')
+  assert.equal(ready.sourceWindow.reads, 700)
+  assert.equal(experimentProgress({ experiment: { id: 'e', draftId: 'd1' }, source, details: [source], drafts }).status, '待补齐前 7 天数据')
+  assert.equal(experimentProgress({ experiment: { id: 'e', draftId: 'd1' }, source: undefined, details: [next], drafts }).status, '待补齐前 7 天数据')
+  assert.equal(experimentProgress({ experiment: null, draftId: 'd1', source, details: [source, next], drafts }).next.detail.key, 'nxt')
 })
