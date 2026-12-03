@@ -6940,5 +6940,7 @@ body[data-ds-dark-theme] .ws-side .ws-source-bag-card.is-sponsored { color: inhe
 .ws-side .ws-cover-prompt-toggle { color: var(--ink); font-weight: 500; }
 .ws-side .ws-svg-type-current:hover { border-color: var(--ink2); }
 .ws-side .ws-svg-inserted .ws-icon-btn { color: var(--ink2); }
+.ws-side .ws-source-bag-link { color: var(--ink2); }
+.ws-side .ws-source-bag-link:hover { color: var(--ink); }
 `;var af="wechat-studio",Ky="\u516C\u4F17\u53F7\u6210\u7A3F\u53F0";function Gy({onOpenPlugin:e}){return Wn.default.useEffect(()=>{Ht()},[]),Wn.default.createElement("div",{className:"ws-root"},Wn.default.createElement("style",null,nf),Wn.default.createElement(sf,{onOpenPlugin:e}))}function Yy({size:e}){return Wn.default.createElement(Ne,{name:"doc",size:e})}var Xy=["slots"];function Jy(e){let t=()=>{try{let s=e.get("pluginNavigation");return typeof s?.openBundle!="function"?!1:(s.openBundle("dsh-wechat-studio"),!0)}catch{return!1}};e.slots.inject("main",()=>e.slots.register({name:"main",key:af},s=>Wn.default.createElement(Gy,{...s,onOpenPlugin:t}))),e.slots.inject("sidebar.panellist",()=>e.slots.register({name:"sidebar.panellist",id:af,order:6,label:()=>Ky},Yy))}
 return module.exports}})

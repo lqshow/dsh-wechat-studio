@@ -4428,3 +4428,5 @@ body[data-ds-dark-theme] .ws-side .ws-source-bag-card.is-sponsored { color: inhe
 .ws-side .ws-cover-prompt-toggle { color: var(--ink); font-weight: 500; }
 .ws-side .ws-svg-type-current:hover { border-color: var(--ink2); }
 .ws-side .ws-svg-inserted .ws-icon-btn { color: var(--ink2); }
+.ws-side .ws-source-bag-link { color: var(--ink2); }
+.ws-side .ws-source-bag-link:hover { color: var(--ink); }
