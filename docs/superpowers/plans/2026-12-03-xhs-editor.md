@@ -302,7 +302,7 @@ test('右下角缩放条：网格/单行、缩放、适配、抓手状态；工�
 async function panel() {
   const s = await jsx()
   const i = s.indexOf('className={`ws-cd-inspector-shell')
-  return s.slice(i, s.indexOf('{activeRedesignConfirm', i))
+  return s.slice(i, s.indexOf('{redesignConfirmMounted', i))
 }
 
 test('面板默认关闭、无标签页', async () => {
