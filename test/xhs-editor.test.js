@@ -122,3 +122,56 @@ test('右下角缩放条：网格/单行、缩放、适配、抓手状态；工�
     assert.ok(pill.includes(t), t)
   }
 })
+
+async function panel() {
+  const s = await jsx()
+  const i = s.indexOf('className={`ws-cd-inspector-shell')
+  return s.slice(i, s.indexOf('{redesignConfirmMounted', i))
+}
+
+test('面板默认关闭、无标签页', async () => {
+  const s = await jsx()
+  assert.ok(s.includes('const [inspectorOpen, setInspectorOpen] = React.useState(false)'))
+  assert.ok(!s.includes('inspectorTab'))
+  assert.ok(!s.includes('ws-cd-tabs'))
+})
+
+test('面板按选中类型分支，先文字和字号', async () => {
+  const p = await panel()
+  for (const t of ['选中的是一段文字', '选中的是截图位', '选中的是整页', '选中的文字', '字号', '粗细', '大标题', '标题', '小标题', '正文', '注释', '更多样式：字体、颜色、对齐、间距、背景', '删除这个元素']) {
+    assert.ok(p.includes(t), t)
+  }
+  for (const t of ['放一张图进去', '上传图片', '剪裁', '移除图片', '怎么放', '填满', '完整显示', '拉伸', '缩放', '左右', '上下', '微调位置', '也可以直接在卡片上按住图片拖动']) {
+    assert.ok(p.includes(t), t)
+  }
+  assert.ok(p.indexOf('选中的文字') < p.indexOf('重做这页'))
+})
+
+test('重做这页与折叠行齐全', async () => {
+  const p = await panel()
+  for (const t of ['只改这一页，其他页不动', '添加参考图', '图层和添加元素（文本、胶囊、截图位、结论框）', '+ 文本', '+ 胶囊', '+ 截图位', '+ 结论框', '换一种页面版式', '按这个版式重排这一页', '这一页的文案', '按默认模板重排这一页', '这一页的配图', '这一页的代码', 'customCss', 'disabled={busy || archived']) {
+    assert.ok(p.includes(t), t)
+  }
+})
+
+test('笔记模式：标题、正文、标签、复制', async () => {
+  const p = await panel()
+  for (const t of ['笔记文案', '笔记标题', '标签（3–10 个）', '复制笔记文案']) assert.ok(p.includes(t), t)
+})
+
+test('面板没有英文属性名和 emoji', async () => {
+  const p = await panel()
+  assert.doesNotMatch(p, /Text style|>Font<|>Weight<|Size \(px\)|>Spacing<|>Fill<|Radius \(px\)|>Opacity<|>Padding<|>Gap<|>Layout<|>Appearance<|\(Layers\)|✂️|✨|⚠|✓|🗑/)
+})
+
+test('截图位无图时剪裁和移除不可点', async () => {
+  const p = await panel()
+  const i = p.indexOf('放一张图进去')
+  assert.match(p.slice(i, i + 6000), /disabled=\{[^}]*!selectedCard\??\.imageUrl/)
+})
+
+test('Esc 先关浮层再关面板，输入法期间不触发', async () => {
+  const s = await jsx()
+  assert.ok(s.includes('setInspectorOpen(false)'))
+  assert.match(s, /isComposing[\s\S]{0,200}keyCode !== 229/)
+})
