@@ -3145,7 +3145,8 @@ dialog.ws-dialog.is-closing::backdrop {
 .ws-prep-dr-ghost:hover:not(:disabled), .ws-prep-dr-ghost[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
 .ws-prep-dr-ghost:disabled { color: var(--ink2); cursor: default; }
 .ws-prep-dr-drop { flex: 1; margin: 0; text-align: center; font-size: 14px; font-weight: 500; color: var(--ink); }
-.ws-prep-dr-date-btn:focus-visible, .ws-prep-dr-ghost:focus-visible, .ws-prep-dr-title:focus-visible, .ws-prep-dr-note-check:focus-visible, .ws-prep-btn:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--ink); }
+.ws-prep-dr-date-btn:focus-visible, .ws-prep-dr-ghost:focus-visible, .ws-prep-dr-note-check:focus-visible, .ws-prep-btn:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--ink); }
+.ws-root .ws-prep-dr-title:focus-visible, .ws-root .ws-prep-dr-field > :is(input, textarea):focus-visible, .ws-root .ws-prep-dr-add-row > textarea:focus-visible { outline: 0; }
 
 @container prep (max-width: 760px) {
   .ws-prep-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "capture" "bags" "notes"; row-gap: 40px; }

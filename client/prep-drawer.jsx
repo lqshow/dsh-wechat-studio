@@ -437,7 +437,7 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
 
       <div className="ws-prep-dr-body">
         {isPromoted ? (
-          <p className="ws-prep-notice ws-prep-dr-linked" aria-label="关联稿件状态">
+          <p className="ws-prep-notice ws-prep-dr-linked">
             {linkedStatus === 'active' ? (
               <>
                 <span>已成稿 · {bag.linkedArticle?.title || '对应稿面文章'}</span>
