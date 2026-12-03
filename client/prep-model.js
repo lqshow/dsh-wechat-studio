@@ -28,20 +28,17 @@ function sortBagNotes(notes) {
 
 function sortActiveBags(bags) {
   return [...bags].sort((a, b) => {
+    const aDate = formatDueCountdown(a?.targetDate).label ? String(a.targetDate) : ''
+    const bDate = formatDueCountdown(b?.targetDate).label ? String(b.targetDate) : ''
+    if (aDate !== bDate) {
+      if (!aDate) return 1
+      if (!bDate) return -1
+      return aDate.localeCompare(bDate)
+    }
+
     const aSponsored = a?.type === 'sponsored' ? 1 : 0
     const bSponsored = b?.type === 'sponsored' ? 1 : 0
     if (aSponsored !== bSponsored) return bSponsored - aSponsored
-
-    if (aSponsored) {
-      const aDate = a?.targetDate ? String(a.targetDate) : ''
-      const bDate = b?.targetDate ? String(b.targetDate) : ''
-      if (aDate && bDate) {
-        const cmp = aDate.localeCompare(bDate)
-        if (cmp !== 0) return cmp
-      } else if (aDate || bDate) {
-        return aDate ? -1 : 1
-      }
-    }
 
     const updatedCmp = compareDesc(a?.updatedAt, b?.updatedAt)
     if (updatedCmp !== 0) return updatedCmp
@@ -201,6 +198,95 @@ export function formatDueCountdown(targetDate, now = Date.now()) {
     urgent: diffDays <= 3,
     overdue: false,
   }
+}
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+/** 备稿页日期行，如 '12 月 3 日 · 星期四'（本地时区）。 */
+export function prepDateline(now = Date.now()) {
+  const d = now instanceof Date ? now : new Date(now)
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${WEEKDAYS[d.getDay()].slice(1)}`
+}
+
+/**
+ * 袋子交稿日的展示信息。
+ * @returns {{ primary: string, date: string, tone: 'bad'|'strong'|'normal'|'muted' }}
+ */
+export function bagDue(targetDate, now = Date.now()) {
+  const none = { primary: '没定日子', date: '', tone: 'muted' }
+  if (!formatDueCountdown(targetDate, now).label) return none
+  const target = parseDay(targetDate)
+  const nowDate = now instanceof Date ? now : new Date(now)
+  const diff = Math.round((target.getTime() - parseDay(dayKey(nowDate)).getTime()) / DAY_MS)
+  const date = `${String(target.getMonth() + 1).padStart(2, '0')}/${String(target.getDate()).padStart(2, '0')} ${WEEKDAYS[target.getDay()]}`
+  if (diff < 0) return { primary: '已过期', date, tone: 'bad' }
+  if (diff === 0) return { primary: '今天交', date, tone: 'bad' }
+  return { primary: `剩 ${diff} 天`, date, tone: diff <= 3 ? 'strong' : 'normal' }
+}
+
+/** 要点卡四项都空才算空。 */
+export function briefEmpty(brief) {
+  const text = v => String(v ?? '').trim()
+  const list = v => Array.isArray(v) && v.length > 0
+  return !text(brief?.partner) && !text(brief?.sellingPoints) && !list(brief?.mustInclude) && !list(brief?.taboo)
+}
+
+/** 袋子卡片上的一句摘要；bag 是 summarizePrep 输出的活跃袋（notes 已排序）。 */
+export function bagSnippet(bag) {
+  if (bag?.type === 'sponsored') {
+    if (briefEmpty(bag.brief)) return { text: '要点卡还空着：合作方、卖点、必带信息都没填', bad: true }
+    const points = String(bag.brief?.sellingPoints ?? '').trim()
+    return { text: points || '还没写卖点', bad: false }
+  }
+  const first = Array.isArray(bag?.notes) ? bag.notes[0] : null
+  if (!first) return { text: '还没有料，点开加一条，或把右边的纸条拖进来。', bad: false }
+  if (first.kind === 'image') return { text: `[截图] ${first.image?.name || ''}`.trim(), bad: false }
+  const text = String(first.text || first.link?.url || '').trim()
+  return { text: text || '（空纸条）', bad: false }
+}
+
+/**
+ * 备稿页顶部两行概况。
+ * @param {ReturnType<typeof summarizePrep>} summary 不带 query 的汇总
+ */
+export function prepOverview(summary, now = Date.now()) {
+  const bags = summary?.activeBags ?? []
+  const noteCount = summary?.counts?.freeNotes ?? 0
+  const notesClause = noteCount > 0 ? `${noteCount} 张纸条还没归袋` : ''
+  const short = t => (t.length > 16 ? `${t.slice(0, 16)}…` : t)
+
+  const groups = { overdue: [], today: [], soon: [] }
+  for (const bag of bags) {
+    const { primary } = bagDue(bag.targetDate, now)
+    if (primary === '已过期') groups.overdue.push({ bag })
+    else if (primary === '今天交') groups.today.push({ bag })
+    else if (/^剩 [123] 天$/.test(primary)) groups.soon.push({ bag, days: primary.match(/\d+/)[0] })
+  }
+  const line = kind => {
+    const list = groups[kind]
+    const name = short(list[0].bag.title || '')
+    if (list.length > 1) {
+      const tail = { overdue: '已经过了交稿日', today: '今天交', soon: '3 天内要交' }[kind]
+      return `${name}等 ${list.length} 袋${tail}。`
+    }
+    if (kind === 'overdue') return `${name}已经过了交稿日。`
+    if (kind === 'soon') return `${name}还剩 ${list[0].days} 天交。`
+    const emptyCard = list[0].bag.type === 'sponsored' && briefEmpty(list[0].bag.brief)
+    return `${name}今天交${emptyCard ? '，要点卡还空着' : ''}。`
+  }
+
+  const kinds = ['overdue', 'today', 'soon'].filter(k => groups[k].length > 0)
+  if (kinds.length) {
+    const rest = bags.length - kinds.slice(0, 2).reduce((n, k) => n + groups[k].length, 0)
+    const tail = [rest > 0 ? `另有 ${rest} 袋在攒料` : '', notesClause].filter(Boolean).join('，')
+    return {
+      first: line(kinds[0]),
+      second: (kinds[1] ? line(kinds[1]) : '') + (tail ? `${tail}。` : ''),
+    }
+  }
+  if (bags.length) return { first: `有 ${bags.length} 袋在攒料。`, second: notesClause ? `${notesClause}。` : '' }
+  if (noteCount) return { first: `${notesClause}。`, second: '' }
+  return { first: '备稿桌还是空的。', second: '记一句灵感，或新建一个选题。' }
 }
 
 /**

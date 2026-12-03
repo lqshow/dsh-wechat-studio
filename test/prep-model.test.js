@@ -2,15 +2,20 @@ import { formatSellingPoints } from '../src/prep-brief-text.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  bagDue,
+  bagSnippet,
+  briefEmpty,
   formatDueCountdown,
   isEditableTarget,
   isQuickCaptureShortcut,
+  prepDateline,
+  prepOverview,
   summarizePrep,
 } from '../client/prep-model.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-test('summarizePrep 排序活跃袋子（商单按 targetDate 升序、无日期置后，再普通选题按 updatedAt 降序）且 capsules 上限为 4', () => {
+test('summarizePrep 按交稿日排序活跃袋子（无日期置后，同日商单在前，再按 updatedAt 降序）且 capsules 上限为 4', () => {
   const now = Date.parse('2026-11-25T12:00:00.000Z')
   const prep = {
     v: 1,
@@ -35,11 +40,11 @@ test('summarizePrep 排序活跃袋子（商单按 targetDate 升序、无日期
 
   assert.deepEqual(
     res.activeBags.map(b => b.id),
-    ['sp_soon', 'sp_later', 'sp_undated_new', 'sp_undated_old', 'topic_new', 'topic_old'],
+    ['sp_soon', 'topic_new', 'sp_later', 'sp_undated_new', 'sp_undated_old', 'topic_old'],
   )
   assert.deepEqual(
     res.capsules.map(b => b.id),
-    ['sp_soon', 'sp_later', 'sp_undated_new', 'sp_undated_old'],
+    ['sp_soon', 'topic_new', 'sp_later', 'sp_undated_new'],
   )
   assert.equal(res.capsules.length, 4)
   assert.deepEqual(res.promotedBags.map(b => b.id), ['promoted_1'])
@@ -274,4 +279,83 @@ test('prepAct 失败时向 onError 透传带状态码的错误对象', async t =
   assert.equal(res, null)
   assert.equal(captured?.status, 409)
   assert.equal(captured?.message, '袋子已成稿')
+})
+
+test('prepDateline 输出月日和星期', () => {
+  assert.equal(prepDateline(new Date(2026, 11, 3, 9)), '12 月 3 日 · 星期四')
+  assert.equal(prepDateline(new Date(2026, 11, 6, 9)), '12 月 6 日 · 星期日')
+})
+
+test('bagDue 覆盖过期、今天、3 天内、远期、无日期和坏日期', () => {
+  const now = new Date(2026, 11, 3, 9)
+  assert.deepEqual(bagDue('2026-12-01', now), { primary: '已过期', date: '12/01 周二', tone: 'bad' })
+  assert.deepEqual(bagDue('2026-12-03', now), { primary: '今天交', date: '12/03 周四', tone: 'bad' })
+  assert.deepEqual(bagDue('2026-12-06', now), { primary: '剩 3 天', date: '12/06 周日', tone: 'strong' })
+  assert.deepEqual(bagDue('2026-12-09', now), { primary: '剩 6 天', date: '12/09 周三', tone: 'normal' })
+  for (const bad of [null, undefined, '', '2026-13-45', 'garbage']) {
+    assert.deepEqual(bagDue(bad, now), { primary: '没定日子', date: '', tone: 'muted' })
+  }
+})
+
+test('briefEmpty 只有四项都空才算空', () => {
+  assert.equal(briefEmpty(null), true)
+  assert.equal(briefEmpty({ partner: ' ', sellingPoints: '', mustInclude: [], taboo: [] }), true)
+  assert.equal(briefEmpty({ partner: '飞书' }), false)
+  assert.equal(briefEmpty({ taboo: ['不提竞品'] }), false)
+})
+
+test('bagSnippet 商单取卖点、选题取第一条料、截图料、空状态', () => {
+  assert.deepEqual(bagSnippet({ type: 'sponsored', brief: {}, notes: [] }),
+    { text: '要点卡还空着：合作方、卖点、必带信息都没填', bad: true })
+  assert.deepEqual(bagSnippet({ type: 'sponsored', brief: { partner: '飞书' }, notes: [] }),
+    { text: '还没写卖点', bad: false })
+  assert.deepEqual(bagSnippet({ type: 'sponsored', brief: { sellingPoints: '30 秒出纪要' }, notes: [] }),
+    { text: '30 秒出纪要', bad: false })
+  assert.deepEqual(bagSnippet({ type: 'topic', notes: [{ kind: 'text', text: '置顶那条', pinned: true }] }),
+    { text: '置顶那条', bad: false })
+  assert.deepEqual(bagSnippet({ type: 'topic', notes: [{ kind: 'image', text: '', image: { name: 'a.png' } }] }),
+    { text: '[截图] a.png', bad: false })
+  assert.deepEqual(bagSnippet({ type: 'topic', notes: [] }),
+    { text: '还没有料，点开加一条，或把右边的纸条拖进来。', bad: false })
+})
+
+test('prepOverview 按紧急程度写两行概况', () => {
+  const now = new Date(2026, 11, 3, 9)
+  const bag = (id, title, type, targetDate, brief, updatedAt = '2026-12-01T00:00:00.000Z') =>
+    ({ id, title, type, targetDate, brief, updatedAt })
+  const free = n => Array.from({ length: n }, (_, i) => ({ id: `n${i}`, kind: 'text', text: 'x', bagId: null }))
+  const run = (bags, n = 0) => prepOverview(summarizePrep({ bags, notes: free(n) }, { now }), now)
+
+  assert.deepEqual(run([
+    bag('a', 'Notion AI 合作稿', 'sponsored', '2026-12-03', {}),
+    bag('b', 'b', 'topic', '2026-12-09'), bag('c', 'c', 'topic', '2026-12-12'), bag('d', 'd', 'topic', null),
+  ], 6), { first: 'Notion AI 合作稿今天交，要点卡还空着。', second: '另有 3 袋在攒料，6 张纸条还没归袋。' })
+
+  assert.deepEqual(run([
+    bag('a', '旧稿', 'topic', '2026-12-01'),
+    bag('b', '新单', 'sponsored', '2026-12-03', {}),
+    bag('c', '其他', 'topic', null),
+  ]), { first: '旧稿已经过了交稿日。', second: '新单今天交，要点卡还空着。另有 1 袋在攒料。' })
+
+  assert.deepEqual(run([bag('a', '甲', 'topic', '2026-11-30'), bag('b', '乙', 'topic', '2026-12-01')]),
+    { first: '甲等 2 袋已经过了交稿日。', second: '' })
+
+  assert.deepEqual(run([
+    bag('a', '甲', 'topic', '2026-12-03', null, '2026-12-02T00:00:00.000Z'),
+    bag('b', '乙', 'topic', '2026-12-03'),
+  ], 2), { first: '甲等 2 袋今天交。', second: '2 张纸条还没归袋。' })
+
+  assert.deepEqual(run([bag('a', '甲', 'topic', '2026-12-05'), bag('b', '乙', 'topic', '2026-12-20')]),
+    { first: '甲还剩 2 天交。', second: '另有 1 袋在攒料。' })
+
+  assert.deepEqual(run([bag('a', '甲', 'topic', '2026-12-20'), bag('b', '乙', 'topic', null)], 3),
+    { first: '有 2 袋在攒料。', second: '3 张纸条还没归袋。' })
+
+  assert.deepEqual(run([], 3), { first: '3 张纸条还没归袋。', second: '' })
+  assert.deepEqual(run([]), { first: '备稿桌还是空的。', second: '记一句灵感，或新建一个选题。' })
+
+  assert.deepEqual(run([bag('a', '一二三四五六七八九十一二三四五六七八', 'topic', '2026-12-03')]),
+    { first: '一二三四五六七八九十一二三四五六…今天交。', second: '' })
+
+  assert.deepEqual(run([bag('a', '甲', 'topic', '2026-13-45')]), { first: '有 1 袋在攒料。', second: '' })
 })
