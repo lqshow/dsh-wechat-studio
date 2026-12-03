@@ -32,6 +32,7 @@ import {
   updateCustomInlineWizardSession,
   useStudio,
 } from './state.js'
+import { StyleRow } from './style-row.jsx'
 
 const TEST_STAGE_LABEL = {
   analyzing: '正在分析测试正文…',
@@ -96,53 +97,38 @@ export function CustomInlineStyleCard() {
   }
 
   return (
-    <section className={`ws-style-card ws-custom-cover-card ws-custom-inline-card ${customList.length ? 'is-active' : ''}`} aria-label="自定义插图风格">
-      <div className="ws-style-card-head">
-        <div>
-          <div className="ws-style-card-title-row">
-            <h2>自定义插图风格</h2>
-            <span className={`ws-skill-src ${customList.length ? 'is-user' : ''}`}>
-              {customList.length ? `${customList.length} / ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套` : '尚未新建'}
-            </span>
-          </div>
-          <p className="ws-muted">上传网上喜欢的正文插图参考图或写下视觉诉求，AI 拆解为可复用的 16:9 模板并支持现场试生成；保存后可在每篇文章的「生成插图」中直接复用。</p>
-        </div>
-      </div>
-
-      <CustomInlineTestBanner returnTo="skills" />
-      {inlineStyles?.error ? <p className="ws-warn ws-small">读取插图风格失败：{inlineStyles.error}</p> : null}
-      {inlineStyles?.warnings?.length ? <p className="ws-warn ws-small">{inlineStyles.warnings.join(' ')}</p> : null}
-
-      {customList.length ? (
-        <div className="ws-custom-cover-grid ws-custom-inline-grid">
-          {customList.map(item => (
-            <article className="ws-custom-cover-item ws-custom-inline-item" key={item.id}>
-              <div className="ws-custom-cover-thumb ws-custom-inline-thumb">
-                {item.previewUrl ? <img src={item.previewUrl} alt={item.name} loading="lazy" /> : <div className="ws-cover-placeholder-art"><span>{item.name}</span></div>}
-                <span className="ws-cover-badge">自定义</span>
-              </div>
-              <div className="ws-custom-cover-meta">
-                <strong>{item.name}</strong>
-                <p className="ws-muted ws-small">{item.description}</p>
-                <div className="ws-custom-cover-item-foot">
-                  <span className="ws-muted ws-small">{item.useStyleReference ? '16:9 · 携带风格参考图' : '16:9 正文插图'}</span>
-                  <span className="ws-custom-cover-item-actions">
-                    <button type="button" className="ws-link" onClick={() => openCustomInlineStyleWizard({ mode: 'edit', styleId: item.id, returnTo: 'skills' })}>编辑</button>
-                    <button type="button" className="ws-link is-danger" disabled={deletingId === item.id} onClick={() => void onDelete(item)}>{deletingId === item.id ? '删除中…' : '删除'}</button>
-                  </span>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="ws-style-card-actions">
-        <button type="button" className="ws-btn is-primary" disabled={atLimit} onClick={() => openCustomInlineStyleWizard({ mode: 'create', returnTo: 'skills' })}>
-          {atLimit ? `已达 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套上限` : '+ 新建自定义插图风格'}
+    <StyleRow
+      label="插图风格"
+      ariaLabel="插图风格"
+      status={customList.length ? `${customList.length} 套自定义` : '还没有，只用内置风格'}
+      note={customList.length ? '在每篇文章的「生成插图」里直接用。' : '上传你喜欢的正文插图，拆成可复用的 16:9 模板。'}
+      actions={(
+        <button type="button" className="ws-sk-btn" disabled={atLimit} onClick={() => openCustomInlineStyleWizard({ mode: 'create', returnTo: 'skills' })}>
+          {atLimit ? `已满 ${CUSTOM_INLINE_STYLE_LIMITS.maxStyles} 套` : '新建'}
         </button>
-      </div>
-    </section>
+      )}
+    >
+      <CustomInlineTestBanner returnTo="skills" />
+      {inlineStyles?.error ? <p className="ws-sk-row-warn">读取插图风格失败：{inlineStyles.error}</p> : null}
+      {inlineStyles?.warnings?.length ? <p className="ws-sk-row-warn">{inlineStyles.warnings.join(' ')}</p> : null}
+      {customList.length ? (
+        <ul className="ws-sk-thumbs is-inline">
+          {customList.map(item => (
+            <li className="ws-sk-thumb" key={item.id}>
+              {item.previewUrl
+                ? <img className="ws-sk-thumb-art" src={item.previewUrl} alt={item.name} title={item.description} loading="lazy" />
+                : <div className="ws-sk-thumb-art is-empty" title={item.description}><span>{item.name}</span></div>}
+              <span className="ws-sk-thumb-name">{item.name}</span>
+              <span className="ws-sk-thumb-meta">{item.useStyleReference ? '16:9 · 携带风格参考图' : '16:9 正文插图'}</span>
+              <span className="ws-sk-thumb-acts">
+                <button type="button" onClick={() => openCustomInlineStyleWizard({ mode: 'edit', styleId: item.id, returnTo: 'skills' })}>编辑</button>
+                <button type="button" className="is-bad" disabled={deletingId === item.id} onClick={() => void onDelete(item)}>{deletingId === item.id ? '删除中…' : '删除'}</button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </StyleRow>
   )
 }
 

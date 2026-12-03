@@ -4408,9 +4408,27 @@ body[data-ds-dark-theme] .ws-source-bag-card.is-sponsored .ws-source-bag-note {
 .ws-sk-confirm { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: var(--calm-r-row); }
 .ws-sk-confirm > p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink); }
 .ws-sk-confirm-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.ws-sk-row-warn { margin: 0; font-size: 13px; color: var(--bad); }
+.ws-sk-row-body > .ws-custom-cover-banner { margin-top: 8px; }
+.ws-sk-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; margin: 8px 0 0; padding: 0; list-style: none; }
+.ws-sk-thumb { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ws-sk-thumb-art { display: block; width: 100%; aspect-ratio: 21 / 9; margin-bottom: 6px; border-radius: 10px; background: var(--hover); object-fit: cover; }
+.ws-sk-thumbs.is-inline .ws-sk-thumb-art { aspect-ratio: 16 / 9; }
+.ws-sk-thumb-art.is-empty { display: flex; align-items: flex-end; padding: 8px 10px; overflow: hidden; font-size: 12px; color: var(--ink2); }
+.ws-sk-thumb-art.is-empty > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-sk-thumb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+.ws-sk-thumb-meta { font-size: 12px; color: var(--ink2); }
+.ws-sk-thumb-acts { display: flex; gap: 2px; margin-left: -8px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ws-sk-thumb:hover .ws-sk-thumb-acts, .ws-sk-thumb:focus-within .ws-sk-thumb-acts { opacity: 1; }
+@media (hover: none) { .ws-sk-thumb-acts { opacity: 1; } }
+.ws-sk-thumb-acts > button { min-height: 28px; padding: 0 8px; border-radius: 8px; color: var(--ink); font-size: 12px; transition: background var(--dur-fast) var(--ease-out); }
+.ws-sk-thumb-acts > button:hover:not(:disabled) { background: var(--hover); }
+.ws-sk-thumb-acts > button:disabled { opacity: .5; cursor: default; }
+.ws-sk-thumb-acts > button.is-bad { color: var(--bad); }
 @container skills (max-width: 560px) {
   .ws-sk-skill { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
   .ws-sk-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
   .ws-sk-row-acts { justify-content: flex-start; margin-top: 10px; }
   .ws-sk-row-acts .ws-prep-menu { right: auto; left: 0; }
+  .ws-sk-thumbs { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 }

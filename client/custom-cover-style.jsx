@@ -29,6 +29,7 @@ import {
   updateCustomCoverWizardSession,
   useStudio,
 } from './state.js'
+import { StyleRow } from './style-row.jsx'
 
 const TEST_STAGE_LABEL = {
   prompt: '正在分析测试内容…',
@@ -97,85 +98,59 @@ export function CustomCoverStyleCard() {
   }
 
   return (
-    <section className={`ws-style-card ws-custom-cover-card ${customList.length ? 'is-active' : ''}`} aria-label="自定义封面风格">
-      <div className="ws-style-card-head">
-        <div>
-          <div className="ws-style-card-title-row">
-            <h2>自定义封面风格</h2>
-            <span className={`ws-skill-src ${customList.length ? 'is-user' : ''}`}>
-              {customList.length ? `${customList.length} / ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套` : '尚未新建'}
-            </span>
-          </div>
-          <p className="ws-muted">
-            上传网上喜欢的封面参考图或写下视觉诉求，AI 拆解为可复用的 21:9 模板并支持现场试生成；保存后可在每篇文章的「选择封面风格」中直接复用。
-          </p>
-        </div>
-      </div>
-
-      <CustomCoverTestBanner returnTo="skills" />
-
-      {coverStyles?.error ? (
-        <p className="ws-warn ws-small">读取封面风格失败：{coverStyles.error}</p>
-      ) : null}
-
-      {coverStyles?.warnings?.length ? (
-        <p className="ws-warn ws-small">{coverStyles.warnings.join(' ')}</p>
-      ) : null}
-
-      {customList.length ? (
-        <div className="ws-custom-cover-grid">
-          {customList.map(item => (
-            <article className="ws-custom-cover-item" key={item.id}>
-              <div className="ws-custom-cover-thumb">
-                {item.previewUrl ? (
-                  <img src={item.previewUrl} alt={item.name} loading="lazy" />
-                ) : (
-                  <div className="ws-cover-placeholder-art"><span>{item.name}</span></div>
-                )}
-                <span className="ws-cover-badge">自定义</span>
-              </div>
-              <div className="ws-custom-cover-meta">
-                <strong>{item.name}</strong>
-                <p className="ws-muted ws-small">{item.description}</p>
-                <div className="ws-custom-cover-item-foot">
-                  <span className="ws-muted ws-small">
-                    {item.usePortrait ? '含博主出镜' : item.useStyleReference ? '纯视觉 · 风格参考图' : '纯视觉/无真人'}
-                  </span>
-                  <span className="ws-custom-cover-item-actions">
-                    <button
-                      type="button"
-                      className="ws-link"
-                      onClick={() => openCustomCoverStyleWizard({ mode: 'edit', styleId: item.id, returnTo: 'skills' })}
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="ws-link is-danger"
-                      disabled={deletingId === item.id}
-                      onClick={() => void onDelete(item)}
-                    >
-                      {deletingId === item.id ? '删除中…' : '删除'}
-                    </button>
-                  </span>
-                </div>
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="ws-style-card-actions">
+    <StyleRow
+      label="封面风格"
+      ariaLabel="封面风格"
+      status={customList.length ? `${customList.length} 套自定义` : '还没有，只用内置风格'}
+      note={customList.length ? '在每篇文章的「选择封面风格」里直接用。' : '上传你喜欢的封面参考图，拆成可复用的 21:9 模板。'}
+      actions={(
         <button
           type="button"
-          className="ws-btn is-primary"
+          className="ws-sk-btn"
           disabled={atLimit}
           onClick={() => openCustomCoverStyleWizard({ mode: 'create', returnTo: 'skills' })}
         >
-          {atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套上限` : '+ 新建自定义封面风格'}
+          {atLimit ? `已满 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套` : '新建'}
         </button>
-      </div>
-    </section>
+      )}
+    >
+      <CustomCoverTestBanner returnTo="skills" />
+      {coverStyles?.error ? <p className="ws-sk-row-warn">读取封面风格失败：{coverStyles.error}</p> : null}
+      {coverStyles?.warnings?.length ? <p className="ws-sk-row-warn">{coverStyles.warnings.join(' ')}</p> : null}
+      {customList.length ? (
+        <ul className="ws-sk-thumbs">
+          {customList.map(item => (
+            <li className="ws-sk-thumb" key={item.id}>
+              {item.previewUrl ? (
+                <img className="ws-sk-thumb-art" src={item.previewUrl} alt={item.name} title={item.description} loading="lazy" />
+              ) : (
+                <div className="ws-sk-thumb-art is-empty" title={item.description}><span>{item.name}</span></div>
+              )}
+              <span className="ws-sk-thumb-name">{item.name}</span>
+              <span className="ws-sk-thumb-meta">
+                {item.usePortrait ? '含博主出镜' : item.useStyleReference ? '纯视觉 · 风格参考图' : '纯视觉/无真人'}
+              </span>
+              <span className="ws-sk-thumb-acts">
+                <button
+                  type="button"
+                  onClick={() => openCustomCoverStyleWizard({ mode: 'edit', styleId: item.id, returnTo: 'skills' })}
+                >
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  className="is-bad"
+                  disabled={deletingId === item.id}
+                  onClick={() => void onDelete(item)}
+                >
+                  {deletingId === item.id ? '删除中…' : '删除'}
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </StyleRow>
   )
 }
 
