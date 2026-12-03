@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bannerStatus, nextPending, reviewSummary, subtitleStatus } from '../client/layout-panel-model.js'
+import { applyCustomPlan, bannerStatus, customSwatch, nextPending, reviewSummary, subtitleStatus } from '../client/layout-panel-model.js'
+import { deriveCustomTheme } from '../src/custom-theme.js'
 
 const rv = patch => ({ before: [], notes: [], videos: [], stats: '', ...patch })
 
@@ -37,4 +38,21 @@ test('nextPending', () => {
   assert.deepEqual(nextPending(held.pending, { type: 'confirm' }), { pending: null, run: { kind: 'copy', fallback: true } })
   assert.deepEqual(nextPending(held.pending, { type: 'collapse' }), { pending: null, run: null })
   assert.deepEqual(nextPending(null, { type: 'confirm' }), { pending: null, run: null })
+})
+
+test('applyCustomPlan: same normalized colour just switches, otherwise saves', () => {
+  assert.equal(applyCustomPlan('#FFD400', 'ffd400'), 'switch')
+  assert.equal(applyCustomPlan('#FFD400', '#2952b6'), 'save')
+  assert.equal(applyCustomPlan(null, '#2952B6'), 'save')
+})
+
+test('customSwatch: colour comes from the saved colour, darkened', () => {
+  const on = customSwatch({ theme: 'custom', palettes: [{ id: 'custom' }] }, '#FFD400')
+  assert.equal(on.selected, true)
+  assert.equal(on.darkened, true)
+  assert.equal(on.color, deriveCustomTheme('#FFD400').main)
+  assert.deepEqual(customSwatch({ theme: 'blue', palettes: [] }, null), { color: null, selected: false, darkened: false })
+  const off = customSwatch({ theme: 'blue', palettes: [{ id: 'custom' }] }, '#2952B6')
+  assert.equal(off.selected, false)
+  assert.equal(off.color, deriveCustomTheme('#2952B6').main)
 })

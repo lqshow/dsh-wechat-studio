@@ -1307,6 +1307,14 @@ function LayoutView({ article, brand, mp }) {
       readInfo()
     }
   }
+  // 存新的自定义色：页面里还没有这个色，走服务端，bodyKey 变了 iframe 会重载
+  const onApplyColor = async (style, color) => {
+    setPicked({ style, theme: 'custom' })
+    const ok = await act('layout/preferences', { id: article.id, style, theme: 'custom', color })
+    if (!ok) setPicked(null)
+    return ok
+  }
+  React.useEffect(() => { if (layout?.key) setPicked(null) }, [layout?.key])
   const banner = article.banner
   const tryKey = `${article.id}:${banner.style}`
   // 第一次打开排版、当前风格还没有横幅时，自动做一次；失败了不再自动重试
@@ -1339,7 +1347,7 @@ function LayoutView({ article, brand, mp }) {
         </div>
         {previewMode === 'feed' ? <FeedCardPreview article={article} brand={brand} mp={mp} lead={modeSwitch} /> : null}
       </div>
-      <LayoutPanel key={article.id} article={article} frameRef={frame} onLook={onLook} info={info && picked ? { ...info, ...picked } : info} ready={ready && !picked} legacy={legacy} onSelect={onSelect} />
+      <LayoutPanel key={article.id} article={article} frameRef={frame} onLook={onLook} info={info && picked ? { ...info, ...picked } : info} ready={ready && !picked} legacy={legacy} onSelect={onSelect} onApplyColor={onApplyColor} />
     </div>
   )
 }

@@ -1,4 +1,5 @@
 // Pure copy/state model for the layout-preview right panel (no React).
+import { deriveCustomTheme, normalizeHex } from '../src/custom-theme.js'
 
 export function reviewSummary(review) {
   if (!review) return { text: '自查 · 排版好后再看', dot: false, expandable: false, gate: false }
@@ -51,4 +52,17 @@ export function sectionSubtitleStats(article) {
     if (pipe !== -1 && rest.slice(pipe + 1).trim()) withSubtitle += 1
   }
   return { total, withSubtitle, missing: total - withSubtitle }
+}
+
+// 第 16 个「自定义」色点：颜色只从已存原色推导（加深后的 main），没存过就画「+」圆
+export function customSwatch(info, savedColor) {
+  const hex = normalizeHex(savedColor)
+  const derived = hex ? deriveCustomTheme(hex) : null
+  return { color: derived?.main ?? null, selected: info?.theme === 'custom', darkened: Boolean(derived?.darkened) }
+}
+
+// 「应用」：规范化后与已存色相同只是切过去，否则要存新色（会重排）
+export function applyCustomPlan(savedColor, nextColor) {
+  const saved = normalizeHex(savedColor)
+  return saved && saved === normalizeHex(nextColor) ? 'switch' : 'save'
 }

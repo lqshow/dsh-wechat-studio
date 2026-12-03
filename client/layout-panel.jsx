@@ -3,7 +3,8 @@ import React from 'react'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
 import { act, copyRichText, copyText, setState, toast, useStudio } from './state.js'
-import { bannerStatus, nextPending, reviewSummary, sectionSubtitleStats, subtitleStatus } from './layout-panel-model.js'
+import { applyCustomPlan, bannerStatus, customSwatch, nextPending, reviewSummary, sectionSubtitleStats, subtitleStatus } from './layout-panel-model.js'
+import { deriveCustomTheme, normalizeHex } from '../src/custom-theme.js'
 import { MoreMenu } from './style-row.jsx'
 
 export async function runSectionSubtitles(article) {
@@ -79,6 +80,38 @@ function AvatarField({ frameRef, ready, bad, onEdit, onFallback }) {
   )
 }
 
+const CUSTOM_PARTS = [['main', '主色'], ['soft', '浅底'], ['tint', '淡色'], ['line', '线色'], ['mark', '高亮']]
+
+function CustomEditor({ text, onText, canApply, busy, onApply, onCancel }) {
+  const hex = normalizeHex(text.trim())
+  const theme = hex ? deriveCustomTheme(hex) : null
+  const bad = text.trim() !== '' && !hex
+  return (
+    <div className="ws-lp-custom" id="ws-lp-custom">
+      <div className="ws-lp-custom-row">
+        <input type="color" className="ws-lp-picker" aria-label="取色器" value={(hex ?? '#000000').toLowerCase()} disabled={busy}
+          onChange={event => onText(event.target.value.toUpperCase())} />
+        <input type="text" className="ws-lp-input" aria-label="十六进制颜色" placeholder="#C9643E" spellCheck={false} autoFocus maxLength={12}
+          value={text} aria-invalid={bad || undefined} aria-describedby={bad ? 'ws-lp-custom-bad' : undefined} disabled={busy}
+          onChange={event => onText(event.target.value)}
+          onBlur={() => { if (hex) onText(hex) }}
+          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (hex) onText(hex) } }} />
+      </div>
+      {bad ? <p id="ws-lp-custom-bad" className="ws-lp-note is-bad" role="alert">请输入 6 位十六进制颜色，例如 #C9643E</p> : null}
+      {theme ? (
+        <div className="ws-lp-custom-chips" role="img" aria-label="推导出的配色">
+          {CUSTOM_PARTS.map(([key, name]) => <i key={key} title={name} style={{ background: theme[key] }} />)}
+        </div>
+      ) : null}
+      {theme?.darkened ? <p className="ws-lp-note">这个颜色在白底上太浅，已自动加深到 {theme.main}，正文才看得清。</p> : null}
+      <div className="ws-lp-custom-actions">
+        <button type="button" className="ws-lp-apply" disabled={!canApply || busy} onClick={onApply}>应用</button>
+        <button type="button" className="ws-lp-text" onClick={onCancel}>取消</button>
+      </div>
+    </div>
+  )
+}
+
 const PART = { copy: null, draft: null, banner: 'banner', body: 'body' }
 const WHAT = { copy: '全文', banner: '横幅', body: '正文' }
 
@@ -149,7 +182,7 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, drafti
   )
 }
 
-export function LayoutPanel({ article, frameRef, info, ready, legacy = false, onSelect, onLook }) {
+export function LayoutPanel({ article, frameRef, info, ready, legacy = false, onSelect, onApplyColor, onLook }) {
   const pending = useStudio(s => s.pending)
   const banner = article.banner
   const job = article.job
@@ -162,6 +195,35 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
   const imageFrame = article.imageFrame ?? 'tab'
   const endMark = article.endMark ?? 'horizon'
   const paletteName = info?.palettes.find(item => item.id === info.theme)?.name
+  const savedColor = article.layoutPreferences?.color ?? null
+  const custom = customSwatch(info, savedColor)
+  const [editing, setEditing] = React.useState(false)
+  const [colorText, setColorText] = React.useState('')
+  const openEditor = () => {
+    setColorText(savedColor ?? info?.palettes.find(item => item.id === info.theme)?.color ?? '')
+    setEditing(true)
+  }
+  const applyColor = async () => {
+    const color = normalizeHex(colorText.trim())
+    if (!color || !info) return
+    if (applyCustomPlan(savedColor, color) === 'switch') {
+      if (info.theme !== 'custom') onSelect(info.style, 'custom')
+      setEditing(false)
+      return
+    }
+    if (await onApplyColor(info.style, color)) setEditing(false)
+  }
+  const onCustomClick = () => {
+    if (!savedColor) { editing ? setEditing(false) : openEditor(); return }
+    if (!custom.selected) { onSelect(info.style, 'custom'); return }
+    editing ? setEditing(false) : openEditor()
+  }
+  React.useEffect(() => {
+    if (!editing) return undefined
+    const onKey = event => { if (event.key === 'Escape') setEditing(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editing])
   const bridge = () => frameRef.current?.contentWindow?.studioLayout
   const [reviewOpen, setReviewOpen] = React.useState(false)
   const [queued, setQueued] = React.useState(null) // { kind, fallback }：等自查确认的复制 / 推送
@@ -245,14 +307,22 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
                   items={info.styles.map(item => ({ id: item.id, name: item.name, title: item.desc }))}
                   onPick={id => onSelect(id, info.theme)} />
               </Section>
-              <Section title="配色" aside={paletteName}>
+              <Section title="配色" aside={custom.selected && custom.color ? (
+                <>自定义 · {custom.color} <button type="button" className="ws-lp-text" aria-expanded={editing} aria-controls="ws-lp-custom"
+                  disabled={!ready} onClick={() => (editing ? setEditing(false) : openEditor())}>改色</button></>
+              ) : paletteName}>
                 <div role="radiogroup" aria-label="配色" className="ws-lp-swatches">
-                  {info.palettes.map(item => (
+                  {info.palettes.filter(item => item.id !== 'custom').map(item => (
                     <button key={item.id} type="button" role="radio" aria-checked={info.theme === item.id} aria-label={item.name} title={item.name}
                       className="ws-lp-swatch" style={{ background: item.color }} disabled={!ready}
                       onClick={() => { if (info.theme !== item.id) onSelect(info.style, item.id) }} />
                   ))}
+                  <button type="button" role="radio" aria-checked={custom.selected} aria-label="自定义" title="自定义"
+                    className={`ws-lp-swatch${custom.color ? '' : ' is-empty'}`} style={custom.color ? { background: custom.color } : undefined}
+                    disabled={!ready} onClick={onCustomClick}>{custom.color ? null : <span aria-hidden="true">+</span>}</button>
                 </div>
+                {editing ? <CustomEditor text={colorText} onText={setColorText} canApply={Boolean(normalizeHex(colorText.trim())) && ready}
+                  busy={!ready} onApply={applyColor} onCancel={() => setEditing(false)} /> : null}
               </Section>
             </>
           ) : null}

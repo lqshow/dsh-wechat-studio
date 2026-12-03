@@ -53,7 +53,7 @@ export function SvgCardBlock({ articleId, block, layoutPreferences }) {
   const [retry, setRetry] = React.useState(0)
   const [replay, setReplay] = React.useState(0)
   const requestVersion = React.useRef(0)
-  const cacheKey = JSON.stringify([articleId, block.id, block.text, layoutPreferences?.style, layoutPreferences?.theme])
+  const cacheKey = JSON.stringify([articleId, block.id, block.text, layoutPreferences?.style, layoutPreferences?.theme, layoutPreferences?.color ?? ''])
   const title = /^```\S+\s+([^\n]+)/.exec(block.text)?.[1] ?? '动画卡片'
   React.useEffect(() => {
     requestVersion.current += 1
@@ -196,7 +196,7 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
     if (targets.some(block => block.id === candidate.blockId)) setBlockId(candidate.blockId)
     if (SVG_CARD_KINDS.includes(candidate.card?.kind)) setKind(candidate.card.kind)
   }, [candidate?.draftId])
-  const previewKey = JSON.stringify([card, article.effectiveLayoutPreferences?.style, article.effectiveLayoutPreferences?.theme])
+  const previewKey = JSON.stringify([card, article.effectiveLayoutPreferences?.style, article.effectiveLayoutPreferences?.theme, article.effectiveLayoutPreferences?.color ?? ''])
   React.useEffect(() => { previewVersion.current += 1; setPreview(null); setReplay(0) }, [previewKey])
   const generate = async () => {
     if (!blockId || busy) return
