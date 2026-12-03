@@ -2959,14 +2959,119 @@ dialog.ws-dialog.is-closing::backdrop {
 .ws-prep-past-act { flex: none; min-height: 32px; padding: 0 10px; border-radius: var(--calm-r-row); color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
 .ws-prep-past-act:hover:not(:disabled) { background: var(--line); }
 
+/* 小按钮 */
+.ws-prep-icon-btn { flex: none; width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: 8px; color: var(--ink2); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.ws-prep-icon-btn.is-lg { width: 36px; height: 36px; }
+.ws-prep-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.ws-prep-small-btn { flex: none; min-height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; color: var(--ink); font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-small-btn:hover:not(:disabled), .ws-prep-small-btn[aria-expanded="true"] { background: var(--hover); }
+.ws-prep-small-btn.is-primary { background: var(--ink); color: var(--bg); }
+.ws-prep-small-btn.is-primary:hover:not(:disabled) { background: var(--ink); opacity: .88; }
+.ws-prep-icon-btn:focus-visible, .ws-prep-small-btn:focus-visible, .ws-prep-cap-submit:focus-visible, .ws-prep-cluster-btn:focus-visible, .ws-prep-note-thumb:focus-visible, .ws-prep-note-meta a:focus-visible, .ws-prep-menu > button:focus-visible, .ws-prep-dock-list > button:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--ink); }
+
+/* 速记框 */
+.ws-prep-cap { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: var(--shadow-pill); transition: border-color var(--dur-fast) var(--ease-out); }
+.ws-prep-cap.is-drag-over { border-color: var(--ink); }
+.ws-prep-cap-input { width: 100%; min-height: 64px; padding: 14px 16px 4px; border: 0; border-radius: 14px 14px 0 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.6; resize: none; outline: 0; field-sizing: content; max-height: 240px; }
+.ws-prep-cap-input::placeholder { color: var(--ink2); }
+.ws-prep-cap-img { display: flex; align-items: center; gap: 10px; margin: 6px 16px 0; padding: 6px 6px 6px 8px; border-radius: var(--calm-r-row); background: var(--hover); font-size: 12px; color: var(--ink2); }
+.ws-prep-cap-img > img { flex: none; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; }
+.ws-prep-cap-img > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-prep-cap-foot { display: flex; align-items: center; gap: 4px; padding: 6px 8px 8px; }
+.ws-prep-cap-target { position: relative; flex: 0 1 auto; min-width: 0; margin-right: auto; height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--ink2); transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-cap-target:hover, .ws-prep-cap-target:focus-within { background: var(--hover); }
+.ws-prep-cap-target:has(select:focus-visible) { box-shadow: 0 0 0 2px var(--ink); }
+.ws-prep-cap-target-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-prep-cap-target-text > b { color: var(--ink); font-weight: 500; }
+.ws-prep-cap-target > svg { flex: none; }
+.ws-prep-cap-target > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 13px; appearance: none; }
+.ws-prep-cap-hint { flex: none; padding-right: 6px; font-size: 12px; color: var(--ink2); white-space: nowrap; }
+.ws-prep-cap-submit { flex: none; height: 36px; padding: 0 14px; border-radius: 8px; background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 500; white-space: nowrap; transition: opacity var(--dur-fast) var(--ease-out); }
+.ws-prep-cap-submit:hover:not(:disabled) { opacity: .88; }
+.ws-prep-cap-submit:disabled { background: var(--hover); color: var(--ink2); cursor: default; }
+
+/* 纸条 */
+.ws-prep-notes { display: flex; flex-direction: column; }
+.ws-prep-list-head { align-items: center; }
+.ws-prep-list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ws-prep-seg { padding: 2px; border-radius: 8px; }
+.ws-prep-seg button { min-height: 28px; padding: 0 10px; border-radius: 6px; font-size: 12px; }
+.ws-prep-seg .ws-seg-thumb { border-radius: 6px; }
+.ws-prep-note-list { list-style: none; margin: 8px -10px 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ws-prep-note { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px; padding: 12px 10px 6px; border-radius: var(--calm-r-row); transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-note:hover, .ws-prep-note:focus-within, .ws-prep-note.is-selected { background: var(--hover); }
+.ws-prep-note-check { display: flex; justify-content: center; padding-top: 4px; cursor: pointer; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ws-prep-note-check > input { width: 15px; height: 15px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.ws-prep-note-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ws-prep-note-thumb { display: block; width: 100%; height: 120px; margin-bottom: 4px; padding: 0; overflow: hidden; border-radius: 8px; background: var(--line); cursor: zoom-in; }
+.ws-prep-note-thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ws-prep-note-text { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.ws-prep-note-text.is-muted { color: var(--ink2); }
+.ws-prep-note-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+.ws-prep-note-meta { min-width: 0; display: inline-flex; align-items: center; font-size: 12px; color: var(--ink2); white-space: nowrap; overflow: hidden; }
+.ws-prep-note-meta > a { min-width: 0; display: inline-flex; align-items: center; gap: 5px; border-radius: 4px; color: var(--ink2); text-decoration: none; overflow: hidden; }
+.ws-prep-note-meta > a > span { color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+.ws-prep-note-meta > a:hover > span { text-decoration: underline; text-underline-offset: 3px; }
+.ws-prep-note-meta > a > svg { flex: none; }
+.ws-prep-note-acts { flex: none; display: inline-flex; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ws-prep-note:hover .ws-prep-note-acts, .ws-prep-note:focus-within .ws-prep-note-acts, .ws-prep-note.is-menu-open .ws-prep-note-acts,
+.ws-prep-note:hover .ws-prep-note-check, .ws-prep-note:focus-within .ws-prep-note-check, .ws-prep-note.is-selecting .ws-prep-note-check { opacity: 1; }
+.ws-prep-note-acts .ws-prep-small-btn:hover:not(:disabled), .ws-prep-note-acts .ws-prep-small-btn[aria-expanded="true"], .ws-prep-note-acts .ws-prep-icon-btn:hover:not(:disabled) { background: var(--card); }
+.ws-prep-menu-wrap { position: relative; }
+.ws-prep-menu { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; width: max-content; min-width: 200px; max-width: min(280px, calc(100vw - 32px)); max-height: 300px; overflow: auto; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: var(--calm-r-row); background: var(--card); box-shadow: var(--shadow-pop); animation: ws-pop-up-in var(--dur-fast) var(--ease-out); }
+.ws-prep-menu > button { min-height: 36px; padding: 0 10px; border-radius: 6px; color: var(--ink); font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-prep-menu > button:hover { background: var(--hover); }
+.ws-prep-menu > button.is-new { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; color: var(--ink2); }
+.ws-prep-menu > button.is-new:hover { color: var(--ink); }
+.ws-prep-menu-empty { margin: 0; padding: 8px 10px; font-size: 12px; color: var(--ink2); }
+.ws-prep-note-edit { display: flex; flex-direction: column; gap: 6px; }
+.ws-prep-note-edit > textarea { width: 100%; min-height: 72px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: 14px; line-height: 1.6; resize: vertical; outline: 0; }
+.ws-prep-note-edit > textarea:focus { border-color: var(--ink); }
+.ws-prep-note-edit-foot { display: flex; justify-content: flex-end; gap: 6px; }
+.ws-prep-note-group { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 500; color: var(--ink2); }
+.ws-prep-notes > .ws-prep-past-toggle { margin-top: 12px; }
+.ws-prep-cluster-btn { align-self: flex-start; min-height: 44px; display: inline-flex; align-items: center; gap: 6px; margin: 12px 0 0 -10px; padding: 0 10px; border-radius: var(--calm-r-row); color: var(--ink); font-size: 13px; font-weight: 500; }
+.ws-prep-cluster-btn:hover:not(:disabled) { background: var(--hover); }
+.ws-prep-cluster-btn:disabled { color: var(--ink2); cursor: not-allowed; }
+
+/* 批量条 */
+.ws-prep-dock { position: sticky; bottom: 16px; z-index: 35; display: flex; flex-direction: column; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 16px); margin: 16px auto 0; animation: ws-pop-up-in var(--dur-base) var(--ease-out) both; }
+.ws-prep-dock.is-closing { pointer-events: none; animation: ws-pop-up-out var(--dur-exit) var(--ease-exit) both; }
+.ws-prep-dock-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; padding: 4px 4px 4px 14px; border-radius: 12px; background: var(--ink); color: var(--card); box-shadow: var(--shadow-pop); }
+.ws-prep-dock-count { margin-right: 6px; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ws-prep-dock-btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 12px; border-radius: 8px; color: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; transition: background-color var(--dur-fast) var(--ease-out); }
+.ws-prep-dock-btn.is-close { width: 44px; padding: 0; }
+.ws-prep-dock-btn:hover:not(:disabled), .ws-prep-dock-btn.is-on { background: color-mix(in srgb, var(--card) 14%, transparent); }
+.ws-prep-dock-btn:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--card); }
+.ws-prep-dock-btn.is-bad { color: var(--bad); }
+.ws-prep-dock-btn:disabled { opacity: .5; cursor: default; }
+.ws-prep-dock-pop { width: min(420px, 100%); display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); box-shadow: var(--shadow-pop); animation: ws-pop-up-in var(--dur-fast) var(--ease-out); }
+.ws-prep-dock-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 500; }
+.ws-prep-dock-field { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ws-prep-dock-field > span { font-size: 12px; font-weight: 400; color: var(--ink2); }
+.ws-prep-dock-field > input { height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 14px; outline: 0; }
+.ws-prep-dock-field > input:focus { border-color: var(--ink); }
+.ws-prep-dock-note { margin: 0; font-size: 12px; color: var(--ink2); }
+.ws-prep-dock-pop-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.ws-prep-dock-list { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow: auto; margin: 0 -4px; }
+.ws-prep-dock-list > button { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; border-radius: 8px; color: var(--ink); font-size: 13px; text-align: left; }
+.ws-prep-dock-list > button:hover { background: var(--hover); }
+.ws-prep-dock-list > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-prep-dock-list > button > small { flex: none; font-size: 12px; color: var(--ink2); }
+
 @container prep (max-width: 760px) {
   .ws-prep-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "capture" "bags" "notes"; row-gap: 40px; }
   .ws-prep-bag { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 4px 12px; }
   .ws-prep-bag-due-date { display: none; }
   .ws-prep-bag-kind-date { display: inline; }
+  .ws-prep-cap-hint { display: none; }
+}
+@media (hover: none) {
+  .ws-prep-note-acts, .ws-prep-note-check { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ws-prep-past-toggle > svg { transition: none; }
+  .ws-prep-dock, .ws-prep-dock.is-closing, .ws-prep-dock-pop, .ws-prep-menu { animation: none; }
 }
 .ws-prep-error-banner {
   border-radius: var(--r-md);
