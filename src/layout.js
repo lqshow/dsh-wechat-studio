@@ -152,7 +152,7 @@ function cleanOutsideFence(text) {
       const unescaped = line.replace(UNESCAPE_MD_RE, '$1')
       const trimmed = unescaped.trim()
       if (/^(-{3,}|\*{3,})\s*$/.test(trimmed)) return ''
-      if (/^\[(?:图|截图|可补|可选|视频|GIF)[：:][^\]]*\]\s*$/i.test(trimmed)) return ''
+      if (/^\[(?:图|动图|截图|可补|可选|视频|GIF)[：:][^\]]*\]\s*$/i.test(trimmed)) return ''
       if (/^【(?:待补|可补)[：:][^】]*】\s*$/.test(trimmed)) return ''
       return unescaped.replace(/[，,]?【(?:待补|可补)[：:][^】]*】/g, '')
     })

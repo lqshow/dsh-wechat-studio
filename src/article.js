@@ -74,7 +74,7 @@ export function blockKind(text) {
   if (/^>\s?/.test(text)) return 'quote'
   const clean = unescapeMarkdown(text).trim()
   if (parseMarkdownImage(text) || parseMarkdownGallery(text) || /^\[[^\]]+\.(mp4|mov|gif)\]\s*$/i.test(clean) || /^\[视频[^\]]*\]\s*$/.test(clean)) return 'media'
-  if (/^\[(?:图|截图|可补|可选|GIF)[：:][^\]]*\]\s*$/i.test(clean) || /^【(?:待补|可补)[：:][^】]*】\s*$/.test(clean)) return 'placeholder'
+  if (/^\[(?:图|动图|截图|可补|可选|GIF)[：:][^\]]*\]\s*$/i.test(clean) || /^【(?:待补|可补)[：:][^】]*】\s*$/.test(clean)) return 'placeholder'
   if (/^\|.*\|\s*$/m.test(text) && /^\|?\s*:?-{2,}/m.test(text)) return 'table'
   if (/^\s*([-*+]|\d+[.)])\s/.test(text)) return 'list'
   if (/^(-{3,}|\*{3,})\s*$/.test(text)) return 'rule'

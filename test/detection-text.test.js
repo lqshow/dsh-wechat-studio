@@ -18,6 +18,8 @@ test('detectionText strips HTML comments, Feishu escaped media, placeholders and
     '',
     '[图：导入 Markdown 的入口截图]',
     '',
+    '[动图：从导入 Markdown 到排版复制的完整流程 workflow.gif]',
+    '',
     '【待补：一个具体的场景，比如上周四晚上十一点。】',
     '',
     '---',
@@ -29,6 +31,7 @@ test('detectionText strips HTML comments, Feishu escaped media, placeholders and
   assert.doesNotMatch(plain, /备选标题|<!--/)
   assert.doesNotMatch(plain, /Seedance video\.mp4/)
   assert.doesNotMatch(plain, /导入 Markdown 的入口截图/)
+  assert.doesNotMatch(plain, /workflow\.gif/)
   assert.doesNotMatch(plain, /待补/)
   assert.doesNotMatch(plain, /^---$/m)
   assert.doesNotMatch(plain, /欢迎点赞/)
@@ -95,7 +98,23 @@ test('article.js unescapes plainOf and excludes comments, placeholders, escaped 
   assert.equal(isCheckable('<!-- 备选标题：这是一段超过二十个字的注释内容，不应该进入检测队列 -->'), false)
   assert.equal(isCheckable('\\[Relaxed Coffee Meadowlark 4K\\.mp4\\]'), false)
   assert.equal(isCheckable('[图：这是一个超过二十个字的截图占位描述说明文字]'), false)
+  assert.equal(isCheckable('[动图：从导入 Markdown 到排版复制的完整流程演示动图]'), false)
   assert.equal(isCheckable('【待补：一个具体的场景，比如上周四晚上十一点稿子写完了】'), false)
   assert.equal(blockKind('```Plain Text\n这是一段超过二十个字的作者原始提示词内容，绝不改写。\n```'), 'code')
   assert.equal(isCheckable('```Plain Text\n这是一段超过二十个字的作者原始提示词内容，绝不改写。\n```'), false)
+})
+
+test('six Bash fences from the article corpus keep only the three reader prompts', async () => {
+  const cases = [
+    { keep: false, body: ".\n├── config.example.json\n├── data\n│   ├── judou.sqlite\n│   └── sentencebone.sqlite\n├── package.json\n├── server\n│   ├── config.mjs\n│   ├── db.mjs\n│   ├── index.mjs\n│   └── routes\n│       ├── bank.mjs\n│       ├── dict.mjs\n│       ├── health.mjs\n│       ├── import.mjs\n│       ├── reading.mjs\n│       ├── review.mjs\n│       ├── sentences.mjs\n│       ├── settings.mjs\n│       ├── stars.mjs\n│       ├── today.mjs\n│       └── words.mjs\n└── web\n    ├── assets\n    │   ├── analyze.js\n    │   ├── api.js\n    │   ├── app.js\n    │   ├── data.js\n    │   └── styles.css\n    └── index.html" },
+    { keep: true, body: "中文口播，语气自然像日常自拍分享。突出：冰爽顺滑、椰香明显、上班路上随手一杯。时长 15 秒，结尾手举杯子对镜头。" },
+    { keep: true, body: "给这条视频加逐词动态字幕，字幕风格清爽一点；结尾加一个 2 秒的产品定格画面；配一段轻快的背景音乐，人说话时音乐自动压低。" },
+    { keep: true, body: "帮我翻译一下这个群里的黑话" },
+    { keep: false, body: "github:lqshow/dsh-whale-merge" },
+    { keep: false, body: "cd inference\nsh start_memt_nano.sh /models/MemT-1.0-Nano" },
+  ]
+  for (const { keep, body } of cases) {
+    const text = await detectionText(['正文示例。', '', '```Bash', body, '```'].join('\n'), [])
+    assert.equal(text, keep ? '正文示例。\n\n' + body : '正文示例。')
+  }
 })
