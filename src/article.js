@@ -64,11 +64,17 @@ export function parseMarkdownGallery(text) {
   return parseGalleryBlock(text)?.items ?? null
 }
 
+const UNESCAPE_MD_RE = /\\([\\`*_{}[\]()#+\-.!])/g
+const unescapeMarkdown = text => String(text ?? '').replace(UNESCAPE_MD_RE, '$1')
+
 export function blockKind(text) {
   if (/^\s*(```|~~~)/.test(text)) return 'code'
+  if (/^\s*<!--[\s\S]*?-->\s*$/.test(text)) return 'comment'
   if (/^#{2,6}\s/.test(text)) return 'heading'
   if (/^>\s?/.test(text)) return 'quote'
-  if (parseMarkdownImage(text) || parseMarkdownGallery(text) || /^\[[^\]]+\.(mp4|mov)\]\s*$/i.test(text)) return 'media'
+  const clean = unescapeMarkdown(text).trim()
+  if (parseMarkdownImage(text) || parseMarkdownGallery(text) || /^\[[^\]]+\.(mp4|mov|gif)\]\s*$/i.test(clean) || /^\[视频[^\]]*\]\s*$/.test(clean)) return 'media'
+  if (/^\[(?:图|截图|可补|可选|GIF)[：:][^\]]*\]\s*$/i.test(clean) || /^【(?:待补|可补)[：:][^】]*】\s*$/.test(clean)) return 'placeholder'
   if (/^\|.*\|\s*$/m.test(text) && /^\|?\s*:?-{2,}/m.test(text)) return 'table'
   if (/^\s*([-*+]|\d+[.)])\s/.test(text)) return 'list'
   if (/^(-{3,}|\*{3,})\s*$/.test(text)) return 'rule'
@@ -78,14 +84,15 @@ export function blockKind(text) {
 /** 去掉 Markdown 记号后的纯文字，用来和朱雀报告对段落。 */
 export function plainOf(text) {
   if (parseMarkdownGallery(text)) return ''
-  return String(text)
-    .replace(/!\[(?:\\.|[^\]\\])*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*>\s?(\[![A-Z]+\]\s*)?/gm, '')
-    .replace(/^\s*([-*+]|\d+[.)])\s+/gm, '')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/(\*\*|==|\+\+|`|<\/?u>)/g, '')
-    .trim()
+  return unescapeMarkdown(
+    String(text)
+      .replace(/!\[(?:\\.|[^\]\\])*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^\s*>\s?(\[![A-Z]+\]\s*)?/gm, '')
+      .replace(/^\s*([-*+]|\d+[.)])\s+/gm, '')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/(\*\*|==|\+\+|`|<\/?u>)/g, ''),
+  ).trim()
 }
 
 /** 这一块要不要参加 AI 味质检：只看成段的文字。 */

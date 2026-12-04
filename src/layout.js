@@ -126,16 +126,99 @@ export async function renderSvgCard(card, { style = 'std', theme = 'orange', col
   return { html: assertSvgCardFragment(result.html), report: result.warnings.join('\n') }
 }
 
+const PROMPT_FENCE_LANGS = new Set(['prompt', 'promptbox', 'text', 'txt', 'plain', 'plaintext', ''])
+const SHELL_FENCE_LANGS = new Set(['bash', 'sh', 'shell'])
+const SHELL_LINE_RE = /^\s*(?:#|[$>]\s|(?:npm|npx|node|git|cd|ls|mkdir|rm|cp|mv|curl|wget|export|dsh|agy|pip|pip3|pyt\w*|uv|brew|docker|cat|echo|chmod|sudo|sh)\b)/i
+const UNESCAPE_MD_RE = /\\([\\`*_{}[\]()#+\-.!])/g
+
+function isChineseNaturalLanguagePrompt(lines) {
+  const joined = lines.join('\n')
+  const nonWs = joined.replace(/\s+/g, '')
+  if (!nonWs.length) return false
+  const cjkCount = (nonWs.match(/[\u4e00-\u9fff]/g) || []).length
+  if (cjkCount < 6) return false
+  if (cjkCount / nonWs.length < 0.15) return false
+  const nonEmptyLines = lines.map(l => l.trim()).filter(Boolean)
+  if (!nonEmptyLines.length) return false
+  const shellLines = nonEmptyLines.filter(l => SHELL_LINE_RE.test(l)).length
+  return shellLines / nonEmptyLines.length < 0.5
+}
+
+function cleanOutsideFence(text) {
+  return text
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split('\n')
+    .map(line => {
+      const unescaped = line.replace(UNESCAPE_MD_RE, '$1')
+      const trimmed = unescaped.trim()
+      if (/^(-{3,}|\*{3,})\s*$/.test(trimmed)) return ''
+      if (/^\[(?:图|截图|可补|可选|视频|GIF)[：:][^\]]*\]\s*$/i.test(trimmed)) return ''
+      if (/^【(?:待补|可补)[：:][^】]*】\s*$/.test(trimmed)) return ''
+      return unescaped.replace(/[，,]?【(?:待补|可补)[：:][^】]*】/g, '')
+    })
+    .join('\n')
+}
+
+function preprocessForDetection(markdown) {
+  const lines = String(markdown).replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n')
+  const parts = []
+  let prose = []
+  let fence = null
+  let fenceMark = ''
+  let fenceLang = ''
+  let fenceBuf = []
+  const flushProse = () => {
+    if (!prose.length) return
+    parts.push(cleanOutsideFence(prose.join('\n')))
+    prose = []
+  }
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!fence) {
+      const open = /^(```+|~~~+)\s*(.*)$/.exec(trimmed)
+      if (open) {
+        flushProse()
+        fence = open[1][0]
+        fenceMark = open[1]
+        fenceLang = (open[2] || '').trim().toLowerCase().split(/\s+/)[0] || ''
+        fenceBuf = []
+        continue
+      }
+      prose.push(line)
+      continue
+    }
+    if (trimmed.startsWith(fenceMark) && /^[`~]+\s*$/.test(trimmed)) {
+      const keepAsPrompt = PROMPT_FENCE_LANGS.has(fenceLang)
+        || (SHELL_FENCE_LANGS.has(fenceLang) && isChineseNaturalLanguagePrompt(fenceBuf))
+      if (keepAsPrompt) {
+        parts.push(`${fenceMark}prompt\n${fenceBuf.join('\n')}\n${fenceMark}`)
+      } else {
+        parts.push(`${fenceMark}${fenceLang || 'code'}\n${fenceBuf.join('\n')}\n${fenceMark}`)
+      }
+      fence = null
+      fenceMark = ''
+      fenceLang = ''
+      fenceBuf = []
+      continue
+    }
+    fenceBuf.push(line)
+  }
+  flushProse()
+  if (fence) parts.push(`${fenceMark}${fenceLang}\n${fenceBuf.join('\n')}`)
+  return parts.join('\n')
+}
+
 /**
- * 检测用纯文本：等于读者最终读到的文字，用来贴到朱雀。先用排版引擎自带的 plainMd，
- * 再去掉每篇都一样的固定句（它们会和正文混进同一个片段，把分数拉高）。
+ * 检测用纯文本：等于读者最终读到的文字，用来贴到朱雀。先在代码块外清理 HTML 注释、
+ * 飞书转义符与占位行并保留中文自然语言 Prompt 代码块，再用排版引擎自带的 plainMd，
+ * 最后去掉每篇都一样的固定句（它们会和正文混进同一个片段，把分数拉高）。
  * @param {string} markdown - 文章 Markdown。
  * @param {string[]} [fixedLines] - 含有这些文字的行整行去掉。
  * @returns {Promise<string>} 纯文本。
  */
 export async function detectionText(markdown, fixedLines = []) {
-  const body = String(markdown).replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---\n?/, '')
-  const plain = engine.plainMd(body)
+  const prepared = preprocessForDetection(markdown)
+  const plain = engine.plainMd(prepared)
   const needles = fixedLines.map(line => String(line).trim()).filter(Boolean)
   return plain.split('\n')
     .filter(line => !needles.some(needle => line.includes(needle)))
