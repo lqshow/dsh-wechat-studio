@@ -194,6 +194,9 @@ test('renderWriterSkill and renderHeadlineSkill preserve pipeline contracts and 
   assert.match(writerMd, /## 小标题/)
   assert.match(writerMd, /\[可补：/)
   assert.match(writerMd, /\[截图：/)
+  assert.match(writerMd, /逗号/)
+  assert.match(writerMd, /冒号/)
+  assert.match(writerMd, /「」/)
 
   const existingHeadline = [
     '# 旧标题规则',
