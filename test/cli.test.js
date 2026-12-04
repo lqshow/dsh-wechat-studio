@@ -426,6 +426,15 @@ test('外部 API 子命令：detect 与 cover（--prompt-only 及完整生成）
     assert.equal(detectRes.ok, true)
     assert.equal(detectRes.flagged.length, 1)
     assert.equal(detectRes.tokens, 42)
+    assert.equal(Array.isArray(detectRes.flaggedSegments), true)
+    assert.equal(detectRes.flaggedSegments.length, 1)
+    assert.equal(detectRes.flaggedSegments[0].order, 0)
+    assert.equal(detectRes.flaggedSegments[0].label, 1)
+    assert.equal(detectRes.flaggedSegments[0].conf, 0.88)
+    assert.match(detectRes.flaggedSegments[0].text, /本地优先的工作流/)
+    assert.deepEqual(detectRes.flaggedSegments[0].blocks, [1])
+    assert.equal(typeof detectRes.metrics?.commaToPeriodRatio, 'number')
+    assert.equal(Array.isArray(detectRes.metrics?.warnings), true)
 
     // cover --prompt-only：零模型 Key、零生图 Key 也能直接输出模板与槽位
     const coverPromptIo = makeIo()

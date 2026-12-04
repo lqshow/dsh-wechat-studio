@@ -67,7 +67,12 @@ export async function detect(text, { key, endpoint = DEFAULT_ENDPOINT, fetchImpl
     .filter(seg => seg && typeof seg.text === 'string')
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     .slice(0, 2000)
-    .map(seg => ({ text: seg.text, label: Number(seg.label), conf: Math.max(0, Math.min(1, Number(seg.conf) || 0)) }))
+    .map((seg, idx) => ({
+      order: Number.isFinite(Number(seg.order)) ? Number(seg.order) : idx,
+      text: seg.text,
+      label: Number(seg.label),
+      conf: Math.max(0, Math.min(1, Number(seg.conf) || 0)),
+    }))
   const tokens = Number(data.makers_models_usage?.total_tokens ?? data.usage?.total_tokens)
   return {
     overall: ratio ? { human: pct(ratio['0']), ai: pct(ratio['1']), suspect: pct(ratio['2']) } : null,
@@ -99,25 +104,27 @@ function overlaps(block, segment) {
 /**
  * 把朱雀的片段按文字对回文章段落。一段被多个片段盖住时取最重的结论。
  * @param {object} article - 文章。
- * @param {Array<{text: string, label: number, conf: number}>} segments - 朱雀返回的片段。
- * @returns {{segments: Array<{block: number, score: number, level: string}>, covered: Set<number>}} 标红的段（段号 1 起）和所有对上了的段（下标 0 起）。
+ * @param {Array<{order?: number, text: string, label: number, conf: number}>} segments - 朱雀返回的片段。
+ * @returns {{segments: Array<{block: number, score: number, level: string}>, covered: Set<number>, segmentBlocks: number[][]}} 标红的段（段号 1 起）、对上了的段下标（0 起）以及每个片段命中的段号列表（1 起）。
  */
 export function mapSegments(article, segments) {
-  const squashed = segments.map(seg => ({ ...seg, flat: squash(seg.text) })).filter(seg => seg.flat)
+  const squashed = segments.map((seg, segIdx) => ({ ...seg, segIdx, flat: squash(seg.text) }))
   const rows = []
   const covered = new Set()
+  const segmentBlocks = segments.map(() => [])
   article.blocks.forEach((block, index) => {
     if (!isCheckable(block.text)) return
     const flat = squash(plainOf(block.text))
     let worst = null
     for (const seg of squashed) {
-      if (!overlaps(flat, seg.flat)) continue
+      if (!seg.flat || !overlaps(flat, seg.flat)) continue
       covered.add(index)
+      segmentBlocks[seg.segIdx].push(index + 1)
       const level = LEVEL[seg.label]
       if (!level) continue
       if (!worst || RANK[level] > RANK[worst.level] || (level === worst.level && seg.conf > worst.score)) worst = { level, score: seg.conf }
     }
     if (worst) rows.push({ block: index + 1, ...worst })
   })
-  return { segments: rows, covered }
+  return { segments: rows, covered, segmentBlocks }
 }

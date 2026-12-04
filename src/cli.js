@@ -21,6 +21,7 @@ import { XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
 import { XHS_DECOR_PRESETS, XHS_DECOR_SCOPES } from '../client/xhs-card-decor.js'
 import { buildInsights, importData, INSIGHTS_EMPTY } from './insights.js'
 import { checkBanner, detectionText, renderLayout, renderSvgCard, renderWechatHtml, resolveLayoutPreferences, STYLES, SVG_CARD_KINDS, THEMES } from './layout.js'
+import { analyzeSyntaxMetrics } from './syntax-metrics.js'
 import { MAX_WECHAT_TITLE, runPreflight } from './preflight.js'
 import {
   addBag,
@@ -666,11 +667,29 @@ async function handleDetect(argv, io, secrets) {
   const endpoint = String(values.endpoint ?? settings.zhuqueEndpoint ?? DEFAULT_ENDPOINT).trim() || DEFAULT_ENDPOINT
   const article = createArticle({ markdown })
   const text = await detectionText(markdown, settings.fixedLines)
+  const metrics = analyzeSyntaxMetrics(text)
   const result = await detect(text, { key, endpoint, fetchImpl: io.fetchImpl })
   const mapped = mapSegments(article, result.segments)
+  const flaggedSegments = result.segments
+    .map((seg, idx) => ({
+      order: seg.order,
+      label: seg.label,
+      conf: seg.conf,
+      text: seg.text,
+      blocks: mapped.segmentBlocks[idx] ?? [],
+    }))
+    .filter(seg => seg.label !== 0)
+    .sort((a, b) => {
+      const rankA = a.label === 1 ? 2 : 1
+      const rankB = b.label === 1 ? 2 : 1
+      if (rankB !== rankA) return rankB - rankA
+      return b.conf - a.conf
+    })
   const payload = {
     overall: result.overall,
     flagged: mapped.segments,
+    flaggedSegments,
+    metrics,
     coveredBlocks: mapped.covered.size,
     totalBlocks: article.blocks.length,
     tokens: result.tokens,
