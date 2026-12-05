@@ -6,7 +6,7 @@ const fmt = n => Number(n ?? 0).toLocaleString('zh-CN')
 const shortDate = d => (d ? d.slice(5).replace('-', '/') : '')
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 const weekday = d => WEEK[new Date(`${d}T00:00:00Z`).getUTCDay()] ?? ''
-const H = 220, PAD = { l: 44, r: 14, t: 16, b: 30 }
+const H = 220, PAD = { l: 46, r: 14, t: 16, b: 30 }
 
 // 1/2/5 × 10^k 里不小于 x 的最小值，刻度落在整数上。
 function niceStep(x) {

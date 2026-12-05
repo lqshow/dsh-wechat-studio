@@ -8744,3 +8744,55 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
   .ws-sched-next { grid-template-columns: minmax(0, 1fr); }
   .ws-sched-clock { text-align: left; }
 }
+
+/* ---------- Phase 4 / Task 12：复盘页（年报指标栏 + 独立 Y 轴折线图 + 目录引线 + 细框规矩卡） ---------- */
+.ws-review-shell > .ws-ed-masthead { align-items: center; }
+.ws-review-shell > .ws-ed-masthead > :first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
+.ws-review-row-title-wrap { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.ws-review-row-title-wrap > .ws-review-row-title { flex: 0 1 auto; }
+.ws-root[data-ui-skin="classic"] .ws-review-row-title-wrap > .ws-toc-lead { display: none; }
+
+.ws-root[data-ui-skin="editorial"] .ws-review { background-image: var(--ws-paper-grain); }
+.ws-root[data-ui-skin="editorial"] .ws-review-btn { border-radius: 999px; background: var(--card); border-color: var(--line); color: var(--ink); }
+.ws-root[data-ui-skin="editorial"] .ws-review-btn:hover:not(:disabled) { border-color: var(--ink3); background: var(--card); }
+.ws-root[data-ui-skin="editorial"] .ws-review-btn.is-primary { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.ws-root[data-ui-skin="editorial"] .ws-review-summary { padding: 40px 0 32px; }
+.ws-root[data-ui-skin="editorial"] .ws-review-nums {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0; margin-top: 24px;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.ws-root[data-ui-skin="editorial"] .ws-review-nums > div {
+  display: flex; flex-direction: column-reverse; gap: 4px;
+  padding: 18px 14px 16px; border-left: 1px solid var(--hair);
+}
+.ws-root[data-ui-skin="editorial"] .ws-review-nums > div:first-child { border-left: 0; padding-left: 0; }
+.ws-root[data-ui-skin="editorial"] .ws-review-nums dt { font-size: 12px; color: var(--ink3); }
+.ws-root[data-ui-skin="editorial"] .ws-review-nums dd {
+  margin: 0; font-family: var(--dh-serif); font-size: 28px; line-height: 1.1; font-weight: 400; color: var(--ink);
+}
+.ws-root[data-ui-skin="editorial"] .ws-review-head > h2 { font-family: var(--dh-serif); font-size: 16px; letter-spacing: .2em; }
+.ws-root[data-ui-skin="editorial"] .ws-review-trend-grid { stroke: var(--hair); }
+.ws-root[data-ui-skin="editorial"] .ws-review-trend-axis { fill: var(--ink3); }
+.ws-root[data-ui-skin="editorial"] .ws-review-trend-line { stroke: var(--ink); stroke-width: 1.6; }
+.ws-root[data-ui-skin="editorial"] .ws-review-trend-shares { stroke: var(--ink3); }
+.ws-root[data-ui-skin="editorial"] .ws-review-trend-mark { stroke: color-mix(in srgb, var(--dh-terracotta) 42%, transparent); }
+.ws-root[data-ui-skin="editorial"] .ws-review-trend-dot { fill: var(--card); stroke: var(--dh-terracotta); stroke-width: 1.6; }
+.ws-root[data-ui-skin="editorial"] .ws-review-row-btn { border-radius: 0; border-bottom: 1px solid var(--hair); }
+.ws-root[data-ui-skin="editorial"] .ws-review-row-title { font-family: var(--dh-serif); }
+.ws-root[data-ui-skin="editorial"] .ws-review-rules {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px;
+}
+.ws-root[data-ui-skin="editorial"] .ws-review-rule {
+  display: flex; flex-direction: column; padding: 20px 18px 16px;
+  border: 1px solid var(--line); border-radius: 0; background: var(--card);
+}
+.ws-root[data-ui-skin="editorial"] .ws-review-rule-dim {
+  font-family: var(--dh-serif); font-size: 12px; letter-spacing: .2em; color: var(--dh-terracotta);
+}
+.ws-root[data-ui-skin="editorial"] .ws-review-rule-text {
+  font-family: var(--dh-serif); font-size: 16px; line-height: 1.6; font-weight: 600; color: var(--ink);
+}
+.ws-root[data-ui-skin="editorial"] .ws-review-rule .ws-review-btn {
+  align-self: flex-start; min-height: 30px; padding: 0 13px; font-size: 12.5px;
+  background: var(--card); border: 1px solid var(--line); color: var(--ink);
+}

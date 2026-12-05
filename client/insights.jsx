@@ -9,6 +9,7 @@ import { ArticleList } from './review-articles.jsx'
 import { GapsPanel } from './review-gaps.jsx'
 import { DailyReads, SourceBar } from './review-trend.jsx'
 import { Experiments, Patterns } from './review-patterns.jsx'
+import { EditorialColophon, EditorialMasthead, ProofBar } from './editorial-chrome.jsx'
 
 export { EXPERIMENT_RESULTS }
 
@@ -414,24 +415,40 @@ export function InsightsView() {
   const chooseFile = () => fileRef.current?.click()
   const importing = pending === 'insights/import'
 
+  const data = useStudio(s => s.data)
+  const headMeta = insights?.tendency
+    ? `${insights.tendency.window.from} — ${insights.tendency.window.to} · 阅读统计导入于 ${stamp(insights.tendency.importedAt)}`
+    : insights?.details?.length
+      ? `已导入 ${insights.details.length} 份单篇明细`
+      : null
   const head = (
-    <header className="ws-review-bar" data-window-drag="">
-      <div className="ws-pagehead"><b>复盘</b>{insights?.tendency
-        ? <span>{insights.tendency.window.from} — {insights.tendency.window.to} · 阅读统计导入于 {stamp(insights.tendency.importedAt)}</span>
-        : insights?.details?.length ? <span>已导入 {insights.details.length} 份单篇明细</span> : null}</div>
-      <div className="ws-review-tools">
-        {insights?.tendency ? <SlidingTabs activeKey={range} className="ws-tabs ws-review-tabs" role="group" aria-label="文章发表范围">
-          {RANGES.map(([id, label]) => <button type="button" key={id} className={range === id ? 'is-on' : ''} aria-pressed={range === id}
-            onClick={() => { setFilter(null); setOpenKey(null); loadInsights(id) }}>{label}</button>)}
-        </SlidingTabs> : null}
-        <button type="button" className="ws-review-btn" disabled={importing} onClick={chooseFile}>
-          <Icon name="upload" size={15} />{importing ? '导入中…' : '导入数据'}
-        </button>
-        <input ref={fileRef} type="file" accept=".xls" hidden onChange={onFile} />
-      </div>
-    </header>
+    <EditorialMasthead
+      title="复盘"
+      meta={headMeta}
+      drag
+      actions={(
+        <div className="ws-review-tools">
+          {insights?.tendency ? <SlidingTabs activeKey={range} className="ws-tabs ws-review-tabs" role="group" aria-label="文章发表范围">
+            {RANGES.map(([id, label]) => <button type="button" key={id} className={range === id ? 'is-on' : ''} aria-pressed={range === id}
+              onClick={() => { setFilter(null); setOpenKey(null); loadInsights(id) }}>{label}</button>)}
+          </SlidingTabs> : null}
+          <button type="button" className="ws-review-btn" disabled={importing} onClick={chooseFile}>
+            <Icon name="upload" size={15} />{importing ? '导入中…' : '导入后台数据'}
+          </button>
+          <input ref={fileRef} type="file" accept=".xls" hidden onChange={onFile} />
+        </div>
+      )}
+    />
   )
-  const shell = children => <main className="ws-review"><div className="ws-review-shell">{head}{children}</div></main>
+  const shell = children => (
+    <main className="ws-review">
+      <div className="ws-review-shell">
+        {head}
+        {children}
+        <EditorialColophon name={data?.colophonName} />
+      </div>
+    </main>
+  )
 
   if (!insights && !insightsError) return shell(<p className="ws-review-status"><span className="ws-shimmer">正在读取复盘数据…</span></p>)
   if (!insights) return shell(<p className="ws-review-status">读取失败：{insightsError}<button type="button" className="ws-review-btn" onClick={() => loadInsights()}>重试</button></p>)
@@ -465,7 +482,25 @@ export function InsightsView() {
     ...(growth ? [['净增关注', cards.netFollows], ['期末累计关注', cards.totalFollows]] : []),
   ].filter(([, value]) => value != null)
 
+  const lowCount = [...verdicts.values()].filter(v => v.kind === 'low').length
+  const ruleCount = insights.rulesInsufficient ? 0 : (insights.rules?.length ?? 0)
+  const missingDetailCount = gaps.length
+  const hasReviewProof = lowCount > 0 || ruleCount > 0 || missingDetailCount > 0
+
   return shell(<>
+    {hasReviewProof ? (
+      <ProofBar
+        label="本期提要"
+        items={(
+          <>
+            {lowCount > 0 ? <span className="ws-ed-proof-item is-warn"><b>{lowCount}</b> 篇低于同题材中位</span> : null}
+            {ruleCount > 0 ? <span className="ws-ed-proof-item is-warn"><b>{ruleCount}</b> 条规矩待你确认</span> : null}
+            {missingDetailCount > 0 ? <span className="ws-ed-proof-item"><b>{missingDetailCount}</b> 项待补齐明细</span> : null}
+          </>
+        )}
+        action={<button type="button" className="ws-ed-ulink" onClick={chooseFile}>补齐数据</button>}
+      />
+    ) : null}
     <section className="ws-review-summary" aria-label="本期概况">
       <h1 className="ws-review-headline">{overview.first}{overview.first && overview.second ? <br /> : null}{overview.second ? <span>{overview.second}</span> : null}</h1>
       {tendency && numCards.length ? <dl className="ws-review-nums">

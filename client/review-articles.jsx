@@ -125,7 +125,10 @@ export function ArticleList({ rows, verdicts, drafts, sort, onSort, filterGroup,
         return <li key={row.key} className={`ws-review-row${open ? ' is-open' : ''}`}>
           <button type="button" className="ws-review-row-btn ws-calm-row" aria-expanded={open} aria-controls={panelId} onClick={() => onToggle(open ? null : row.key)}>
             <span className="ws-review-row-date">{shortDate(row.publishedAt)}</span>
-            <span className="ws-review-row-title">{row.title}</span>
+            <span className="ws-review-row-title-wrap">
+              <span className="ws-review-row-title">{row.title}</span>
+              <i className="ws-toc-lead" aria-hidden="true" />
+            </span>
             <span className={`ws-review-row-reads${v.kind === 'low' ? ' is-low' : ''}`}>
               <i aria-hidden="true"><b style={{ width: `${(row.reads ?? 0) / max * 100}%` }} /></i>{fmt(row.reads)}
             </span>

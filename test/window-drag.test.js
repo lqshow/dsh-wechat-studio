@@ -25,7 +25,7 @@ test('每个模块页眉、左侧栏与非文章页顶部拖拽条都标记 data
   assert.match(chrome, /<header className="ws-ed-masthead" data-window-drag=\{drag \? '' : undefined\}>/)
   assert.match(prep, /<EditorialMasthead[\s\S]*?title="备稿"[\s\S]*?\bdrag\b/)
   assert.match(sched, /<EditorialMasthead[\s\S]*?title="排期"[\s\S]*?\bdrag\b/)
-  assert.match(insights, /<header className="ws-review-bar" data-window-drag="">/)
+  assert.match(insights, /<EditorialMasthead[\s\S]*?title="复盘"[\s\S]*?\bdrag\b/)
   assert.match(skills, /<header className="ws-sk-top" data-window-drag="">/)
 })
 
