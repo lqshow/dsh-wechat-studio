@@ -294,6 +294,10 @@ export function NoteRow({
         />
       </label>
 
+      <i className="ws-prep-note-kind" aria-hidden="true">
+        {note.kind === 'link' ? '链' : note.kind === 'image' ? '图' : '文'}
+      </i>
+
       <div className="ws-prep-note-main">
         {note.kind === 'image' && note.image ? (
           <button

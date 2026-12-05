@@ -23,7 +23,7 @@ test('每个模块页眉、左侧栏与非文章页顶部拖拽条都标记 data
   // 五个模块页眉本身在未滚动时也支持空白区拖拽
   assert.match(app, /<EditorialMasthead title="稿面"[^>]*\bdrag\b/)
   assert.match(chrome, /<header className="ws-ed-masthead" data-window-drag=\{drag \? '' : undefined\}>/)
-  assert.match(prep, /<header className="ws-prep-bar" data-window-drag="">/)
+  assert.match(prep, /<EditorialMasthead[\s\S]*?title="备稿"[\s\S]*?\bdrag\b/)
   assert.match(sched, /<header className="ws-sched-bar" data-window-drag="">/)
   assert.match(insights, /<header className="ws-review-bar" data-window-drag="">/)
   assert.match(skills, /<header className="ws-sk-top" data-window-drag="">/)
