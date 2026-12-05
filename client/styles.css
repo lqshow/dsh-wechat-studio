@@ -8642,7 +8642,14 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
 .ws-sched-next h2 { margin-top: 12px; font-family: var(--dh-serif); font-size: clamp(22px, 2.7cqw, 30px); line-height: 1.42; font-weight: 700; }
 .ws-sched-next-title { text-align: left; }
 .ws-sched-next-title:hover { text-decoration: underline; text-underline-offset: 4px; }
-.ws-sched-next-meta { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-sched-next-meta { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-sched-next-meta > span + span::before { content: '·'; margin-right: 10px; color: var(--ink3); }
+.ws-sched-day-date { font-size: 12px; font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-sched-day-ed-num,
+.ws-sched-day-ed-wd,
+.ws-sched-empty-ed,
+.ws-sched-ph-tag { display: none; }
+.ws-sched-empty-classic { width: 100%; display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ws-sched-clock { text-align: right; }
 .ws-sched-clock-num {
   font-family: var(--dh-serif); font-size: clamp(42px, 5cqw, 62px); line-height: 1; font-weight: 400;
@@ -8682,53 +8689,116 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
   border-top: 1px solid var(--ink); border-bottom: 1px solid var(--hair);
 }
 .ws-root[data-ui-skin="editorial"] .ws-sched-day {
-  position: relative; display: flex; flex-direction: column; min-height: 268px; padding: 0 11px 16px;
-  border: 0; border-right: 1px solid var(--hair);
+  position: relative; display: flex; flex-direction: column; min-height: 256px;
+  margin: 0; padding: 0 12px 16px; border: 0; border-radius: 0; border-right: 1px solid var(--hair);
 }
 .ws-root[data-ui-skin="editorial"] .ws-sched-day:last-child { border-right: 0; }
 .ws-root[data-ui-skin="editorial"] .ws-sched-day.is-today {
+  margin: 0; padding: 0 12px 16px; border-radius: 0;
   background: var(--card); border-right-color: var(--line);
   box-shadow: inset 1px 0 0 var(--line), inset 0 -1px 0 var(--line);
 }
 .ws-root[data-ui-skin="editorial"] .ws-sched-day.is-today::before {
   content: ''; position: absolute; top: -1px; left: 0; right: 0; height: 3px; background: var(--dh-terracotta);
 }
+.ws-root[data-ui-skin="editorial"] .ws-sched-day.is-over {
+  margin: 0; padding: 0 12px 16px; border-radius: 0;
+  outline: 1.5px dashed var(--ink); outline-offset: -2px; background: var(--hover);
+}
 .ws-root[data-ui-skin="editorial"] .ws-sched-day-label {
-  display: flex; align-items: baseline; justify-content: space-between;
-  padding: 13px 0 12px; margin-bottom: 10px; border-bottom: 1px solid var(--hair);
+  display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 6px;
+  padding: 14px 0 12px; margin-bottom: 10px; border-bottom: 1px solid var(--hair);
 }
-.ws-root[data-ui-skin="editorial"] .ws-sched-day-label > span:last-child {
-  font-family: var(--dh-serif); font-size: 26px; line-height: 1; font-weight: 400; color: var(--ink);
+.ws-root[data-ui-skin="editorial"] .ws-sched-day-wd,
+.ws-root[data-ui-skin="editorial"] .ws-sched-day-classic-date { display: none; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-day-ed-num {
+  display: inline; font-family: var(--dh-serif); font-size: 32px; line-height: 1; font-weight: 400;
+  color: var(--ink); font-variant-numeric: tabular-nums;
 }
-.ws-root[data-ui-skin="editorial"] .ws-sched-day.is-past .ws-sched-day-label > span:last-child { color: var(--ink3); }
-.ws-root[data-ui-skin="editorial"] .ws-sched-day.is-today .ws-sched-day-label > span:last-child { color: var(--dh-terracotta); font-weight: 600; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-day-ed-wd {
+  display: inline; font-size: 12px; font-weight: 400; color: var(--ink3); letter-spacing: .1em;
+}
+.ws-root[data-ui-skin="editorial"] .ws-sched-day.is-past .ws-sched-day-ed-num { color: var(--ink3); }
+.ws-root[data-ui-skin="editorial"] .ws-sched-day.is-today .ws-sched-day-ed-num { color: var(--dh-terracotta); font-weight: 600; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-day.is-today .ws-sched-day-ed-wd { color: var(--dh-terracotta); font-weight: 500; }
 .ws-root[data-ui-skin="editorial"] .ws-sched-day-list { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
 .ws-root[data-ui-skin="editorial"] .ws-sched-row {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-  padding: 9px 0 11px; min-height: 0; border-radius: 0; border-bottom: 1px dashed var(--line);
+  position: relative; display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 5px;
+  min-height: 0; padding: 10px 4px 12px; border-radius: 0; border-bottom: 1px dashed var(--line);
 }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row:hover { background: var(--row-hover); }
 .ws-root[data-ui-skin="editorial"] .ws-sched-row:last-child { border-bottom: 0; }
 .ws-root[data-ui-skin="editorial"] .ws-sched-row-time {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--ink2);
-  display: inline-flex; align-items: center; gap: 5px;
+  width: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.4;
+  color: var(--ink2); display: inline-flex; align-items: center; gap: 5px;
 }
 .ws-root[data-ui-skin="editorial"] .ws-sched-row.is-overdue .ws-sched-row-time { color: var(--bad); }
 .ws-root[data-ui-skin="editorial"] .ws-sched-row.is-overdue .ws-sched-row-time::before {
   content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--bad); flex: none;
 }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row.is-placeholder .ws-sched-hollow { display: none; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row.is-placeholder .ws-sched-ph-tag {
+  display: inline-block; font-family: var(--dh-serif); font-size: 10.5px; line-height: 1.3; letter-spacing: .08em;
+  color: var(--ink2); border: 1px solid var(--line); padding: 0 4px; background: var(--card);
+}
 .ws-root[data-ui-skin="editorial"] .ws-sched-row-title {
-  font-family: var(--dh-serif); font-size: 13.5px; line-height: 1.55; white-space: normal;
+  flex: 0 0 auto; min-height: 0; width: 100%; padding-right: 22px;
+  font-family: var(--dh-serif); font-size: 13.5px; line-height: 1.55; font-weight: 600; white-space: normal;
   display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
-.ws-root[data-ui-skin="editorial"] .ws-sched-row.is-published .ws-sched-row-title { color: var(--ink2); }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row.is-published .ws-sched-row-title { color: var(--ink2); font-weight: 400; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row.is-overdue .ws-sched-row-title { color: var(--ink2); font-weight: 500; }
 .ws-root[data-ui-skin="editorial"] .ws-sched-row.is-overdue .ws-sched-row-status { display: none; }
-.ws-root[data-ui-skin="editorial"] .ws-sched-row-status { font-size: 11.5px; color: var(--ink2); }
-.ws-root[data-ui-skin="editorial"] .ws-sched-row-actions,
-.ws-root[data-ui-skin="editorial"] .ws-sched-row-narrow { display: none; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row-status {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  font-size: 11.5px; line-height: 1.45; color: var(--ink3);
+}
+.ws-root[data-ui-skin="editorial"] .ws-sched-row.is-published .ws-sched-row-status { color: var(--ink2); }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row-status .ws-sched-ring { display: none; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row-actions { display: none; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row-narrow {
+  display: block; position: absolute; top: 6px; right: 2px;
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-out);
+}
+.ws-root[data-ui-skin="editorial"] .ws-sched-row:is(:hover, :focus-within) .ws-sched-row-narrow,
+.ws-root[data-ui-skin="editorial"] .ws-sched-row-narrow[open] { opacity: 1; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-row-narrow > summary {
+  width: 24px; height: 24px; padding: 0; justify-content: center; border-radius: 6px;
+  font-size: 13px; letter-spacing: .04em; color: var(--ink2);
+}
+/* 彻底屏蔽经典列表模式的悬停重排规则，杜绝 7 列日历下鼠标悬停抖动 */
+@media (hover: hover) { @container sched (min-width: 761px) {
+  .ws-root[data-ui-skin="editorial"] .ws-sched-row:not(.is-overdue):is(:hover, :focus-within, :has(.ws-sched-card-menu[open])) > .ws-sched-row-status { display: inline-flex; }
+  .ws-root[data-ui-skin="editorial"] .ws-sched-row:not(.is-overdue):is(:hover, :focus-within, :has(.ws-sched-card-menu[open])) > .ws-sched-row-title { flex: 0 0 auto; }
+} }
+@media (hover: none) {
+  .ws-root[data-ui-skin="editorial"] .ws-sched-row-narrow { opacity: 1; }
+}
+.ws-sched-day-items { min-width: 0; display: flex; flex-direction: column; }
+.ws-sched-day-more {
+  margin-top: 6px; padding: 8px 4px 2px; width: 100%; text-align: left;
+  font-size: 11.5px; color: var(--ink3); border-top: 1px dashed var(--line);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.ws-sched-day-more:hover { color: var(--ink); }
 .ws-root[data-ui-skin="editorial"] .ws-sched-empty {
-  flex: 1; min-height: 180px; width: 100%; justify-content: center; flex-direction: column; gap: 6px;
-  border: 1px dashed var(--line); border-radius: 0; font-family: var(--dh-serif); font-size: 12.5px; color: var(--ink2);
+  flex: none; width: 100%; height: 184px; min-height: 184px; margin: 2px 0 0; padding: 14px 8px;
+  justify-content: center; text-align: center;
+  border: 1px dashed var(--line); border-radius: 0;
   background: repeating-linear-gradient(135deg, transparent 0 9px, var(--hair) 9px 10px);
+}
+.ws-root[data-ui-skin="editorial"] .ws-sched-empty:hover { border-color: var(--ink3); }
+.ws-root[data-ui-skin="editorial"] .ws-sched-empty-classic { display: none; }
+.ws-root[data-ui-skin="editorial"] .ws-sched-empty-ed {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.ws-root[data-ui-skin="editorial"] .ws-sched-empty-ed > span {
+  font-family: var(--dh-serif); font-size: 13px; letter-spacing: .28em; padding: 3px 8px;
+  background: var(--bg); color: var(--ink2);
+}
+.ws-root[data-ui-skin="editorial"] .ws-sched-day.is-today .ws-sched-empty-ed > span { background: var(--card); }
+.ws-root[data-ui-skin="editorial"] .ws-sched-empty-ed > em {
+  font-style: normal; font-size: 11.5px; color: var(--ink2);
 }
 .ws-root[data-ui-skin="editorial"] .ws-sched-dock-list {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 36px; margin: 0;
@@ -8739,7 +8809,10 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
 .ws-root[data-ui-skin="editorial"] .ws-sched-over-acts .ws-sched-act { border-radius: 999px; }
 @container (max-width: 820px) {
   .ws-root[data-ui-skin="editorial"] .ws-sched-weeklist { grid-template-columns: minmax(0, 1fr); }
-  .ws-root[data-ui-skin="editorial"] .ws-sched-day { min-height: 0; border-right: 0; border-bottom: 1px solid var(--hair); }
+  .ws-root[data-ui-skin="editorial"] .ws-sched-day,
+  .ws-root[data-ui-skin="editorial"] .ws-sched-day.is-today,
+  .ws-root[data-ui-skin="editorial"] .ws-sched-day.is-over { min-height: 0; border-right: 0; border-bottom: 1px solid var(--hair); }
+  .ws-root[data-ui-skin="editorial"] .ws-sched-empty { height: 84px; min-height: 84px; }
   .ws-root[data-ui-skin="editorial"] .ws-sched-dock-list { grid-template-columns: minmax(0, 1fr); }
   .ws-sched-next { grid-template-columns: minmax(0, 1fr); }
   .ws-sched-clock { text-align: left; }

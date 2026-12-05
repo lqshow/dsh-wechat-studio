@@ -3,6 +3,7 @@ import React from 'react'
 import { setState } from './state.js'
 import { AnimatedNumber, SlidingTabs } from './motion.jsx'
 import { sortDock } from './schedule-week-model.js'
+import { cleanDisplayTitle } from '../src/article.js'
 import { draftDotStates } from './draft-home-model.js'
 import { Icon, openDraft } from './schedule-shared.jsx'
 
@@ -13,6 +14,7 @@ function DockRow({ draft, dragging, onPick, onDragStart, onDragEnd }) {
   const ready = isReady(draft)
   const missing = draft.readiness.items.filter(item => !item.done).map(item => item.label)
   const dots = draftDotStates(draft)
+  const displayTitle = cleanDisplayTitle(draft.title)
   return (
     <li className={`ws-sched-dock-row ws-calm-row${dragging ? ' is-dragging' : ''}`} draggable
       onDragStart={event => onDragStart(event, draft)} onDragEnd={onDragEnd}>
@@ -20,7 +22,7 @@ function DockRow({ draft, dragging, onPick, onDragStart, onDragEnd }) {
         {dots.map((tone, i) => <i key={i} data-state={tone} />)}
       </span>
       <span className="ws-sched-dock-copy">
-        <button type="button" className="ws-sched-dock-title" title={draft.title} onClick={() => openDraft(draft)}>{draft.title}</button>
+        <button type="button" className="ws-sched-dock-title" title={displayTitle} onClick={() => openDraft(draft)}>{displayTitle}</button>
         <span className="ws-sched-dock-meta" title={ready ? undefined : `还差：${missing.join('、')}`}>
           {ready ? `已就绪 · ${draft.chars.toLocaleString('zh-CN')} 字` : `还差 ${draft.readiness.total - draft.readiness.done} 项`}
         </span>

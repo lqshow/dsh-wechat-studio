@@ -2,6 +2,7 @@
 import React from 'react'
 import { act, openPrepBag, prepAct, setState, toast, useAllTimeReads, useStudio } from './state.js'
 import { addDays, atOn, dayKey, mondayOf, parseDay } from '../src/schedule-time.js'
+import { cleanDisplayTitle } from '../src/article.js'
 import { AnimatedNumber, scrollBehavior, useDialogClose, useDirection, usePresence } from './motion.jsx'
 import { WeekList } from './schedule-week.jsx'
 import { buildWeek, firstOpenDay, overdueElsewhere, safeDayKey } from './schedule-week-model.js'
@@ -497,7 +498,7 @@ export function ScheduleView({ data }) {
                 <span className="ws-sched-seal">下一篇</span>
                 <span>{safeDayKey(nextDraft.scheduledFor) === todayKey ? '今天' : dateLabel(nextDraft.scheduledFor)} {timeLabel(nextDraft.scheduledFor)} · {weekdayName(new Date(nextDraft.scheduledFor))}</span>
               </div>
-              <h2><button type="button" className="ws-sched-next-title" onClick={() => openDraft(nextDraft)}>{nextDraft.title}</button></h2>
+              <h2><button type="button" className="ws-sched-next-title" onClick={() => openDraft(nextDraft)}>{cleanDisplayTitle(nextDraft.title)}</button></h2>
               <div className="ws-sched-next-meta">
                 <span>{nextDraft.readiness.done >= nextDraft.readiness.total ? '五道工序已齐' : `还差 ${nextDraft.readiness.total - nextDraft.readiness.done} 道工序`}</span>
                 <span>{(nextDraft.chars ?? 0).toLocaleString('zh-CN')} 字</span>
@@ -546,7 +547,7 @@ export function ScheduleView({ data }) {
                     {shownOverdue.map(draft => (
                       <li key={draft.id} className="ws-sched-over-row">
                         <span className="ws-sched-over-when">{dateLabel(draft.scheduledFor)} {timeLabel(draft.scheduledFor)}</span>
-                        <button type="button" className="ws-sched-over-title" onClick={() => openDraft(draft)}>{draft.title}</button>
+                        <button type="button" className="ws-sched-over-title" onClick={() => openDraft(draft)}>{cleanDisplayTitle(draft.title)}</button>
                         <span className="ws-sched-over-acts">
                           <button type="button" className="ws-sched-act is-primary" onClick={() => publish(draft)}>标记已发</button>
                           <button type="button" className="ws-sched-act" onClick={() => pickFor(draft)}>改期</button>

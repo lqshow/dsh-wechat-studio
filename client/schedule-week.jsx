@@ -1,10 +1,11 @@
 // 排期页的周清单：一周七行，每行一天，条目是行式列表（与稿面首页同一套安静的行样式）。
 import React from 'react'
+import { cleanDisplayTitle } from '../src/article.js'
 import { countdown, pubSlot, safeDayKey } from './schedule-week-model.js'
 import { coverUrl, dateLabel, Icon, openDraft, ReadinessRing, timeLabel, weekdayName } from './schedule-shared.jsx'
 
 // 点了菜单里的任一项、点菜单外、按 Esc、Tab 移出菜单，都收起菜单。窄屏时整行操作都收进一个常显的「更多」（ws-sched-row-narrow），宽屏时它隐藏。
-function CardMenu({ className = '', children }) {
+function CardMenu({ className = '', label = '更多', children }) {
   const ref = React.useRef(null)
   const [open, setOpen] = React.useState(false)
   React.useEffect(() => {
@@ -24,22 +25,23 @@ function CardMenu({ className = '', children }) {
         event.currentTarget.querySelector('summary')?.focus()
       }}
       onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}>
-      <summary>更多</summary>
+      <summary aria-label="更多操作">{label}</summary>
       <div>{children}</div>
     </details>
   )
 }
 
 function Row({ id, className = '', pulseId, draggable, onDragStart, onDragEnd, time, title, muted, onOpen, status, actions, more }) {
+  const displayTitle = cleanDisplayTitle(title)
   return (
     <li id={`ws-sched-entry-${id}`} tabIndex={-1}
       className={`ws-sched-row ws-calm-row ${className}${pulseId === id ? ' is-locate-pulse' : ''}`}
       draggable={draggable || undefined} onDragStart={onDragStart} onDragEnd={onDragEnd}>
       <span className="ws-sched-row-time">{time}</span>
-      <button type="button" className={`ws-sched-row-title${muted ? ' is-muted' : ''}`} title={title} onClick={onOpen}>{title}</button>
+      <button type="button" className={`ws-sched-row-title${muted ? ' is-muted' : ''}`} title={displayTitle} onClick={onOpen}>{displayTitle}</button>
       <span className="ws-sched-row-status">{status}</span>
       <span className="ws-sched-row-actions">{actions}<CardMenu>{more}</CardMenu></span>
-      <CardMenu className="ws-sched-row-narrow">{actions}{more}</CardMenu>
+      <CardMenu className="ws-sched-row-narrow" label="···">{actions}{more}</CardMenu>
     </li>
   )
 }
@@ -106,7 +108,8 @@ function PlaceholderRow({ placeholder, day, pulseId, pending, onOpen, onReschedu
   if (Number.isFinite(placeholder.noteCount)) parts.push(`已攒 ${placeholder.noteCount} 条想法`)
   return (
     <Row id={placeholder.id} className="is-placeholder" pulseId={pulseId}
-      time={<span className="ws-sched-hollow" aria-hidden="true" />} title={placeholder.title} onOpen={() => onOpen(placeholder.id)}
+      time={<><span className="ws-sched-hollow" aria-hidden="true" /><span className="ws-sched-ph-tag">{sponsored ? '商单占位' : '占位'}</span></>}
+      title={placeholder.title} onOpen={() => onOpen(placeholder.id)}
       status={parts.join(' · ')}
       actions={<>
         <button type="button" className="ws-sched-act" onClick={() => onOpen(placeholder.id)}>打开备料</button>
@@ -116,23 +119,49 @@ function PlaceholderRow({ placeholder, day, pulseId, pending, onOpen, onReschedu
   )
 }
 
-function DayRow({ day, over, dropTime, touch, onDragOver, onDragLeave, onDrop, onPickDay, children }) {
+const DAY_FOLD = 3
+
+function DayRow({ day, over, dropTime, touch, pulseId, items, onDragOver, onDragLeave, onDrop, onPickDay }) {
+  const [expanded, setExpanded] = React.useState(false)
   const hint = `松手排到${weekdayName(day.date)} ${dropTime}`
+  const pulseHidden = Boolean(pulseId && items.slice(DAY_FOLD).some(item => item.id === pulseId))
+  const isOpen = expanded || pulseHidden
+  const hasOverflow = items.length > DAY_FOLD
+  const shown = hasOverflow && !isOpen ? items.slice(0, DAY_FOLD) : items
   return (
     <div className={`ws-sched-day${day.isToday ? ' is-today' : ''}${day.isPast ? ' is-past' : ''}${over ? ' is-over' : ''}`}
       onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; onDragOver(day.key) }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) onDragLeave(day.key) }}
       onDrop={event => { event.preventDefault(); onDrop(day.key, event.dataTransfer.getData('text/plain')) }}>
       <div className="ws-sched-day-label">
-        <span>{weekdayName(day.date)}{day.isToday ? <span className="ws-sched-today-pill">今天</span> : null}</span>
-        <span>{day.date.getMonth() + 1}/{day.date.getDate()}</span>
+        <span className="ws-sched-day-wd">{weekdayName(day.date)}{day.isToday ? <span className="ws-sched-today-pill">今天</span> : null}</span>
+        <span className="ws-sched-day-date">
+          <span className="ws-sched-day-classic-date">{day.date.getMonth() + 1}/{day.date.getDate()}</span>
+          <b className="ws-sched-day-ed-num">{day.date.getDate()}</b>
+        </span>
+        <span className="ws-sched-day-ed-wd">{day.isToday ? '今天' : weekdayName(day.date)}</span>
       </div>
       {day.empty ? (
         <button type="button" className="ws-sched-empty ws-calm-row" onClick={() => onPickDay(day.key)}>
-          {over ? hint : day.isPast || touch ? '空着 · 点这里选一篇' : '空着 · 把待排稿拖过来，或点这里选一篇'}
-          <Icon name="plus" size={14} />
+          <span className="ws-sched-empty-classic">
+            {over ? hint : day.isPast || touch ? '空着 · 点这里选一篇' : '空着 · 把待排稿拖过来，或点这里选一篇'}
+            <Icon name="plus" size={14} />
+          </span>
+          <span className="ws-sched-empty-ed">
+            <span>{over ? '松手排期' : '空版'}</span>
+            <em>{over ? dropTime : '＋ 排一篇'}</em>
+          </span>
         </button>
-      ) : <ul className="ws-sched-day-list">{children}</ul>}
+      ) : (
+        <div className="ws-sched-day-items">
+          <ul className="ws-sched-day-list">{shown.map(item => item.node)}</ul>
+          {hasOverflow ? (
+            <button type="button" className="ws-sched-day-more" aria-expanded={isOpen} onClick={() => setExpanded(v => !v)}>
+              {isOpen ? '收起 ↑' : `另有 ${items.length - DAY_FOLD} 条 · 展开 ↓`}
+            </button>
+          ) : null}
+        </div>
+      )}
       {over && !day.empty ? <span className="ws-sched-drop-hint">{hint}</span> : null}
     </div>
   )
@@ -145,20 +174,29 @@ export function WeekList({
 }) {
   return (
     <div className="ws-sched-weeklist">
-      {week.days.map(day => (
-        <DayRow key={day.key} day={day} over={overDay === day.key} dropTime={dropTime} touch={touch}
-          onDragOver={onDayDragOver} onDragLeave={onDayDragLeave} onDrop={onDayDrop} onPickDay={onPickDay}>
-          {day.entries.map(entry => (
-            <EntryRow key={entry.draft.id} entry={entry} day={day} now={now} reads={reads} draggingId={draggingId} pulseId={pulseId}
-              onPublish={onPublish} onCorrect={onCorrect} onUnpublish={onUnpublish} onPick={onPick} onUnschedule={onUnschedule}
-              onDragStart={onDragStart} onDragEnd={onDragEnd} />
-          ))}
-          {day.placeholders.map(placeholder => (
-            <PlaceholderRow key={placeholder.id} placeholder={placeholder} day={day} pulseId={pulseId} pending={pending}
-              onOpen={onOpenPlaceholder} onReschedule={onReschedulePlaceholder} onClear={onClearPlaceholder} />
-          ))}
-        </DayRow>
-      ))}
+      {week.days.map(day => {
+        const items = [
+          ...day.entries.map(entry => ({
+            id: entry.draft.id,
+            node: (
+              <EntryRow key={entry.draft.id} entry={entry} day={day} now={now} reads={reads} draggingId={draggingId} pulseId={pulseId}
+                onPublish={onPublish} onCorrect={onCorrect} onUnpublish={onUnpublish} onPick={onPick} onUnschedule={onUnschedule}
+                onDragStart={onDragStart} onDragEnd={onDragEnd} />
+            ),
+          })),
+          ...day.placeholders.map(placeholder => ({
+            id: placeholder.id,
+            node: (
+              <PlaceholderRow key={placeholder.id} placeholder={placeholder} day={day} pulseId={pulseId} pending={pending}
+                onOpen={onOpenPlaceholder} onReschedule={onReschedulePlaceholder} onClear={onClearPlaceholder} />
+            ),
+          })),
+        ]
+        return (
+          <DayRow key={day.key} day={day} over={overDay === day.key} dropTime={dropTime} touch={touch} pulseId={pulseId} items={items}
+            onDragOver={onDayDragOver} onDragLeave={onDayDragLeave} onDrop={onDayDrop} onPickDay={onPickDay} />
+        )
+      })}
     </div>
   )
 }
