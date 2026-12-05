@@ -36,7 +36,7 @@ import { isQuickCaptureShortcut, prepDateline } from './prep-model.js'
 import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { coverUrl } from './schedule-shared.jsx'
-import { EditorialColophon, EditorialMasthead, ReadinessSeals, searchShortcutLabel, useSearchShortcut } from './editorial-chrome.jsx'
+import { EditorialColophon, EditorialMasthead, ReadinessSeals } from './editorial-chrome.jsx'
 import { SkillsView } from './skills-page.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
@@ -3308,10 +3308,6 @@ function DraftHome({ data }) {
   const [olderOpen, setOlderOpen] = React.useState(null)
   const [openFamilies, setOpenFamilies] = React.useState({})
   const [deleteTarget, setDeleteTarget] = React.useState(null)
-  const searchRef = React.useRef(null)
-  const dialog = useStudio(s => s.dialog)
-  const quickCaptureOpen = useStudio(s => s.quickCaptureOpen)
-  useSearchShortcut(searchRef, Boolean(dialog || quickCaptureOpen || deleteTarget))
   const pending = useStudio(s => s.pending)
   const now = useMinuteNow()
   const deleting = pending === 'articles/delete'
@@ -3439,14 +3435,13 @@ function DraftHome({ data }) {
           <div className="ws-home-tools">
             <label className="ws-dh-search">
               <Icon name="search" size={14} />
-              <input ref={searchRef} type="search" aria-label="搜索稿件标题" placeholder="搜索稿件" value={query}
+              <input type="search" aria-label="搜索稿件标题" placeholder="搜索稿件" value={query}
                 onChange={event => setQuery(event.target.value)} onKeyDown={event => {
                   if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
                   event.preventDefault()
                   setQuery('')
                   event.currentTarget.blur()
                 }} />
-              <kbd>{searchShortcutLabel()}</kbd>
             </label>
             <button type="button" className="ws-btn is-primary" onClick={() => setState({ dialog: 'new' })}><Icon name="plus" />新建文章</button>
           </div>

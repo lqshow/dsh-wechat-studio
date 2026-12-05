@@ -54,22 +54,3 @@ export function EditorialColophon({ name }) {
   const label = formatColophon(name)
   return label ? <footer className="ws-ed-colophon">{label}</footer> : null
 }
-
-export function searchShortcutLabel() {
-  return /mac|iphone|ipad|ipod/i.test(navigator.userAgentData?.platform || navigator.platform) ? '⌘K' : 'Ctrl K'
-}
-
-export function useSearchShortcut(input, blocked) {
-  React.useEffect(() => {
-    const handle = event => {
-      if (blocked || event.defaultPrevented || event.isComposing || !input.current) return
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return
-      const target = event.target
-      if (target !== input.current && (target.isContentEditable || target.closest?.('input, textarea, select, [role="textbox"]'))) return
-      event.preventDefault()
-      input.current.focus()
-    }
-    window.addEventListener('keydown', handle)
-    return () => window.removeEventListener('keydown', handle)
-  }, [input, blocked])
-}

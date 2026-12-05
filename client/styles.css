@@ -831,7 +831,7 @@ body[data-ds-dark-theme] .ws-sheet.is-flag .ws-no { color: #b3312a; }
 .ws-home > .ws-ed-masthead { align-items: center; }
 .ws-home > .ws-ed-masthead > :first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
 .ws-home-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.ws-home-tools .ws-dh-search input { height: 38px; padding-right: 60px; }
+.ws-home-tools .ws-dh-search input { height: 38px; padding-right: 12px; }
 .ws-home-tools kbd { position: absolute; right: 10px; pointer-events: none; color: var(--ink3); font-size: 11px; white-space: nowrap; }
 .ws-root[data-ui-skin="editorial"] .ws-draft-home { background-image: var(--ws-paper-grain); }
 .ws-root[data-ui-skin="editorial"] .ws-home-tools .ws-dh-search input { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }

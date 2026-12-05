@@ -1,7 +1,7 @@
 import React from 'react'
 import { usePresence } from './motion.jsx'
 import { bagDue, bagSnippet, isEditableTarget, prepDateline, summarizePrep } from './prep-model.js'
-import { EditorialColophon, EditorialMasthead, ProofBar, searchShortcutLabel, useSearchShortcut } from './editorial-chrome.jsx'
+import { EditorialColophon, EditorialMasthead, ProofBar } from './editorial-chrome.jsx'
 import { loadPrep, prepAct, refresh, setState, toast, uploadPrepAsset, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
 import { PrepIcon, pendingPromotion, savePendingPromotion, submitPromotion, validateImageFile, openArticleInPaper, useFilePreview, ImageLightbox } from './prep-shared.jsx'
@@ -105,9 +105,6 @@ export function PrepView({ data }) {
       }
     }
   }, [prep?.notes, selectedIds])
-
-  const shortcutsBlocked = Boolean(dialog || quickCaptureOpen || activeBagId || createBagModal || clusterOpen || lightbox)
-  useSearchShortcut(searchInputRef, shortcutsBlocked)
 
   // N 聚焦速记，避开弹窗和正在输入的区域。
   React.useEffect(() => {
@@ -312,7 +309,6 @@ export function PrepView({ data }) {
                     event.currentTarget.blur()
                   }}
                 />
-                <kbd>{searchShortcutLabel()}</kbd>
               </label>
               <button
                 type="button"
