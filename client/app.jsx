@@ -348,18 +348,31 @@ function UnsavedParagraphs({ article }) {
   </div>
 }
 
+function formatFileSize(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
 function CardInsert({ card, onInsert, onClose, onUpload }) {
   const ref = React.useRef(null)
   const fileInput = React.useRef(null)
   const heading = React.useId()
   const image = card.id === 'image' || card.id === 'long'
+  const isLong = card.id === 'long'
   const selectedUrl = image && /^https?:\/\/\S+$/i.test(card.selection)
   const [title, setTitle] = React.useState(image && !selectedUrl ? card.selection.replace(/\s+/g, ' ') : '')
   const [value, setValue] = React.useState(!image || selectedUrl ? card.selection : '')
   const [file, setFile] = React.useState(card.file ?? null)
   const [preview, setPreview] = React.useState('')
+  const [sourceMode, setSourceMode] = React.useState(() => (selectedUrl && !card.file ? 'url' : 'local'))
+  const [previewDark, setPreviewDark] = React.useState(false)
+  const [dragOver, setDragOver] = React.useState(false)
+  const [imgMeta, setImgMeta] = React.useState(null)
+  const [previewBroken, setPreviewBroken] = React.useState(false)
   const [uploading, setUploading] = React.useState(false)
   const [error, setError] = React.useState('')
+
   React.useEffect(() => {
     const dialog = ref.current
     dialog.showModal()
@@ -371,15 +384,59 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
     setPreview(url)
     return () => URL.revokeObjectURL(url)
   }, [file])
+
+  const trimmedUrl = value.trim()
+  let validRemoteUrl = ''
+  if (trimmedUrl && !/\s/.test(trimmedUrl)) {
+    try {
+      const parsed = new URL(trimmedUrl)
+      if (['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password) validRemoteUrl = parsed.href
+    } catch {}
+  }
+  const invalidRemoteUrl = Boolean(!file && trimmedUrl && !validRemoteUrl)
+  const previewSrc = file ? preview : validRemoteUrl
+
+  React.useEffect(() => {
+    setImgMeta(null)
+    setPreviewBroken(false)
+  }, [previewSrc])
+
   const label = insertFormats.flatMap(group => group.items).find(([id]) => id === card.id)?.[1]
   const { closing, requestClose } = useDialogClose(onClose)
   const close = () => { if (!uploading) requestClose() }
-  const chooseFile = next => {
+
+  const chooseFile = React.useCallback(next => {
     if (!next) return
     if (next.size > 10 * 1024 * 1024) { setError('本地图片不能超过 10 MB。'); return }
     setFile(next)
+    setSourceMode('local')
     setError('')
+  }, [])
+
+  React.useEffect(() => {
+    if (!image) return undefined
+    const onPaste = event => {
+      if (uploading) return
+      const clipFiles = [...(event.clipboardData?.files ?? [])]
+      const imgFile = clipFiles.find(f => f.type?.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name))
+      if (imgFile) {
+        event.preventDefault()
+        chooseFile(imgFile)
+      }
+    }
+    const dialog = ref.current
+    dialog?.addEventListener('paste', onPaste)
+    return () => dialog?.removeEventListener('paste', onPaste)
+  }, [image, uploading, chooseFile])
+
+  const onFileDrop = event => {
+    event.preventDefault()
+    setDragOver(false)
+    if (uploading || !event.dataTransfer?.files?.length) return
+    const dropped = [...event.dataTransfer.files].find(f => !f.type || f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name))
+    if (dropped) chooseFile(dropped)
   }
+
   const submit = async event => {
     event.preventDefault()
     if (uploading) return
@@ -399,39 +456,336 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
       setUploading(false)
     }
   }
-  return <dialog ref={ref} className={`ws-dialog ws-card-insert${closing ? ' is-closing' : ''}`} aria-labelledby={heading}
-    onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
-    <form onSubmit={submit}>
-      <div className="ws-dialog-head"><h2 id={heading} className="ws-dialog-title">插入{label}</h2>
-        <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={uploading} onClick={close}><Icon name="close" /></button>
-      </div>
-      {image ? <>
-        <div className="ws-local-image">
-          {preview ? <img src={preview} alt="待上传图片预览" /> : null}
-          <div className="ws-local-image-actions">
-            <button type="button" className="ws-btn" disabled={uploading} onClick={() => fileInput.current?.click()}><Icon name="upload" />{file ? '更换本地图片' : '选择本地图片'}</button>
-            {file ? <button type="button" className="ws-link" disabled={uploading} onClick={() => setFile(null)}>移除</button> : null}
-            <span className="ws-muted ws-small">{file ? file.name : 'PNG、JPEG、GIF 或 WebP，不超过 10 MB；也可在正文里直接粘贴。'}</span>
-          </div>
-          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp" hidden onChange={event => {
-            chooseFile(event.target.files?.[0])
-            event.target.value = ''
-          }} />
+
+  if (!image) {
+    return <dialog ref={ref} className={`ws-dialog ws-card-insert${closing ? ' is-closing' : ''}`} aria-labelledby={heading}
+      onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
+      <form onSubmit={submit}>
+        <div className="ws-dialog-head"><h2 id={heading} className="ws-dialog-title">插入{label}</h2>
+          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={uploading} onClick={close}><Icon name="close" /></button>
         </div>
-        <label>或填写图片地址<input value={value} onChange={e => setValue(e.target.value)} placeholder={file ? '上传后自动填入图床地址' : 'https://…'} required={!file} readOnly={Boolean(file) || uploading} /></label>
-      </> : null}
-      <label>{image ? '图注（选填）' : card.id === 'prompt' ? '文件名（选填）' : '标题（选填）'}
-        <input value={title} onChange={e => setTitle(e.target.value)} maxLength={120}
-          placeholder={image ? '描述这张图' : card.id === 'prompt' ? '提示词.txt' : '提示词'} />
-      </label>
-      {!image ? <label>提示词内容<textarea value={value} onChange={e => setValue(e.target.value)} rows={6} required /></label> : null}
-      {error ? <p className="ws-warn" role="alert">{error}</p> : null}
-      <div className="ws-dialog-foot">
-        <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
-        <button type="submit" className="ws-btn is-primary" disabled={uploading}>{uploading ? '正在上传图床…' : '插入卡片'}</button>
-      </div>
-    </form>
-  </dialog>
+        <label>{card.id === 'prompt' ? '文件名（选填）' : '标题（选填）'}
+          <input value={title} onChange={e => setTitle(e.target.value)} maxLength={120}
+            placeholder={card.id === 'prompt' ? '提示词.txt' : '提示词'} />
+        </label>
+        <label>提示词内容<textarea value={value} onChange={e => setValue(e.target.value)} rows={6} required /></label>
+        {error ? <p className="ws-warn" role="alert">{error}</p> : null}
+        <div className="ws-dialog-foot">
+          <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
+          <button type="submit" className="ws-btn is-primary" disabled={uploading}>插入卡片</button>
+        </div>
+      </form>
+    </dialog>
+  }
+
+  const ready = Boolean(file || validRemoteUrl)
+  const displayTitle = title.trim()
+  const dimText = imgMeta ? `${imgMeta.w} × ${imgMeta.h}` : ''
+
+  return (
+    <dialog
+      ref={ref}
+      className={`ws-dialog ws-ccw ws-gal ws-img-dialog${closing ? ' is-closing' : ''}`}
+      aria-labelledby={heading}
+      onCancel={e => { e.preventDefault(); close() }}
+      onClick={e => { if (e.target === e.currentTarget) close() }}
+    >
+      <form className="ws-ccw-form" onSubmit={submit}>
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 id={heading} className="ws-ccw-title">插入{label}</h2>
+            <span className={`ws-gal-status-pill${ready ? ' is-ready' : ''}`}>
+              <i aria-hidden="true" />
+              {file
+                ? `本地待传${dimText ? ` · ${dimText}` : ''}`
+                : validRemoteUrl
+                  ? `网络图片${dimText ? ` · ${dimText}` : ' · 已就绪'}`
+                  : '待添加图片'}
+            </span>
+          </div>
+          <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={uploading} onClick={close}>
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div className="ws-gal-workbench">
+          <section
+            className={`ws-gal-stage${dragOver ? ' is-over' : ''}`}
+            aria-label={isLong ? '长图卡实时预览' : '图片与图注实时预览'}
+            onDragOver={e => {
+              if (e.dataTransfer?.types?.includes('Files')) {
+                e.preventDefault()
+                setDragOver(true)
+              }
+            }}
+            onDragLeave={e => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(false)
+            }}
+            onDrop={onFileDrop}
+          >
+            <div className="ws-ccw-stage-bar">
+              <span className="ws-ccw-kicker">{isLong ? 'LIVE PROOF · 长图滑动卡实景' : 'LIVE PROOF · 稿纸配图实景'}</span>
+              <div className="ws-video-seg" role="group" aria-label="预览底色">
+                <button type="button" className={!previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(false)}>浅色</button>
+                <button type="button" className={previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(true)}>深色</button>
+              </div>
+            </div>
+
+            <div className="ws-gal-stage-center">
+              <div className={`ws-gal-paper${previewDark ? ' is-dark' : ''}`}>
+                <div className="ws-video-ghost-line" aria-hidden="true" />
+                <div className="ws-video-ghost-line is-short" aria-hidden="true" />
+
+                {isLong ? (
+                  <div className="ws-img-long-card">
+                    <div className="ws-img-long-head">
+                      <span className="ws-img-long-icon" aria-hidden="true"><i /></span>
+                      <span className="ws-img-long-title">{displayTitle || '滑动查看长图'}</span>
+                      <span className="ws-img-long-hint">↕ 滑动</span>
+                    </div>
+                    <div className="ws-img-long-body">
+                      {previewSrc && !previewBroken ? (
+                        <img
+                          src={previewSrc}
+                          alt={displayTitle || '长图预览'}
+                          referrerPolicy="no-referrer"
+                          onLoad={e => setImgMeta({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                          onError={() => setPreviewBroken(true)}
+                        />
+                      ) : previewBroken ? (
+                        <div className="ws-img-broken">
+                          <strong>图片预览加载失败</strong>
+                          <small>请检查链接是否可公开访问，或改用本地图片上传</small>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ws-gal-empty-specimen ws-img-long-empty"
+                          disabled={uploading}
+                          onClick={() => fileInput.current?.click()}
+                        >
+                          <span className="ws-ccw-placeholder-mark">LONG IMAGE · SCROLL CARD</span>
+                          <strong>拖入、粘贴或选择一张竖版长图</strong>
+                          <small>适合信息图、长截图与流程图，公众号内可上下滑动查看</small>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <figure className="ws-img-figure">
+                    {previewSrc && !previewBroken ? (
+                      <div className="ws-img-frame">
+                        <img
+                          src={previewSrc}
+                          alt={displayTitle || '配图预览'}
+                          referrerPolicy="no-referrer"
+                          onLoad={e => setImgMeta({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                          onError={() => setPreviewBroken(true)}
+                        />
+                      </div>
+                    ) : previewBroken ? (
+                      <div className="ws-img-broken">
+                        <strong>图片预览加载失败</strong>
+                        <small>请检查链接是否可公开访问，或改用本地图片上传</small>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ws-gal-empty-specimen"
+                        disabled={uploading}
+                        onClick={() => fileInput.current?.click()}
+                      >
+                        <span className="ws-ccw-placeholder-mark">IMAGE SPECIMEN · FIGURE</span>
+                        <strong>拖入、粘贴或选择一张图片</strong>
+                        <small>支持 PNG、JPEG、GIF、WebP，实时预览正文配图与图注效果</small>
+                      </button>
+                    )}
+                    <figcaption className={`ws-img-caption${displayTitle ? '' : ' is-empty'}`}>
+                      <i aria-hidden="true" />
+                      <span>{displayTitle || '图注文字（选填）'}</span>
+                      <i aria-hidden="true" />
+                    </figcaption>
+                  </figure>
+                )}
+
+                <div className="ws-video-ghost-line is-bottom" aria-hidden="true" />
+              </div>
+            </div>
+
+            <p className="ws-ccw-stage-note">
+              {isLong
+                ? '支持拖入图片或直接 ⌘V / Ctrl+V 粘贴截图；图片较高时可在上方长图卡内直接上下滚动体验。'
+                : '支持拖入图片或直接 ⌘V / Ctrl+V 粘贴截图；也可在正文编辑时直接粘贴。'}
+            </p>
+          </section>
+
+          <aside className="ws-gal-inspector" aria-label="图片配置">
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>图片来源</span>
+                <div className="ws-gal-mode-seg" role="tablist" aria-label="图片来源方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'local'}
+                    className={sourceMode === 'local' ? 'is-on' : ''}
+                    onClick={() => setSourceMode('local')}
+                  >
+                    本地图片
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === 'url'}
+                    className={sourceMode === 'url' ? 'is-on' : ''}
+                    onClick={() => setSourceMode('url')}
+                  >
+                    图片地址
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"
+                hidden
+                onChange={event => {
+                  chooseFile(event.target.files?.[0])
+                  event.target.value = ''
+                }}
+              />
+
+              {sourceMode === 'local' ? (
+                file ? (
+                  <div className="ws-img-file-card">
+                    <div className="ws-img-file-thumb">
+                      <img src={preview} alt="已选本地图片" />
+                    </div>
+                    <div className="ws-img-file-info">
+                      <strong title={file.name}>{file.name}</strong>
+                      <small>{formatFileSize(file.size)}{dimText ? ` · ${dimText}` : ''}</small>
+                    </div>
+                    <div className="ws-img-file-ops">
+                      <button type="button" className="ws-btn" disabled={uploading} onClick={() => fileInput.current?.click()}>更换</button>
+                      <button type="button" className="ws-icon-btn is-danger" aria-label="移除图片" disabled={uploading} onClick={() => setFile(null)}>
+                        <Icon name="close" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className={`ws-gal-drop${dragOver ? ' is-over' : ''}`}
+                    disabled={uploading}
+                    onClick={() => fileInput.current?.click()}
+                    onDragOver={e => {
+                      if (e.dataTransfer?.types?.includes('Files')) {
+                        e.preventDefault()
+                        setDragOver(true)
+                      }
+                    }}
+                    onDragLeave={e => {
+                      if (!e.currentTarget.contains(e.relatedTarget)) setDragOver(false)
+                    }}
+                    onDrop={onFileDrop}
+                  >
+                    <span className="ws-gal-drop-icon" aria-hidden="true">
+                      <Icon name="upload" />
+                    </span>
+                    <span className="ws-gal-drop-copy">
+                      <strong>拖入、粘贴或选择本地图片</strong>
+                      <small>PNG、JPEG、GIF、WebP · 不超过 10 MB</small>
+                    </span>
+                  </button>
+                )
+              ) : (
+                <div className="ws-img-url-box">
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>HTTP / HTTPS 图片地址</span>
+                      {value ? (
+                        <button type="button" className="ws-wsw-add-btn" disabled={uploading} onClick={() => setValue('')}>清空</button>
+                      ) : null}
+                    </span>
+                    <input
+                      type="url"
+                      className="ws-img-url-input"
+                      value={value}
+                      onChange={e => {
+                        if (file) setFile(null)
+                        setValue(e.target.value)
+                      }}
+                      placeholder="https://example.com/image.png"
+                      aria-invalid={invalidRemoteUrl || undefined}
+                      required={!file}
+                      disabled={uploading}
+                    />
+                  </label>
+                  {invalidRemoteUrl ? (
+                    <p className="ws-warn" role="alert">请输入有效的 HTTP/HTTPS 图片地址</p>
+                  ) : file ? (
+                    <p className="ws-img-url-hint">当前已选本地文件「{file.name}」，输入链接后将改为使用网络图片。</p>
+                  ) : null}
+                </div>
+              )}
+            </section>
+
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>{isLong ? '长图卡标题' : '图注说明'}</span>
+                <em>{isLong ? 'CARD HEADER' : 'CAPTION'}</em>
+              </div>
+              <label className="ws-ccw-field">
+                <span className="ws-ccw-field-head">
+                  <span>{isLong ? '标题文字（选填）' : '图注（选填）'}</span>
+                  <small className="ws-ccw-count">{title.length} / 120</small>
+                </span>
+                <textarea
+                  rows={2}
+                  value={title}
+                  onChange={e => setTitle(e.target.value)}
+                  maxLength={120}
+                  disabled={uploading}
+                  placeholder={isLong ? '滑动查看长图（留空将使用默认标题）' : '描述这张图，显示在图片下方居中位置'}
+                />
+              </label>
+            </section>
+
+            <div className="ws-img-spec-note">
+              {isLong
+                ? '插入后会封装为带「↕ 滑动」提示的虚线滑动长图卡，适合高长比信息图或长截图，避免在公众号正文里过度刷屏。'
+                : '插入后会跟随当前正文排版风格自动套用配图圆角、阴影与居中图注样式。'}
+            </div>
+
+            {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+          </aside>
+        </div>
+
+        <footer className="ws-ccw-foot">
+          <div className="ws-ccw-foot-left">
+            <span className="ws-ccw-foot-note">
+              {uploading
+                ? '正在上传本地图片到图床…'
+                : file
+                  ? '已选择本地图片，插入时将自动上传图床'
+                  : validRemoteUrl
+                    ? '已填写图片地址，可直接插入正文'
+                    : invalidRemoteUrl
+                      ? '请输入有效的 HTTP/HTTPS 图片地址'
+                      : '请先选择本地图片或填写图片地址'}
+            </span>
+          </div>
+          <div className="ws-ccw-foot-right">
+            <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
+            <button type="submit" className="ws-btn is-primary" disabled={uploading || !ready}>
+              {uploading ? '正在上传图床…' : isLong ? '插入长图卡' : '插入图片'}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  )
 }
 
 function GalleryInsert({ card, onInsert, onClose, onUpload }) {
