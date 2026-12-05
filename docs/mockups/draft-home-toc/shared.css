@@ -1,6 +1,6 @@
 :root{
-  --paper:#F4F1EA; --sheet:#FBF9F4; --ink:#1B1A17; --ink2:#5D584F; --ink3:#7D776C;
-  --line:#DED7C8; --hair:#E9E3D7; --cinnabar:#A84B2C; --cinnabar-soft:#F1E3DA; --kraft:#EAE0CE;
+  --paper:#F4F1EA; --sheet:#FBF9F4; --ink:#1B1A17; --ink2:#5D584F; --ink3:#716B60;
+  --line:#DED7C8; --hair:#E9E3D7; --cinnabar:#A84B2C; --cinnabar-soft:#F1E3DA; --cinnabar-ring:rgba(168,75,44,.08); --kraft:#EAE0CE; --kraft-line:#D8C9B2;
   --btn-ink-fg:#F7F4EE; --rail-on:rgba(27,26,23,.065); --rail-hover:rgba(27,26,23,.04);
   --row-hover:rgba(27,26,23,.025); --ok:#2D6A4F; --ok-soft:rgba(45,106,79,.11);
   --serif:'Songti SC','Noto Serif SC','STSong',Georgia,serif;
@@ -8,8 +8,8 @@
   --mono:'SF Mono',ui-monospace,Menlo,monospace;
 }
 html[data-theme="dark"]{
-  --paper:#171512; --sheet:#201D19; --ink:#EDE8DE; --ink2:#B3ACA0; --ink3:#878074;
-  --line:#342F28; --hair:#28241E; --cinnabar:#E27D59; --cinnabar-soft:rgba(226,125,89,.15); --kraft:#2B241C;
+  --paper:#171512; --sheet:#201D19; --ink:#EDE8DE; --ink2:#B3ACA0; --ink3:#8E877B;
+  --line:#342F28; --hair:#28241E; --cinnabar:#E27D59; --cinnabar-soft:rgba(226,125,89,.15); --cinnabar-ring:rgba(226,125,89,.12); --kraft:#2B241C; --kraft-line:#4A3E30;
   --btn-ink-fg:#171512; --rail-on:rgba(237,232,222,.09); --rail-hover:rgba(237,232,222,.05);
   --row-hover:rgba(237,232,222,.035); --ok:#75C49B; --ok-soft:rgba(117,196,155,.14);
 }
@@ -36,14 +36,14 @@ header{display:flex;align-items:flex-end;justify-content:space-between;padding-b
 .tools{display:flex;align-items:center;gap:18px}
 .search{width:208px;display:flex;align-items:center;border-bottom:1px solid var(--line);padding:6px 2px;color:var(--ink3);font-size:13px}
 .search kbd{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--ink3)}
-.btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 17px;border-radius:18px;font-size:13.5px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,opacity .15s ease}
+.btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 17px;border-radius:18px;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,opacity .15s ease}
 .btn.dark{background:var(--ink);color:var(--btn-ink-fg)}
 .btn.dark:hover{opacity:.88}
 .btn.line{border:1px solid var(--line);color:var(--ink);background:var(--sheet)}
 .btn.line:hover{border-color:var(--ink3)}
 .btn.ghost{color:var(--ink2);padding:0 4px}
 .btn.ghost:hover{color:var(--ink)}
-.btn.sm{height:28px;padding:0 12px;font-size:12.5px;border-radius:14px}
+.btn.sm{height:28px;padding:0 12px;font-size:13px;border-radius:14px}
 .ulink{color:var(--ink);border-bottom:1px solid var(--ink3);padding-bottom:1px;font-size:13px;white-space:nowrap;cursor:pointer}
 .ulink:hover{border-bottom-color:var(--ink)}
 .rule{height:1px;background:var(--ink);opacity:.85}
@@ -54,7 +54,7 @@ header{display:flex;align-items:flex-end;justify-content:space-between;padding-b
 .proof .item.calm b{color:var(--ink)}
 .proof .item.red{color:var(--cinnabar)}
 .proof .all{margin-left:auto}
-.headline{font-family:var(--serif);font-size:32px;line-height:1.5;font-weight:600;margin:50px 0 0;letter-spacing:.01em}
+.headline{font-family:var(--serif);font-size:30px;line-height:1.5;font-weight:600;margin:50px 0 0;letter-spacing:.01em}
 .headline span{display:block;color:var(--ink3);font-weight:400}
 .sec{display:flex;align-items:baseline;gap:12px;margin:46px 0 14px}
 .sec h3{font-family:var(--serif);font-size:16px;font-weight:600;letter-spacing:.25em}
@@ -66,4 +66,10 @@ header{display:flex;align-items:flex-end;justify-content:space-between;padding-b
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .red{color:var(--cinnabar)}
 .mute{color:var(--ink3)}
-.colophon{margin-top:64px;text-align:center;font-family:var(--serif);font-size:12px;color:var(--ink3);letter-spacing:.4em;opacity:.82}
+.colophon{margin-top:64px;text-align:center;font-family:var(--serif);font-size:12px;color:var(--ink3);letter-spacing:.4em}
+/* 动效克制：统一 150ms，尊重减弱动效 */
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+html.booting *{transition:none!important}
+/* 样稿专用：明暗预览开关，不属于产品界面（产品明暗跟随宿主） */
+.mock-theme{position:fixed;right:18px;bottom:18px;z-index:9;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:14px;border:1px dashed var(--line);background:var(--sheet);color:var(--ink3);font-size:12px;cursor:pointer}
+.mock-theme:hover{color:var(--ink);border-color:var(--ink3)}

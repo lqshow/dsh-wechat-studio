@@ -13,7 +13,7 @@
 .status-chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--cinnabar);padding:3px 9px;border-radius:999px;background:var(--cinnabar-soft);white-space:nowrap}
 .status-chip i{width:5px;height:5px;border-radius:50%;background:var(--cinnabar)}
 .top-mid{margin:0 auto;display:flex;align-items:center;gap:22px;height:100%}
-.vtab{height:100%;display:inline-flex;align-items:center;font-size:13.5px;color:var(--ink3);position:relative;cursor:pointer}
+.vtab{height:100%;display:inline-flex;align-items:center;font-size:14px;color:var(--ink3);position:relative;cursor:pointer}
 .vtab:hover{color:var(--ink)}
 .vtab.on{color:var(--ink);font-weight:600}
 .vtab.on::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--cinnabar)}
@@ -34,35 +34,37 @@
 .msg-u{align-self:flex-end;max-width:90%;padding:9px 12px;border-radius:12px 12px 3px 12px;background:var(--rail-on);font-size:13px;line-height:1.65;color:var(--ink)}
 .msg-a{display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.72;color:var(--ink2)}
 .msg-a strong{color:var(--ink);font-weight:500}
-.receipt{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:7px;background:var(--sheet);border:1px solid var(--line);font-size:11.5px;color:var(--ink2)}
+.receipt{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:7px;background:var(--sheet);border:1px solid var(--line);font-size:12px;color:var(--ink2)}
 .receipt b{color:var(--cinnabar);font-weight:500}
 .receipt a{color:var(--ink);border-bottom:1px solid var(--ink3)}
 .composer{margin-top:auto;padding-top:12px;border-top:1px solid var(--hair)}
 .comp-box{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 12px;border-radius:10px;background:var(--sheet);border:1px solid var(--line)}
-.comp-box .comp-ph{flex:1;font-size:12.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.comp-box .comp-ph{flex:1;font-size:13px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .send-btn{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--btn-ink-fg);display:grid;place-items:center;font-size:13px}
 
 /* 中栏：稿纸（深色模式下也保持温润浅宣纸，贴近读者真实阅读态） */
 .canvas{overflow:hidden;padding:24px 26px 32px;display:flex;justify-content:center}
 .sheet-grid{width:100%;max-width:610px;display:grid;grid-template-columns:minmax(0,446px) 148px;column-gap:16px;align-content:start}
-.paper-block{position:relative;padding:8px 26px 8px 38px;background:#FBF9F4;color:#23211E;border-left:1px solid #DFD8CA;border-right:1px solid #DFD8CA;font-size:14.5px;line-height:1.85}
+.paper-block{position:relative;padding:8px 26px 8px 38px;background:#FBF9F4;color:#23211E;border-left:1px solid #DFD8CA;border-right:1px solid #DFD8CA;font-size:15px;line-height:1.85}
 html[data-theme="dark"] .paper-block{background:#F6F2E8;border-color:#342F28}
 .paper-block.first{padding-top:26px;border-top:1px solid #DFD8CA;border-radius:10px 10px 0 0}
 .paper-block.last{padding-bottom:28px;border-bottom:1px solid #DFD8CA;border-radius:0 0 10px 10px}
 html[data-theme="dark"] .paper-block.first{border-top-color:#342F28}
 html[data-theme="dark"] .paper-block.last{border-bottom-color:#342F28}
-.pno{position:absolute;left:0;top:11px;width:30px;text-align:right;font-family:var(--mono);font-size:10.5px;color:#9B9488;font-variant-numeric:tabular-nums}
+.pno{position:absolute;left:0;top:11px;width:30px;text-align:right;font-family:var(--mono);font-size:11px;color:#716B60;font-variant-numeric:tabular-nums}
 .paper-block.flag{background:#FCF4EF}
 html[data-theme="dark"] .paper-block.flag{background:#F8ECE4}
 .paper-block.flag::before{content:'';position:absolute;left:-1px;top:0;bottom:0;width:2.5px;background:#A84B2C}
 .paper-block.flag .pno{color:#A84B2C;font-weight:600}
-.doc-kicker{font-size:11.5px;color:#857E73;margin-bottom:8px;letter-spacing:.04em}
-.doc-title{font-family:var(--serif);font-size:23px;line-height:1.42;font-weight:700;color:#1B1A17;padding-bottom:10px;border-bottom:1px solid #E9E2D4;margin-bottom:6px}
-.doc-h2{font-family:var(--serif);font-size:16.5px;font-weight:700;color:#1B1A17;padding-top:8px;display:flex;align-items:baseline;gap:8px}
+.doc-kicker{font-size:12px;color:#716B60;font-variant-numeric:tabular-nums;margin-bottom:8px;letter-spacing:.04em}
+.doc-title{text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere;font-family:var(--serif);font-size:24px;line-height:1.42;font-weight:700;color:#1B1A17;padding-bottom:10px;border-bottom:1px solid #E9E2D4;margin-bottom:6px}
+.doc-h2{font-family:var(--serif);font-size:16px;font-weight:700;color:#1B1A17;padding-top:8px;display:flex;align-items:baseline;gap:8px}
+.paper-block.h .pno{top:22px}
 .doc-h2 i{font-style:normal;font-family:var(--mono);font-size:11px;color:#A84B2C;letter-spacing:.08em}
 .hl{background:linear-gradient(transparent 58%,#F5DFC2 58%);font-weight:600;color:#1B1A17;padding:0 2px}
 /* 纸边批注 */
-.margin{padding-top:9px;font-size:11.5px;line-height:1.6;color:var(--ink3)}
+/* 批注卡浮在纸边，不撑高段落；多张相撞时由实现向下顺延 */
+.margin{height:0;overflow:visible;padding-top:9px;font-size:12px;line-height:1.6;color:var(--ink3)}
 .margin-card{padding:8px 10px;border-left:2px solid var(--cinnabar);background:var(--sheet);border-radius:0 6px 6px 0;color:var(--ink2)}
 .margin-card b{display:block;font-family:var(--mono);font-size:11px;color:var(--cinnabar);margin-bottom:3px}
 .margin-acts{display:flex;gap:10px;margin-top:6px;font-size:11px}
@@ -75,11 +77,11 @@ html[data-theme="dark"] .paper-block.flag{background:#F8ECE4}
 .stab{height:100%;display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--ink3);position:relative;cursor:pointer}
 .stab.on{color:var(--ink);font-weight:600}
 .stab.on::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--cinnabar)}
-.stab em{font-style:normal;font-family:var(--mono);font-size:10.5px;padding:0 5px;border-radius:999px;background:var(--cinnabar-soft);color:var(--cinnabar)}
+.stab em{font-style:normal;font-family:var(--mono);font-size:11px;padding:0 5px;border-radius:999px;background:var(--cinnabar-soft);color:var(--cinnabar)}
 
 /* 五道工序微缩印条 */
 .mini-steps{display:flex;align-items:center;justify-content:space-between;padding:16px 0 14px;border-bottom:1px solid var(--hair)}
-.ms{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10.5px;color:var(--ink3)}
+.ms{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--ink3)}
 .ms i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-family:var(--serif);font-size:13px;font-weight:600;border:1px solid var(--line);color:var(--ink3);background:var(--sheet)}
 .ms.done i{background:var(--ink);border-color:var(--ink);color:var(--btn-ink-fg)}
 .ms.next i{border:1.5px solid var(--cinnabar);color:var(--cinnabar);background:var(--cinnabar-soft)}
@@ -96,13 +98,13 @@ html[data-theme="dark"] .paper-block.flag{background:#F8ECE4}
 .verdict-sub{font-size:12px;line-height:1.65;color:var(--ink2);margin-bottom:14px}
 .side-btns{display:flex;gap:8px;align-items:center}
 .flag-list{display:flex;flex-direction:column;gap:2px}
-.fl{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;padding:8px 6px;margin:0 -6px;border-radius:6px;font-size:12.5px}
+.fl{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;padding:8px 6px;margin:0 -6px;border-radius:6px;font-size:13px}
 .fl:hover,.fl.cur{background:var(--row-hover)}
 .fl.cur{background:var(--cinnabar-soft)}
 .fl b{font-family:var(--mono);font-size:11px;color:var(--cinnabar)}
 .fl span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
 .fl em{font-style:normal;font-family:var(--mono);font-size:11px;color:var(--ink3)}
-.pf-row{display:flex;align-items:center;justify-content:space-between;padding:6px 0;font-size:12.5px;color:var(--ink2)}
+.pf-row{display:flex;align-items:center;justify-content:space-between;padding:6px 0;font-size:13px;color:var(--ink2)}
 .pf-row b{font-weight:500;color:var(--ok);font-size:12px}
 .pf-row b.warn{color:var(--cinnabar)}
 </style></head><body data-page="editor"><div class="app"><nav class="rail"></nav>
@@ -155,7 +157,7 @@ html[data-theme="dark"] .paper-block.flag{background:#F8ECE4}
   <main class="canvas">
    <div class="sheet-grid">
     <div class="paper-block first">
-     <div class="doc-kicker mono">6,997 字 · 约 17 分钟读完 · 今天 10:22 修订</div>
+     <div class="doc-kicker">6,997 字 · 约 17 分钟读完 · 今天 10:22 修订</div>
      <div class="doc-title">实测 MiniMax 的 2.7 万亿大模型 M4 — 至暗之后，终见曙光。</div>
     </div>
     <div class="margin"></div>
@@ -166,9 +168,9 @@ html[data-theme="dark"] .paper-block.flag{background:#F8ECE4}
     </div>
     <div class="margin"><span class="margin-ok">✓ 口吻自然 · 0.14</span></div>
 
-    <div class="paper-block">
+    <div class="paper-block h">
      <span class="pno">02</span>
-     <div class="doc-h2"><i>01</i>把 2.7 万亿拉进代码库，连跑四小时</div>
+     <div class="doc-h2">把 2.7 万亿拉进代码库，连跑四小时</div>
     </div>
     <div class="margin"></div>
 
@@ -241,7 +243,7 @@ html[data-theme="dark"] .paper-block.flag{background:#F8ECE4}
    </div>
 
    <div class="side-sec">
-    <div class="s-head"><h4>发车体检</h4><span>3 / 5 通过</span></div>
+    <div class="s-head"><h4>发车体检</h4><span>2 / 3 通过</span></div>
     <div class="pf-row"><span>违禁词与外链格式</span><b>通过</b></div>
     <div class="pf-row"><span>未保存段落与飞书转存</span><b>通过</b></div>
     <div class="pf-row"><span>头条封面与顶部横幅</span><b class="warn">未补齐</b></div>

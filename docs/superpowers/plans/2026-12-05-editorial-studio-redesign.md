@@ -14,7 +14,10 @@
 
 - 零新增运行时依赖，不引入外部字体 CDN；沿用系统宋体（`'Songti SC', 'Noto Serif SC', 'STSong', Georgia, serif`）、无衬线与等宽字栈。
 - DSH 插件入口（`client/index.jsx`）与 Antigravity MCP App 入口（`antigravity/app-entry.jsx`）必须同步挂载 `data-ui-skin`。
-- `editorial` 浅色三级墨色 `--ink3` 固定为 `#7D776C`，深色 `--ink3` 固定为 `#878074`；深色模式下 `.ws-sheet` 必须维持浅纸 `#F6F2E8`。
+- `editorial` 浅色三级墨色 `--ink3` 固定为 `#716B60`，深色 `--ink3` 固定为 `#8E877B`（均对页面底与卡片底 ≥ 4.5:1）；深色模式下 `.ws-sheet` 必须维持浅纸 `#F6F2E8`（写在 `--paper`）。
+- 样稿变量名只是简写，落地按 spec §4「Token 命名对齐」表映射到 `--bg / --panel / --card / --paper / --dh-terracotta`，不新造同义变量。
+- 视觉纪律按 spec §4 执行：朱砂只标待处理事项、12 级字号阶梯、标题 `balance + keep-all`、150ms 动效 + reduced-motion、焦点环用 `--ink`。
+- **每个 UI Task 收尾都要做视觉验收**：在 DSH 宿主里分别截 `editorial` 浅色、`editorial` 深色、`classic` 三态，与对应样稿 HTML（不是 PNG）并排对照，差异写进 commit message 或修掉。
 - 不破坏现有纯函数导出与单测契约（`buildToday`、`buildDraftHome`、`listMeta` 等保持向后兼容）。
 - 每个 Phase 结束后必须通过 `npm test`、`npm run build` 与 `npm run build:antigravity`。
 
@@ -24,7 +27,8 @@
 - **未手动配置品牌名时，`brand.author` 默认值 `林月半子的AI笔记` 泄露到页脚落款**：未配置 `mp.name` 且未显式保存 `brand.author` 时，`colophonName` 必须为空字符串，页脚完全不渲染（固定单测见 Task 1）。
 - **同名副本批量过点时，今日校样条计数爆炸或复读多遍**：`summarizeTodayProof` 必须对同名副本过点条目按家族归拢计数，并在 `total === 0` 时返回空结构让整条收起（固定单测见 Task 5）。
 - **主稿 5/5 全部就绪、或已排期、或 `coverId` 图片 404 时，案头主稿按钮与封面框出现死状态**：`resolveHeroPlan` 必须在 5/5 未排期指向「去排期发车 →」、已排期指向「继续排版 →」，封面图加载失败自动退回「封面待定」（固定单测见 Task 6）。
-- **窄容器与触控设备上，点状引线挤压标题或 hover 操作不可见**：`@container (max-width: 680px)` 自动隐藏点状引线，`@media (hover: none)` 保持行操作可触达，`⌘K` 在输入框聚焦时不劫持用户已有快捷键（核验见 Task 7）。
+- **窄容器与触控设备上，点状引线挤压标题或 hover 操作不可见**：`@container (max-width: 680px)` 自动隐藏点状引线，`@media (hover: none)` 改用行尾 `⋯` 菜单、状态与时间保持可见，键盘 `:focus-within` 同样露出行操作，`⌘K` 在输入框聚焦时不劫持用户已有快捷键（核验见 Task 7）。
+- **`classic` 皮肤取不到新 token**：`--ink3`、`--hair`、`--cinnabar-soft`、`--cinnabar-ring`、`--kraft`、`--kraft-line`、`--rail-on`、`--row-hover` 在 `classic` 下必须有值（由宿主 token `color-mix` 推导），否则共享组件文字透明、边线消失（核验见 Task 3）。
 
 ---
 
@@ -44,7 +48,7 @@
   - `client/settings-dialog-model.js` & `client/settings-dialog.jsx` — 设置弹窗接入 `uiSkin` 切换与脏状态检测。
   - `client/today-model.js` & `client/today.jsx` — `summarizeTodayProof` 聚合模型与可就地展开的校样栏。
   - `client/draft-home-model.js` — `resolveHeroPlan`、五点进度映射、标题展示清洗。
-  - `client/app.jsx` — 左侧栏皮肤切换按钮、Phase 2 稿面目录页重构、Phase 3 `PaperModule` 外壳与微缩五印条。
+  - `client/app.jsx` — Phase 2 稿面目录页重构、Phase 3 `PaperModule` 外壳与微缩五印条（左侧栏不加皮肤按钮）。
   - `client/prep-page.jsx`、`client/prep-notes.jsx` — Phase 4 备稿页焕新。
   - `client/schedule.jsx`、`client/schedule-week.jsx`、`client/schedule-dock.jsx` — Phase 4 排期页焕新。
   - `client/insights.jsx`、`client/review-trend.jsx`、`client/review-articles.jsx`、`client/review-patterns.jsx` — Phase 4 复盘页焕新。
@@ -153,7 +157,7 @@ git commit -m "feat: add dual ui skin and dynamic colophon settings foundation"
 
 ---
 
-### Task 2: 前端状态、双宿主挂载与设置/侧栏皮肤切换入口
+### Task 2: 前端状态、双宿主挂载与设置弹窗皮肤切换入口
 
 **Files:**
 - Modify: `client/state.js:15,150-240`
@@ -161,7 +165,6 @@ git commit -m "feat: add dual ui skin and dynamic colophon settings foundation"
 - Modify: `antigravity/app-entry.jsx:350-370`
 - Modify: `client/settings-dialog-model.js:55-155`
 - Modify: `client/settings-dialog.jsx`
-- Modify: `client/app.jsx:2760-2816` (`Rail`)
 - Test: `test/settings-dialog.test.js`
 
 **Interfaces:**
@@ -179,12 +182,12 @@ Add a test verifying `computeDirtyPages` marks `'brand'` dirty when `draft.uiSki
 Run: `node --test test/settings-dialog.test.js`
 Expected: FAIL because `uiSkin` is not handled in `computeDirtyPages` / `buildSettingsPatch`.
 
-- [ ] **Step 3: Implement client state, host mounts, Rail toggle, and SettingsDialog skin selector**
+- [ ] **Step 3: Implement client state, host mounts, and SettingsDialog skin selector**
 
 - `client/state.js`: initialize `snap.uiSkin = readCachedUiSkin()`; when `refresh()` receives `data.uiSkin`, sync `uiSkin` and `writeCachedUiSkin(data.uiSkin)`; export `setUiSkin(next)` that normalizes, updates `snap.uiSkin`, writes cache, and calls `saveSettings({ uiSkin })` quietly (showing toast only on error).
 - `client/index.jsx` & `antigravity/app-entry.jsx`: subscribe to `useStudio(s => s.uiSkin)` and render `data-ui-skin={uiSkin}` on `<div className="ws-root ...">`.
-- `client/settings-dialog-model.js` & `client/settings-dialog.jsx`: add `uiSkin` two-option segmented control (`宣纸刊物` / `简约宿主`) in the Brand/Appearance page (`brand` tab), syncing `setUiSkin` on save.
-- `client/app.jsx` (`Rail`): add a compact toggle button directly above「速记」displaying current target (`宣纸` / `简约`) that calls `setUiSkin(uiSkin === 'editorial' ? 'classic' : 'editorial')`.
+- `client/settings-dialog-model.js` & `client/settings-dialog.jsx`: add `uiSkin` two-option segmented control (`刊物` / `简约`, helper text「随时可切回」) in the Brand/Appearance page (`brand` tab), syncing `setUiSkin` on save.
+- Do **not** add a skin toggle to `Rail` (spec §5 Phase 1.2): the rail stays navigation + 速记 / 模型 / 设置 only.
 
 - [ ] **Step 4: Run tests and builds**
 
@@ -194,8 +197,8 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add client/state.js client/index.jsx antigravity/app-entry.jsx client/settings-dialog-model.js client/settings-dialog.jsx client/app.jsx test/settings-dialog.test.js
-git commit -m "feat: wire uiSkin toggle across rail, settings dialog, and dual hosts"
+git add client/state.js client/index.jsx antigravity/app-entry.jsx client/settings-dialog-model.js client/settings-dialog.jsx test/settings-dialog.test.js
+git commit -m "feat: wire uiSkin toggle into settings dialog and dual hosts"
 ```
 
 ---
@@ -219,7 +222,7 @@ git commit -m "feat: wire uiSkin toggle across rail, settings dialog, and dual h
 
 - [ ] **Step 1: Add component contract test to `test/ui-skin.test.js`**
 
-Add a pure test asserting `client/editorial-chrome.jsx` exports `EditorialMasthead`, `ProofBar`, `ReadinessSeals`, `EditorialColophon` and verifying `formatColophon` integration.
+Add a pure test asserting `client/editorial-chrome.jsx` exports `EditorialMasthead`, `ProofBar`, `ReadinessSeals`, `EditorialColophon` and verifying `formatColophon` integration. Add a CSS contract test that reads `client/styles.css` and asserts every new token (`--ink3`, `--hair`, `--cinnabar-soft`, `--cinnabar-ring`, `--kraft`, `--kraft-line`, `--rail-on`, `--row-hover`) is declared for `editorial` light, `editorial` dark, and `classic`.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -229,9 +232,10 @@ Expected: FAIL (`client/editorial-chrome.jsx` not found).
 - [ ] **Step 3: Implement `client/editorial-chrome.jsx` and dual-skin tokens in `client/styles.css`**
 
 - Define exact spec tokens in `client/styles.css`:
-  - Editorial Light: `--bg:#F4F1EA`, `--panel:#F4F1EA`, `--card:#FBF9F4`, `--ink:#1B1A17`, `--ink2:#5D584F`, `--ink3:#7D776C`, `--line:#DED7C8`, `--hair:#E9E3D7`, `--dh-terracotta:#A84B2C`, `--cinnabar-soft:#F1E3DA`, `--kraft:#EAE0CE`, `--ok:#2D6A4F`, `--bad:#A84B2C`, `--accent:#A84B2C`, `--hover:rgba(27,26,23,.04)`, `--rail-on:rgba(27,26,23,.065)` + subtle fractalNoise SVG paper grain.
-  - Editorial Dark (`body[data-ds-dark-theme] .ws-root[data-ui-skin="editorial"]`): `--bg:#171512`, `--panel:#171512`, `--card:#201D19`, `--ink:#EDE8DE`, `--ink2:#B3ACA0`, `--ink3:#878074`, `--line:#342F28`, `--hair:#28241E`, `--dh-terracotta:#E27D59`, `--cinnabar-soft:rgba(226,125,89,.15)`, `--kraft:#2B241C`, `--ok:#75C49B`, `--bad:#E27D59`, `--accent:#E27D59`, `--hover:rgba(237,232,222,.05)`, `--rail-on:rgba(237,232,222,.09)`.
-  - Classic (`[data-ui-skin="classic"]`): keeps existing `--dsw-alias-*` defaults, removes paper grain & dotted leaders.
+  - Editorial Light: `--bg:#F4F1EA`, `--panel:#F4F1EA`, `--card:#FBF9F4`, `--ink:#1B1A17`, `--ink2:#5D584F`, `--ink3:#716B60`, `--line:#DED7C8`, `--hair:#E9E3D7`, `--dh-terracotta:#A84B2C`, `--cinnabar-soft:#F1E3DA`, `--cinnabar-ring:rgba(168,75,44,.08)`, `--kraft:#EAE0CE`, `--kraft-line:#D8C9B2`, `--ok:#2D6A4F`, `--bad:#A84B2C`, `--accent:#A84B2C`, `--hover:rgba(27,26,23,.04)`, `--rail-on:rgba(27,26,23,.065)`, `--row-hover:rgba(27,26,23,.025)`, `--paper:#FBF9F4` + subtle fractalNoise SVG paper grain.
+  - Focus ring for editorial: `.ws-root[data-ui-skin="editorial"] :focus-visible { outline-color: var(--ink) }` (cinnabar rings read as errors).
+  - Editorial Dark (`body[data-ds-dark-theme] .ws-root[data-ui-skin="editorial"]`): `--bg:#171512`, `--panel:#171512`, `--card:#201D19`, `--ink:#EDE8DE`, `--ink2:#B3ACA0`, `--ink3:#8E877B`, `--line:#342F28`, `--hair:#28241E`, `--dh-terracotta:#E27D59`, `--cinnabar-soft:rgba(226,125,89,.15)`, `--cinnabar-ring:rgba(226,125,89,.12)`, `--kraft:#2B241C`, `--kraft-line:#4A3E30`, `--ok:#75C49B`, `--bad:#E27D59`, `--accent:#E27D59`, `--hover:rgba(237,232,222,.05)`, `--rail-on:rgba(237,232,222,.09)`, `--row-hover:rgba(237,232,222,.035)`, `--paper:#F6F2E8`.
+  - Classic (`[data-ui-skin="classic"]`): keeps existing `--dsw-alias-*` defaults, removes paper grain & dotted leaders (leaders become a solid `--line` hairline, not nothing, so the timestamp column still reads as one ruled column), and **defines the new tokens from host tokens**: `--ink3: color-mix(in srgb, var(--ink2) 78%, var(--bg))`, `--hair: color-mix(in srgb, var(--line) 60%, var(--bg))`, `--cinnabar-soft: var(--accent-soft)`, `--cinnabar-ring: color-mix(in srgb, var(--accent) 10%, transparent)`, `--kraft: var(--panel)`, `--kraft-line: var(--line)`, `--rail-on: var(--hover)`, `--row-hover: color-mix(in srgb, var(--hover) 50%, transparent)`. Verify `--ink3` still ≥ 4.5:1 on the host's light and dark backgrounds.
 - Implement `EditorialMasthead`, `ProofBar`, `ReadinessSeals`, `EditorialColophon` cleanly with semantic ARIA roles and keyboard focus states.
 
 - [ ] **Step 4: Run full Phase 1 verification**
@@ -362,8 +366,8 @@ git commit -m "feat: add aggregated summarizeTodayProof model with duplicate col
 Cover:
 1. Draft with `body`/`title` done and `quality`/`cover`/`banner` pending → `steps[2]` (`检`) is `'next'`, `primary.label === '去做质检 →'`, `primary.target` opens `paper` with `sideTab: 'quality'`, `note === '还差 3 道工序就能排期'`.
 2. Draft with 5/5 done and unscheduled → `primary.label === '去排期发车 →'`, `primary.target.type === 'schedule'`, `note === '五道工序齐备，随时可发'`.
-3. Draft with 5/5 done and already scheduled → `primary.label === '继续排版 →'`, `primary.target.view === 'layout'`.
-4. `draftDotStates` reflects exact 5-step states (`done`, first pending or flagged as `next`, rest `pending`).
+3. Draft with 5/5 done and already scheduled → `primary.label === '预览成稿 →'`, `primary.target.view === 'layout'`.
+4. `draftDotStates` reflects exact 5-step states (`done`, first pending as `next`, rest `pending`). Rendering: `next` is an ink hollow ring, never cinnabar; blocking state lives in the status column.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -405,10 +409,10 @@ Render `ProofBar` with label「今日校样」, clickable aggregated buckets, an
 
 - [ ] **Step 2: Upgrade `DraftHome` in `client/app.jsx`**
 
-- Render `EditorialMasthead` with `⌘K` / `Ctrl+K` global shortcut to focus search input (`Esc` clears & blurs; ignore when focus is inside another input/textarea/contentEditable).
-- Render Hero proof section: `案头` seal + updated timestamp, Songti title (`cleanDisplayTitle`), real `excerpt` (omit cleanly when empty), word count / read time / last view meta, clickable `ReadinessSeals` (`文 题 检 封 幅`), next-step aligned primary button + secondary button + remaining-steps note.
+- Render `EditorialMasthead` with `⌘K` / `Ctrl+K` global shortcut to focus search input (`Esc` clears & blurs; ignore when focus is inside another input/textarea/contentEditable). The `kbd` hint reads `⌘K` on macOS and `Ctrl K` elsewhere (reuse the `isMac` check already in `Rail`).
+- Render Hero proof section (featured draft = existing `buildDraftHome().featured`): `案头` seal + updated timestamp, Songti title (`cleanDisplayTitle`, `text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere`, no hard line breaks), real `excerpt` (omit cleanly when empty), word count / read time / last view meta, clickable `ReadinessSeals` (`文 题 检 封 幅`), next-step aligned primary button + secondary button + remaining-steps note.
 - Render right-side cover preview frame: when `featured.coverId` exists and hasn't errored, display `2.35:1` real cover image inside corner crop marks + `1:1` cropped preview box (`object-fit: cover`); otherwise render diagonal hatch「封面待定」frame +「生成封面」direct button + `1:1` note.
-- Render TOC ledger for `进行中` / `已发布` / `已归档`: 5-dot indicator, clean title + `案头` seal / `另 N 份副本` toggle + `.ws-toc-lead` dotted leader + aligned status & tabular timestamp; hover fades status/time in-place to reveal `创建副本 / 归档 / 删除` without layout shift.
+- Render TOC ledger for `进行中` / `已发布` / `已归档`: 5-dot indicator, clean title + `案头` seal / `另 N 份副本` toggle + `.ws-toc-lead` dotted leader + aligned status & tabular timestamp. Status precedence: `过点，待确认` > `标红 N 段` > `已就绪` > word count / `在写`. `已排期` sorts upcoming first, then overdue newest-first, with a one-line count summary beside the group title. Hover **or `:focus-within`** fades status/time in-place to reveal `创建副本 / 归档 / 删除` without layout shift; under `@media (hover: none)` keep status/time visible and expose actions via a trailing `⋯` menu.
 - Render `<EditorialColophon name={data.colophonName} />` at bottom.
 
 - [ ] **Step 3: Style Phase 2 in `client/styles.css`**
@@ -473,7 +477,7 @@ git commit -m "feat: add interactive mini readiness seals to paper side pane"
 Match [docs/mockups/draft-home-toc/editor.html](../../mockups/draft-home-toc/editor.html):
 - Topbar: warm hairline divider, subtle cinnabar active tab underline (`稿面 / 排版预览 / 一稿多发`), soft cinnabar status pill (`标红 N 段`).
 - Chat pane: warm bubbles, crisp receipt card (`--sheet` + `--line`), clean circular send button (`flex: none`).
-- Center sheet: light `#FBF9F4` in light mode and warm cream `#F6F2E8` in dark mode (`body[data-ds-dark-theme]`) with zero inter-paragraph drop-shadow seams, cinnabar left bar + soft blush tint for flagged paragraphs, crisp right-margin proofreader annotation cards.
+- Center sheet: light `#FBF9F4` in light mode and warm cream `#F6F2E8` in dark mode (`body[data-ds-dark-theme]`) with zero inter-paragraph drop-shadow seams, cinnabar left bar + soft blush tint for flagged paragraphs, crisp right-margin proofreader annotation cards. Annotation cards float in the margin and must **not** stretch their paragraph's height (collisions push later cards down); heading blocks carry only the 朱雀 paragraph number, no second section number, baseline-aligned with the heading.
 - Side pane: cinnabar underline tabs, compact 5-seal bar, crisp flag list & preflight rows.
 
 - [ ] **Step 2: Run full Phase 3 verification**
@@ -505,9 +509,9 @@ git commit -m "style: apply editorial and night-ink styling to paper editor work
 
 - [ ] **Step 1: Update `client/prep-page.jsx` and `client/prep-notes.jsx`**
 
-- Replace top header with `EditorialMasthead` + `ProofBar` (`label="备稿提示"`, surfacing urgent sponsored brief / bags due in 3 days / unfiled notes count).
+- Replace top header with `EditorialMasthead` + `ProofBar` (`label="备稿提示"`, surfacing urgent sponsored brief / bags due in 3 days / unfiled notes count). Search uses the same `⌘K` / `Ctrl K` shortcut as the draft home (no separate `/`).
 - Style quick-capture bar with soft `--line` bottom rule (darkens on `:focus-within`), no fake static cursor.
-- Add folder ear-tab (`data-tab="合作"` / `"自选"`) on topic bags; apply `--kraft` warm kraft tint on sponsored bags and cinnabar circular stamp (`今日交`) on bags due today/overdue.
+- Add folder ear-tab (`data-tab="合作"` / `"自选"`) on topic bags; apply `--kraft` warm kraft tint with `--kraft-line` border (no hard-coded hex, so dark mode works) on sponsored bags and cinnabar circular stamp (`今日交`) on bags due today/overdue.
 - Add single-character serif type badges (`链 / 文 / 图`) on free notes in `prep-notes.jsx`; render `<EditorialColophon name={data.colophonName} />`.
 
 - [ ] **Step 2: Style `.ws-prep-*` in `client/styles.css` for both `editorial` (light/dark) and `classic`**
@@ -545,7 +549,7 @@ git commit -m "feat: redesign prep desk with kraft topic bags and editorial proo
 - Replace header with `EditorialMasthead` + `ProofBar` (`label="发版提醒"`).
 - Add「下一篇」editorial spotlight with large Songti countdown (`HH 时 MM 分 · 距离推送`) when an upcoming scheduled draft exists.
 - Refine 7-day sheet grid: past overdue entries show compact cinnabar dot + time + title (no repeated「过点，待确认」spam inside calendar cells); published entries keep readable `--ink2` contrast; today's white sheet column closes cleanly at the bottom border; empty slots stretch evenly with diagonal「空版 + 排一篇」hatch.
-- Keep centralized「过点待确认」action rows and two-column 5-dot「待排」dock + `<EditorialColophon />`.
+- Keep centralized「过点待确认」action rows (show 3, fold the rest behind「其余 N 篇 · 展开」) and two-column 5-dot「待排」dock + `<EditorialColophon />`. Today's ready entry uses `--ok` with a ✓, not a black dot.
 
 - [ ] **Step 2: Style `.ws-sched-*` in `client/styles.css` for `editorial` (light/dark) and `classic`**
 
