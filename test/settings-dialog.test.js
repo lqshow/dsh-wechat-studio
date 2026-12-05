@@ -39,6 +39,15 @@ const BASE_SETTINGS = {
   version: '0.4.1',
 }
 
+test('skin is a brand-page edit and only enters the patch when changed', () => {
+  const settings = { ...BASE_SETTINGS, uiSkin: 'editorial' }
+  const draft = { portraitUrl: null, preflightWords: null, endpoint: null, fixed: null, uiSkin: 'classic' }
+  assert.deepEqual(computeDirtyPages(settings, draft), ['brand'])
+  assert.equal(buildSettingsPatch(settings, draft).uiSkin, 'classic')
+  assert.equal(Object.hasOwn(buildSettingsPatch(settings, { ...draft, uiSkin: 'editorial' }), 'uiSkin'), false)
+  assert.equal(Object.hasOwn(buildSettingsPatch(settings, draft).brand, 'author'), false)
+})
+
 test('computeReadinessSummary: tallies only the 4 external capabilities so random persona still reaches 4/4', () => {
   const summary = computeReadinessSummary(BASE_SETTINGS, { coverProvider: 'ark', portraitUrl: null })
   assert.equal(summary.readyCount, 3)

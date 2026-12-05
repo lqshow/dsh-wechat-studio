@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 import { Studio } from '../client/app.jsx'
 import { apiUrl, setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
-import { act, copyText, refresh, setState, syncArticleChanges, toast } from '../client/state.js'
+import { act, copyText, refresh, setState, syncArticleChanges, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { createAntigravityDownloader } from './download.mjs'
 import { rewritePreviewFields } from './rewrite.mjs'
@@ -117,6 +117,7 @@ function createAntigravityTransport(app, getAssetBase) {
 }
 
 function AntigravityShell({ app }) {
+  const uiSkin = useStudio(s => s.uiSkin)
   const [bootError, setBootError] = React.useState(null)
   const [ready, setReady] = React.useState(false)
   const [legacyNotice, setLegacyNotice] = React.useState(null)
@@ -356,7 +357,7 @@ function AntigravityShell({ app }) {
   }, [app])
 
   return (
-    <div className="ws-root ws-antigravity" onClick={onLinkClick}>
+    <div className="ws-root ws-antigravity" data-ui-skin={uiSkin} onClick={onLinkClick}>
       <style>{css}</style>
       {bootError ? (
         <div className="ws-center">

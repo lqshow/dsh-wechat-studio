@@ -50,6 +50,65 @@ body[data-ds-dark-theme] .ws-root {
   --shadow-pop: 0 14px 36px rgb(0 0 0 / .46), 0 0 0 .5px rgb(255 255 255 / .08);
   --shadow-dialog: 0 28px 68px rgb(0 0 0 / .56), 0 0 0 .5px rgb(255 255 255 / .09);
 }
+.ws-root[data-ui-skin="classic"] {
+  --ink3: color-mix(in srgb, var(--ink2) 91%, var(--bg));
+  --hair: color-mix(in srgb, var(--line) 60%, var(--bg));
+  --cinnabar-soft: var(--accent-soft);
+  --cinnabar-ring: color-mix(in srgb, var(--accent) 10%, transparent);
+  --kraft: var(--panel);
+  --kraft-line: var(--line);
+  --rail-on: var(--hover);
+  --row-hover: color-mix(in srgb, var(--hover) 50%, transparent);
+}
+.ws-root[data-ui-skin="editorial"] {
+  --bg: #f4f1ea;
+  --panel: #f4f1ea;
+  --card: #fbf9f4;
+  --ink: #1b1a17;
+  --ink2: #5d584f;
+  --ink3: #716b60;
+  --line: #ded7c8;
+  --hair: #e9e3d7;
+  --dh-terracotta: #a84b2c;
+  --cinnabar-soft: #f1e3da;
+  --cinnabar-ring: rgb(168 75 44 / .08);
+  --kraft: #eae0ce;
+  --kraft-line: #d8c9b2;
+  --ok: #2d6a4f;
+  --bad: var(--dh-terracotta);
+  --accent: var(--dh-terracotta);
+  --hover: rgb(27 26 23 / .04);
+  --rail-on: rgb(27 26 23 / .065);
+  --row-hover: rgb(27 26 23 / .025);
+  --paper: #fbf9f4;
+  --paper-ink: #23211e;
+  --paper-line: #dfd8ca;
+  --primary: var(--ink);
+  --on-primary: #f7f4ee;
+  --ws-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+  background-image: var(--ws-paper-grain);
+}
+body[data-ds-dark-theme] .ws-root[data-ui-skin="editorial"] {
+  --bg: #171512;
+  --panel: #171512;
+  --card: #201d19;
+  --ink: #ede8de;
+  --ink2: #b3aca0;
+  --ink3: #8e877b;
+  --line: #342f28;
+  --hair: #28241e;
+  --dh-terracotta: #e27d59;
+  --cinnabar-soft: rgb(226 125 89 / .15);
+  --cinnabar-ring: rgb(226 125 89 / .12);
+  --kraft: #2b241c;
+  --kraft-line: #4a3e30;
+  --ok: #75c49b;
+  --hover: rgb(237 232 222 / .05);
+  --rail-on: rgb(237 232 222 / .09);
+  --row-hover: rgb(237 232 222 / .035);
+  --paper: #f6f2e8;
+  --on-primary: #171512;
+}
 .ws-root *, .ws-root *::before, .ws-root *::after { box-sizing: border-box; }
 :where(.ws-root) button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
 :where(.ws-root) button:disabled { cursor: default; opacity: .5; }
@@ -57,6 +116,37 @@ body[data-ds-dark-theme] .ws-root {
 :where(.ws-root) :is(ol, ul) { list-style: none; }
 :where(.ws-root) :is(input, textarea) { font: inherit; color: inherit; }
 .ws-root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-root[data-ui-skin="editorial"] :focus-visible { outline-color: var(--ink); }
+.ws-ed-masthead,
+.ws-ed-proof-line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.ws-ed-masthead { padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.ws-ed-masthead h1 { font-size: 24px; line-height: 1.25; }
+.ws-ed-meta { color: var(--ink3); font-size: 13px; }
+.ws-ed-actions,
+.ws-ed-proof-items { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+.ws-ed-proof { padding-block: 12px; border-bottom: 1px solid var(--line); }
+.ws-ed-proof-line h2 { font-size: 13px; }
+.ws-ed-proof-items { flex: 1; }
+.ws-ed-seals { display: flex; flex-wrap: wrap; gap: 8px; }
+.ws-root .ws-ed-seal { display: grid; justify-items: center; gap: 4px; color: var(--ink2); font-size: 12px; }
+.ws-ed-seal > span { display: grid; place-items: center; width: 36px; height: 36px; }
+.ws-ed-seals--sm .ws-ed-seal > span { width: 24px; height: 24px; }
+.ws-ed-seal[data-status="done"] > span { background: var(--ink); color: var(--bg); }
+.ws-ed-seal[data-status="next"] > span { background: var(--cinnabar-soft); color: var(--accent); }
+.ws-ed-colophon { margin-top: 64px; color: var(--ink3); text-align: center; font-size: 12px; letter-spacing: .4em; }
+.ws-root[data-ui-skin="editorial"] :is(.ws-ed-masthead h1, .ws-ed-proof-line h2, .ws-ed-seal > span, .ws-ed-colophon) { font-family: var(--dh-serif); }
+.ws-root[data-ui-skin="editorial"] .ws-ed-masthead { border-color: var(--ink); }
+.ws-root[data-ui-skin="editorial"] .ws-ed-seal > span { border: 1px solid var(--line); border-radius: 50%; }
+.ws-root[data-ui-skin="editorial"] .ws-ed-seal[data-status="next"] > span { border-color: var(--accent); box-shadow: 0 0 0 3px var(--cinnabar-ring); }
+.ws-root[data-ui-skin="classic"] .ws-ed-colophon { display: none; }
+.ws-st-appearance { min-width: 0; margin: 0; padding: 0; border: 0; }
+.ws-st-appearance legend { padding: 0; color: var(--ink); font-weight: 600; }
+.ws-st-skin-options { display: inline-flex; gap: 4px; align-self: flex-start; padding: 3px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); }
+.ws-st-skin-options label { position: relative; cursor: pointer; }
+.ws-st-skin-options input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.ws-st-skin-options span { display: block; padding: 4px 14px; border-radius: 5px; color: var(--ink2); }
+.ws-st-skin-options input:checked + span { background: var(--card); color: var(--ink); box-shadow: var(--shadow-pill); }
+.ws-st-skin-options input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
 .ws-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ws-muted { color: var(--ink2); }
 .ws-small { font-size: 12px; line-height: 18px; }
@@ -85,6 +175,9 @@ body[data-ds-dark-theme] .ws-root {
 .ws-rail button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 0 7px; border-radius: 10px; color: var(--ink2); font-size: 12px; line-height: 16px; }
 .ws-rail button:hover { background: var(--hover); color: var(--ink); }
 .ws-rail button.is-on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.ws-root[data-ui-skin="editorial"] .ws-rail button.is-on { color: var(--ink); }
+.ws-root[data-ui-skin="editorial"] .ws-rail:not(.has-thumb) button.is-on,
+.ws-root[data-ui-skin="editorial"] .ws-rail-thumb { background: var(--rail-on); }
 .ws-rail small { font-size: 10px; line-height: 12px; color: var(--ink2); font-weight: 400; opacity: .8; }
 .ws-update-dot { position: absolute; top: 8px; right: 14px; width: 7px; height: 7px; border-radius: 50%; background: var(--update); box-shadow: 0 0 0 2px var(--panel); }
 .ws-update-dot.is-bad { background: var(--bad); }

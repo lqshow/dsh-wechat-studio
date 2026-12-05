@@ -2,11 +2,13 @@
 import React from 'react'
 import { DERIVE_LIMITS } from '../src/derive-shared.js'
 import { isNewerRelease } from '../src/version.js'
+import { normalizeUiSkin } from '../src/ui-skin-shared.js'
 import { homeInsightsSource, readsByDraft } from './draft-home-model.js'
 import { deriveDraftKey, mergeRedesignedXhsCardDraft, xhsCardDraftSignature } from './derive-draft-model.js'
 import { applyTestJobToDraft } from './custom-cover-style-model.js'
 import { applyInlineTestJobToDraft } from './custom-inline-style-model.js'
 import { apiUrl, getApiTransport, getHostBridge, getHostKind } from './runtime.js'
+import { readCachedUiSkin, writeCachedUiSkin } from './ui-skin.js'
 
 export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
@@ -14,6 +16,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
 
 let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
 const listeners = new Set()
+snap.uiSkin = readCachedUiSkin()
 let timer = null
 let collabTimer = null
 let stateRequest = 0
@@ -448,6 +451,8 @@ function pruneDeriveDrafts(drafts, articles) {
 
 function accept(data) {
   stateRequest += 1
+  const uiSkin = data.uiSkin === undefined ? snap.uiSkin : normalizeUiSkin(data.uiSkin)
+  if (uiSkin !== snap.uiSkin) writeCachedUiSkin(uiSkin)
   const prevCurrent = snap.data?.current
   const current = data.current
   // 正文变了，之前排好的版式就过期了
@@ -478,6 +483,7 @@ function accept(data) {
   }
   setState({
     data,
+    uiSkin,
     error: null,
     layout,
     deriveDrafts,
@@ -1106,7 +1112,10 @@ export async function loadVersion() {
 /** 保存设置。成功返回 true；朱雀密钥有没有设置会影响稿面，所以顺手刷新一次状态。 */
 export async function saveSettings(patch) {
   try {
-    setState({ settings: await request('settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }) })
+    const settings = await request('settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
+    const uiSkin = settings.uiSkin === undefined ? snap.uiSkin : normalizeUiSkin(settings.uiSkin)
+    if (uiSkin !== snap.uiSkin) writeCachedUiSkin(uiSkin)
+    setState({ settings, uiSkin })
     await refresh()
     return true
   } catch (err) {

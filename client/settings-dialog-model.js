@@ -58,7 +58,8 @@ export function computeDirtyPages(settings, draft) {
 
   const brandAuthor = draft.brand?.author ?? settings.brand?.author ?? ''
   const brandSlogan = draft.brand?.slogan ?? settings.brand?.slogan ?? ''
-  if (brandAuthor !== (settings.brand?.author ?? '') || brandSlogan !== (settings.brand?.slogan ?? '')) {
+  if (brandAuthor !== (settings.brand?.author ?? '') || brandSlogan !== (settings.brand?.slogan ?? '')
+    || (draft.uiSkin != null && draft.uiSkin !== settings.uiSkin)) {
     dirty.push('brand')
   }
 
@@ -133,6 +134,7 @@ export function buildSettingsPatch(settings, draft) {
   const out = { zhuqueEndpoint: endpointValue, fixedLines: fixedValue.split('\n') }
   if (draft.preflightWords !== null) out.preflightWords = draft.preflightWords.split('\n')
   out.brand = draft.brand ?? {}
+  if (draft.uiSkin != null && draft.uiSkin !== settings.uiSkin) out.uiSkin = draft.uiSkin
   out.coverProvider = providerValue
   for (const item of COVER_PROVIDERS) {
     const meta = providerMeta(item.id)

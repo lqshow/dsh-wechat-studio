@@ -1,16 +1,17 @@
 // dsh-wechat-studio 浏览器半片：侧栏入口 + main 面板。
 import React from 'react'
 import { Icon, Studio } from './app.jsx'
-import { refresh } from './state.js'
+import { refresh, useStudio } from './state.js'
 import css from './styles.css'
 
 const PANEL_ID = 'wechat-studio'
 const LABEL = '公众号成稿台'
 
 function Panel({ onOpenPlugin }) {
+  const uiSkin = useStudio(s => s.uiSkin)
   React.useEffect(() => { refresh() }, [])
   return (
-    <div className="ws-root">
+    <div className="ws-root" data-ui-skin={uiSkin}>
       <style>{css}</style>
       <Studio onOpenPlugin={onOpenPlugin} />
     </div>

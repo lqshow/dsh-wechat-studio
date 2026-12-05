@@ -7,6 +7,7 @@ import { STYLES, THEMES } from './layout.js'
 import { MODEL_SLOT_IDS, normalizeModelSlots } from './model-slots.js'
 import { cleanFixedLines, cleanPreflightWords, DEFAULT_BRAND, DEFAULT_FIXED_LINES } from './settings-shared.js'
 import { withFileLock } from './store.js'
+import { UI_SKINS, normalizeUiSkin } from './ui-skin-shared.js'
 // 设置：存在 <DSH_HOME>/wechat-studio/settings.json（权限 600）。
 // 朱雀 API Key 只留在本机，接口从不把明文返回给页面，只说「有没有」和末四位。
 import { mkdir, readFile } from 'node:fs/promises'
@@ -110,12 +111,18 @@ async function parseSettingsFile(file) {
 
 function normalizeSettings(raw) {
   const saved = flattenSettings(raw)
+  const savedAuthor = brandField(saved.brand?.author, 32)
   return {
     ...DEFAULTS, ...saved,
     style: STYLES.includes(saved.style) ? saved.style : null,
     theme: THEMES.includes(saved.theme) ? saved.theme : null,
+    uiSkin: normalizeUiSkin(saved.uiSkin),
+    // 旧版保存设置时也会写入默认品牌名，无法据此推断用户曾主动配置。
+    brandAuthorCustom: Boolean(savedAuthor) && (typeof saved.brandAuthorCustom === 'boolean'
+      ? saved.brandAuthorCustom
+      : savedAuthor !== DEFAULT_BRAND.author),
     brand: {
-      author: brandField(saved.brand?.author, 32) || DEFAULT_BRAND.author,
+      author: savedAuthor || DEFAULT_BRAND.author,
       slogan: brandField(saved.brand?.slogan, 80) || DEFAULT_BRAND.slogan,
     },
     arkModel: modelsFor('ark').find(model => model.id === saved.arkModel)?.id ?? modelsFor('ark')[0].id,
@@ -203,6 +210,12 @@ export async function updateSettings(root, body) {
   return withFileLock(`${file}.lock`, async () => {
     const next = (await loadSettings(root)).settings
     body = flattenSettings(body)
+    if (body.uiSkin !== undefined) {
+      if (!UI_SKINS.includes(body.uiSkin)) {
+        throw Object.assign(new Error('不支持的界面风格。'), { status: 400 })
+      }
+      next.uiSkin = body.uiSkin
+    }
     if (body.style !== undefined) {
       if (body.style === null || body.style === '') next.style = null
       else if (typeof body.style === 'string' && STYLES.includes(body.style)) next.style = body.style
@@ -218,7 +231,11 @@ export async function updateSettings(root, body) {
   if (typeof body.zhuqueKey === 'string') next.zhuqueKey = body.zhuqueKey.trim().slice(0, 400)
   if (typeof body.zhuqueEndpoint === 'string') next.zhuqueEndpoint = body.zhuqueEndpoint.trim() ? checkEndpoint(body.zhuqueEndpoint.trim()) : DEFAULT_ENDPOINT
   if (body.brand && typeof body.brand === 'object') {
-    if (typeof body.brand.author === 'string') next.brand.author = brandField(body.brand.author, 32) || DEFAULT_BRAND.author
+    if (typeof body.brand.author === 'string') {
+      const author = brandField(body.brand.author, 32)
+      next.brandAuthorCustom = Boolean(author)
+      next.brand.author = author || DEFAULT_BRAND.author
+    }
     if (typeof body.brand.slogan === 'string') next.brand.slogan = brandField(body.brand.slogan, 80) || DEFAULT_BRAND.slogan
   }
   if (body.arkModel !== undefined) {
@@ -376,6 +393,7 @@ export function publicSettings(settings) {
   return {
     style: settings.style ?? null,
     theme: settings.theme ?? null,
+    uiSkin: settings.uiSkin,
     fixedLines: settings.fixedLines,
     preflightWords: settings.preflightWords ?? [],
     brand: settings.brand,

@@ -1,5 +1,6 @@
 import React from 'react'
 import { COVER_PROVIDERS, modelsFor, providerMeta } from '../src/cover-options.js'
+import { UI_SKINS } from '../src/ui-skin-shared.js'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
 import {
@@ -50,6 +51,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [page, setPage] = React.useState(settingsPage ?? 'brand')
   const [cloudinary, setCloudinary] = React.useState({})
   const [brand, setBrand] = React.useState({})
+  const [uiSkin, setUiSkin] = React.useState(null)
   const [coverProvider, setCoverProvider] = React.useState(null)
   const [coverModels, setCoverModels] = React.useState({})
   const [coverKeys, setCoverKeys] = React.useState({})
@@ -104,6 +106,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     setPortraitBusy(false)
     setCloudinary({})
     setBrand({})
+    setUiSkin(null)
     setCoverProvider(null)
     setCoverModels({})
     setCoverKeys({})
@@ -123,6 +126,7 @@ export function SettingsDialog({ onOpenPlugin }) {
 
   const draft = React.useMemo(() => ({
     brand,
+    uiSkin,
     coverProvider,
     coverModels,
     coverKeys,
@@ -135,7 +139,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     fixed,
     preflightWords,
     mp,
-  }), [brand, coverProvider, coverModels, coverKeys, coverBaseUrls, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
+  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
 
   const dirtyPages = React.useMemo(() => computeDirtyPages(settings, draft), [settings, draft])
   const dirtySet = React.useMemo(() => new Set(dirtyPages), [dirtyPages])
@@ -436,6 +440,24 @@ export function SettingsDialog({ onOpenPlugin }) {
 
             {/* 1. 公众号品牌 */}
             <fieldset className="ws-st-pane" hidden={page !== 'brand'}>
+              <fieldset className="ws-st-section ws-st-appearance" disabled={busy}>
+                <legend>界面风格</legend>
+                <div className="ws-st-skin-options">
+                  {UI_SKINS.map(skin => (
+                    <label key={skin}>
+                      <input
+                        type="radio"
+                        name="ui-skin"
+                        value={skin}
+                        checked={(uiSkin ?? settings.uiSkin) === skin}
+                        onChange={() => setUiSkin(skin)}
+                      />
+                      <span>{skin === 'editorial' ? '刊物' : '简约'}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="ws-st-note">随时可切回</p>
+              </fieldset>
               <div className="ws-st-section">
                 <label className="ws-st-field">
                   <span className="ws-st-label">
