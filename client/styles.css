@@ -8897,9 +8897,10 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
 .ws-sk > .ws-ed-masthead > :first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
 .ws-sk-section { margin-top: 32px; }
 .ws-sk-seal { display: none; }
-.ws-sk-skill-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ws-sk-skill-copy { display: contents; }
 
 .ws-root[data-ui-skin="editorial"] .ws-sk-page { background-image: var(--ws-paper-grain); }
+.ws-root[data-ui-skin="editorial"] .ws-sk-skill-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ws-root[data-ui-skin="editorial"] .ws-sk-head > h2 { font-family: var(--dh-serif); font-size: 16px; letter-spacing: .2em; }
 .ws-root[data-ui-skin="editorial"] .ws-sk-section .ws-btn,
 .ws-root[data-ui-skin="editorial"] .ws-sk-section .ws-btn.is-primary {
