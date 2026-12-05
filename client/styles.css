@@ -11186,6 +11186,7 @@ dialog.ws-img-dialog {
 }
 
 .ws-editor-tools {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -11626,4 +11627,168 @@ dialog.ws-prm-dialog {
   font-size: 12.5px;
   line-height: 1.72;
   min-height: 204px;
+}
+
+/* ---------- 行内编辑「插入」组件调色板 ---------- */
+.ws-editor .ws-format-insert {
+  position: static;
+}
+.ws-editor .ws-format-panel {
+  inset: calc(100% + 6px) 8px auto auto;
+  width: min(368px, calc(100% - 16px));
+  max-width: calc(100vw - 24px);
+  max-height: min(480px, 70dvh);
+  padding: 10px;
+  border: 1px solid rgba(27, 26, 23, 0.12);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scrollbar-width: thin;
+}
+.ws-editor .ws-format-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+}
+.ws-editor .ws-format-section + .ws-format-section {
+  padding-top: 9px;
+  border-top: 1px solid #efeee9;
+}
+.ws-fp-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+.ws-fp-head > span {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: #6b6a64;
+}
+.ws-fp-head > em {
+  font-style: normal;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 9.5px;
+  letter-spacing: .1em;
+  color: #a3a19a;
+}
+.ws-fp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.ws-format-section.is-cols-3 .ws-fp-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ws-editor .ws-format-section button.ws-fp-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #24262b;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.ws-editor .ws-format-section button.ws-fp-item:hover {
+  background: #f6f4ef;
+  border-color: rgba(27, 26, 23, 0.08);
+  color: #111317;
+}
+.ws-editor .ws-format-section button.ws-fp-item.is-wide {
+  grid-column: 1 / -1;
+  height: 30px;
+  border-top: 1px dashed #efeee9;
+  margin-top: 2px;
+  border-radius: 8px;
+  color: #6b6a64;
+}
+.ws-editor .ws-format-section button.ws-fp-item.is-wide:hover {
+  border-top-color: transparent;
+  color: #1b1a17;
+}
+.ws-fp-ico {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #f3f2ed;
+  color: #4b4a45;
+  display: grid;
+  place-items: center;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.ws-fp-item:hover .ws-fp-ico {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.ws-fp-ico.is-QUOTE {
+  background: #fdf2ec;
+  color: #a84b2c;
+}
+.ws-fp-ico.is-TIP {
+  background: #ecf7f1;
+  color: #1f7a4d;
+}
+.ws-fp-ico.is-WARN {
+  background: #fef5e7;
+  color: #b76e18;
+}
+.ws-fp-ico.is-NOTE {
+  background: #eef4fc;
+  color: #2c5aa0;
+}
+.ws-fp-ico.is-prompt {
+  background: #1b1a17;
+  color: #ffffff;
+}
+.ws-fp-ico.is-promptbox {
+  background: #f7f4ee;
+  color: #7c5c3e;
+}
+.ws-fp-pill-glyph {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+.ws-fp-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-fp-arrow {
+  flex: none;
+  font-size: 10.5px;
+  color: #b0aea7;
+  opacity: 0;
+  transform: translate(-2px, 1px);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.ws-fp-item:hover .ws-fp-arrow {
+  opacity: 1;
+  transform: translate(0, 0);
+}
+
+@media (max-width: 440px) {
+  .ws-editor .ws-format-panel {
+    width: min(304px, calc(100vw - 24px));
+  }
+  .ws-format-section.is-cols-3 .ws-fp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

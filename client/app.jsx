@@ -1557,6 +1557,41 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
   )
 }
 
+function InsertItemGlyph({ id }) {
+  switch (id) {
+    case 'quote':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4.5v7M6.5 5.5h6.5M6.5 9h5" /></svg>
+    case 'QUOTE':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M3.2 8.2c0-2.1 1.3-3.7 3.3-4.2l.5 1.1c-1.1.4-1.8 1.2-1.9 2.3h1.6v3.8H3.2V8.2zm6.4 0c0-2.1 1.3-3.7 3.3-4.2l.5 1.1c-1.1.4-1.8 1.2-1.9 2.3h1.6v3.8H9.6V8.2z" /></svg>
+    case 'TIP':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.5a4 4 0 0 0-2.2 7.3c.5.4.7.9.7 1.4h3c0-.5.2-1 .7-1.4A4 4 0 0 0 8 2.5zM6.5 13.5h3" /></svg>
+    case 'WARN':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2.8 13.6 13H2.4L8 2.8zM8 6.8v2.8M8 11.4h.01" /></svg>
+    case 'NOTE':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="5.5" /><path d="M8 7.4v3.2M8 5.2h.01" /></svg>
+    case 'TLDR':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M3 4.5h10M3 8h7.5M3 11.5h5" /></svg>
+    case 'bash':
+    case 'text':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 5 6.8 8 3.5 11M8.5 11h4" /></svg>
+    case 'prompt':
+      return <span className="ws-fp-pill-glyph">P</span>
+    case 'promptbox':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 1.8"><rect x="2.5" y="3" width="11" height="10" rx="2" /></svg>
+    case 'image':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="3.2" width="11" height="9.6" rx="1.8" /><circle cx="6" cy="6.5" r="1" fill="currentColor" stroke="none" /><path d="M3.5 11.5 6.6 8.4l2.2 2.1 1.6-1.5 2.1 2.5" /></svg>
+    case 'long':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="2.5" width="8" height="11" rx="1.6" /><path d="M8 5.2v5.6M6.4 6.8 8 5.2l1.6 1.6M6.4 9.2 8 10.8l1.6-1.6" /></svg>
+    case 'gallery':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3.5" width="8.5" height="9" rx="1.5" /><path d="M12.5 5v6M14.3 6.2v3.6" /></svg>
+    case 'video':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2.2" y="3.5" width="11.6" height="9" rx="1.8" /><path d="M6.8 6.2 10.2 8l-3.4 1.8V6.2z" fill="currentColor" stroke="none" /></svg>
+    case 'rule':
+    default:
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M2.5 8h11" /></svg>
+  }
+}
+
 function Editor({ articleId, block, number, layoutPreferences, palette, busy, isFirst, isLast, nextId, onInsertAfter, onDone }) {
   const [draft, setDraft] = React.useState(() => draftsFor(articleId).get(block.id) ?? { text: block.text, original: block.text })
   const storageFailed = useStudio(s => s.draftStorageFailed)
@@ -1733,10 +1768,37 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
                 </svg>
               </summary>
               <div className="ws-format-panel">
-                {insertFormats.map(group => <div className="ws-format-section" key={group.label} role="group" aria-label={group.label}>
-                  <span>{group.label}</span>
-                  {group.items.map(([id, label]) => <button type="button" key={id} onClick={() => format(id)}>{label}</button>)}
-                </div>)}
+                {insertFormats.map(group => {
+                  const kicker = group.label === '引用与提示' ? 'CALLOUTS' : group.label === '代码与提示词' ? 'CODE & PROMPT' : 'MEDIA'
+                  const cols3 = group.label === '引用与提示'
+                  return (
+                    <div className={`ws-format-section${cols3 ? ' is-cols-3' : ''}`} key={group.label} role="group" aria-label={group.label}>
+                      <div className="ws-fp-head">
+                        <span>{group.label}</span>
+                        <em>{kicker}</em>
+                      </div>
+                      <div className="ws-fp-grid">
+                        {group.items.map(([id, label]) => {
+                          const opensModal = ['prompt', 'promptbox', 'image', 'long', 'gallery', 'video'].includes(id)
+                          return (
+                            <button
+                              type="button"
+                              key={id}
+                              className={`ws-fp-item${id === 'rule' ? ' is-wide' : ''}`}
+                              onClick={() => format(id)}
+                            >
+                              <span className={`ws-fp-ico is-${id}`} aria-hidden="true">
+                                <InsertItemGlyph id={id} />
+                              </span>
+                              <span className="ws-fp-label">{label}</span>
+                              {opensModal ? <span className="ws-fp-arrow" aria-hidden="true">↗</span> : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </details>
           </> : null}
