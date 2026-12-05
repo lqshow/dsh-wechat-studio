@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from '../client/paper-model.js'
+import { modelLabel, nextFlaggedId, noteLabel, paperStatus, stackPaperAnnotations } from '../client/paper-model.js'
 
 const blk = (status, extra = {}) => ({ id: Math.random().toString(36).slice(2), text: 'x', check: status ? { status, ...extra } : undefined })
 const art = (o = {}) => ({ title: 'T', blocks: [blk()], zhuque: { round: 1 }, preflight: { counts: { blocking: 0 } }, ...o })
@@ -12,7 +12,7 @@ test('paperStatus: no blocks -> null', () => {
 test('paperStatus: flagged wins', () => {
   assert.deepEqual(
     paperStatus(art({ title: '', blocks: [blk('flag'), blk('flag'), blk('fixed')], ...bl(1) })),
-    { tone: 'bad', text: '2 段待处理', label: '2 段待处理，跳到下一处', action: 'next' },
+    { tone: 'bad', text: '标红 2 段', label: '标红 2 段，跳到下一处', action: 'next' },
   )
 })
 test('paperStatus: blocking', () => {
@@ -80,4 +80,18 @@ test('noteLabel', () => {
   assert.equal(noteLabel({ status: 'flag', level: 'suspect', source: 'api', score: 0.8 }), '疑似 AI · 80%')
   assert.equal(noteLabel({ status: 'flag', level: 'ai', source: 'api', score: 0.876 }), 'AI 特征 · 88%')
   assert.equal(noteLabel({ status: 'flag', level: 'suspect', source: 'pdf', score: 0.72 }), '疑似 AI · 报告 0.72')
+})
+test('纸边碰撞只顺延批注，后面的批注能回到自己的段落', () => {
+  assert.deepEqual(stackPaperAnnotations([
+    { anchor: 25, height: 90 },
+    { anchor: 60, height: 36 },
+    { anchor: 82, height: 42 },
+    { anchor: 300, height: 24 },
+  ]), [
+    { top: 25, bottom: 115 },
+    { top: 123, bottom: 159 },
+    { top: 167, bottom: 209 },
+    { top: 300, bottom: 324 },
+  ])
+  assert.deepEqual(stackPaperAnnotations([]), [])
 })

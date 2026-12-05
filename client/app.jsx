@@ -1,5 +1,6 @@
 import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown } from '../src/article.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, parseGalleryBlock } from '../src/gallery.js'
+import { parseH2Block } from '../src/section-subtitles.js'
 import magentaPreview from './assets/cover-styles/magenta.webp'
 import { COVER_PROVIDERS, providerFormats, COVER_RESOLUTIONS, MAX_COVER_COUNT } from '../src/cover-options.js'
 import classicPreview from './assets/cover-styles/classic.webp'
@@ -29,7 +30,7 @@ import { LayoutPanel, runSectionSubtitles } from './layout-panel.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MoreMenu, useKeepInView } from './style-row.jsx'
-import { modelLabel, nextFlaggedId, noteLabel, paperStatus } from './paper-model.js'
+import { modelLabel, nextFlaggedId, noteLabel, paperStatus, stackPaperAnnotations } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
 import { isQuickCaptureShortcut, prepDateline } from './prep-model.js'
@@ -162,22 +163,18 @@ function PaperGallery({ gallery, layoutStyle, palette }) {
   </div>
 }
 
-function BlockBody({ block, sectionNumber, articleId, layoutPreferences, palette, onEdit }) {
+function BlockBody({ block, articleId, layoutPreferences, palette, onEdit }) {
   const { kind, text } = block
   if (kind === 'code' && isSvgCardText(text)) return <SvgCardBlock articleId={articleId} block={block} layoutPreferences={layoutPreferences} />
   if (kind === 'code' && isVideoCardText(text)) return <VideoCardBlock text={text} layoutStyle={layoutPreferences?.style} palette={palette} onEdit={onEdit} />
   if (kind === 'heading') {
     const level = /^#+/.exec(text)[0].length
-    const heading = text.replace(/^#+\s+/, '')
-    if (level === 2 && sectionNumber) {
-      const number = String(sectionNumber).padStart(2, '0')
-      const [title, ...subtitle] = heading.split('|')
-      return <div className="ws-h ws-h2 ws-neo-heading">
-        <span className="ws-neo-heading-meta" aria-hidden="true"><b>{number}</b> {subtitle.join('|').trim() || `PART ${number}`}</span>
-        <span>{inline(title.trim().replace(/^(?:\d+[、.．]|\d+\s+|PART\s*\d+\s*[:：]?)\s*/i, '') || title)}</span>
-      </div>
-    }
-    return <div className={`ws-h ws-h${Math.min(level, 3)}`}>{inline(heading)}</div>
+    const h2 = parseH2Block(text)
+    const heading = h2?.title ?? text.replace(/^#+\s+/, '')
+    return <div className={`ws-h ws-h${Math.min(level, 3)}`}>
+      {inline(heading)}
+      {h2?.subtitle ? <small className="ws-paper-subtitle">{h2.subtitle}</small> : null}
+    </div>
   }
   if (kind === 'code') {
     const lines = text.split('\n')
@@ -610,7 +607,7 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
   </dialog>
 }
 
-function Editor({ articleId, block, number, sectionNumber, layoutPreferences, palette, busy, isFirst, isLast, nextId, onInsertAfter, onDone }) {
+function Editor({ articleId, block, number, layoutPreferences, palette, busy, isFirst, isLast, nextId, onInsertAfter, onDone }) {
   const [draft, setDraft] = React.useState(() => draftsFor(articleId).get(block.id) ?? { text: block.text, original: block.text })
   const storageFailed = useStudio(s => s.draftStorageFailed)
   const [preview, setPreview] = React.useState(false)
@@ -789,7 +786,7 @@ function Editor({ articleId, block, number, sectionNumber, layoutPreferences, pa
         </div>
       </div>
       {preview ? <div className="ws-editor-preview">{splitMarkdown(draft.text, { bodyOnly: true }).blocks.map((text, index) =>
-        <BlockBody key={index} sectionNumber={sectionNumber} layoutPreferences={layoutPreferences} palette={palette} block={{ kind: blockKind(text), text }} />)}</div> : (
+        <BlockBody key={index} layoutPreferences={layoutPreferences} palette={palette} block={{ kind: blockKind(text), text }} />)}</div> : (
         <textarea ref={ref} className="ws-edit" value={draft.text} aria-label={`编辑第 ${number} 段`} readOnly={saving}
           maxLength={20000} onChange={event => edit(event.target.value)} onPaste={pasteImage} />
       )}
@@ -823,7 +820,7 @@ function Editor({ articleId, block, number, sectionNumber, layoutPreferences, pa
   )
 }
 
-function Annotation({ block, job }) {
+function Annotation({ block, job, number }) {
   const check = block.check
   const compare = block.previousText != null ? <button type="button" className="ws-note-btn" onClick={() => setState({ dialog: 'block-revision', revisionBlockId: block.id })}>看改动</button> : null
   if ((job?.kind === 'fix' && job.target === block.id) || (job?.kind === 'fixall' && job.targets.includes(block.id))) return <div className="ws-note is-busy"><span className="ws-shimmer">正在改写这一段…</span></div>
@@ -833,7 +830,7 @@ function Annotation({ block, job }) {
   if (check.status === 'fixed') {
     return (
       <div className="ws-note">
-        <p className="ws-note-title">已改写，等下一轮检测</p>
+        <p className="ws-note-title">第 {number} 段 · 已改写，待复测</p>
         {compare || block.hasPrev ? <div className="ws-note-actions">{compare}{block.hasPrev ? <button type="button" className="ws-note-btn" onClick={() => act('block/revert', { blockId: block.id })}>退回上一版</button> : null}</div> : null}
       </div>
     )
@@ -841,7 +838,7 @@ function Annotation({ block, job }) {
   if (check.status !== 'flag') return compare
   return (
     <div className="ws-note is-flag">
-      <p className="ws-note-title">{noteLabel(check)}</p>
+      <p className="ws-note-title">第 {number} 段 · {noteLabel(check)}</p>
       {check.worse ? <p className="ws-note-text">改完分数反而升了，建议退回上一版的写法。</p>
         : check.fixes >= 2 ? <p className="ws-note-text">这一段已经改过两轮。建议你用自己平时说话的方式重说一遍，点正文就能直接改。</p>
         : check.source !== 'api' && check.score < 0.6 ? <p className="ws-note-text">0.5–0.6 是噪声带，每次重测都会浮动，可以不改。</p> : null}
@@ -920,9 +917,11 @@ function PaperTitle({ article, busy, chars }) {
   )
   return (
     <>
-      <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
-        title="点击编辑标题" onClick={start}>{article.title || '还没有标题'}</button></h1>
-      {chars != null ? <span className="ws-pp-paper-meta">{chars.toLocaleString()} 字 · 约 {readMinutes(chars)} 分钟读完</span> : null}
+      <div className="ws-paper-title-head">
+        <h1 className="ws-title"><button type="button" className="ws-title-button" disabled={busy}
+          title="点击编辑标题" onClick={start}>{cleanDisplayTitle(article.title) || '还没有标题'}</button></h1>
+        {chars != null ? <span className="ws-pp-paper-meta">{chars.toLocaleString()} 字 · 约 {readMinutes(chars)} 分钟读完</span> : null}
+      </div>
     </>
   )
 }
@@ -1105,7 +1104,44 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
   )
 }
 
+// Keep annotations in their own column. Only the tail of the scroll area can grow.
+function usePaperAnnotations(wrapRef) {
+  React.useLayoutEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    const notes = [...wrap.querySelectorAll(':scope > .ws-row > .ws-margin > *')]
+    if (!notes.length) {
+      wrap.style.removeProperty('--paper-note-tail')
+      return
+    }
+    const rows = [...wrap.children]
+    const layout = () => {
+      if (getComputedStyle(notes[0]).position !== 'absolute') {
+        wrap.style.removeProperty('--paper-note-tail')
+        return
+      }
+      const measurements = notes.map(note => ({
+        anchor: note.parentElement.getBoundingClientRect().top,
+        height: note.offsetHeight,
+      }))
+      const tail = rows.at(-1).getBoundingClientRect().bottom
+      const placements = stackPaperAnnotations(measurements)
+      for (const [index, note] of notes.entries()) {
+        note.style.setProperty('--paper-note-offset', `${placements[index].top - measurements[index].anchor}px`)
+      }
+      wrap.style.setProperty('--paper-note-tail', `${Math.max(0, Math.ceil(placements.at(-1).bottom - tail))}px`)
+    }
+    layout()
+    const observer = new ResizeObserver(layout)
+    observer.observe(wrap)
+    for (const node of [...rows, ...notes]) observer.observe(node)
+    return () => observer.disconnect()
+  })
+}
+
 function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) {
+  const wrapRef = React.useRef(null)
+  usePaperAnnotations(wrapRef)
   const editing = useStudio(s => s.editing)
   const job = article.job
   const pending = useStudio(s => s.pending)
@@ -1113,14 +1149,14 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
   React.useEffect(() => { setInsertingAfter(null) }, [article.id])
   if (job?.kind === 'draft') {
     return (
-      <div className="ws-sheet-wrap">
+      <div ref={wrapRef} className="ws-sheet-wrap">
         <div className="ws-row"><div className="ws-sheet is-first is-last"><p className="ws-live">{job.text || <span className="ws-shimmer">正在写正文…</span>}</p></div><div className="ws-margin" /></div>
       </div>
     )
   }
   if (!article.blocks.length) {
     return (
-      <div className="ws-sheet-wrap is-neo">
+      <div ref={wrapRef} className="ws-sheet-wrap is-neo">
         <div className="ws-row">
           <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={Boolean(job || pending)} /></div>
           <div className="ws-margin" />
@@ -1134,26 +1170,24 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
       </div>
     )
   }
-  let sectionNumber = 0
   const busy = Boolean(job || pending)
   return (
-    <div className="ws-sheet-wrap is-neo">
+    <div ref={wrapRef} className="ws-sheet-wrap is-neo">
       <div className="ws-row">
         <div className="ws-sheet is-first"><PaperTitle key={article.id} article={article} chars={chars} busy={busy} /></div>
         <div className="ws-margin" />
       </div>
       {article.blocks.map((block, index) => {
-        const headingNumber = block.kind === 'heading' && /^##\s/.test(block.text) ? ++sectionNumber : undefined
         const flagged = block.check?.status === 'flag'
         const searchHit = searchMatchedIds?.has(block.id)
         return (
           <React.Fragment key={block.id}>
             <div className={`ws-row ${reviewTarget === block.id ? 'is-review-target' : ''} ${reviewPulse === block.id ? 'is-review-pulse' : ''} ${searchHit ? 'is-search-hit' : ''}`} id={`ws-review-${article.id}-${block.id}`}>
-              <div className={`ws-sheet ${flagged ? 'is-flag' : ''}`}>
+              <div className={`ws-sheet${flagged ? ' is-flag' : ''}${block.kind === 'heading' ? ' is-heading' : ''}`}>
                 {editing === block.id ? <span className="ws-no" aria-hidden="true">{index + 1}</span> :
                   <button type="button" className="ws-no ws-edge-edit" aria-label={`编辑第 ${index + 1} 段`} disabled={busy}
                     onClick={() => openParagraph(article.id, block.id)}><span>{index + 1}</span><span aria-hidden="true">✎</span></button>}
-                {editing === block.id ? <Editor key={block.id} articleId={article.id} block={block} number={index + 1} sectionNumber={headingNumber} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} busy={busy}
+                {editing === block.id ? <Editor key={block.id} articleId={article.id} block={block} number={index + 1} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} busy={busy}
                   isFirst={index === 0} isLast={index === article.blocks.length - 1}
                   nextId={article.blocks[index + 1]?.id}
                   onInsertAfter={targetId => {
@@ -1171,9 +1205,9 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
                   requestAnimationFrame(() => document.getElementById(`ws-review-${article.id}-${block.id}`)?.querySelector('.ws-block')?.focus({ preventScroll: true }))
                 }} />
                   : isSvgCardText(block.text) ? <div className="ws-block ws-svg-block">
-                    <BlockBody block={block} sectionNumber={headingNumber} articleId={article.id} layoutPreferences={article.effectiveLayoutPreferences} />
+                    <BlockBody block={block} articleId={article.id} layoutPreferences={article.effectiveLayoutPreferences} />
                   </div> : isVideoCardText(block.text) ? <div className="ws-block ws-svg-block">
-                    <BlockBody block={block} sectionNumber={headingNumber} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette}
+                    <BlockBody block={block} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette}
                       onEdit={busy ? null : () => setState({
                         videoCardModal: {
                           card: { id: 'video', start: 0, end: block.text.length, selection: block.text },
@@ -1193,11 +1227,11 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
                       })} />
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
                   </div> : <button type="button" className="ws-block" disabled={busy} title="点一下直接改这一段" onClick={() => openParagraph(article.id, block.id)}>
-                    <BlockBody block={block} sectionNumber={headingNumber} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} />
+                    <BlockBody block={block} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} />
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
                   </button>}
               </div>
-              <div className="ws-margin"><Annotation block={block} job={job} /></div>
+              <div className="ws-margin"><Annotation block={block} job={job} number={index + 1} /></div>
             </div>
             {insertingAfter === block.id ? (
               <div className="ws-row">
@@ -1440,7 +1474,7 @@ function ChatPane({ article }) {
   const lastUndoable = article.canUndo ? article.chat.findLastIndex(turn => turn.undoable) : -1
   return (
     <section className="ws-chat" aria-label="改稿对话">
-      <h2 className="ws-pane-title">改稿</h2>
+      <h2 className="ws-pane-title">改稿对话</h2>
       <div className="ws-chat-list" ref={listRef}>
         {article.chat.length ? null : (
           <p className="ws-muted">
@@ -2180,7 +2214,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
 
 const SIDE_TABS = [['article', '文章'], ['images', '配图'], ['quality', '质检']]
 
-function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
+function SidePane({ article, tab, onTab, tabId, steps, onStep, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
   const pendingCount = flagged + retest + (article.preflight?.counts?.blocking ?? 0)
   return <aside className="ws-side" aria-label="稿面工具">
     <div className="ws-side-tabs">
@@ -2200,6 +2234,7 @@ function SidePane({ article, tab, onTab, tabId, flagged, retest, ready, reviewTa
         </button>)}
       </SlidingTabs>
     </div>
+    <ReadinessSeals steps={steps} size="sm" onSelect={onStep} />
     {SIDE_TABS.map(([id]) => <div key={id} role="tabpanel" id={tabId + '-panel-' + id}
       aria-labelledby={tabId + '-' + id} className={`ws-side-content ${id === 'images' ? 'ws-images-panel' : ''}`} hidden={tab !== id} tabIndex={0}>
       {id === 'article' ? <ArticleInfoPane article={article} cloudinaryReady={cloudinaryReady} /> : id === 'images' ? <>
@@ -3035,8 +3070,9 @@ function PaperModule({ data }) {
   const [searchCase, setSearchCase] = React.useState(false)
   const [searchIdx, setSearchIdx] = React.useState(0)
   const sideTabId = React.useId()
+  const mainRef = React.useRef(null)
   const article = data.current
-  const chars = data.articles.find(item => item.id === article.id)?.chars
+  const draft = data.articles.find(item => item.id === article?.id)
   React.useEffect(() => () => clearTimeout(pulseTimer.current), [])
   React.useEffect(() => {
     setSearchOpen(false)
@@ -3084,6 +3120,18 @@ function PaperModule({ data }) {
   if (!article) return <Empty model={data.model} />
   const sideTab = side?.articleId === article.id ? side.tab : 'article'
   const selectSideTab = tab => setSide({ articleId: article.id, tab })
+  const selectStep = ({ target }) => {
+    if (target.view === 'layout') {
+      openArticleView(article, 'layout')
+      requestAnimationFrame(() => document.getElementById(sideTabId + '-layout')?.focus())
+    } else if (target.sideTab) {
+      selectSideTab(target.sideTab)
+    } else {
+      const first = mainRef.current?.querySelector('button.ws-block:not(:disabled), textarea.ws-edit, .ws-blank-draft-actions button:not(:disabled)')
+      first?.focus({ preventScroll: true })
+      first?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
+    }
+  }
   const openQuality = () => {
     if (view !== 'paper') openArticleView(article, 'paper')
     selectSideTab('quality')
@@ -3140,13 +3188,13 @@ function PaperModule({ data }) {
     <>
       <header className="ws-top" data-window-drag="">
         <nav className="ws-crumb" aria-label="当前位置"><button type="button" className="ws-link" onClick={() => setState({ paperHome: true })}>稿面</button><span aria-hidden="true">/</span><Switcher data={data} /></nav>
-        {status ? <button type="button" className="ws-pp-status" aria-label={status.label} onClick={openStatus}><i className={`ws-pp-dot is-${status.tone}`} aria-hidden="true" />{status.text}</button> : null}
+        {status ? <button type="button" className="ws-pp-status" data-tone={status.tone} aria-label={status.label} onClick={openStatus}><i className={`ws-pp-dot is-${status.tone}`} aria-hidden="true" />{status.text}</button> : null}
         {view === 'paper' && article.blocks.length ? <ResumeButton key={`resume:${article.id}`} article={article} onJump={jumpToReview} /> : null}
         <UnsavedParagraphs key={`unsaved:${article.id}`} article={article} />
         <span className="ws-grow" />
         <SlidingTabs activeKey={view} className="ws-tabs is-refined" role="tablist" aria-label="视图">
           <button type="button" role="tab" aria-selected={view === 'paper'} className={view === 'paper' ? 'is-on' : ''} onClick={() => openArticleView(article, 'paper')}>稿面</button>
-          <button type="button" role="tab" aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
+          <button type="button" role="tab" id={sideTabId + '-layout'} aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
           <button type="button" role="tab" aria-selected={view === 'derive'} className={view === 'derive' ? 'is-on' : ''} onClick={() => setState({ view: 'derive', editing: null })}>一稿多发{hasUnsavedDeriveDrafts(article.id, deriveDrafts) ? <i className="ws-derive-tab-dot" aria-label="有未保存修改" /> : null}</button>
         </SlidingTabs>
         {view === 'paper' && article.blocks.length ? <PaperOutline key={`outline:${article.id}`} article={article} onJump={jumpToReview} /> : null}
@@ -3183,13 +3231,13 @@ function PaperModule({ data }) {
           <button type="button" className="ws-icon-btn" aria-label="关闭提示" onClick={() => act('notice/clear', {}, { quiet: true })}><Icon name="close" size={14} /></button>
         </div>
       ) : null}
-      <div className={`ws-body ${view !== 'paper' ? 'no-chat' : !chatOpen ? 'is-chat-collapsed' : ''}`}>
+      <div className={`ws-body ${view !== 'paper' ? 'no-chat' : chatOpen ? 'ws-paper-body' : 'ws-paper-body is-chat-collapsed'}`}>
         {view === 'paper' ? (
           <div className="ws-chat-shell" aria-hidden={!chatOpen || undefined} inert={!chatOpen ? '' : undefined}>
             <ChatPane article={article} />
           </div>
         ) : null}
-        <main className="ws-main">
+        <main className="ws-main" ref={mainRef}>
           {view === 'paper' && searchOpen ? (
             <PaperSearchBar
               article={article}
@@ -3206,9 +3254,9 @@ function PaperModule({ data }) {
           ) : null}
           {view === 'layout' ? <LayoutView article={article} brand={data.brand} mp={data.mp} />
             : view === 'derive' ? <DeriveView article={article} brand={data.brand} />
-              : <Paper article={article} chars={chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
+              : <Paper article={article} chars={draft?.chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
         </main>
-        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
+        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} steps={resolveHeroPlan(draft).steps} onStep={selectStep} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
       </div>
     </>
   )
