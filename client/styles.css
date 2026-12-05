@@ -8584,23 +8584,35 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
 .ws-root[data-ui-skin="editorial"] .ws-prep-bag-list > li { display: flex; }
 .ws-root[data-ui-skin="editorial"] .ws-prep-bag {
   position: relative; flex: 1; display: flex; flex-direction: column; gap: 10px;
-  min-height: 184px; padding: 22px 20px 16px; border: 1px solid var(--line); border-radius: 0;
-  background: var(--card); transition: border-color var(--dur-fast) var(--ease-out);
+  min-height: 184px; padding: 22px 20px 16px; border: 1px solid var(--line); border-radius: 0 3px 3px 3px;
+  background: var(--card);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.ws-root[data-ui-skin="editorial"] .ws-prep-bag:hover { background: var(--card); border-color: var(--ink3); }
+.ws-root[data-ui-skin="editorial"] .ws-prep-bag:hover {
+  background: var(--card); border-color: var(--ink3);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 7%, transparent);
+  transform: translateY(-1px);
+}
 .ws-root[data-ui-skin="editorial"] .ws-prep-bag.is-drop { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .ws-root[data-ui-skin="editorial"] .ws-prep-bag::before {
-  content: attr(data-tab); position: absolute; top: -23px; left: -1px; height: 23px; padding: 0 14px;
+  content: attr(data-tab); position: absolute; top: -22px; left: -1px; height: 23px; padding: 0 14px;
   display: flex; align-items: center; font-family: var(--dh-serif); font-size: 12px; letter-spacing: .2em;
   color: var(--ink2); background: var(--card); border: 1px solid var(--line); border-bottom: 0;
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 100%, 0 100%);
+  border-radius: 3px 6px 0 0;
+  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
+.ws-root[data-ui-skin="editorial"] .ws-prep-bag:hover::before { border-color: var(--ink3); color: var(--ink); }
 .ws-root[data-ui-skin="editorial"] .ws-prep-bag.is-sponsored {
   border-color: var(--kraft-line);
   background: linear-gradient(180deg, color-mix(in srgb, var(--kraft) 55%, var(--card)) 0, var(--card) 72px);
 }
 .ws-root[data-ui-skin="editorial"] .ws-prep-bag.is-sponsored::before {
-  background: var(--kraft); border-color: var(--kraft-line); color: var(--dh-terracotta); font-weight: 600;
+  background: color-mix(in srgb, var(--kraft) 55%, var(--card)); border-color: var(--kraft-line);
+  color: var(--dh-terracotta); font-weight: 600;
+}
+.ws-root[data-ui-skin="editorial"] .ws-prep-bag.is-sponsored:hover,
+.ws-root[data-ui-skin="editorial"] .ws-prep-bag.is-sponsored:hover::before {
+  border-color: color-mix(in srgb, var(--dh-terracotta) 50%, var(--kraft-line));
 }
 .ws-root[data-ui-skin="editorial"] .ws-prep-stamp {
   position: absolute; top: 16px; right: 16px; width: 44px; height: 44px;
