@@ -122,7 +122,7 @@ export function CaptureBox({
             {bags.map(bag => <option key={bag.id} value={bag.id}>{bagLabel(bag)}</option>)}
           </select>
         </label>
-        <span className="ws-prep-cap-hint" aria-hidden="true">⏎ 记下</span>
+        <span className="ws-prep-cap-hint" aria-hidden="true">Shift+⏎ 换行</span>
         <button
           type="button"
           className="ws-prep-cap-submit"
