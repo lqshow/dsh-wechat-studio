@@ -26,7 +26,7 @@ test('每个模块页眉、左侧栏与非文章页顶部拖拽条都标记 data
   assert.match(prep, /<EditorialMasthead[\s\S]*?title="备稿"[\s\S]*?\bdrag\b/)
   assert.match(sched, /<EditorialMasthead[\s\S]*?title="排期"[\s\S]*?\bdrag\b/)
   assert.match(insights, /<EditorialMasthead[\s\S]*?title="复盘"[\s\S]*?\bdrag\b/)
-  assert.match(skills, /<header className="ws-sk-top" data-window-drag="">/)
+  assert.match(skills, /<EditorialMasthead[\s\S]*?title="技能"[\s\S]*?\bdrag\b/)
 })
 
 test('顶部拖拽条保持原有留白视觉并保护交互控件与抽屉不被拖拽吞掉', async () => {

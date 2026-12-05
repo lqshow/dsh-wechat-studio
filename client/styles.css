@@ -8796,3 +8796,40 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
   align-self: flex-start; min-height: 30px; padding: 0 13px; font-size: 12.5px;
   background: var(--card); border: 1px solid var(--line); color: var(--ink);
 }
+
+/* ---------- Phase 4 / Task 13：技能页（风格标本 + 十枚活字方印） ---------- */
+.ws-sk > .ws-ed-masthead { align-items: center; }
+.ws-sk > .ws-ed-masthead > :first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
+.ws-sk-section { margin-top: 32px; }
+.ws-sk-seal { display: none; }
+.ws-sk-skill-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+.ws-root[data-ui-skin="editorial"] .ws-sk-page { background-image: var(--ws-paper-grain); }
+.ws-root[data-ui-skin="editorial"] .ws-sk-head > h2 { font-family: var(--dh-serif); font-size: 16px; letter-spacing: .2em; }
+.ws-root[data-ui-skin="editorial"] .ws-sk-section .ws-btn,
+.ws-root[data-ui-skin="editorial"] .ws-sk-section .ws-btn.is-primary {
+  border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--ink); font-weight: 500;
+}
+.ws-root[data-ui-skin="editorial"] .ws-sk-section .ws-btn:hover:not(:disabled) {
+  border-color: var(--ink3); background: var(--card); opacity: 1;
+}
+.ws-root[data-ui-skin="editorial"] .ws-sk-list {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 44px;
+  border-top: 1px solid var(--line); margin-top: 12px;
+}
+.ws-root[data-ui-skin="editorial"] .ws-sk-skill {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding: 13px 0; border-bottom: 1px solid var(--hair);
+}
+.ws-root[data-ui-skin="editorial"] .ws-sk-seal {
+  display: grid; place-items: center; width: 34px; height: 34px;
+  font-style: normal; font-family: var(--dh-serif); font-size: 16px; font-weight: 700;
+  color: var(--ink); border: 1.5px solid var(--ink); border-radius: 3px;
+}
+.ws-root[data-ui-skin="editorial"] .ws-sk-skill.is-mine .ws-sk-seal {
+  color: var(--dh-terracotta); border-color: var(--dh-terracotta); background: var(--cinnabar-soft);
+}
+.ws-root[data-ui-skin="editorial"] .ws-sk-skill-user { color: var(--dh-terracotta); font-weight: 500; }
+@container (max-width: 720px) {
+  .ws-root[data-ui-skin="editorial"] .ws-sk-list { grid-template-columns: minmax(0, 1fr); }
+}

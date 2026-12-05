@@ -1,31 +1,35 @@
 import React from 'react'
 import { CustomCoverStyleCard } from './custom-cover-style.jsx'
 import { CustomInlineStyleCard } from './custom-inline-style.jsx'
-import { builtinSummary, SKILL_INFO, skillsOverview } from './skills-model.js'
+import { EditorialColophon, EditorialMasthead } from './editorial-chrome.jsx'
+import { builtinSummary, SKILL_INFO } from './skills-model.js'
 import { copyText, loadSkills, loadStyleProfile, useStudio } from './state.js'
 import { WritingStyleCard } from './writing-style.jsx'
 
+const SKILL_GLYPHS = {
+  writer: '写',
+  headline: '题',
+  humanizer: '去',
+  zhuque: '朱',
+  banner: '幅',
+  cover: '封',
+  'inline-diagram': '图',
+  'wechat-svg-cards': '卡',
+  'repurpose-thread': '串',
+  'repurpose-xhs': '书',
+}
+
 export function SkillsView() {
+  const data = useStudio(s => s.data)
   const skills = useStudio(s => s.skills)
-  const style = useStudio(s => s.style)
-  const coverStyles = useStudio(s => s.coverStyles)
-  const inlineStyles = useStudio(s => s.inlineStyles)
   React.useEffect(() => {
     void loadSkills()
     void loadStyleProfile()
   }, [])
-  const overview = style ? skillsOverview({ style, coverStyles, inlineStyles }) : null
   return (
-    <main className="ws-page">
+    <main className="ws-page ws-sk-page">
       <div className="ws-sk">
-        <header className="ws-sk-top" data-window-drag="">
-          <div className="ws-pagehead"><b>技能</b><span>决定 AI 怎么写、怎么画</span></div>
-        </header>
-        <section className="ws-sk-summary" aria-label="概况">
-          {overview
-            ? <h1 className="ws-sk-headline">{overview.lead}<br /><span>{overview.rest}</span></h1>
-            : <span className="ws-shimmer">正在读取…</span>}
-        </section>
+        <EditorialMasthead title="技能" meta="决定 AI 怎么写、怎么画" drag />
         <section className="ws-sk-section" aria-label="你的风格">
           <div className="ws-sk-head">
             <h2>你的风格</h2>
@@ -36,13 +40,14 @@ export function SkillsView() {
           <CustomInlineStyleCard />
         </section>
         <BuiltinSkills skills={skills} />
+        <EditorialColophon name={data?.colophonName} />
       </div>
     </main>
   )
 }
 
 function BuiltinSkills({ skills }) {
-  const [open, setOpen] = React.useState(false)
+  const [open, setOpen] = React.useState(true)
   const listId = React.useId()
   const ready = !!(skills && !skills.error)
   const summary = ready ? builtinSummary(skills.skills) : null
@@ -65,15 +70,23 @@ function BuiltinSkills({ skills }) {
       {expanded ? (
         <div id={listId}>
           <ul className="ws-sk-list">
-            {skills.skills.filter(Boolean).map(item => (
-              <li className="ws-sk-skill" key={item.name}>
-                <span className="ws-sk-skill-name">{SKILL_INFO[item.name]?.name ?? item.name}</span>
-                <span className="ws-sk-skill-use">{SKILL_INFO[item.name]?.use}</span>
-                {item.source === 'user' ? <span className="ws-sk-skill-user">你的版本</span>
-                  : item.source === 'missing' ? <span className="ws-sk-skill-missing">缺失</span>
-                    : <code className="ws-sk-skill-path">{item.displayPath ?? `${item.name}.md`}</code>}
-              </li>
-            ))}
+            {skills.skills.filter(Boolean).map(item => {
+              const info = SKILL_INFO[item.name]
+              const displayName = info?.name ?? item.name
+              const glyph = SKILL_GLYPHS[item.name] ?? Array.from(displayName)[0] ?? '技'
+              return (
+                <li className={`ws-sk-skill${item.source === 'user' ? ' is-mine' : ''}`} key={item.name}>
+                  <i className="ws-sk-seal" aria-hidden="true">{glyph}</i>
+                  <span className="ws-sk-skill-copy">
+                    <span className="ws-sk-skill-name">{displayName}</span>
+                    {info?.use ? <span className="ws-sk-skill-use">{info.use}</span> : null}
+                  </span>
+                  {item.source === 'user' ? <span className="ws-sk-skill-user">你的版本</span>
+                    : item.source === 'missing' ? <span className="ws-sk-skill-missing">缺失</span>
+                      : <code className="ws-sk-skill-path">{item.displayPath ?? `${item.name}.md`}</code>}
+                </li>
+              )
+            })}
           </ul>
           <p className="ws-sk-foot">
             <span>想换成你自己的版本：把同名文件放进</span>
