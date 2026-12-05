@@ -433,13 +433,24 @@ export function CustomCoverStyleWizard() {
     }
   }
 
+  const canCloseNow = !busy || ((busy === 'analyze' || busy === 'refine') && Boolean(getState().collabWatch))
+  const saveDisabled = Boolean(busy) || !draft.name.trim() || !draft.description.trim() || slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots
+  const previewCaption = testTitle.trim() || DEFAULT_TEST_COVER_TITLE
+  const saveThumbNote = draft.previewDraftToken
+    ? '保存后将使用当前试生成的样图作为风格缩略图。'
+    : draft.referenceImages.length > 0
+      ? '可跳过试生成直接保存，将用第 1 张参考图自动裁切为 21:9 缩略图。'
+      : mode === 'edit' && draft.previewUrl
+        ? '未重新试生成时，保存将保留原有预览缩略图。'
+        : '也可跳过试生成直接保存，列表将先展示文字预览卡。'
+
   return (
     <div
       className={`ws-scrim${closing ? ' is-closing' : ''}`}
       onMouseDown={event => { if (event.target === event.currentTarget) handleClose() }}
     >
       <section
-        className="ws-dialog ws-custom-cover-wizard"
+        className="ws-dialog ws-ccw"
         role="dialog"
         aria-modal="true"
         aria-label={mode === 'edit' ? '编辑自定义封面风格' : '新建自定义封面风格'}
@@ -451,359 +462,470 @@ export function CustomCoverStyleWizard() {
           void addFiles(files)
         }}
       >
-        <div className="ws-dialog-head">
-          <div>
-            <h2 className="ws-dialog-title">
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 className="ws-ccw-title">
               {mode === 'edit' ? '编辑自定义封面风格' : '新建自定义封面风格'}
             </h2>
-            <p className="ws-muted ws-small">
-              {step === 1 ? '第 1 / 2 步 · 上传参考封面图或描述风格诉求' : '第 2 / 2 步 · 试生成样图、微调并保存'}
-            </p>
+            <ol className="ws-ccw-stepper" aria-label="创建步骤">
+              <li className={step === 1 ? 'is-now' : 'is-done'}>
+                <button
+                  type="button"
+                  aria-current={step === 1 ? 'step' : undefined}
+                  disabled={step === 1 || Boolean(busy)}
+                  onClick={() => setStep(1)}
+                >
+                  <em>01</em>
+                  <span>采风拆解</span>
+                </button>
+              </li>
+              <li className="ws-ccw-step-sep" aria-hidden="true" />
+              <li className={step === 2 ? 'is-now' : ''}>
+                <button
+                  type="button"
+                  aria-current={step === 2 ? 'step' : undefined}
+                  disabled={step === 2 || !draft.template || Boolean(busy)}
+                  onClick={() => setStep(2)}
+                >
+                  <em>02</em>
+                  <span>校样与微调</span>
+                </button>
+              </li>
+            </ol>
           </div>
-          <button type="button" className="ws-icon-btn" disabled={Boolean(busy) && !((busy === 'analyze' || busy === 'refine') && Boolean(getState().collabWatch))} aria-label="关闭" onClick={handleClose}>
-            ✕
+          <button
+            type="button"
+            className="ws-icon-btn ws-ccw-close"
+            disabled={!canCloseNow}
+            aria-label="关闭"
+            onClick={handleClose}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
           </button>
-        </div>
+        </header>
 
         {loading ? (
-          <div className="ws-center ws-custom-cover-loading">
+          <div className="ws-center ws-ccw-loading">
             <span className="ws-shimmer">正在读取自定义风格详情…</span>
           </div>
         ) : step === 1 ? (
-          <form key="cover-step-1" className={`ws-custom-cover-step ${stepClass}`} onSubmit={onAnalyze}>
-            <div className="ws-custom-cover-section">
-              <div className="ws-style-field-head">
-                <span>参考封面图（可选，最多 {CUSTOM_COVER_STYLE_LIMITS.maxReferenceImages} 张）</span>
-                <small className="ws-muted">支持点击选择、拖拽或 ⌘V 粘贴</small>
-              </div>
-              {visionSupport === false ? (
-                <p className="ws-warn ws-small" role="status">
-                  当前文本模型不支持识图，如需模仿参考图请先在右上角切换支持视觉的多模态模型；或移除图片仅用下方文字诉求创建。
-                </p>
-              ) : null}
-              <div
-                className={`ws-ref-dropzone ${dragOver ? 'is-over' : ''}`}
-                onDragOver={e => { e.preventDefault(); setDragOver(true) }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={e => {
-                  e.preventDefault()
-                  setDragOver(false)
-                  void addFiles(e.dataTransfer?.files)
-                }}
-              >
-                <div className="ws-ref-thumbs">
-                  {draft.referenceImages.map((src, idx) => (
-                    <figure className="ws-ref-thumb" key={`${idx}-${src.slice(0, 32)}`}>
-                      <img src={src} alt={`参考图 ${idx + 1}`} />
-                      <button
-                        type="button"
-                        aria-label={`移除参考图 ${idx + 1}`}
-                        onClick={() => patchDraft(prev => ({
-                          ...prev,
-                          referenceImages: prev.referenceImages.filter((_, i) => i !== idx),
-                        }))}
-                      >
-                        ×
-                      </button>
-                    </figure>
-                  ))}
-                  {draft.referenceImages.length < CUSTOM_COVER_STYLE_LIMITS.maxReferenceImages ? (
-                    <button
-                      type="button"
-                      className="ws-ref-add"
-                      disabled={Boolean(busy)}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      {busy === 'compress' ? '压缩中…' : '+ 上传参考图'}
-                    </button>
-                  ) : null}
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  multiple
-                  hidden
-                  onChange={e => {
-                    void addFiles(e.target.files)
-                    e.target.value = ''
-                  }}
-                />
-              </div>
-            </div>
-
-            <label className="ws-field">
-              <span className="ws-style-field-head">
-                <span>风格诉求（可选）</span>
-                <small className="ws-muted">{draft.userRequirement.length} / {CUSTOM_COVER_STYLE_LIMITS.maxRequirement}</small>
-              </span>
-              <textarea
-                rows={4}
-                maxLength={CUSTOM_COVER_STYLE_LIMITS.maxRequirement}
-                value={draft.userRequirement}
-                placeholder="描述想要的色调、排版构图、大标题字体气质、是否放博主本人、画面禁忌等（例如：黑金科技杂志风、居中特粗宋体大字、不要人物出镜）"
-                onChange={e => patchDraft({ userRequirement: e.target.value })}
-              />
-            </label>
-
-            <div className="ws-dialog-foot">
-              {draft.template ? (
-                <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={() => setStep(2)}>返回编辑草稿</button>
-              ) : null}
-              <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={handleClose}>取消</button>
-              <button
-                type="submit"
-                className="ws-btn is-primary"
-                disabled={Boolean(busy) || (!draft.referenceImages.length && !draft.userRequirement.trim()) || (draft.referenceImages.length > 0 && visionSupport === false)}
-              >
-                {busy === 'analyze' ? '正在拆解风格…' : 'AI 拆解风格方案'}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <div key="cover-step-2" className={`ws-custom-cover-step ws-custom-cover-step2 ${stepClass}`}>
-            <div className="ws-custom-cover-columns">
-              <div className="ws-custom-cover-left">
-                <label className="ws-field">
-                  <span className="ws-style-field-head">
-                    <span>风格名称</span>
-                    <small className="ws-muted">{draft.name.length} / {CUSTOM_COVER_STYLE_LIMITS.maxName}</small>
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={CUSTOM_COVER_STYLE_LIMITS.maxName}
-                    value={draft.name}
-                    disabled={busy === 'refine'}
-                    placeholder="例如：黑金杂志风"
-                    onChange={e => patchDraft({ name: e.target.value })}
-                  />
-                </label>
-
-                <label className="ws-field">
-                  <span className="ws-style-field-head">
-                    <span>一句话简介</span>
-                    <small className="ws-muted">{draft.description.length} / {CUSTOM_COVER_STYLE_LIMITS.maxDescription}</small>
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={CUSTOM_COVER_STYLE_LIMITS.maxDescription}
-                    value={draft.description}
-                    disabled={busy === 'refine'}
-                    placeholder="显示在封面风格列表底部，概括画面和适用场景"
-                    onChange={e => patchDraft({ description: e.target.value })}
-                  />
-                </label>
-
-                <label className="ws-check ws-custom-cover-portrait-toggle">
-                  <input
-                    type="checkbox"
-                    checked={draft.usePortrait}
-                    disabled={busy === 'refine'}
-                    onChange={e => patchDraft({
-                      usePortrait: e.target.checked,
-                      useStyleReference: e.target.checked ? false : draft.useStyleReference,
-                    })}
-                  />
-                  <span>包含博主本人出镜（自动使用「设置 · 封面生成」中的人物参考照与服装设定）</span>
-                </label>
-
-                {canUseStyleReference(draft) ? (
-                  <label className="ws-check ws-custom-cover-portrait-toggle">
-                    <input
-                      type="checkbox"
-                      checked={draft.useStyleReference}
-                      disabled={busy === 'refine'}
-                      onChange={e => patchDraft({ useStyleReference: e.target.checked })}
-                    />
-                    <span>生图时携带该参考图作为风格参考（默认关闭；仅单张参考图且文字难以还原特殊纹理时按需开启）</span>
-                  </label>
-                ) : null}
-
-                {portraitMismatch ? (
-                  <p className="ws-warn ws-small" role="status">
-                    {draft.usePortrait
-                      ? '当前模板尚未包含 [[SUBJECT]] 或 [[人物]] 占位符，可用下方「AI 微调模板」补入人物构图，或展开高级模板手动添加。'
-                      : '当前已关闭博主出镜，但模板中仍含 [[SUBJECT]] / [[人物]] 占位符，建议用「AI 微调模板」移除或展开模板手改。'}
-                  </p>
-                ) : null}
-
-                <div className="ws-custom-cover-refine">
-                  <div className="ws-style-field-head">
-                    <span>自然语言微调</span>
-                    <small className="ws-muted">基于当前最新编辑内容微调</small>
+          <form key="cover-step-1" className={`ws-ccw-form ${stepClass}`} onSubmit={onAnalyze}>
+            <div className="ws-ccw-step1-body">
+              <div className="ws-ccw-step1-shell">
+                <section className="ws-ccw-block">
+                  <div className="ws-ccw-block-head">
+                    <h3>参考封面图</h3>
+                    <span>最多 {CUSTOM_COVER_STYLE_LIMITS.maxReferenceImages} 张 · 支持点击、拖拽或 ⌘V 粘贴</span>
                   </div>
-                  <div className="ws-custom-cover-refine-row">
+                  {visionSupport === false ? (
+                    <p className="ws-ccw-callout is-warn" role="status">
+                      当前文本模型不支持识图，如需模仿参考图请先在右上角切换支持视觉的多模态模型；或移除图片仅用下方文字诉求创建。
+                    </p>
+                  ) : null}
+                  <div
+                    className={`ws-ccw-dropzone${dragOver ? ' is-over' : ''}`}
+                    onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+                    onDragLeave={() => setDragOver(false)}
+                    onDrop={e => {
+                      e.preventDefault()
+                      setDragOver(false)
+                      void addFiles(e.dataTransfer?.files)
+                    }}
+                  >
+                    <div className="ws-ccw-ref-grid">
+                      {draft.referenceImages.map((src, idx) => (
+                        <figure className="ws-ccw-ref-card" key={`${idx}-${src.slice(0, 32)}`}>
+                          <img src={src} alt={`参考图 ${idx + 1}`} />
+                          <span className="ws-ccw-ref-idx">0{idx + 1}</span>
+                          <button
+                            type="button"
+                            className="ws-ccw-ref-del"
+                            aria-label={`移除参考图 ${idx + 1}`}
+                            onClick={() => patchDraft(prev => ({
+                              ...prev,
+                              referenceImages: prev.referenceImages.filter((_, i) => i !== idx),
+                            }))}
+                          >
+                            ×
+                          </button>
+                        </figure>
+                      ))}
+                      {draft.referenceImages.length < CUSTOM_COVER_STYLE_LIMITS.maxReferenceImages ? (
+                        <button
+                          type="button"
+                          className="ws-ccw-ref-add"
+                          disabled={Boolean(busy)}
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <span className="ws-ccw-ref-plus" aria-hidden="true">＋</span>
+                          <span>{busy === 'compress' ? '压缩处理中…' : '上传参考封面'}</span>
+                          <small>建议 2.35:1 横图，PNG / JPG / WebP</small>
+                        </button>
+                      ) : null}
+                    </div>
                     <input
-                      type="text"
-                      maxLength={CUSTOM_COVER_STYLE_LIMITS.maxRequirement}
-                      value={adjustment}
-                      disabled={busy === 'refine'}
-                      placeholder="哪里不像或想改？例如：背景更暖一点、去掉英文小标签、中文大字更粗"
-                      onChange={e => setAdjustment(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                          e.preventDefault()
-                          void onRefine()
-                        }
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      multiple
+                      hidden
+                      onChange={e => {
+                        void addFiles(e.target.files)
+                        e.target.value = ''
                       }}
                     />
-                    <button
-                      type="button"
-                      className="ws-btn"
-                      disabled={Boolean(busy) || !adjustment.trim()}
-                      onClick={() => void onRefine()}
-                    >
-                      {busy === 'refine' ? '微调中…' : 'AI 微调模板'}
-                    </button>
                   </div>
+                </section>
+
+                <label className="ws-ccw-block ws-ccw-field">
+                  <span className="ws-ccw-block-head">
+                    <span>风格诉求<em>（可选）</em></span>
+                    <small className="ws-ccw-count">{draft.userRequirement.length} / {CUSTOM_COVER_STYLE_LIMITS.maxRequirement}</small>
+                  </span>
+                  <textarea
+                    rows={4}
+                    maxLength={CUSTOM_COVER_STYLE_LIMITS.maxRequirement}
+                    value={draft.userRequirement}
+                    placeholder="描述想要的色调、排版构图、大标题字体气质、是否放博主本人、画面禁忌等（例如：黑金科技杂志风、居中特粗宋体大字、不要人物出镜）"
+                    onChange={e => patchDraft({ userRequirement: e.target.value })}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <footer className="ws-ccw-foot">
+              <div className="ws-ccw-foot-left">
+                {draft.template ? (
+                  <button type="button" className="ws-ccw-back" disabled={Boolean(busy)} onClick={() => setStep(2)}>
+                    返回编辑当前草稿 →
+                  </button>
+                ) : (
+                  <span className="ws-ccw-foot-note">AI 会将参考图与诉求拆解为可复用的 21:9 封面模板</span>
+                )}
+              </div>
+              <div className="ws-ccw-foot-right">
+                <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={handleClose}>取消</button>
+                <button
+                  type="submit"
+                  className="ws-btn is-primary"
+                  disabled={Boolean(busy) || (!draft.referenceImages.length && !draft.userRequirement.trim()) || (draft.referenceImages.length > 0 && visionSupport === false)}
+                >
+                  {busy === 'analyze' ? '正在拆解风格…' : 'AI 拆解风格方案'}
+                </button>
+              </div>
+            </footer>
+          </form>
+        ) : (
+          <div key="cover-step-2" className={`ws-ccw-step2 ${stepClass}`}>
+            <div className="ws-ccw-workbench">
+              <div className="ws-ccw-stage">
+                <div className="ws-ccw-stage-bar">
+                  <span className="ws-ccw-kicker">SPECIMEN · 2.35 : 1</span>
+                  {draft.referenceImages.length > 0 ? (
+                    <span className="ws-ccw-ref-pill">
+                      <span className="ws-ccw-ref-mini-stack" aria-hidden="true">
+                        {draft.referenceImages.slice(0, 3).map((src, idx) => (
+                          <img key={idx} src={src} alt="" />
+                        ))}
+                      </span>
+                      已参考 {draft.referenceImages.length} 张原图
+                    </span>
+                  ) : (
+                    <span className="ws-ccw-kicker-muted">公众号头条头图校样</span>
+                  )}
                 </div>
 
-                <details className="ws-custom-cover-advanced">
-                  <summary>
-                    <span>高级：查看 / 编辑提示词模板</span>
-                    <small className={slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots ? 'ws-warn' : 'ws-muted'}>
-                      已识别 {slots.length} 个动态槽位
-                    </small>
-                  </summary>
-                  <div className="ws-custom-cover-advanced-body">
-                    <label className="ws-field">
-                      <span className="ws-style-field-head">
-                        <span>提示词模板正文（template.txt）</span>
-                        <small className="ws-muted">{draft.template.length} / {CUSTOM_COVER_STYLE_LIMITS.maxTemplate}</small>
-                      </span>
-                      <textarea
-                        rows={8}
-                        maxLength={CUSTOM_COVER_STYLE_LIMITS.maxTemplate}
-                        value={draft.template}
-                        disabled={busy === 'refine'}
-                        onChange={e => patchDraft({ template: e.target.value })}
-                      />
-                    </label>
-                    {slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots ? (
-                      <p className="ws-warn ws-small">
-                        模板至少需要包含 {CUSTOM_COVER_STYLE_LIMITS.minSlots} 个 {'{{...}}'} 占位符（覆盖标题与视觉核心元素）。
-                      </p>
-                    ) : (
-                      <p className="ws-muted ws-small">动态槽位：{slots.join('、')}</p>
-                    )}
-                    <label className="ws-field">
-                      <span className="ws-style-field-head">
-                        <span>填空指引（guidance.txt，可选）</span>
-                        <small className="ws-muted">{draft.guidance.length} / {CUSTOM_COVER_STYLE_LIMITS.maxGuidance}</small>
-                      </span>
-                      <textarea
-                        rows={3}
-                        maxLength={CUSTOM_COVER_STYLE_LIMITS.maxGuidance}
-                        value={draft.guidance}
-                        disabled={busy === 'refine'}
-                        onChange={e => patchDraft({ guidance: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                </details>
-              </div>
-
-              <div className="ws-custom-cover-right">
-                <div className="ws-custom-cover-preview-box">
-                  <div className="ws-custom-cover-preview-frame">
+                <div className="ws-ccw-mat">
+                  <div className="ws-ccw-frame">
                     {draft.previewUrl ? (
                       <img src={draft.previewUrl} alt={draft.name || '样图预览'} />
                     ) : (
-                      <div className="ws-cover-placeholder-art">
-                        <span>{draft.name || '21:9 样例预览'}</span>
+                      <div className="ws-ccw-placeholder">
+                        <span className="ws-ccw-placeholder-mark">21 : 9</span>
+                        <strong>{draft.name || '未命名封面风格'}</strong>
+                        <small>{testRunning ? (TEST_STAGE_LABEL[activeTestJob.stage] ?? '正在试生成样图…') : '尚未试生成 · 点击下方生成真实样图'}</small>
                       </div>
                     )}
                     {draft.previewStale ? (
-                      <span className="ws-cover-stale-badge" role="status">样图已过期，建议重新试生成</span>
+                      <span className="ws-ccw-badge is-stale" role="status">模板已改 · 建议重绘</span>
                     ) : null}
                   </div>
-                  {testRunning ? (
-                    <p className="ws-shimmer ws-small" role="status">
-                      {TEST_STAGE_LABEL[activeTestJob.stage] ?? '正在试生成样图…'}
-                    </p>
-                  ) : null}
-                  {ownTestJob?.status === 'failed' && ownTestJob.error ? (
-                    <p className="ws-warn ws-small" role="status">{ownTestJob.error}</p>
-                  ) : null}
+                  <div className="ws-ccw-mat-caption">
+                    <p title={previewCaption}>{previewCaption}</p>
+                    <span>信息流头条效果预览</span>
+                  </div>
                 </div>
 
-                <label className="ws-field">
-                  <span>测试标题</span>
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={testTitle}
-                    placeholder={DEFAULT_TEST_COVER_TITLE}
-                    onChange={e => setTestTitle(e.target.value)}
-                  />
-                </label>
+                {testRunning ? (
+                  <p className="ws-ccw-status ws-shimmer" role="status">
+                    {TEST_STAGE_LABEL[activeTestJob.stage] ?? '正在试生成样图…'}
+                  </p>
+                ) : null}
+                {ownTestJob?.status === 'failed' && ownTestJob.error ? (
+                  <p className="ws-ccw-callout is-warn" role="status">{ownTestJob.error}</p>
+                ) : null}
 
-                <div className="ws-custom-cover-test-bar">
-                  <SlidingTabs activeKey={resolution} className="ws-cover-segments" role="radiogroup" aria-label="试生成分辨率">
-                    {COVER_RESOLUTIONS.map(res => (
-                      <label key={res}>
-                        <input
-                          type="radio"
-                          name="custom-cover-res"
-                          value={res}
-                          checked={resolution === res}
-                          disabled={testRunning || Boolean(busy)}
-                          onChange={() => setResolution(res)}
-                        />
-                        <span>{res}</span>
-                      </label>
-                    ))}
-                  </SlidingTabs>
-                  <button
-                    type="button"
-                    className="ws-btn"
-                    disabled={testRunning || Boolean(busy) || slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots}
-                    onClick={() => void onTestGenerate()}
-                  >
-                    {busy === 'test-start' ? '正在提交…' : testRunning ? '正在试生成…' : draft.previewDraftToken ? '重新试生成样图' : '试生成样图'}
-                  </button>
+                <div className="ws-ccw-test-dock">
+                  <label className="ws-ccw-dock-field">
+                    <span className="ws-ccw-dock-label">
+                      <span>测试标题</span>
+                      <small>{testTitle.length} / 120</small>
+                    </span>
+                    <textarea
+                      rows={2}
+                      maxLength={120}
+                      value={testTitle}
+                      placeholder={DEFAULT_TEST_COVER_TITLE}
+                      onChange={e => setTestTitle(e.target.value)}
+                    />
+                  </label>
+                  <div className="ws-ccw-dock-bar">
+                    <SlidingTabs activeKey={resolution} className="ws-ccw-res-seg" role="radiogroup" aria-label="试生成分辨率">
+                      {COVER_RESOLUTIONS.map(res => (
+                        <label key={res}>
+                          <input
+                            type="radio"
+                            name="custom-cover-res"
+                            value={res}
+                            checked={resolution === res}
+                            disabled={testRunning || Boolean(busy)}
+                            onChange={() => setResolution(res)}
+                          />
+                          <span>{res}</span>
+                        </label>
+                      ))}
+                    </SlidingTabs>
+                    <button
+                      type="button"
+                      className="ws-btn ws-ccw-test-btn"
+                      disabled={testRunning || Boolean(busy) || slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots}
+                      onClick={() => void onTestGenerate()}
+                    >
+                      {busy === 'test-start' ? '正在提交…' : testRunning ? '正在试生成…' : draft.previewDraftToken ? '重新试生成样图' : '试生成样图'}
+                    </button>
+                  </div>
                 </div>
 
-                <p className="ws-muted ws-small">
-                  {draft.previewDraftToken
-                    ? '保存后将使用当前试生成的样图作为风格缩略图。'
-                    : draft.referenceImages.length > 0
-                      ? '可跳过试生成直接保存，将用第 1 张参考图自动裁切为 21:9 缩略图。'
-                      : mode === 'edit' && draft.previewUrl
-                        ? '未重新试生成时，保存将保留原有预览缩略图。'
-                        : '也可跳过试生成直接保存，列表将先展示文字预览卡。'}
-                </p>
+                <p className="ws-ccw-stage-note">{saveThumbNote}</p>
 
                 {draft.lastTestPrompt ? (
-                  <details className="ws-custom-cover-advanced">
+                  <details className="ws-ccw-details">
                     <summary>
-                      <span>查看本次试生成的完整提示词</span>
-                      <small className="ws-muted">{draft.lastTestPrompt.length} 字</small>
+                      <span>本次试生成提示词</span>
+                      <span className="ws-ccw-details-meta">{draft.lastTestPrompt.length} 字</span>
                     </summary>
-                    <div className="ws-custom-cover-advanced-body">
+                    <div className="ws-ccw-details-body">
                       <textarea rows={6} readOnly value={draft.lastTestPrompt} />
                     </div>
                   </details>
                 ) : null}
               </div>
+
+              <div className="ws-ccw-inspector">
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>风格档案</span>
+                    <em>IDENTITY</em>
+                  </div>
+
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>风格名称</span>
+                      <small className="ws-ccw-count">{draft.name.length} / {CUSTOM_COVER_STYLE_LIMITS.maxName}</small>
+                    </span>
+                    <input
+                      type="text"
+                      className="ws-ccw-input-name"
+                      maxLength={CUSTOM_COVER_STYLE_LIMITS.maxName}
+                      value={draft.name}
+                      disabled={busy === 'refine'}
+                      placeholder="例如：黑金杂志风"
+                      onChange={e => patchDraft({ name: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>一句话简介</span>
+                      <small className="ws-ccw-count">{draft.description.length} / {CUSTOM_COVER_STYLE_LIMITS.maxDescription}</small>
+                    </span>
+                    <textarea
+                      rows={2}
+                      maxLength={CUSTOM_COVER_STYLE_LIMITS.maxDescription}
+                      value={draft.description}
+                      disabled={busy === 'refine'}
+                      placeholder="显示在封面风格列表底部，概括画面和适用场景"
+                      onChange={e => patchDraft({ description: e.target.value })}
+                    />
+                  </label>
+                </section>
+
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>生图设定</span>
+                    <em>OPTIONS</em>
+                  </div>
+
+                  <div className="ws-ccw-toggles">
+                    <label className="ws-ccw-toggle">
+                      <span className="ws-ccw-toggle-copy">
+                        <strong>包含博主本人出镜</strong>
+                        <small>自动使用「设置 · 封面生成」中的人物参考照与服装设定</small>
+                      </span>
+                      <span className="ws-ccw-switch">
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={draft.usePortrait}
+                          disabled={busy === 'refine'}
+                          onChange={e => patchDraft({
+                            usePortrait: e.target.checked,
+                            useStyleReference: e.target.checked ? false : draft.useStyleReference,
+                          })}
+                        />
+                        <i aria-hidden="true" />
+                      </span>
+                    </label>
+
+                    {canUseStyleReference(draft) ? (
+                      <label className="ws-ccw-toggle">
+                        <span className="ws-ccw-toggle-copy">
+                          <strong>生图时携带参考图作为风格参考</strong>
+                          <small>默认关闭；仅单张参考图且文字难还原特殊纹理时开启</small>
+                        </span>
+                        <span className="ws-ccw-switch">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            checked={draft.useStyleReference}
+                            disabled={busy === 'refine'}
+                            onChange={e => patchDraft({ useStyleReference: e.target.checked })}
+                          />
+                          <i aria-hidden="true" />
+                        </span>
+                      </label>
+                    ) : null}
+                  </div>
+
+                  {portraitMismatch ? (
+                    <p className="ws-ccw-callout is-warn" role="status">
+                      {draft.usePortrait
+                        ? '当前模板尚未包含 [[SUBJECT]] 或 [[人物]] 占位符，可用下方「AI 微调」补入人物构图，或展开模板手动添加。'
+                        : '当前已关闭博主出镜，但模板中仍含 [[SUBJECT]] / [[人物]] 占位符，建议用「AI 微调」移除或展开模板手改。'}
+                    </p>
+                  ) : null}
+                </section>
+
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>微调与模板</span>
+                    <em>REFINE</em>
+                  </div>
+
+                  <div className="ws-ccw-field">
+                    <div className="ws-ccw-field-head">
+                      <span>自然语言微调</span>
+                      <small className="ws-ccw-count">基于当前最新编辑内容</small>
+                    </div>
+                    <div className="ws-ccw-composer">
+                      <textarea
+                        rows={2}
+                        maxLength={CUSTOM_COVER_STYLE_LIMITS.maxRequirement}
+                        value={adjustment}
+                        disabled={busy === 'refine'}
+                        placeholder="哪里不像或想改？例如：背景更暖一点、去掉英文小标签、中文大字更粗"
+                        onChange={e => setAdjustment(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                            e.preventDefault()
+                            void onRefine()
+                          }
+                        }}
+                      />
+                      <div className="ws-ccw-composer-foot">
+                        <span>Enter 发送微调</span>
+                        <button
+                          type="button"
+                          className="ws-btn ws-ccw-refine-btn"
+                          disabled={Boolean(busy) || !adjustment.trim()}
+                          onClick={() => void onRefine()}
+                        >
+                          {busy === 'refine' ? '微调中…' : 'AI 微调模板'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <details className="ws-ccw-details">
+                    <summary>
+                      <span>查看 / 编辑提示词模板</span>
+                      <span className={`ws-ccw-details-meta${slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots ? ' is-warn' : ''}`}>
+                        {slots.length} 个动态槽位
+                      </span>
+                    </summary>
+                    <div className="ws-ccw-details-body">
+                      <label className="ws-ccw-field">
+                        <span className="ws-ccw-field-head">
+                          <span>提示词模板正文（template.txt）</span>
+                          <small className="ws-ccw-count">{draft.template.length} / {CUSTOM_COVER_STYLE_LIMITS.maxTemplate}</small>
+                        </span>
+                        <textarea
+                          rows={8}
+                          maxLength={CUSTOM_COVER_STYLE_LIMITS.maxTemplate}
+                          value={draft.template}
+                          disabled={busy === 'refine'}
+                          onChange={e => patchDraft({ template: e.target.value })}
+                        />
+                      </label>
+                      {slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots ? (
+                        <p className="ws-ccw-callout is-warn">
+                          模板至少需要包含 {CUSTOM_COVER_STYLE_LIMITS.minSlots} 个 {'{{...}}'} 占位符（覆盖标题与视觉核心元素）。
+                        </p>
+                      ) : (
+                        <p className="ws-ccw-slots">动态槽位：{slots.join('、')}</p>
+                      )}
+                      <label className="ws-ccw-field">
+                        <span className="ws-ccw-field-head">
+                          <span>填空指引（guidance.txt，可选）</span>
+                          <small className="ws-ccw-count">{draft.guidance.length} / {CUSTOM_COVER_STYLE_LIMITS.maxGuidance}</small>
+                        </span>
+                        <textarea
+                          rows={3}
+                          maxLength={CUSTOM_COVER_STYLE_LIMITS.maxGuidance}
+                          value={draft.guidance}
+                          disabled={busy === 'refine'}
+                          onChange={e => patchDraft({ guidance: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </details>
+                </section>
+              </div>
             </div>
 
-            <div className="ws-dialog-foot">
-              <button type="button" className="ws-link" disabled={Boolean(busy)} onClick={() => setStep(1)}>
-                重新上传参考图重构
-              </button>
-              <div className="ws-custom-cover-foot-right">
+            <footer className="ws-ccw-foot">
+              <div className="ws-ccw-foot-left">
+                <button type="button" className="ws-ccw-back" disabled={Boolean(busy)} onClick={() => setStep(1)}>
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10 3.5L5.5 8l4.5 4.5" />
+                  </svg>
+                  重新上传参考图重构
+                </button>
+              </div>
+              <div className="ws-ccw-foot-right">
                 <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={handleClose}>取消</button>
                 <button
                   type="button"
                   className="ws-btn is-primary"
-                  disabled={Boolean(busy) || !draft.name.trim() || !draft.description.trim() || slots.length < CUSTOM_COVER_STYLE_LIMITS.minSlots}
+                  disabled={saveDisabled}
                   onClick={() => void onSave()}
                 >
                   {busy === 'save' ? '保存中…' : '保存风格'}
                 </button>
               </div>
-            </div>
+            </footer>
           </div>
         )}
       </section>
