@@ -437,6 +437,8 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
 function GalleryInsert({ card, onInsert, onClose, onUpload }) {
   const ref = React.useRef(null)
   const fileInput = React.useRef(null)
+  const trackRef = React.useRef(null)
+  const pendingScrollRef = React.useRef(null)
   const objectUrls = React.useRef(new Set())
   const seq = React.useRef(0)
   const heading = React.useId()
@@ -448,8 +450,15 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
     return urls.map(src => ({ key: ++seq.current, file: null, previewUrl: '', src, caption: '' }))
   })
   const [urlInput, setUrlInput] = React.useState('')
+  const [addMode, setAddMode] = React.useState('local') // 'local' | 'url'
+  const [previewDark, setPreviewDark] = React.useState(false)
+  const [activeIndex, setActiveIndex] = React.useState(0)
+  const [dragOverFiles, setDragOverFiles] = React.useState(false)
+  const [dragItemIdx, setDragItemIdx] = React.useState(null)
+  const [dragOverIdx, setDragOverIdx] = React.useState(null)
   const [uploading, setUploading] = React.useState(null)
   const [error, setError] = React.useState('')
+
   React.useEffect(() => {
     const dialog = ref.current
     dialog.showModal()
@@ -459,8 +468,38 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
     for (const url of objectUrls.current) URL.revokeObjectURL(url)
     objectUrls.current.clear()
   }, [])
+  React.useEffect(() => {
+    setActiveIndex(prev => (items.length ? Math.min(prev, items.length - 1) : 0))
+  }, [items.length])
+
   const { closing, requestClose } = useDialogClose(onClose)
   const close = () => { if (!uploading) requestClose() }
+
+  const scrollTrackTo = React.useCallback(index => {
+    const track = trackRef.current
+    const slide = track?.children?.[index]
+    if (!track || !slide) return
+    const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth)
+    const targetLeft = Math.min(maxScroll, Math.max(0, slide.offsetLeft - (track.clientWidth - slide.offsetWidth) / 2))
+    if (typeof track.scrollTo === 'function') {
+      track.scrollTo({ left: targetLeft, behavior: 'smooth' })
+    } else {
+      track.scrollLeft = targetLeft
+    }
+  }, [])
+
+  React.useEffect(() => {
+    if (pendingScrollRef.current === null) return
+    const target = Math.min(pendingScrollRef.current, Math.max(0, items.length - 1))
+    pendingScrollRef.current = null
+    if (items.length) scrollTrackTo(target)
+  }, [items, activeIndex, scrollTrackTo])
+
+  const focusSlide = React.useCallback(index => {
+    setActiveIndex(index)
+    scrollTrackTo(index)
+  }, [scrollTrackTo])
+
   const parseUrlLines = raw => {
     const lines = String(raw ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
     const added = []
@@ -474,8 +513,9 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
     }
     return added
   }
+
   const chooseFiles = fileList => {
-    const files = [...(fileList ?? [])]
+    const files = [...(fileList ?? [])].filter(f => !f.type || f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name))
     if (!files.length) return
     const next = []
     for (const file of files) {
@@ -484,30 +524,55 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
       objectUrls.current.add(previewUrl)
       next.push({ key: ++seq.current, file, previewUrl, src: '', caption: '' })
     }
+    const nextIndex = items.length
+    pendingScrollRef.current = nextIndex
     setItems(prev => [...prev, ...next])
+    setActiveIndex(nextIndex)
     setError('')
   }
+
   const addUrls = () => {
     if (!urlInput.trim()) return
     try {
       const added = parseUrlLines(urlInput)
+      const nextIndex = items.length
+      pendingScrollRef.current = nextIndex
       setItems(prev => [...prev, ...added])
+      setActiveIndex(nextIndex)
       setUrlInput('')
       setError('')
     } catch (err) {
       setError(err.message)
     }
   }
+
   const moveItem = (index, delta) => {
+    const target = index + delta
+    if (target < 0 || target >= items.length) return
+    pendingScrollRef.current = target
     setItems(prev => {
-      const target = index + delta
       if (target < 0 || target >= prev.length) return prev
       const copy = [...prev]
       const [moved] = copy.splice(index, 1)
       copy.splice(target, 0, moved)
       return copy
     })
+    setActiveIndex(target)
   }
+
+  const reorderItem = (from, to) => {
+    if (from === null || to === null || from === to) return
+    pendingScrollRef.current = to
+    setItems(prev => {
+      if (from < 0 || to < 0 || from >= prev.length || to >= prev.length) return prev
+      const copy = [...prev]
+      const [moved] = copy.splice(from, 1)
+      copy.splice(to, 0, moved)
+      return copy
+    })
+    setActiveIndex(to)
+  }
+
   const removeItem = index => {
     setItems(prev => {
       const target = prev[index]
@@ -518,9 +583,18 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
       return prev.filter((_, i) => i !== index)
     })
   }
+
   const updateCaption = (index, caption) => {
     setItems(prev => prev.map((item, i) => i === index ? { ...item, caption } : item))
   }
+
+  const onFileDrop = e => {
+    e.preventDefault()
+    setDragOverFiles(false)
+    if (uploading || !e.dataTransfer?.files?.length) return
+    chooseFiles(e.dataTransfer.files)
+  }
+
   const submit = async event => {
     event.preventDefault()
     if (uploading) return
@@ -556,54 +630,396 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
       setUploading(null)
     }
   }
-  return <dialog ref={ref} className={`ws-dialog ws-card-insert ws-gallery-insert${closing ? ' is-closing' : ''}`} aria-labelledby={heading}
-    onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
-    <form onSubmit={submit}>
-      <div className="ws-dialog-head"><h2 id={heading} className="ws-dialog-title">{existingGallery ? '编辑横滑图集' : '插入横滑图集'}</h2>
-        <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={Boolean(uploading)} onClick={close}><Icon name="close" /></button>
-      </div>
-      <label>标签文字（选填）
-        <input value={label} onChange={e => setLabel(e.target.value)} disabled={Boolean(uploading)} placeholder={DEFAULT_GALLERY_LABEL} />
-      </label>
-      <div className="ws-local-image">
-        <div className="ws-local-image-actions">
-          <button type="button" className="ws-btn" disabled={Boolean(uploading)} onClick={() => fileInput.current?.click()}>
-            <Icon name="upload" />{items.length ? '继续添加本地图片' : '选择多张本地图片'}
-          </button>
-          <span className="ws-muted ws-small">支持多选 PNG、JPEG、GIF 或 WebP（单张不超过 10 MB），将按顺序生成左右滑动图集。</span>
-        </div>
-        <input ref={fileInput} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp" hidden onChange={event => {
-          chooseFiles(event.target.files)
-          event.target.value = ''
-        }} />
-      </div>
-      <div className="ws-gallery-url-row">
-        <label>或添加图片地址（可多行粘贴）
-          <textarea value={urlInput} onChange={e => setUrlInput(e.target.value)} rows={2} disabled={Boolean(uploading)} placeholder={'https://…\nhttps://…'} />
-        </label>
-        <button type="button" className="ws-btn" disabled={Boolean(uploading) || !urlInput.trim()} onClick={addUrls}>添加链接</button>
-      </div>
-      {items.length ? <div className="ws-gallery-list" aria-label="已选图片">
-        {items.map((item, index) => <div key={item.key} className="ws-gallery-row">
-          <span className="ws-gallery-index">{index + 1}/{items.length}</span>
-          <img className="ws-gallery-thumb" src={item.previewUrl || item.src} alt={`第 ${index + 1} 张预览`} referrerPolicy="no-referrer" />
-          <input value={item.caption} onChange={e => updateCaption(index, e.target.value)} maxLength={120} disabled={Boolean(uploading)} placeholder="图注（选填）" />
-          <div className="ws-gallery-row-actions">
-            <button type="button" className="ws-icon-btn" aria-label="上移" disabled={Boolean(uploading) || index === 0} onClick={() => moveItem(index, -1)}>↑</button>
-            <button type="button" className="ws-icon-btn" aria-label="下移" disabled={Boolean(uploading) || index === items.length - 1} onClick={() => moveItem(index, 1)}>↓</button>
-            <button type="button" className="ws-icon-btn" aria-label="移除" disabled={Boolean(uploading)} onClick={() => removeItem(index)}><Icon name="close" /></button>
+
+  const pendingUrlCount = urlInput.trim() ? urlInput.split(/\r?\n/).map(s => s.trim()).filter(Boolean).length : 0
+  const effectiveCount = items.length + pendingUrlCount
+  const needed = Math.max(0, 2 - effectiveCount)
+  const displayLabel = label.trim() || DEFAULT_GALLERY_LABEL
+
+  return (
+    <dialog
+      ref={ref}
+      className={`ws-dialog ws-ccw ws-gal${closing ? ' is-closing' : ''}`}
+      aria-labelledby={heading}
+      onCancel={e => { e.preventDefault(); close() }}
+      onClick={e => { if (e.target === e.currentTarget) close() }}
+    >
+      <form className="ws-ccw-form" onSubmit={submit}>
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 id={heading} className="ws-ccw-title">{existingGallery ? '编辑横滑图集' : '插入横滑图集'}</h2>
+            <span className={`ws-gal-status-pill${effectiveCount >= 2 ? ' is-ready' : ''}`}>
+              <i aria-hidden="true" />
+              {effectiveCount >= 2 ? `已就绪 · ${effectiveCount} 张` : `${items.length} / 2 张起`}
+            </span>
           </div>
-        </div>)}
-      </div> : <p className="ws-muted ws-small">还没有图片，请至少选择或添加 2 张图片。</p>}
-      {error ? <p className="ws-warn" role="alert">{error}</p> : null}
-      <div className="ws-dialog-foot">
-        <button type="button" className="ws-btn" disabled={Boolean(uploading)} onClick={close}>取消</button>
-        <button type="submit" className="ws-btn is-primary" disabled={Boolean(uploading)}>
-          {uploading ? `正在上传第 ${uploading.current}/${uploading.total} 张…` : `插入横滑图集${items.length ? `（${items.length} 张）` : ''}`}
-        </button>
-      </div>
-    </form>
-  </dialog>
+          <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={Boolean(uploading)} onClick={close}>
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div className="ws-gal-workbench">
+          <section
+            className={`ws-gal-stage${dragOverFiles ? ' is-over' : ''}`}
+            aria-label="横滑图集实时预览"
+            onDragOver={e => {
+              if (e.dataTransfer?.types?.includes('Files')) {
+                e.preventDefault()
+                setDragOverFiles(true)
+              }
+            }}
+            onDragLeave={e => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setDragOverFiles(false)
+            }}
+            onDrop={onFileDrop}
+          >
+            <div className="ws-ccw-stage-bar">
+              <span className="ws-ccw-kicker">LIVE PROOF · 稿纸横滑实景</span>
+              <div className="ws-video-seg" role="group" aria-label="预览底色">
+                <button type="button" className={!previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(false)}>浅色</button>
+                <button type="button" className={previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(true)}>深色</button>
+              </div>
+            </div>
+
+            <div className="ws-gal-stage-center">
+              <div className={`ws-gal-paper${previewDark ? ' is-dark' : ''}`}>
+                <div className="ws-video-ghost-line" aria-hidden="true" />
+                <div className="ws-video-ghost-line is-short" aria-hidden="true" />
+
+                <div className="ws-gal-card">
+                  <div className="ws-gal-card-head">
+                    <span className="ws-gal-badge">{displayLabel}</span>
+                    <span className="ws-gal-card-meta">
+                      {items.length ? `${items.length} 张${items.length > 1 ? ' · 左右滑动 →' : ''}` : '待添加图片'}
+                    </span>
+                  </div>
+
+                  {items.length ? (
+                    <>
+                      <div
+                        ref={trackRef}
+                        className="ws-gal-track"
+                        onScroll={e => {
+                          const el = e.currentTarget
+                          if (!el.children.length) return
+                          const center = el.scrollLeft + el.clientWidth / 2
+                          let closest = 0
+                          let minDist = Infinity
+                          for (let i = 0; i < el.children.length; i += 1) {
+                            const child = el.children[i]
+                            const dist = Math.abs(child.offsetLeft + child.offsetWidth / 2 - center)
+                            if (dist < minDist) { minDist = dist; closest = i }
+                          }
+                          setActiveIndex(closest)
+                        }}
+                      >
+                        {items.map((item, idx) => (
+                          <figure
+                            key={item.key}
+                            className={`ws-gal-slide${items.length === 1 ? ' is-single' : ''}${idx === activeIndex ? ' is-active' : ''}`}
+                            onClick={() => focusSlide(idx)}
+                          >
+                            <div className="ws-gal-slide-frame">
+                              <img src={item.previewUrl || item.src} alt={`第 ${idx + 1} 张预览`} referrerPolicy="no-referrer" />
+                              <span className="ws-gal-slide-no">{String(idx + 1).padStart(2, '0')} / {String(items.length).padStart(2, '0')}</span>
+                            </div>
+                            {item.caption ? (
+                              <figcaption className="ws-gal-slide-cap">{item.caption}</figcaption>
+                            ) : (
+                              <figcaption className="ws-gal-slide-cap is-empty">未填写图注</figcaption>
+                            )}
+                          </figure>
+                        ))}
+                      </div>
+                      {items.length > 1 ? (
+                        <div className="ws-gal-nav">
+                          <button
+                            type="button"
+                            className="ws-gal-nav-btn"
+                            aria-label="上一张"
+                            disabled={activeIndex <= 0}
+                            onClick={() => focusSlide(Math.max(0, activeIndex - 1))}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M10 3.5L5.5 8l4.5 4.5" />
+                            </svg>
+                          </button>
+                          <div className="ws-gal-dots" role="tablist" aria-label="图集页码">
+                            {items.map((item, idx) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={idx === activeIndex}
+                                aria-label={`查看第 ${idx + 1} 张`}
+                                className={`ws-gal-dot${idx === activeIndex ? ' is-on' : ''}`}
+                                onClick={() => focusSlide(idx)}
+                              />
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            className="ws-gal-nav-btn"
+                            aria-label="下一张"
+                            disabled={activeIndex >= items.length - 1}
+                            onClick={() => focusSlide(Math.min(items.length - 1, activeIndex + 1))}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M6 3.5L10.5 8 6 12.5" />
+                            </svg>
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ws-gal-empty-specimen"
+                      disabled={Boolean(uploading)}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <span className="ws-ccw-placeholder-mark">GALLERY SPECIMEN · SWIPE</span>
+                      <strong>拖入或选择 2 张以上图片</strong>
+                      <small>添加后可在此实时预览公众号左右滑动与图注效果</small>
+                    </button>
+                  )}
+                </div>
+
+                <div className="ws-video-ghost-line is-bottom" aria-hidden="true" />
+              </div>
+            </div>
+
+            <p className="ws-ccw-stage-note">
+              支持直接拖入图片到此区域；在右侧列表可拖拽排序并逐张填写图注。
+            </p>
+          </section>
+
+          <aside className="ws-gal-inspector" aria-label="图集配置与排序">
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>图集标识</span>
+                <em>IDENTITY</em>
+              </div>
+              <label className="ws-ccw-field">
+                <span className="ws-ccw-field-head">
+                  <span>标签文字（选填）</span>
+                  <small className="ws-ccw-count">留空显示「{DEFAULT_GALLERY_LABEL}」</small>
+                </span>
+                <input
+                  type="text"
+                  className="ws-ccw-input-name"
+                  maxLength={24}
+                  value={label}
+                  onChange={e => setLabel(e.target.value)}
+                  disabled={Boolean(uploading)}
+                  placeholder={DEFAULT_GALLERY_LABEL}
+                />
+              </label>
+            </section>
+
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>添加图片</span>
+                <div className="ws-gal-mode-seg" role="tablist" aria-label="添加方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={addMode === 'local'}
+                    className={addMode === 'local' ? 'is-on' : ''}
+                    onClick={() => setAddMode('local')}
+                  >
+                    本地图片
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={addMode === 'url'}
+                    className={addMode === 'url' ? 'is-on' : ''}
+                    onClick={() => setAddMode('url')}
+                  >
+                    粘贴链接{pendingUrlCount ? ` (${pendingUrlCount})` : ''}
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"
+                hidden
+                onChange={event => {
+                  chooseFiles(event.target.files)
+                  event.target.value = ''
+                }}
+              />
+
+              {addMode === 'local' ? (
+                <button
+                  type="button"
+                  className={`ws-gal-drop${dragOverFiles ? ' is-over' : ''}`}
+                  disabled={Boolean(uploading)}
+                  onClick={() => fileInput.current?.click()}
+                  onDragOver={e => {
+                    if (e.dataTransfer?.types?.includes('Files')) {
+                      e.preventDefault()
+                      setDragOverFiles(true)
+                    }
+                  }}
+                  onDragLeave={e => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) setDragOverFiles(false)
+                  }}
+                  onDrop={onFileDrop}
+                >
+                  <span className="ws-gal-drop-icon" aria-hidden="true">
+                    <Icon name="upload" />
+                  </span>
+                  <span className="ws-gal-drop-copy">
+                    <strong>{items.length ? '继续添加本地图片' : '拖入或选择多张本地图片'}</strong>
+                    <small>支持 PNG、JPEG、GIF、WebP · 单张不超过 10 MB</small>
+                  </span>
+                </button>
+              ) : (
+                <div className="ws-gal-url-dock">
+                  <textarea
+                    value={urlInput}
+                    onChange={e => setUrlInput(e.target.value)}
+                    rows={3}
+                    disabled={Boolean(uploading)}
+                    placeholder={'https://example.com/1.jpg\nhttps://example.com/2.jpg'}
+                  />
+                  <div className="ws-gal-url-bar">
+                    <span>支持多行粘贴，每行一个 HTTP/HTTPS 图片地址</span>
+                    <button type="button" className="ws-btn" disabled={Boolean(uploading) || !urlInput.trim()} onClick={addUrls}>
+                      添加到图集
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="ws-ccw-group">
+              <div className="ws-ccw-group-head">
+                <span>图集序列 · {items.length} 张</span>
+                <em>SEQUENCE</em>
+              </div>
+
+              {items.length ? (
+                <div className="ws-gal-list" aria-label="已选图片">
+                  {items.map((item, index) => (
+                    <div
+                      key={item.key}
+                      className={`ws-gal-item${index === activeIndex ? ' is-active' : ''}${dragItemIdx === index ? ' is-dragging' : ''}${dragOverIdx === index && dragItemIdx !== index ? ' is-drop-target' : ''}`}
+                      draggable={!uploading && items.length > 1}
+                      onClick={() => focusSlide(index)}
+                      onDragStart={e => {
+                        setDragItemIdx(index)
+                        e.dataTransfer.effectAllowed = 'move'
+                      }}
+                      onDragOver={e => {
+                        if (dragItemIdx === null) return
+                        e.preventDefault()
+                        setDragOverIdx(index)
+                      }}
+                      onDrop={e => {
+                        if (dragItemIdx === null) return
+                        e.preventDefault()
+                        reorderItem(dragItemIdx, index)
+                        setDragItemIdx(null)
+                        setDragOverIdx(null)
+                      }}
+                      onDragEnd={() => {
+                        setDragItemIdx(null)
+                        setDragOverIdx(null)
+                      }}
+                    >
+                      <div className="ws-gal-thumb">
+                        <img src={item.previewUrl || item.src} alt={`第 ${index + 1} 张预览`} referrerPolicy="no-referrer" />
+                        <span className="ws-gal-thumb-idx">{String(index + 1).padStart(2, '0')}</span>
+                      </div>
+                      <div className="ws-gal-item-body">
+                        <input
+                          value={item.caption}
+                          onChange={e => updateCaption(index, e.target.value)}
+                          onFocus={() => focusSlide(index)}
+                          maxLength={120}
+                          disabled={Boolean(uploading)}
+                          placeholder="输入图注（选填）"
+                        />
+                        <div className="ws-gal-item-meta">
+                          <span>{item.file ? '本地待传' : '网络图片'}</span>
+                          {item.caption ? <span>{item.caption.length} / 120</span> : null}
+                        </div>
+                      </div>
+                      <div className="ws-gal-item-ops" onClick={e => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="ws-icon-btn"
+                          aria-label="上移"
+                          disabled={Boolean(uploading) || index === 0}
+                          onClick={() => moveItem(index, -1)}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-icon-btn"
+                          aria-label="下移"
+                          disabled={Boolean(uploading) || index === items.length - 1}
+                          onClick={() => moveItem(index, 1)}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M8 3.5v9M4.5 9L8 12.5 11.5 9" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-icon-btn is-danger"
+                          aria-label="移除"
+                          disabled={Boolean(uploading)}
+                          onClick={() => removeItem(index)}
+                        >
+                          <Icon name="close" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="ws-gal-list-empty">
+                  还没有图片，至少添加 2 张即可生成横滑图集。
+                </div>
+              )}
+            </section>
+
+            {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+          </aside>
+        </div>
+
+        <footer className="ws-ccw-foot">
+          <div className="ws-ccw-foot-left">
+            <span className="ws-ccw-foot-note">
+              {uploading
+                ? `正在上传第 ${uploading.current} / ${uploading.total} 张图片…`
+                : needed > 0
+                  ? `还需添加 ${needed} 张图片即可生成横滑图集`
+                  : `共 ${effectiveCount} 张图片，将按当前顺序横向滑动展示`}
+            </span>
+          </div>
+          <div className="ws-ccw-foot-right">
+            <button type="button" className="ws-btn" disabled={Boolean(uploading)} onClick={close}>取消</button>
+            <button type="submit" className="ws-btn is-primary" disabled={Boolean(uploading)}>
+              {uploading
+                ? `正在上传 ${uploading.current}/${uploading.total}…`
+                : `${existingGallery ? '更新横滑图集' : '插入横滑图集'}${effectiveCount ? `（${effectiveCount} 张）` : ''}`}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  )
 }
 
 function Editor({ articleId, block, number, layoutPreferences, palette, busy, isFirst, isLast, nextId, onInsertAfter, onDone }) {

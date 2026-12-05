@@ -38,8 +38,8 @@ export function parseGalleryBlock(text) {
 
 export function galleryColors(style, palette = { main: '#C9643E', mark: '#FCE7A6', line: '#DAB196' }) {
   const countColor = '#64748B'
-  if (style === 'note') return { badgeBg: palette.mark, badgeText: '#1F1F1F', countColor }
-  if (style === 'zen') return { badgeBg: 'transparent', badgeText: palette.main, countColor }
-  if (style === 'dark') return { badgeBg: palette.line, badgeText: '#0F1218', countColor: '#A8B3C2' }
-  return { badgeBg: palette.main, badgeText: '#FFFFFF', countColor }
+  if (style === 'note') return { badgeBg: palette.mark, badgeText: '#1F1F1F', countColor, dotActive: '#1F1F1F', dotIdle: '#D4D0C8' }
+  if (style === 'zen') return { badgeBg: 'transparent', badgeText: palette.main, countColor, dotActive: palette.main, dotIdle: '#D1D5DB' }
+  if (style === 'dark') return { badgeBg: palette.line, badgeText: '#0F1218', countColor: '#A8B3C2', dotActive: palette.line, dotIdle: '#3E4656' }
+  return { badgeBg: palette.main, badgeText: '#FFFFFF', countColor, dotActive: palette.main, dotIdle: '#CBD5E1' }
 }

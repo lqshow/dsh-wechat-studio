@@ -68,8 +68,10 @@ test('排版引擎：横滑图集渲染 图集徽章、左右滑动提示、总�
     assert.match(html, /scroll-snap-align:start/)
     assert.match(html, /margin-right:0;[^"]*scroll-snap-align:end;/)
     assert.doesNotMatch(html, /display:inline-block;width:14%;/)
-    assert.match(html, /1\.jpg"[^>]+\/><\/section>/)
-    assert.match(html, /2\.jpg"[^>]+\/><p style="[^"]*text-align:left;[^"]*">外观细节<\/p>/)
+    assert.match(html, /1\.jpg"[^>]+\/><section style="margin:10px 0 2px;text-align:center;font-size:0;line-height:0;"><svg /)
+    assert.match(html, /2\.jpg"[^>]+\/><p style="[^"]*text-align:left;[^"]*">外观细节<\/p><section style="margin:10px 0 2px;/)
+    assert.ok(html.includes(`<rect x="0" y="0" width="18" height="6" rx="3" fill="${colors.dotActive}"/>`))
+    assert.ok(html.includes(`<rect x="24" y="0" width="6" height="6" rx="3" fill="${colors.dotIdle}"/>`))
     assert.doesNotMatch(html, /[12]<\/strong>\/2/)
     assert.ok(html.includes(IMG1) && html.includes(IMG2), `${style} 风格缺少图片地址`)
   }
