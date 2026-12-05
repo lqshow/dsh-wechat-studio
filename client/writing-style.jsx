@@ -32,33 +32,33 @@ function ChipEditor({ label, hint, items, placeholder, maxItems = 12, onChange }
     setInput('')
   }
   return (
-    <div className="ws-style-field">
-      <div className="ws-style-field-head">
+    <div className="ws-ccw-field">
+      <div className="ws-ccw-field-head">
         <span>{label}</span>
-        {hint ? <small className="ws-muted">{hint}</small> : null}
+        {hint ? <small className="ws-ccw-count">{hint}</small> : null}
       </div>
-      <div className="ws-chip-list">
+      <div className="ws-wsw-chips">
         {items.map(item => (
-          <span className="ws-chip" key={item}>
+          <span className="ws-wsw-chip" key={item}>
             <span>{item}</span>
             <button type="button" aria-label={`移除 ${item}`} onClick={() => onChange(items.filter(x => x !== item))}>×</button>
           </span>
         ))}
         {items.length < maxItems ? (
-          <span className="ws-chip-input">
+          <span className="ws-wsw-chip-add">
             <input
               type="text"
               value={input}
               placeholder={placeholder}
               onChange={e => setInput(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault()
                   add()
                 }
               }}
             />
-            <button type="button" className="ws-link" onClick={add}>添加</button>
+            <button type="button" disabled={!input.trim()} onClick={add}>添加</button>
           </span>
         ) : null}
       </div>
@@ -76,10 +76,10 @@ function LinesEditor({ label, hint, items, resetKey, rows = 3, placeholder, onCh
   }, [resetKey])
 
   return (
-    <label className="ws-field ws-style-field">
-      <span className="ws-style-field-head">
+    <label className="ws-ccw-field">
+      <span className="ws-ccw-field-head">
         <span>{label}</span>
-        {hint ? <small className="ws-muted">{hint}</small> : null}
+        {hint ? <small className="ws-ccw-count">{hint}</small> : null}
       </span>
       <textarea
         rows={rows}
@@ -440,430 +440,562 @@ export function WritingStyleWizard() {
   }
 
   const steps = [
-    { n: 1, label: '投喂文章' },
-    { n: 2, label: '风格体检' },
-    { n: 3, label: '一键启用' },
+    { n: 1, code: '01', label: '投喂文章' },
+    { n: 2, code: '02', label: '风格体检' },
+    { n: 3, code: '03', label: '一键启用' },
   ]
+  const activeModel = data?.model || (getHostKind() === 'antigravity' ? 'Antigravity 订阅模型' : '默认模型')
+  const sourceCounts = [
+    selectedIds.length ? `工作区 ${selectedIds.length}` : null,
+    uploadedFiles.length ? `本地文件 ${uploadedFiles.length}` : null,
+    validPasted.length ? `粘贴 ${validPasted.length}` : null,
+  ].filter(Boolean).join(' · ')
 
   return (
     <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-      <section className="ws-dialog ws-style-wizard" role="dialog" aria-modal="true" aria-label="我的写作风格">
-        <div className="ws-dialog-head">
-          <div>
-            <h2 className="ws-dialog-title">我的写作风格</h2>
-            <ol className="ws-style-steps" aria-label="步骤">
-              {steps.map(s => (
-                <li key={s.n} className={step === s.n ? 'is-now' : step > s.n ? 'is-done' : ''}>
-                  <span>{s.n}</span>{s.label}
-                </li>
+      <section className="ws-dialog ws-ccw ws-wsw" role="dialog" aria-modal="true" aria-label="我的写作风格">
+        <header className="ws-ccw-head">
+          <div className="ws-ccw-head-main">
+            <h2 className="ws-ccw-title">我的写作风格</h2>
+            <ol className="ws-ccw-stepper" aria-label="步骤">
+              {steps.map((s, idx) => (
+                <React.Fragment key={s.n}>
+                  {idx > 0 ? <li className="ws-ccw-step-sep" aria-hidden="true" /> : null}
+                  <li className={step === s.n ? 'is-now' : step > s.n ? 'is-done' : ''}>
+                    <button
+                      type="button"
+                      aria-current={step === s.n ? 'step' : undefined}
+                      disabled={step === s.n || (s.n > 1 && !draftProfile) || Boolean(busy)}
+                      onClick={() => {
+                        if (busy) cancelRunning()
+                        setStep(s.n)
+                      }}
+                    >
+                      <em>{s.code}</em>
+                      <span>{s.label}</span>
+                    </button>
+                  </li>
+                </React.Fragment>
               ))}
             </ol>
           </div>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={busy === 'apply'} onClick={close}>✕</button>
-        </div>
+          <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={busy === 'apply'} onClick={close}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </header>
 
-        <div className="ws-style-wizard-body">
-          {step === 1 ? (
-            <div key="step-1" className={`ws-style-step ${stepClass}`}>
-              <p className="ws-muted">选几篇你最满意的过往文章（支持馆藏稿件、本地 .md / .txt 文件或直接粘贴混合导入）。建议 3–5 篇，1 篇也能开始。</p>
-              <div className="ws-style-tip ws-small">
-                <svg className="ws-style-tip-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M6 12.5h4M6.7 14.3h2.6M8 1.8a4.5 4.5 0 0 0-2.6 8.15c.42.3.6.68.6 1.05v.2h4v-.2c0-.37.18-.75.6-1.05A4.5 4.5 0 0 0 8 1.8z" />
-                </svg>
-                <span>
-                  本次分析使用当前模型 <code>{data?.model || (getHostKind() === 'antigravity' ? 'Antigravity 订阅模型' : '默认模型')}</code>。风格文件启用后会一直保留；日常写稿可随时切换模型，实际效果仍取决于所选模型。
-                </span>
-              </div>
-
-              {pickable.length ? (
-                <div className="ws-style-section">
-                  <h3>从本工作区稿件中挑选（已选 {selectedIds.length} 篇）</h3>
-                  <div className="ws-style-article-list">
-                    {pickable.map(article => (
-                      <label key={article.id} className={`ws-style-article-item ${selectedIds.includes(article.id) ? 'is-on' : ''}`}>
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(article.id)}
-                          disabled={Boolean(busy)}
-                          onChange={() => toggleArticle(article.id)}
-                        />
-                        <span className="ws-style-article-title">{article.title}</span>
-                        <small className="ws-muted">{article.chars} 字</small>
-                      </label>
-                    ))}
-                  </div>
+        {step === 1 ? (
+          <div key="step-1" className={`ws-ccw-step2 ${stepClass}`}>
+            <div className="ws-wsw-split ws-wsw-step1">
+              <div className="ws-wsw-col-source">
+                <div className="ws-wsw-lead-bar">
+                  <p>挑选最满意的过往文章，建议 3–5 篇，1 篇也能开始。</p>
+                  <span className="ws-wsw-model-pill" title="风格文件启用后会一直保留；日常写稿可随时切换模型">
+                    分析模型 <code>{activeModel}</code>
+                  </span>
                 </div>
-              ) : null}
 
-              <div className="ws-style-section">
-                <h3>拖入或选择本地文件（.md / .txt）</h3>
-                <button
-                  type="button"
-                  className={`ws-drop ws-dropzone ${dragOver ? 'is-over' : ''}`}
-                  disabled={Boolean(busy)}
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={e => { e.preventDefault(); setDragOver(true) }}
-                  onDragLeave={() => setDragOver(false)}
-                  onDrop={e => {
-                    e.preventDefault()
-                    setDragOver(false)
-                    void readDroppedFiles(e.dataTransfer.files)
-                  }}
-                >
-                  把 .md / .txt 文章拖到这里，或点击多选
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".md,.markdown,.txt,text/markdown,text/plain"
-                  multiple
-                  hidden
-                  onChange={e => {
-                    void readDroppedFiles(e.target.files)
-                    e.target.value = ''
-                  }}
-                />
-                {uploadedFiles.length ? (
-                  <div className="ws-chip-list">
-                    {uploadedFiles.map((file, idx) => (
-                      <span className="ws-chip" key={`${file.title}-${idx}`}>
-                        <span>{file.title}（{file.text.length} 字）</span>
-                        <button type="button" aria-label={`移除 ${file.title}`} onClick={() => setUploadedFiles(prev => prev.filter((_, i) => i !== idx))}>×</button>
-                      </span>
-                    ))}
-                  </div>
+                {pickable.length ? (
+                  <section className="ws-wsw-block">
+                    <div className="ws-ccw-group-head">
+                      <span>本工作区稿件 · 已选 {selectedIds.length} 篇</span>
+                      <em>WORKSPACE</em>
+                    </div>
+                    <div className="ws-wsw-articles">
+                      {pickable.map(article => {
+                        const checked = selectedIds.includes(article.id)
+                        return (
+                          <label key={article.id} className={`ws-wsw-article${checked ? ' is-on' : ''}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={Boolean(busy)}
+                              onChange={() => toggleArticle(article.id)}
+                            />
+                            <span className="ws-wsw-article-title" title={article.title}>{article.title}</span>
+                            <small className="ws-wsw-article-chars">{Number(article.chars ?? 0).toLocaleString('zh-CN')} 字</small>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </section>
                 ) : null}
-              </div>
 
-              <div className="ws-style-section">
-                <div className="ws-sec-head">
-                  <h3>直接粘贴文章</h3>
+                <section className="ws-wsw-block">
+                  <div className="ws-ccw-group-head">
+                    <span>本地文件（.md / .txt）</span>
+                    <em>LOCAL</em>
+                  </div>
                   <button
                     type="button"
-                    className="ws-link"
-                    disabled={Boolean(busy) || pastedList.length >= 8}
-                    onClick={() => setPastedList(prev => [...prev, { title: '', text: '' }])}
+                    className={`ws-wsw-drop${dragOver ? ' is-over' : ''}`}
+                    disabled={Boolean(busy)}
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+                    onDragLeave={() => setDragOver(false)}
+                    onDrop={e => {
+                      e.preventDefault()
+                      setDragOver(false)
+                      void readDroppedFiles(e.dataTransfer.files)
+                    }}
                   >
-                    + 再加一篇
+                    <span className="ws-wsw-drop-plus" aria-hidden="true">＋</span>
+                    <span>把 .md / .txt 文章拖到这里，或点击多选</span>
                   </button>
-                </div>
-                {pastedList.map((item, idx) => (
-                  <div className="ws-style-paste-box" key={idx}>
-                    <div className="ws-style-paste-head">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".md,.markdown,.txt,text/markdown,text/plain"
+                    multiple
+                    hidden
+                    onChange={e => {
+                      void readDroppedFiles(e.target.files)
+                      e.target.value = ''
+                    }}
+                  />
+                  {uploadedFiles.length ? (
+                    <div className="ws-wsw-chips">
+                      {uploadedFiles.map((file, idx) => (
+                        <span className="ws-wsw-chip" key={`${file.title}-${idx}`}>
+                          <span>{file.title} · {file.text.length.toLocaleString('zh-CN')} 字</span>
+                          <button type="button" aria-label={`移除 ${file.title}`} onClick={() => setUploadedFiles(prev => prev.filter((_, i) => i !== idx))}>×</button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
+              </div>
+
+              <div className="ws-wsw-col-paste">
+                <section className="ws-wsw-block">
+                  <div className="ws-ccw-group-head">
+                    <span>直接粘贴文章</span>
+                    <button
+                      type="button"
+                      className="ws-wsw-add-btn"
+                      disabled={Boolean(busy) || pastedList.length >= 8}
+                      onClick={() => setPastedList(prev => [...prev, { title: '', text: '' }])}
+                    >
+                      + 再加一篇
+                    </button>
+                  </div>
+                  <div className="ws-wsw-paste-list">
+                    {pastedList.map((item, idx) => (
+                      <div className="ws-wsw-paste-card" key={idx}>
+                        <div className="ws-wsw-paste-head">
+                          <input
+                            type="text"
+                            value={item.title}
+                            placeholder={`文章标题（可选，第 ${idx + 1} 篇）`}
+                            disabled={Boolean(busy)}
+                            onChange={e => setPastedList(prev => prev.map((p, i) => (i === idx ? { ...p, title: e.target.value } : p)))}
+                          />
+                          {pastedList.length > 1 ? (
+                            <button type="button" className="ws-wsw-remove-btn" onClick={() => setPastedList(prev => prev.filter((_, i) => i !== idx))}>移除</button>
+                          ) : null}
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={item.text}
+                          disabled={Boolean(busy)}
+                          placeholder="把过往文章正文粘贴到这里（代码块、图片链接、固定尾注会自动清洗）"
+                          onChange={e => setPastedList(prev => prev.map((p, i) => (i === idx ? { ...p, text: e.target.value } : p)))}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <label className="ws-ccw-field ws-wsw-note-field">
+                  <span className="ws-ccw-field-head">
+                    <span>读者体感期望（可选）</span>
+                    <small className="ws-ccw-count">{userNote.length} / 200</small>
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={userNote}
+                    disabled={Boolean(busy)}
+                    placeholder="比如：像朋友聊天一样实在，少点鸡汤和黑话"
+                    onChange={e => setUserNote(e.target.value)}
+                  />
+                </label>
+
+                <p className="ws-ccw-stage-note">
+                  风格文件启用后会一直保留；日常写稿可随时切换模型，实际效果仍取决于所选模型。
+                </p>
+                {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+              </div>
+            </div>
+
+            <footer className="ws-ccw-foot">
+              <div className="ws-ccw-foot-left">
+                <span className="ws-ccw-foot-note">
+                  已选 <b>{totalSamples}</b> 篇参考文章{sourceCounts ? `（${sourceCounts}）` : ''}
+                </span>
+              </div>
+              <div className="ws-ccw-foot-right">
+                {busy === 'analyze' ? (
+                  <button type="button" className="ws-btn" onClick={cancelRunning}>取消分析</button>
+                ) : (
+                  <button type="button" className="ws-btn" onClick={close}>取消</button>
+                )}
+                <button
+                  type="button"
+                  className="ws-btn is-primary"
+                  disabled={Boolean(busy) || totalSamples === 0}
+                  onClick={() => void runAnalyze()}
+                >
+                  {busy === 'analyze' ? '正在分析写作风格…' : '分析我的写作风格'}
+                </button>
+              </div>
+            </footer>
+          </div>
+        ) : step === 2 && draftProfile ? (
+          <div key="step-2" className={`ws-ccw-step2 ${stepClass}`}>
+            <div className="ws-wsw-split ws-wsw-step2">
+              <div className="ws-wsw-inspector">
+                {meta?.sampleCount ? (
+                  <p className="ws-wsw-sample-note">
+                    已基于 <b>{meta.sampleCount}</b> 篇文章生成风格体检卡
+                    {meta.truncated ? `（均衡截取约 ${meta.totalChars} 字）` : ''}
+                    ，各项均可直接微调。
+                  </p>
+                ) : null}
+
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>风格档案</span>
+                    <em>IDENTITY</em>
+                  </div>
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>风格名称</span>
+                      <small className="ws-ccw-count">{(draftProfile.name ?? '').length} / 40</small>
+                    </span>
+                    <input
+                      type="text"
+                      className="ws-ccw-input-name"
+                      maxLength={40}
+                      value={draftProfile.name}
+                      onChange={e => updateProfile({ name: e.target.value })}
+                    />
+                  </label>
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head">
+                      <span>一句话定位</span>
+                      <small className="ws-ccw-count">{(draftProfile.summary ?? '').length} / 80</small>
+                    </span>
+                    <textarea
+                      rows={2}
+                      maxLength={80}
+                      value={draftProfile.summary}
+                      onChange={e => updateProfile({ summary: e.target.value })}
+                    />
+                  </label>
+                </section>
+
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>口吻与节奏</span>
+                    <em>VOICE &amp; RHYTHM</em>
+                  </div>
+                  <LinesEditor
+                    label="语气与读者视角"
+                    hint="每行一条"
+                    items={draftProfile.voice}
+                    resetKey={editorResetKey}
+                    rows={3}
+                    placeholder="例如：第一人称亲历视角，把复杂概念翻译成人话"
+                    onChange={voice => updateProfile({ voice })}
+                  />
+                  <LinesEditor
+                    label="开头与行文节奏"
+                    hint="每行一条"
+                    items={draftProfile.rhythm}
+                    resetKey={editorResetKey}
+                    rows={3}
+                    placeholder="例如：开头直接抛具体场景，段落控制在 2–4 句"
+                    onChange={rhythm => updateProfile({ rhythm })}
+                  />
+                  <ChipEditor
+                    label="常用表达 / 口头禅"
+                    hint="自然穿插，不会每段硬塞"
+                    items={draftProfile.phrases}
+                    placeholder="输入常用词后回车"
+                    onChange={phrases => updateProfile({ phrases })}
+                  />
+                  <ChipEditor
+                    label="个人雷区 / 禁用词"
+                    hint="自动叠加去 AI 味底线"
+                    items={draftProfile.taboos}
+                    placeholder="输入禁用词后回车"
+                    onChange={taboos => updateProfile({ taboos })}
+                  />
+                </section>
+
+                <section className="ws-ccw-group">
+                  <div className="ws-ccw-group-head">
+                    <span>标题与代表句</span>
+                    <em>HEADLINE &amp; EXCERPTS</em>
+                  </div>
+                  <div className="ws-wsw-pair">
+                    <label className="ws-ccw-field">
+                      <span className="ws-ccw-field-head"><span>标题长度偏好</span></span>
                       <input
                         type="text"
-                        value={item.title}
-                        placeholder={`文章标题（可选，第 ${idx + 1} 篇）`}
-                        disabled={Boolean(busy)}
-                        onChange={e => setPastedList(prev => prev.map((p, i) => (i === idx ? { ...p, title: e.target.value } : p)))}
+                        maxLength={30}
+                        value={draftProfile.headline?.lengthRange ?? ''}
+                        onChange={e => updateHeadline({ lengthRange: e.target.value })}
                       />
-                      {pastedList.length > 1 ? (
-                        <button type="button" className="ws-link" onClick={() => setPastedList(prev => prev.filter((_, i) => i !== idx))}>移除</button>
-                      ) : null}
-                    </div>
-                    <textarea
-                      rows={4}
-                      value={item.text}
-                      disabled={Boolean(busy)}
-                      placeholder="把过往文章正文粘贴到这里（代码块、图片链接、固定尾注会自动清洗）"
-                      onChange={e => setPastedList(prev => prev.map((p, i) => (i === idx ? { ...p, text: e.target.value } : p)))}
-                    />
+                    </label>
+                    <label className="ws-ccw-field">
+                      <span className="ws-ccw-field-head"><span>标点习惯</span></span>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={draftProfile.headline?.punctuation ?? ''}
+                        onChange={e => updateHeadline({ punctuation: e.target.value })}
+                      />
+                    </label>
                   </div>
-                ))}
-              </div>
-
-              <label className="ws-field">
-                <span>你希望读者读起来是什么感觉？（可选）</span>
-                <input
-                  type="text"
-                  maxLength={200}
-                  value={userNote}
-                  disabled={Boolean(busy)}
-                  placeholder="比如：像朋友聊天一样实在，少点鸡汤和黑话"
-                  onChange={e => setUserNote(e.target.value)}
-                />
-              </label>
-            </div>
-          ) : null}
-
-          {step === 2 && draftProfile ? (
-            <div key="step-2" className={`ws-style-step ${stepClass}`}>
-              {meta?.sampleCount ? (
-                <p className="ws-muted ws-small">
-                  已实际纳入 {meta.sampleCount} 篇文章生成风格体检卡
-                  {meta.truncated ? `（内容较长，已均衡截取各篇开头和结尾，共约 ${meta.totalChars} 字）` : ''}
-                  ，每一项都可以直接改成更像你的说法。
-                </p>
-              ) : null}
-
-              <div className="ws-style-grid">
-                <label className="ws-field">
-                  <span>风格名称</span>
-                  <input
-                    type="text"
-                    maxLength={40}
-                    value={draftProfile.name}
-                    onChange={e => updateProfile({ name: e.target.value })}
-                  />
-                </label>
-                <label className="ws-field">
-                  <span>一句话定位</span>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={draftProfile.summary}
-                    onChange={e => updateProfile({ summary: e.target.value })}
-                  />
-                </label>
-              </div>
-
-              <LinesEditor
-                label="语气与读者视角"
-                hint="每行一条"
-                items={draftProfile.voice}
-                resetKey={editorResetKey}
-                rows={3}
-                placeholder="例如：第一人称亲历视角，把复杂概念翻译成人话"
-                onChange={voice => updateProfile({ voice })}
-              />
-
-              <LinesEditor
-                label="开头与行文节奏"
-                hint="每行一条"
-                items={draftProfile.rhythm}
-                resetKey={editorResetKey}
-                rows={3}
-                placeholder="例如：开头直接抛具体场景，段落控制在 2–4 句"
-                onChange={rhythm => updateProfile({ rhythm })}
-              />
-
-              <ChipEditor
-                label="常用表达 / 口头禅"
-                hint="自然穿插，不会每段硬塞"
-                items={draftProfile.phrases}
-                placeholder="输入一个常用词后回车"
-                onChange={phrases => updateProfile({ phrases })}
-              />
-
-              <ChipEditor
-                label="个人雷区 / 禁用词"
-                hint="会自动叠加基础去 AI 味底线"
-                items={draftProfile.taboos}
-                placeholder="输入不喜欢的词后回车"
-                onChange={taboos => updateProfile({ taboos })}
-              />
-
-              <div className="ws-style-subcard">
-                <h3>标题与摘要习惯</h3>
-                <div className="ws-style-grid">
-                  <label className="ws-field">
-                    <span>标题长度偏好</span>
+                  <label className="ws-ccw-field">
+                    <span className="ws-ccw-field-head"><span>摘要风格</span></span>
                     <input
                       type="text"
-                      maxLength={30}
-                      value={draftProfile.headline?.lengthRange ?? ''}
-                      onChange={e => updateHeadline({ lengthRange: e.target.value })}
+                      maxLength={100}
+                      value={draftProfile.headline?.summaryStyle ?? ''}
+                      onChange={e => updateHeadline({ summaryStyle: e.target.value })}
                     />
                   </label>
-                  <label className="ws-field">
-                    <span>标点习惯</span>
-                    <input
-                      type="text"
-                      maxLength={80}
-                      value={draftProfile.headline?.punctuation ?? ''}
-                      onChange={e => updateHeadline({ punctuation: e.target.value })}
-                    />
-                  </label>
-                </div>
-                <label className="ws-field">
-                  <span>摘要风格</span>
-                  <input
-                    type="text"
-                    maxLength={100}
-                    value={draftProfile.headline?.summaryStyle ?? ''}
-                    onChange={e => updateHeadline({ summaryStyle: e.target.value })}
+                  <LinesEditor
+                    label="偏好的标题切入角度"
+                    hint="每行一条"
+                    items={draftProfile.headline?.hooks ?? []}
+                    resetKey={editorResetKey}
+                    rows={2}
+                    onChange={hooks => updateHeadline({ hooks })}
                   />
-                </label>
-                <LinesEditor
-                  label="偏好的标题切入角度"
-                  hint="每行一条"
-                  items={draftProfile.headline?.hooks ?? []}
-                  resetKey={editorResetKey}
-                  rows={2}
-                  onChange={hooks => updateHeadline({ hooks })}
-                />
+                  <LinesEditor
+                    label="原文代表句"
+                    hint="每行一段，手动修改后按输入使用"
+                    items={draftProfile.excerpts}
+                    resetKey={editorResetKey}
+                    rows={3}
+                    onChange={excerpts => updateProfile({ excerpts })}
+                  />
+                </section>
               </div>
 
-              <LinesEditor
-                label="原文代表句"
-                hint="生成时已核对原文；手动修改后按你的输入使用，每行一段"
-                items={draftProfile.excerpts}
-                resetKey={editorResetKey}
-                rows={4}
-                onChange={excerpts => updateProfile({ excerpts })}
-              />
-
-              <section className="ws-style-preview" aria-label="现场试写">
-                <div className="ws-sec-head">
-                  <h3>现场试写</h3>
-                  <span className="ws-muted ws-small">启用前先听听像不像你</span>
+              <aside className="ws-wsw-audition" aria-label="现场试写">
+                <div className="ws-ccw-stage-bar">
+                  <span className="ws-ccw-kicker">LIVE AUDITION · 现场试写</span>
+                  <span className="ws-ccw-kicker-muted">启用前先听听像不像你</span>
                 </div>
-                <div className="ws-style-preview-bar">
-                  <input
-                    type="text"
-                    value={previewTopic}
-                    disabled={busy === 'preview'}
-                    placeholder="输入测试选题（留空默认：AI 工具真能帮普通人省时间吗？）"
-                    onChange={e => setPreviewTopic(e.target.value)}
-                  />
-                  {busy === 'preview' ? (
-                    <button type="button" className="ws-btn" onClick={cancelRunning}>取消试写</button>
+
+                <div className="ws-ccw-test-dock">
+                  <label className="ws-ccw-dock-field">
+                    <span className="ws-ccw-dock-label">
+                      <span>测试选题</span>
+                      <small>留空使用默认选题</small>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={previewTopic}
+                      disabled={busy === 'preview'}
+                      placeholder="AI 工具真能帮普通人省时间吗？"
+                      onChange={e => setPreviewTopic(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                          e.preventDefault()
+                          void runPreview()
+                        }
+                      }}
+                    />
+                  </label>
+                  <div className="ws-ccw-dock-bar">
+                    <span className="ws-ccw-provider-spec">Enter 试写一段开头与 3 个标题</span>
+                    {busy === 'preview' ? (
+                      <button type="button" className="ws-btn ws-ccw-test-btn" onClick={cancelRunning}>取消试写</button>
+                    ) : (
+                      <button type="button" className="ws-btn is-primary ws-ccw-test-btn" disabled={Boolean(busy)} onClick={() => void runPreview()}>
+                        试写一段看看
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+
+                <div className={`ws-wsw-proof${testResultStale ? ' is-stale' : ''}`}>
+                  {testResult ? (
+                    <>
+                      {testResultStale ? (
+                        <p className="ws-wsw-stale-pill">风格已修改，重新点击「试写一段看看」可按最新体检卡生成</p>
+                      ) : null}
+                      <div className="ws-wsw-proof-topic">测试选题 · {testResult.topic}</div>
+                      <div className="ws-wsw-proof-opening">
+                        <span>开头试写</span>
+                        <p>{testResult.opening}</p>
+                      </div>
+                      <div className="ws-wsw-proof-titles">
+                        <span>3 个候选标题</span>
+                        <ol>
+                          {testResult.titles.map((t, i) => (
+                            <li key={i}><em>0{i + 1}</em><span>{t}</span></li>
+                          ))}
+                        </ol>
+                      </div>
+                    </>
                   ) : (
-                    <button type="button" className="ws-btn is-primary" disabled={Boolean(busy)} onClick={() => void runPreview()}>
-                      试写一段看看
-                    </button>
+                    <div className="ws-wsw-proof-empty">
+                      <span className="ws-ccw-placeholder-mark">VOICE SPECIMEN</span>
+                      <strong>{draftProfile.name || '我的写作风格'}</strong>
+                      <small>点击上方「试写一段看看」，当场听一段开头与 3 个候选标题</small>
+                    </div>
                   )}
                 </div>
-                {testResult ? (
-                  <div className={`ws-style-preview-result ${testResultStale ? 'is-stale' : ''}`}>
-                    {testResultStale ? (
-                      <p className="ws-style-stale-note ws-small">以下试写来自你修改风格之前的版本，点击「试写一段看看」可按当前设置重新生成。</p>
+
+                <details
+                  className="ws-ccw-details"
+                  open={markdownOpen}
+                  onToggle={e => {
+                    const open = e.currentTarget.open
+                    setMarkdownOpen(open)
+                    if (open && (previewStale || !previewMarkdown)) {
+                      void refreshRenderedMarkdown(draftProfile)
+                    }
+                  }}
+                >
+                  <summary>
+                    <span>底层规则文件（writer.md / headline.md）</span>
+                    <span className="ws-ccw-details-meta">
+                      {renderingMd ? '生成中…' : previewStale ? '待刷新' : '已同步'}
+                    </span>
+                  </summary>
+                  <div className="ws-ccw-details-body">
+                    <div className="ws-wsw-raw-bar">
+                      <span>{renderingMd ? '正在按最新修改重生成…' : previewStale ? '体检卡已更新，可刷新查看最新规则' : '已与左侧体检卡同步'}</span>
+                      <button type="button" className="ws-wsw-add-btn" disabled={renderingMd} onClick={() => void refreshRenderedMarkdown(draftProfile)}>
+                        刷新预览
+                      </button>
+                    </div>
+                    {previewMarkdown ? (
+                      <div className="ws-wsw-raw-stack">
+                        <div>
+                          <strong>writer.md</strong>
+                          <pre>{previewMarkdown.writer}</pre>
+                        </div>
+                        <div>
+                          <strong>headline.md</strong>
+                          <pre>{previewMarkdown.headline}</pre>
+                        </div>
+                      </div>
                     ) : null}
-                    <p className="ws-muted ws-small">测试选题：{testResult.topic}</p>
-                    <div className="ws-style-preview-opening">
-                      <strong>开头试写</strong>
-                      <p>{testResult.opening}</p>
-                    </div>
-                    <div className="ws-style-preview-titles">
-                      <strong>3 个候选标题</strong>
-                      <ol>
-                        {testResult.titles.map((t, i) => <li key={i}>{t}</li>)}
-                      </ol>
-                    </div>
                   </div>
-                ) : null}
-              </section>
+                </details>
+              </aside>
+            </div>
 
-              <details
-                className="ws-manual ws-style-raw"
-                open={markdownOpen}
-                onToggle={e => {
-                  const open = e.currentTarget.open
-                  setMarkdownOpen(open)
-                  if (open && (previewStale || !previewMarkdown)) {
-                    void refreshRenderedMarkdown(draftProfile)
-                  }
-                }}
-              >
-                <summary>查看底层生成的规则文件（可选）</summary>
-                <div className="ws-style-raw-head">
-                  <span className="ws-muted ws-small">
-                    {renderingMd ? '正在按最新修改重生成…' : previewStale ? '你刚修改了风格，点击刷新查看最新规则' : '已与上方风格体检卡同步'}
-                  </span>
-                  <button type="button" className="ws-link" disabled={renderingMd} onClick={() => void refreshRenderedMarkdown(draftProfile)}>
-                    刷新预览
-                  </button>
+            <footer className="ws-ccw-foot">
+              <div className="ws-ccw-foot-left">
+                <button type="button" className="ws-ccw-back" disabled={busy === 'apply'} onClick={() => { if (busy) cancelRunning(); setStep(1) }}>
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10 3.5L5.5 8l4.5 4.5" />
+                  </svg>
+                  上一步：重选文章
+                </button>
+              </div>
+              <div className="ws-ccw-foot-right">
+                <button type="button" className="ws-btn" disabled={busy === 'apply'} onClick={close}>取消</button>
+                <button type="button" className="ws-btn is-primary" disabled={Boolean(busy) || !draftProfile} onClick={() => setStep(3)}>下一步：确认启用</button>
+              </div>
+            </footer>
+          </div>
+        ) : step === 3 && draftProfile ? (
+          <div key="step-3" className={`ws-ccw-step2 ${stepClass}`}>
+            <div className="ws-ccw-step1-body">
+              <div className="ws-wsw-step3-shell">
+                <div className="ws-wsw-specimen">
+                  <span className="ws-ccw-kicker">READY TO ACTIVATE</span>
+                  <h3>{draftProfile.name}</h3>
+                  <p>{draftProfile.summary}</p>
                 </div>
-                {previewMarkdown ? (
-                  <div className="ws-style-raw-grid">
-                    <div>
-                      <strong>writer.md</strong>
-                      <pre>{previewMarkdown.writer}</pre>
-                    </div>
-                    <div>
-                      <strong>headline.md</strong>
-                      <pre>{previewMarkdown.headline}</pre>
-                    </div>
+
+                <section className="ws-wsw-block">
+                  <div className="ws-ccw-group-head">
+                    <span>选择生效范围</span>
+                    <em>SCOPE</em>
                   </div>
-                ) : null}
-              </details>
-            </div>
-          ) : null}
+                  <div className="ws-ccw-toggles">
+                    <label className="ws-ccw-toggle">
+                      <span className="ws-ccw-toggle-copy">
+                        <strong>写正文与对话改稿</strong>
+                        <small>新建「从选题写」以及稿面左侧对话改稿时按你的口吻来写</small>
+                      </span>
+                      <span className="ws-ccw-switch">
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={scopes.writer}
+                          disabled={Boolean(busy)}
+                          onChange={e => setScopes(prev => ({ ...prev, writer: e.target.checked }))}
+                        />
+                        <i aria-hidden="true" />
+                      </span>
+                    </label>
+                    <label className="ws-ccw-toggle">
+                      <span className="ws-ccw-toggle-copy">
+                        <strong>出标题与摘要</strong>
+                        <small>生成标题候选和文章摘要时按你的标题习惯，并自动保留已有的数据复盘规则</small>
+                      </span>
+                      <span className="ws-ccw-switch">
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={scopes.headline}
+                          disabled={Boolean(busy)}
+                          onChange={e => setScopes(prev => ({ ...prev, headline: e.target.checked }))}
+                        />
+                        <i aria-hidden="true" />
+                      </span>
+                    </label>
+                  </div>
+                </section>
 
-          {step === 3 && draftProfile ? (
-            <div key="step-3" className={`ws-style-step ${stepClass}`}>
-              <div className="ws-style-subcard">
-                <h3>准备启用：{draftProfile.name}</h3>
-                <p className="ws-muted">{draftProfile.summary}</p>
+                {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+
+                <p className="ws-ccw-stage-note">
+                  安全提示：如果你之前手动改过规则文件，启用或取消某项范围前都会自动备份，不会丢失；之后在「技能」页随时可以一键恢复内置默认风格。
+                </p>
               </div>
-
-              <div className="ws-style-section">
-                <h3>选择生效范围</h3>
-                <label className="ws-style-scope-item">
-                  <input
-                    type="checkbox"
-                    checked={scopes.writer}
-                    disabled={Boolean(busy)}
-                    onChange={e => setScopes(prev => ({ ...prev, writer: e.target.checked }))}
-                  />
-                  <span>
-                    <strong>写正文与对话改稿</strong>
-                    <small className="ws-muted">新建「从选题写」以及稿面左侧对话改稿时按你的口吻来写</small>
-                  </span>
-                </label>
-                <label className="ws-style-scope-item">
-                  <input
-                    type="checkbox"
-                    checked={scopes.headline}
-                    disabled={Boolean(busy)}
-                    onChange={e => setScopes(prev => ({ ...prev, headline: e.target.checked }))}
-                  />
-                  <span>
-                    <strong>出标题与摘要</strong>
-                    <small className="ws-muted">生成标题候选和文章摘要时按你的标题习惯，并自动保留已有的数据复盘规则</small>
-                  </span>
-                </label>
-              </div>
-
-              <p className="ws-muted ws-small">
-                安全提示：如果你之前手动改过规则文件，启用或取消某项范围前都会自动备份，不会丢失；之后在「技能」页随时可以一键恢复内置默认风格。
-              </p>
             </div>
-          ) : null}
 
-          {error ? <p className="ws-warn" role="alert">{error}</p> : null}
-        </div>
-
-        <div className="ws-dialog-foot">
-          {step === 1 ? (
-            <>
-              <span className="ws-muted ws-small">已选 {totalSamples} 篇参考文章</span>
-              <span className="ws-grow" />
-              {busy === 'analyze' ? (
-                <button type="button" className="ws-btn" onClick={cancelRunning}>取消分析</button>
-              ) : (
-                <button type="button" className="ws-btn" onClick={close}>取消</button>
-              )}
-              <button
-                type="button"
-                className="ws-btn is-primary"
-                disabled={Boolean(busy) || totalSamples === 0}
-                onClick={() => void runAnalyze()}
-              >
-                {busy === 'analyze' ? '正在分析写作风格…' : '分析我的写作风格'}
-              </button>
-            </>
-          ) : step === 2 ? (
-            <>
-              <button type="button" className="ws-btn" disabled={busy === 'apply'} onClick={() => { if (busy) cancelRunning(); setStep(1) }}>上一步：重选文章</button>
-              <span className="ws-grow" />
-              <button type="button" className="ws-btn is-primary" disabled={Boolean(busy) || !draftProfile} onClick={() => setStep(3)}>下一步：确认启用</button>
-            </>
-          ) : (
-            <>
-              <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={() => setStep(2)}>上一步：返回微调</button>
-              <span className="ws-grow" />
-              <button
-                type="button"
-                className="ws-btn is-primary"
-                disabled={Boolean(busy) || (!scopes.writer && !scopes.headline)}
-                onClick={() => void runApply()}
-              >
-                {busy === 'apply' ? '正在启用…' : returnTo === 'new' ? '启用并继续写稿' : '启用我的写作风格'}
-              </button>
-            </>
-          )}
-        </div>
+            <footer className="ws-ccw-foot">
+              <div className="ws-ccw-foot-left">
+                <button type="button" className="ws-ccw-back" disabled={Boolean(busy)} onClick={() => setStep(2)}>
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10 3.5L5.5 8l4.5 4.5" />
+                  </svg>
+                  上一步：返回微调
+                </button>
+              </div>
+              <div className="ws-ccw-foot-right">
+                <button type="button" className="ws-btn" disabled={busy === 'apply'} onClick={close}>取消</button>
+                <button
+                  type="button"
+                  className="ws-btn is-primary"
+                  disabled={Boolean(busy) || (!scopes.writer && !scopes.headline)}
+                  onClick={() => void runApply()}
+                >
+                  {busy === 'apply' ? '正在启用…' : returnTo === 'new' ? '启用并继续写稿' : '启用我的写作风格'}
+                </button>
+              </div>
+            </footer>
+          </div>
+        ) : null}
       </section>
     </div>
   )
