@@ -475,7 +475,7 @@ git commit -m "feat: add interactive mini readiness seals to paper side pane"
 - [ ] **Step 1: Refine editor shell CSS for `editorial` (light & dark) and `classic`**
 
 Match [docs/mockups/draft-home-toc/editor.html](../../mockups/draft-home-toc/editor.html):
-- Topbar: warm hairline divider, subtle cinnabar active tab underline (`稿面 / 排版预览 / 一稿多发`), soft cinnabar status pill (`标红 N 段`).
+- Topbar: warm hairline divider and soft cinnabar status pill (`标红 N 段`). The reviewed topbar uses the original rounded segmented control for `稿面 / 排版预览 / 一稿多发`, with a sliding selection and fine separators. This supersedes the topbar tabs in the static mockup.
 - Chat pane: warm bubbles, crisp receipt card (`--sheet` + `--line`), clean circular send button (`flex: none`).
 - Center sheet: light `#FBF9F4` in light mode and warm cream `#F6F2E8` in dark mode (`body[data-ds-dark-theme]`) with zero inter-paragraph drop-shadow seams, cinnabar left bar + soft blush tint for flagged paragraphs, crisp right-margin proofreader annotation cards. Annotation cards float in the margin and must **not** stretch their paragraph's height (collisions push later cards down); heading blocks carry only the 朱雀 paragraph number, no second section number, baseline-aligned with the heading.
 - Side pane: cinnabar underline tabs, compact 5-seal bar, crisp flag list & preflight rows.

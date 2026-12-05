@@ -1,6 +1,5 @@
 import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown } from '../src/article.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, parseGalleryBlock } from '../src/gallery.js'
-import { parseH2Block } from '../src/section-subtitles.js'
 import magentaPreview from './assets/cover-styles/magenta.webp'
 import { COVER_PROVIDERS, providerFormats, COVER_RESOLUTIONS, MAX_COVER_COUNT } from '../src/cover-options.js'
 import classicPreview from './assets/cover-styles/classic.webp'
@@ -30,7 +29,7 @@ import { LayoutPanel, runSectionSubtitles } from './layout-panel.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MoreMenu, useKeepInView } from './style-row.jsx'
-import { modelLabel, nextFlaggedId, noteLabel, paperStatus, stackPaperAnnotations } from './paper-model.js'
+import { modelLabel, nextFlaggedId, noteLabel, paperH2Display, paperStatus, stackPaperAnnotations } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
 import { isQuickCaptureShortcut, prepDateline } from './prep-model.js'
@@ -169,7 +168,7 @@ function BlockBody({ block, articleId, layoutPreferences, palette, onEdit }) {
   if (kind === 'code' && isVideoCardText(text)) return <VideoCardBlock text={text} layoutStyle={layoutPreferences?.style} palette={palette} onEdit={onEdit} />
   if (kind === 'heading') {
     const level = /^#+/.exec(text)[0].length
-    const h2 = parseH2Block(text)
+    const h2 = level === 2 ? paperH2Display(text) : null
     const heading = h2?.title ?? text.replace(/^#+\s+/, '')
     return <div className={`ws-h ws-h${Math.min(level, 3)}`}>
       {inline(heading)}

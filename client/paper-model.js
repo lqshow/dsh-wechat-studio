@@ -1,4 +1,12 @@
 // 稿面的纯函数：状态条、下一处待处理、模型标签、批注标签。不依赖 React 和运行时。
+import { parseH2Block } from '../src/section-subtitles.js'
+
+export function paperH2Display(text) {
+  const h2 = parseH2Block(text)
+  const title = h2?.title ?? text.replace(/^##\s+/, '')
+  const display = title.replace(/^(?:\d+[、.．]|\d+\s+|PART\s*\d+(?:\s*[:：、.．]|\s+|$))\s*/i, '')
+  return { title: display || title, subtitle: h2?.subtitle ?? '' }
+}
 
 export function stackPaperAnnotations(notes, gap = 8) {
   let bottom = -Infinity

@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { modelLabel, nextFlaggedId, noteLabel, paperStatus, stackPaperAnnotations } from '../client/paper-model.js'
+import { modelLabel, nextFlaggedId, noteLabel, paperH2Display, paperStatus, stackPaperAnnotations } from '../client/paper-model.js'
+
+test('旧稿二级标题隐藏原节号，保留标题和英文副标题', () => {
+  const fixture = readFileSync(new URL('./fixtures/layout-golden/article.md', import.meta.url), 'utf8')
+  const legacyHeading = fixture.split('\n').find(line => line.startsWith('## 01 '))
+  assert.deepEqual(paperH2Display(legacyHeading), { title: '先把标题和段落跑一遍', subtitle: 'Headings' })
+  for (const prefix of ['01 ', '01、', 'PART 01 ', 'PART 01：']) {
+    assert.deepEqual(paperH2Display(`## ${prefix}旧稿章节编号 | OLD SECTION`), {
+      title: '旧稿章节编号', subtitle: 'OLD SECTION',
+    })
+  }
+  assert.deepEqual(paperH2Display('## 01 | ONE'), { title: '01', subtitle: 'ONE' })
+  assert.deepEqual(paperH2Display('## 正常标题'), { title: '正常标题', subtitle: '' })
+})
 
 const blk = (status, extra = {}) => ({ id: Math.random().toString(36).slice(2), text: 'x', check: status ? { status, ...extra } : undefined })
 const art = (o = {}) => ({ title: 'T', blocks: [blk()], zhuque: { round: 1 }, preflight: { counts: { blocking: 0 } }, ...o })
