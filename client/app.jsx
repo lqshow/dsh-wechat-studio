@@ -1512,37 +1512,45 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
     }}>
       <div className="ws-editor-tools">
         <div className="ws-editor-head-left">
-          <span>编辑第 {number} 段</span>
+          <span className="ws-editor-badge">第 {number} 段</span>
           {!preview && !saving ? (
-            <div className="ws-editor-block-ops" role="group" aria-label="段落快捷操作">
-              <button type="button" className="ws-btn ws-editor-mini" title={changed ? '请先保存修改再调整顺序' : '上移这段'} aria-label="上移这段"
-                disabled={isFirst || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'up' })}>
-                <Icon name="arrowUp" size={13} />
-              </button>
-              <button type="button" className="ws-btn ws-editor-mini" title={changed ? '请先保存修改再调整顺序' : '下移这段'} aria-label="下移这段"
-                disabled={isLast || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'down' })}>
-                <Icon name="arrowDown" size={13} />
-              </button>
-              {onInsertAfter ? (
-                <button type="button" className="ws-btn ws-editor-mini" title={changed ? '请先保存修改再插入段落' : '在此段下方插入新段落'}
-                  disabled={busy || changed || conflict} onClick={() => onInsertAfter(block.id)}>+ 下方插段</button>
-              ) : null}
-              <button type="button" className="ws-btn ws-editor-mini" title="带入左侧改稿对话，让 AI 协助修改这一段"
-                disabled={busy} onClick={() => {
-                  setState({ chatOpen: true, chatDraftSeed: { text: `第 ${number} 段：`, at: Date.now() } })
-                  if (!changed) onDone()
-                }}>交给 AI</button>
-            </div>
+            <>
+              <i className="ws-editor-sep" aria-hidden="true" />
+              <div className="ws-editor-block-ops" role="group" aria-label="段落快捷操作">
+                <button type="button" className="ws-editor-tool is-icon" title={changed ? '请先保存修改再调整顺序' : '上移这段'} aria-label="上移这段"
+                  disabled={isFirst || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'up' })}>
+                  <Icon name="arrowUp" size={13} />
+                </button>
+                <button type="button" className="ws-editor-tool is-icon" title={changed ? '请先保存修改再调整顺序' : '下移这段'} aria-label="下移这段"
+                  disabled={isLast || busy || changed || conflict} onClick={() => void act('block/move', { id: articleId, blockId: block.id, direction: 'down' })}>
+                  <Icon name="arrowDown" size={13} />
+                </button>
+                {onInsertAfter ? (
+                  <button type="button" className="ws-editor-tool" title={changed ? '请先保存修改再插入段落' : '在此段下方插入新段落'}
+                    disabled={busy || changed || conflict} onClick={() => onInsertAfter(block.id)}>+ 插段</button>
+                ) : null}
+                <button type="button" className="ws-editor-tool is-ai" title="带入左侧改稿对话，让 AI 协助修改这一段"
+                  disabled={busy} onClick={() => {
+                    setState({ chatOpen: true, chatDraftSeed: { text: `第 ${number} 段：`, at: Date.now() } })
+                    if (!changed) onDone()
+                  }}>交给 AI</button>
+              </div>
+            </>
           ) : null}
         </div>
-        <div>
+        <div className="ws-editor-head-right">
           {!preview && !saving ? <>
             <div className="ws-format-group" role="group" aria-label="文字强调">
-              {emphasisFormats.map(item => <button key={item.id} type="button" className={`ws-btn ws-format-${item.id}`}
+              {emphasisFormats.map(item => <button key={item.id} type="button" className={`ws-editor-fmt ws-format-${item.id}`}
                 title={item.label} aria-label={item.label} onMouseDown={e => e.preventDefault()} onClick={() => format(item.id)}>{item.symbol}</button>)}
             </div>
             <details className="ws-format-insert" ref={menu}>
-              <summary className="ws-btn">插入</summary>
+              <summary className="ws-editor-tool">
+                <span>插入</span>
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4.5 6.5L8 10l3.5-3.5" />
+                </svg>
+              </summary>
               <div className="ws-format-panel">
                 {insertFormats.map(group => <div className="ws-format-section" key={group.label} role="group" aria-label={group.label}>
                   <span>{group.label}</span>
@@ -1551,23 +1559,30 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
               </div>
             </details>
           </> : null}
-          <button type="button" className="ws-btn" aria-pressed={preview} disabled={saving} onClick={() => setPreview(!preview)}>{preview ? '继续编辑' : '预览'}</button>
+          <button type="button" className="ws-editor-tool is-preview-toggle" aria-pressed={preview} disabled={saving} onClick={() => setPreview(!preview)}>{preview ? '继续编辑' : '预览'}</button>
         </div>
       </div>
       {preview ? <div className="ws-editor-preview">{splitMarkdown(draft.text, { bodyOnly: true }).blocks.map((text, index) =>
         <BlockBody key={index} layoutPreferences={layoutPreferences} palette={palette} block={{ kind: blockKind(text), text }} />)}</div> : (
         <textarea ref={ref} className="ws-edit" value={draft.text} aria-label={`编辑第 ${number} 段`} readOnly={saving}
+          placeholder="输入正文内容…（支持 Markdown，可直接粘贴图片）"
           maxLength={20000} onChange={event => edit(event.target.value)} onPaste={pasteImage} />
       )}
       <div className="ws-editor-footer">
-        <span role="status">{saving ? '正在保存…' : storageFailed ? '本地暂存失败，退出前请保存正文' : conflict ? '正文已有新版本，当前修改仍保留。' : empty ? '清空后可手动删除这段' : changed ? '已在本机暂存，尚未写入正文' : '⌘ / Ctrl + Enter 保存'}</span>
-        <div>
+        <span
+          className={`ws-editor-status${conflict ? ' is-bad' : changed ? ' is-dirty' : ''}`}
+          role="status"
+        >
+          <i aria-hidden="true" />
+          {saving ? '正在保存…' : storageFailed ? '本地暂存失败，退出前请保存正文' : conflict ? '正文已有新版本，当前修改仍保留' : empty ? '清空后可手动删除这段' : changed ? '已在本机暂存，尚未写入正文' : '⌘ / Ctrl + Enter 保存'}
+        </span>
+        <div className="ws-editor-actions">
           {conflict ? <button type="button" className="ws-btn" onClick={() => copyText(draft.text, '已复制未保存的修改')}>复制修改</button> : null}
           {!empty ? <button type="button" className="ws-btn ws-delete-block" title="删除当前段落，可通过顶部撤销恢复" disabled={saving || busy || conflict} onClick={() => void save(true)}>删除</button> : null}
           <button type="button" className="ws-btn" disabled={saving} onClick={cancel}>取消</button>
           {nextId && !empty ? <button type="button" className="ws-btn" title="⌘ / Ctrl + Shift + Enter" disabled={saving || busy || !changed || conflict}
             onClick={() => void save(false, true)}>保存并改下一段</button> : null}
-          <button type="button" className="ws-btn is-primary" disabled={saving || busy || !changed || conflict} onClick={() => void save(empty)}>{empty ? '删除段落' : '保存'}</button>
+          <button type="button" className={`ws-btn ${empty ? 'is-danger-solid' : 'is-primary'}`} disabled={saving || busy || !changed || conflict} onClick={() => void save(empty)}>{empty ? '删除段落' : '保存'}</button>
         </div>
       </div>
       {card?.id === 'gallery' ? <GalleryInsert card={card} onClose={() => { setCard(null); focusRange(card.start, card.end) }}

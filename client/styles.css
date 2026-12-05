@@ -11151,3 +11151,354 @@ dialog.ws-img-dialog {
     border-top: 1px solid var(--hair, var(--line));
   }
 }
+
+/* ---------- 行内编辑面板（稿纸浮起书写卡 · 三段式克制工具栏） ---------- */
+.ws-sheet:has(.ws-editor) > .ws-no {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ws-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 4px -14px;
+  padding: 0;
+  border: 1px solid rgba(27, 26, 23, 0.14);
+  border-radius: 14px;
+  background: #ffffff;
+  color: #1f2329;
+  color-scheme: light;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+.ws-editor:focus-within {
+  border-color: rgba(27, 26, 23, 0.28);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.05), 0 0 0 3px rgba(27, 26, 23, 0.045);
+}
+.ws-root[data-ui-skin="editorial"] .ws-editor {
+  background: #fffefb;
+  border-color: rgba(27, 26, 23, 0.16);
+}
+.ws-root[data-ui-skin="editorial"] .ws-editor:focus-within {
+  border-color: rgba(27, 26, 23, 0.34);
+  box-shadow: 0 14px 34px rgba(27, 26, 23, 0.09), 0 1px 3px rgba(27, 26, 23, 0.05), 0 0 0 3px rgba(168, 75, 44, 0.08);
+}
+
+.ws-editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 7px 10px 7px 12px;
+  border-bottom: 1px solid #efeee9;
+  border-radius: 13px 13px 0 0;
+  background: #faf9f6;
+  font-size: 12px;
+  line-height: 18px;
+  color: #5c5b56;
+}
+.ws-editor-head-left,
+.ws-editor-head-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ws-editor-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4b4a45;
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ws-editor-sep {
+  flex: none;
+  width: 1px;
+  height: 13px;
+  margin: 0 3px;
+  background: #e2e0d8;
+}
+.ws-editor-block-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ws-editor-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #4b4a45;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.ws-editor-tool.is-icon {
+  width: 26px;
+  padding: 0;
+}
+.ws-editor-tool:hover:not(:disabled) {
+  background: rgba(27, 26, 23, 0.06);
+  color: #1b1a17;
+}
+.ws-editor-tool:disabled {
+  opacity: .36;
+  cursor: default;
+}
+.ws-editor-tool.is-ai {
+  color: var(--accent);
+}
+.ws-editor-tool.is-ai:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+.ws-editor-tool.is-preview-toggle[aria-pressed='true'] {
+  background: #1b1a17;
+  color: #ffffff;
+}
+.ws-editor-tool.is-preview-toggle[aria-pressed='true']:hover:not(:disabled) {
+  background: #2f2e2a;
+  color: #ffffff;
+}
+
+/* 文字强调：统一内凹胶囊托盘，克制色标 */
+.ws-editor .ws-format-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(27, 26, 23, 0.045);
+}
+.ws-editor-fmt {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #2c2b28;
+  font-size: 12px;
+  line-height: 1;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.ws-editor-fmt:hover {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.ws-editor .ws-format-bold {
+  font-weight: 800;
+  background: transparent;
+  color: #1b1a17;
+}
+.ws-editor .ws-format-bold::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 2.5px;
+  height: 3px;
+  border-radius: 2px;
+  background: #f5cf6b;
+  opacity: .9;
+}
+.ws-editor .ws-format-highlight {
+  background: #24262b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.ws-editor .ws-format-highlight:hover {
+  background: #111317;
+  color: #ffffff;
+}
+.ws-editor .ws-format-underline {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+/* 插入菜单：取消旧 ASCII 箭头，改为 SVG 图标与温润卡片面板 */
+.ws-editor .ws-format-insert summary::after {
+  content: none;
+}
+.ws-editor .ws-format-insert summary svg {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.ws-editor .ws-format-insert[open] summary {
+  background: rgba(27, 26, 23, 0.07);
+  color: #1b1a17;
+}
+.ws-editor .ws-format-insert[open] summary svg {
+  transform: rotate(180deg);
+}
+.ws-editor .ws-format-panel {
+  border: 1px solid rgba(27, 26, 23, 0.12);
+  border-radius: 12px;
+  padding: 6px;
+  background: #ffffff;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+.ws-editor .ws-format-section {
+  gap: 2px;
+  padding: 4px;
+}
+.ws-editor .ws-format-section + .ws-format-section {
+  border-top: 1px solid #efeee9;
+}
+.ws-editor .ws-format-section > span {
+  padding: 3px 6px 4px;
+  border-radius: 0;
+  background: transparent;
+  color: #7c7a74;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.ws-editor .ws-format-section button {
+  padding: 6px 7px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: #24262b;
+  text-align: left;
+}
+.ws-editor .ws-format-section button:hover {
+  background: #f4f3ef;
+  color: #111317;
+}
+
+/* 书写画布：彻底去除刺眼蓝色内框，留出呼吸感 */
+.ws-editor .ws-edit {
+  min-height: 76px;
+  padding: 13px 16px;
+  background: transparent;
+  color: #1f2329;
+  font-size: 15px;
+  line-height: 28px;
+}
+.ws-editor .ws-edit::placeholder {
+  color: #a6a59e;
+}
+.ws-root .ws-editor .ws-edit:focus,
+.ws-root .ws-editor .ws-edit:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.ws-editor .ws-editor-preview {
+  min-height: 76px;
+  padding: 13px 16px;
+}
+.ws-editor.ws-title-editor .ws-title-input {
+  padding: 12px 16px;
+}
+
+/* 底部操作栏：清晰状态点与克制按钮层级 */
+.ws-editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px 8px 14px;
+  border-top: 1px solid #efeee9;
+  border-radius: 0 0 13px 13px;
+  background: #fcfcfa;
+  font-size: 12px;
+  line-height: 18px;
+  color: #7c7a74;
+}
+.ws-editor-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ws-editor-status > i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c8c6be;
+}
+.ws-editor-status.is-dirty { color: #8c5a0b; }
+.ws-editor-status.is-dirty > i { background: #d9822b; }
+.ws-editor-status.is-bad { color: var(--bad); }
+.ws-editor-status.is-bad > i { background: var(--bad); }
+
+.ws-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ws-editor .ws-editor-footer .ws-btn {
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4b4a45;
+  background: transparent;
+  border-color: #e4e2da;
+}
+.ws-editor .ws-editor-footer .ws-btn:hover:not(:disabled) {
+  background: rgba(27, 26, 23, 0.05);
+  color: #1b1a17;
+  border-color: #d4d1c7;
+}
+.ws-editor .ws-editor-footer .ws-btn.ws-delete-block {
+  border-color: transparent;
+  color: #9b3a33;
+}
+.ws-editor .ws-editor-footer .ws-btn.ws-delete-block:hover:not(:disabled) {
+  background: rgba(179, 49, 42, 0.08);
+  color: var(--bad);
+  border-color: transparent;
+}
+.ws-editor .ws-editor-footer .ws-btn.is-primary {
+  background: #1b1a17;
+  border-color: #1b1a17;
+  color: #ffffff;
+  font-weight: 600;
+  padding: 0 13px;
+}
+.ws-editor .ws-editor-footer .ws-btn.is-primary:hover:not(:disabled) {
+  background: #2f2e2a;
+  border-color: #2f2e2a;
+  color: #ffffff;
+  filter: none;
+}
+.ws-editor .ws-editor-footer .ws-btn.is-danger-solid {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #ffffff;
+  font-weight: 600;
+  padding: 0 13px;
+}
+.ws-editor .ws-editor-footer .ws-btn.is-danger-solid:hover:not(:disabled) {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #ffffff;
+  opacity: .9;
+}
+
+@container (max-width: 620px) {
+  .ws-editor {
+    margin: 4px -6px;
+  }
+}
