@@ -80,10 +80,13 @@ function EntryRow({ entry, day, now, reads, draggingId, pulseId, onPublish, onCo
   }
   const missing = draft.readiness.total - draft.readiness.done
   const text = day.isToday ? countdown(draft.scheduledFor, now) : missing ? `还差 ${missing} 项` : ''
+  const readyToday = day.isToday && missing === 0
   return (
-    <Row id={draft.id} className={`is-scheduled${day.isToday ? ' is-today' : ''}${dragging}`} pulseId={pulseId} {...drag}
+    <Row id={draft.id} className={`is-scheduled${day.isToday ? ' is-today' : ''}${readyToday ? ' is-ready' : ''}${dragging}`} pulseId={pulseId} {...drag}
       time={timeLabel(draft.scheduledFor)} title={draft.title} onOpen={() => openDraft(draft)}
-      status={<><ReadinessRing readiness={draft.readiness} size={16} />{text}</>}
+      status={readyToday
+        ? <span className="ws-sched-ready-ok"><Icon name="check" size={13} /> 已就绪{text ? ` · ${text}` : ''}</span>
+        : <><ReadinessRing readiness={draft.readiness} size={16} />{text}</>}
       actions={<>
         <button type="button" className="ws-sched-act" onClick={() => openDraft(draft, 'layout')}>去排版复制</button>
         <button type="button" className="ws-sched-act" onClick={() => onPublish(draft)}>标记已发</button>

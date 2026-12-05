@@ -3,7 +3,8 @@ import React from 'react'
 import { setState } from './state.js'
 import { AnimatedNumber, SlidingTabs } from './motion.jsx'
 import { sortDock } from './schedule-week-model.js'
-import { Icon, openDraft, ReadinessRing } from './schedule-shared.jsx'
+import { draftDotStates } from './draft-home-model.js'
+import { Icon, openDraft } from './schedule-shared.jsx'
 
 const FOLD = 5
 const isReady = draft => draft.readiness.done === draft.readiness.total
@@ -11,10 +12,13 @@ const isReady = draft => draft.readiness.done === draft.readiness.total
 function DockRow({ draft, dragging, onPick, onDragStart, onDragEnd }) {
   const ready = isReady(draft)
   const missing = draft.readiness.items.filter(item => !item.done).map(item => item.label)
+  const dots = draftDotStates(draft)
   return (
     <li className={`ws-sched-dock-row ws-calm-row${dragging ? ' is-dragging' : ''}`} draggable
       onDragStart={event => onDragStart(event, draft)} onDragEnd={onDragEnd}>
-      <ReadinessRing readiness={draft.readiness} size={18} />
+      <span className="ws-home-dots" aria-label={`发车进度 ${draft.readiness.done}/${draft.readiness.total}`}>
+        {dots.map((tone, i) => <i key={i} data-state={tone} />)}
+      </span>
       <span className="ws-sched-dock-copy">
         <button type="button" className="ws-sched-dock-title" title={draft.title} onClick={() => openDraft(draft)}>{draft.title}</button>
         <span className="ws-sched-dock-meta" title={ready ? undefined : `还差：${missing.join('、')}`}>
