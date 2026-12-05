@@ -363,6 +363,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
   const selectedUrl = image && /^https?:\/\/\S+$/i.test(card.selection)
   const [title, setTitle] = React.useState(image && !selectedUrl ? card.selection.replace(/\s+/g, ' ') : '')
   const [value, setValue] = React.useState(!image || selectedUrl ? card.selection : '')
+  const [promptStyle, setPromptStyle] = React.useState(() => (card.id === 'promptbox' ? 'promptbox' : 'prompt'))
   const [file, setFile] = React.useState(card.file ?? null)
   const [preview, setPreview] = React.useState('')
   const [sourceMode, setSourceMode] = React.useState(() => (selectedUrl && !card.file ? 'url' : 'local'))
@@ -449,7 +450,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
         setValue(next)
         setFile(null)
       }
-      onInsert(cardMarkdown(card.id, title, next))
+      onInsert(cardMarkdown(image ? card.id : promptStyle, title, next))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -458,24 +459,204 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
   }
 
   if (!image) {
-    return <dialog ref={ref} className={`ws-dialog ws-card-insert${closing ? ' is-closing' : ''}`} aria-labelledby={heading}
-      onCancel={e => { e.preventDefault(); close() }} onClick={e => { if (e.target === e.currentTarget) close() }}>
-      <form onSubmit={submit}>
-        <div className="ws-dialog-head"><h2 id={heading} className="ws-dialog-title">插入{label}</h2>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={uploading} onClick={close}><Icon name="close" /></button>
-        </div>
-        <label>{card.id === 'prompt' ? '文件名（选填）' : '标题（选填）'}
-          <input value={title} onChange={e => setTitle(e.target.value)} maxLength={120}
-            placeholder={card.id === 'prompt' ? '提示词.txt' : '提示词'} />
-        </label>
-        <label>提示词内容<textarea value={value} onChange={e => setValue(e.target.value)} rows={6} required /></label>
-        {error ? <p className="ws-warn" role="alert">{error}</p> : null}
-        <div className="ws-dialog-foot">
-          <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
-          <button type="submit" className="ws-btn is-primary" disabled={uploading}>插入卡片</button>
-        </div>
-      </form>
-    </dialog>
+    const isBlackTag = promptStyle === 'prompt'
+    const promptContent = value.trim()
+    const promptLines = promptContent ? value.replace(/\r\n/g, '\n').split('\n') : []
+    const lineCount = promptLines.length
+    const charCount = promptContent.length
+    const displayHeader = title.trim() || (isBlackTag ? '提示词.txt' : '提示词')
+    const renderHighlightedLine = line => {
+      if (!line) return '\u00A0'
+      if (!isBlackTag) return line
+      const parts = line.split(/(【[^】]+】)/g)
+      return parts.map((part, i) => (/^【[^】]+】$/.test(part) ? <strong key={i} className="ws-prm-tag">{part}</strong> : part))
+    }
+    const fillTemplate = () => {
+      setValue('【角色】\n你是一位资深行业编辑，擅长把复杂概念讲透。\n\n【任务】\n根据我提供的素材，输出一份结构清晰的分析结论。\n\n【输出要求】\n1. 先给核心判断，再展开论据\n2. 避免空泛套话，多用具体数字与案例')
+      setError('')
+    }
+    return (
+      <dialog
+        ref={ref}
+        className={`ws-dialog ws-ccw ws-gal ws-prm-dialog${closing ? ' is-closing' : ''}`}
+        aria-labelledby={heading}
+        onCancel={e => { e.preventDefault(); close() }}
+        onClick={e => { if (e.target === e.currentTarget) close() }}
+      >
+        <form className="ws-ccw-form" onSubmit={submit}>
+          <header className="ws-ccw-head">
+            <div className="ws-ccw-head-main">
+              <h2 id={heading} className="ws-ccw-title">
+                {isBlackTag ? '插入长提示词 · 黑标签' : '插入长提示词 · 虚线框'}
+              </h2>
+              <span className={`ws-gal-status-pill${promptContent ? ' is-ready' : ''}`}>
+                <i aria-hidden="true" />
+                {promptContent ? `已就绪 · ${lineCount} 行 · ${charCount} 字` : '待填写提示词'}
+              </span>
+            </div>
+            <button type="button" className="ws-icon-btn ws-ccw-close" aria-label="关闭" disabled={uploading} onClick={close}>
+              <Icon name="close" />
+            </button>
+          </header>
+
+          <div className="ws-gal-workbench">
+            <section className="ws-gal-stage" aria-label="长提示词实时预览">
+              <div className="ws-ccw-stage-bar">
+                <span className="ws-ccw-kicker">
+                  {isBlackTag ? 'LIVE PROOF · 黑标签提示词卡' : 'LIVE PROOF · 虚线框提示词卡'}
+                </span>
+                <div className="ws-video-seg" role="group" aria-label="预览底色">
+                  <button type="button" className={!previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(false)}>浅色</button>
+                  <button type="button" className={previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(true)}>深色</button>
+                </div>
+              </div>
+
+              <div className="ws-gal-stage-center">
+                <div className={`ws-gal-paper${previewDark ? ' is-dark' : ''}`}>
+                  <div className="ws-video-ghost-line" aria-hidden="true" />
+                  <div className="ws-video-ghost-line is-short" aria-hidden="true" />
+
+                  {isBlackTag ? (
+                    <div className="ws-prm-black-card">
+                      <div className="ws-prm-black-head">
+                        <span className="ws-prm-pill">PROMPT</span>
+                        <span className="ws-prm-black-meta">{displayHeader} · 上下滑动查看 ↕</span>
+                      </div>
+                      <div className="ws-prm-body">
+                        {promptLines.length ? (
+                          promptLines.map((line, idx) => <p key={idx}>{renderHighlightedLine(line)}</p>)
+                        ) : (
+                          <div className="ws-prm-empty">
+                            <p><strong className="ws-prm-tag">【角色】</strong> 资深行业编辑</p>
+                            <p><strong className="ws-prm-tag">【任务】</strong> 把右侧输入的提示词渲染为可滑动卡片…</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ws-img-long-card ws-prm-dashed-card">
+                      <div className="ws-img-long-head">
+                        <span className="ws-prm-list-icon" aria-hidden="true"><i /><i /><i /></span>
+                        <span className="ws-img-long-title">{displayHeader}</span>
+                        <span className="ws-img-long-hint">↕ 滑动</span>
+                      </div>
+                      <div className="ws-prm-body">
+                        {promptLines.length ? (
+                          promptLines.map((line, idx) => <p key={idx}>{line || '\u00A0'}</p>)
+                        ) : (
+                          <div className="ws-prm-empty">
+                            <p>在右侧输入完整提示词内容，公众号内将封装为虚线滑动卡，不占满整屏…</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="ws-video-ghost-line is-bottom" aria-hidden="true" />
+                </div>
+              </div>
+
+              <p className="ws-ccw-stage-note">
+                {isBlackTag
+                  ? '正文限高可上下滑动；黑标签样式会自动用主题色高亮【中括号】小节标题。'
+                  : '正文限高可上下滑动，适合在长文中收拢完整指令、清单或模板。'}
+              </p>
+            </section>
+
+            <aside className="ws-gal-inspector" aria-label="提示词配置">
+              <section className="ws-ccw-group">
+                <div className="ws-ccw-group-head">
+                  <span>卡片样式与标识</span>
+                  <div className="ws-gal-mode-seg" role="tablist" aria-label="提示词卡片样式">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isBlackTag}
+                      className={isBlackTag ? 'is-on' : ''}
+                      onClick={() => setPromptStyle('prompt')}
+                    >
+                      黑标签
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!isBlackTag}
+                      className={!isBlackTag ? 'is-on' : ''}
+                      onClick={() => setPromptStyle('promptbox')}
+                    >
+                      虚线框
+                    </button>
+                  </div>
+                </div>
+                <label className="ws-ccw-field">
+                  <span className="ws-ccw-field-head">
+                    <span>{isBlackTag ? '文件名（选填）' : '标题（选填）'}</span>
+                    <small className="ws-ccw-count">{title.length} / 120</small>
+                  </span>
+                  <input
+                    type="text"
+                    className="ws-ccw-input-name"
+                    value={title}
+                    onChange={e => setTitle(e.target.value)}
+                    maxLength={120}
+                    disabled={uploading}
+                    placeholder={isBlackTag ? '提示词.txt' : '提示词'}
+                  />
+                </label>
+              </section>
+
+              <section className="ws-ccw-group ws-prm-body-group">
+                <div className="ws-ccw-group-head">
+                  <span>提示词内容</span>
+                  {promptContent ? (
+                    <button type="button" className="ws-wsw-add-btn" disabled={uploading} onClick={() => setValue('')}>清空</button>
+                  ) : (
+                    <button type="button" className="ws-wsw-add-btn" disabled={uploading} onClick={fillTemplate}>填入结构模板</button>
+                  )}
+                </div>
+                <label className="ws-ccw-field">
+                  <span className="ws-sr">提示词内容</span>
+                  <textarea
+                    className="ws-prm-textarea"
+                    value={value}
+                    onChange={e => setValue(e.target.value)}
+                    onKeyDown={e => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && promptContent) {
+                        e.preventDefault()
+                        void submit(e)
+                      }
+                    }}
+                    rows={9}
+                    required
+                    disabled={uploading}
+                    placeholder={'粘贴或编写完整提示词…\n支持使用【角色】【任务】【输出要求】分节'}
+                  />
+                </label>
+                <p className="ws-img-url-hint">
+                  支持多行文本与【分节标签】；超长内容在正文内自动限高滚动。
+                </p>
+              </section>
+
+              {error ? <p className="ws-ccw-callout is-warn" role="alert">{error}</p> : null}
+            </aside>
+          </div>
+
+          <footer className="ws-ccw-foot">
+            <div className="ws-ccw-foot-left">
+              <span className="ws-ccw-foot-note">
+                {promptContent ? `共 ${lineCount} 行 · ${charCount} 字 · ⌘ / Ctrl + Enter 插入` : '请填写提示词内容'}
+              </span>
+            </div>
+            <div className="ws-ccw-foot-right">
+              <button type="button" className="ws-btn" disabled={uploading} onClick={close}>取消</button>
+              <button type="submit" className="ws-btn is-primary" disabled={uploading || !promptContent}>
+                {isBlackTag ? '插入黑标签卡' : '插入虚线框卡'}
+              </button>
+            </div>
+          </footer>
+        </form>
+      </dialog>
+    )
   }
 
   const ready = Boolean(file || validRemoteUrl)
