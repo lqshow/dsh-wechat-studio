@@ -3491,7 +3491,8 @@ body[data-ds-dark-theme] .ws-sheet.is-flag .ws-no { color: #b3312a; }
 .ws-home-tools kbd { position: absolute; right: 10px; pointer-events: none; color: var(--ink3); font-size: 11px; white-space: nowrap; }
 .ws-root[data-ui-skin="editorial"] .ws-draft-home { background-image: var(--ws-paper-grain); }
 .ws-root[data-ui-skin="editorial"] .ws-home-tools .ws-dh-search input { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
-.ws-root[data-ui-skin="editorial"] .ws-home-tools .ws-dh-search input:focus { border-color: var(--ink); }
+.ws-root[data-ui-skin="editorial"] .ws-home-tools .ws-dh-search input:focus,
+.ws-root[data-ui-skin="editorial"] .ws-home-tools .ws-dh-search input:focus-visible { outline: 0; border-bottom-color: var(--ink); box-shadow: none; }
 .ws-root[data-ui-skin="editorial"] :is(.ws-home-tools .ws-btn, .ws-home-continue-actions .ws-btn) { border-radius: 999px; }
 .ws-home-continue { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 32%); align-items: start; gap: 32px; padding: 30px 32px; border: 1px solid var(--line); border-radius: var(--calm-r-card); background: var(--card); }
 .ws-root[data-ui-skin="editorial"] .ws-home-continue { padding: 40px 0 0; border: 0; background: transparent; }
@@ -11201,8 +11202,17 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
 .ws-prep-note-kind { display: none; }
 
 .ws-root[data-ui-skin="editorial"] .ws-prep { background-image: var(--ws-paper-grain); }
+.ws-root .ws-prep-search input:focus,
+.ws-root .ws-prep-search input:focus-visible,
+.ws-root .ws-prep-cap-input:focus,
+.ws-root .ws-prep-cap-input:focus-visible,
+.ws-root .ws-sched-dock-search input:focus,
+.ws-root .ws-sched-dock-search input:focus-visible,
+.ws-root[data-ui-skin="editorial"] .ws-dh-search input:focus,
+.ws-root[data-ui-skin="editorial"] .ws-dh-search input:focus-visible { outline: 0; box-shadow: none; }
 .ws-root[data-ui-skin="editorial"] .ws-prep-search {
   background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 0 2px;
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 .ws-root[data-ui-skin="editorial"] .ws-prep-search:focus-within { box-shadow: none; border-bottom-color: var(--ink); }
 .ws-root[data-ui-skin="editorial"] .ws-prep-btn { border-radius: 999px; }
