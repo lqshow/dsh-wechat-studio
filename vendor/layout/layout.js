@@ -1279,8 +1279,8 @@ function render(md, T, meta, stat = null) {
   const pill = get(meta, 'h2', 'part') === 'pill' && T.st === 'std'
   const autocap = !['off', 'false', 'no'].includes(get(meta, 'caption', 'auto').toLowerCase())
   const imageFrame = normalizeImageFrame(get(meta, 'image_frame', 'default'), 'default')
-  const para = [], st8 = { media: false }
-  const emit = (h, media = false) => { out.push(h); st8.media = media }
+  const para = [], st8 = { media: false, ownCap: false }
+  const emit = (h, media = false, ownCap = false) => { out.push(h); st8.media = media; st8.ownCap = ownCap }
   const flush = () => {
     if (!para.length) return
     const text = joinLines(para), n = para.length
@@ -1296,7 +1296,7 @@ function render(md, T, meta, stat = null) {
   }
   while (i < lines.length) {
     const ln = lines[i], s = strip(ln)
-    if (!s) { flush(); i++; continue }
+    if (!s) { flush(); if (st8.ownCap) { st8.media = false; st8.ownCap = false } i++; continue }
     const m = re(String.raw`^(` + '```' + String.raw`+|~~~+)\s*([\w][\w-]*)?\s*(.*)$`).match(s)
     if (m) {
       flush()
@@ -1367,7 +1367,7 @@ function render(md, T, meta, stat = null) {
         const parsed = parseGalleryBlock(buf.join('\n'))
         if (parsed) { block = parsed; nextI = j }
       }
-      if (block) { flush(); bump(stat, '滑动卡'); emit(gallery(block, T), true); i = nextI; continue }
+      if (block) { flush(); bump(stat, '滑动卡'); emit(gallery(block, T), true, true); i = nextI; continue }
     }
     const mi = re(String.raw`^!\[${IMAGE_ALT}\]\(<?([^)\s>]+)>?(?:\s+"([^"]*)")?\)$`).match(s)
     if (mi) {
@@ -1399,7 +1399,8 @@ function render(md, T, meta, stat = null) {
             }
           }
         }
-        emit(image(mi[2], altText, T, imageFrame), !absorbedCaption)
+        const hasOwnCaption = Boolean(altText && !isPlainAlt(altText))
+        emit(image(mi[2], altText, T, imageFrame), !absorbedCaption, hasOwnCaption)
       }
       i++; continue
     }

@@ -60,3 +60,11 @@ test('所有风格的正文图片均使用 inline-block 以便在公众号缩小
     assert.doesNotMatch(match[1], /display:block/, `${style} 风格图片不应使用 display:block`)
   }
 })
+
+test('已带图注的图片后隔空行的短段落保持正文排版，不被误判为居中图注', () => {
+  const md = '# 标题\n\n![test](https://mmbiz.qpic.cn/demo.png)\n\n我是谁\n\n特色\n'
+  const { html } = renderFragment(md, { style: 'std', theme: 'blue', outro: 'false' })
+  assert.match(html, /text-align:center;[^>]*>test<\/p>/)
+  assert.doesNotMatch(html, /text-align:center;[^>]*>我是谁<\/p>/)
+  assert.match(html, /<p style="[^"]*">我是谁<\/p>/)
+})
