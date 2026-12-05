@@ -121,11 +121,15 @@ function PlaceholderRow({ placeholder, day, pulseId, pending, onOpen, onReschedu
 
 const DAY_FOLD = 3
 
-function DayRow({ day, over, dropTime, touch, pulseId, items, onDragOver, onDragLeave, onDrop, onPickDay }) {
+function DayRow({ day, over, dropTime, touch, locateId, pulseId, items, onDragOver, onDragLeave, onDrop, onPickDay }) {
   const [expanded, setExpanded] = React.useState(false)
   const hint = `松手排到${weekdayName(day.date)} ${dropTime}`
-  const pulseHidden = Boolean(pulseId && items.slice(DAY_FOLD).some(item => item.id === pulseId))
-  const isOpen = expanded || pulseHidden
+  const targetId = locateId || pulseId
+  const targetHidden = Boolean(targetId && items.slice(DAY_FOLD).some(item => item.id === targetId))
+  React.useEffect(() => {
+    if (targetHidden) setExpanded(true)
+  }, [targetHidden])
+  const isOpen = expanded || targetHidden
   const hasOverflow = items.length > DAY_FOLD
   const shown = hasOverflow && !isOpen ? items.slice(0, DAY_FOLD) : items
   return (
@@ -170,7 +174,7 @@ function DayRow({ day, over, dropTime, touch, pulseId, items, onDragOver, onDrag
 export function WeekList({
   week, now, reads, draggingId, overDay, dropTime, onDayDragOver, onDayDragLeave, onDayDrop, onPickDay,
   onPublish, onCorrect, onUnpublish, onPick, onUnschedule, onOpenPlaceholder, onReschedulePlaceholder, onClearPlaceholder,
-  onDragStart, onDragEnd, pulseId, pending, touch,
+  onDragStart, onDragEnd, locateId, pulseId, pending, touch,
 }) {
   return (
     <div className="ws-sched-weeklist">
@@ -193,7 +197,7 @@ export function WeekList({
           })),
         ]
         return (
-          <DayRow key={day.key} day={day} over={overDay === day.key} dropTime={dropTime} touch={touch} pulseId={pulseId} items={items}
+          <DayRow key={day.key} day={day} over={overDay === day.key} dropTime={dropTime} touch={touch} locateId={locateId} pulseId={pulseId} items={items}
             onDragOver={onDayDragOver} onDragLeave={onDayDragLeave} onDrop={onDayDrop} onPickDay={onPickDay} />
         )
       })}

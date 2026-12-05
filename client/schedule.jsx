@@ -529,7 +529,7 @@ export function ScheduleView({ data }) {
                 onDayDrop={(key, id) => dropOnDay(id, key)} onPickDay={key => setPicker({ id: null, day: key })}
                 onPublish={publish} onCorrect={publish} onUnpublish={unpublishDraft} onPick={pickFor} onUnschedule={unschedule}
                 onOpenPlaceholder={openPrepBag} onReschedulePlaceholder={setPlaceholderPicker} onClearPlaceholder={clearPlaceholderDate}
-                onDragStart={dragStart} onDragEnd={dragEnd} pulseId={pulseId} pending={pending} touch={touch} />
+                onDragStart={dragStart} onDragEnd={dragEnd} locateId={locateId} pulseId={pulseId} pending={pending} touch={touch} />
             </div>
             {weekOverdue.length > 0 || elsewhere ? (
               <section id="ws-sched-overdue-sec" className="ws-sched-over-sec" aria-label="过点待确认">

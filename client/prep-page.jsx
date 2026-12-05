@@ -268,17 +268,23 @@ export function PrepView({ data }) {
   }
 
   const now = Date.now()
-  const urgentSponsored = (fullSummary?.activeBags ?? []).find(bag => {
+  const activeBags = fullSummary?.activeBags ?? []
+  const urgentSponsored = activeBags.find(bag => {
     if (bag.type !== 'sponsored') return false
     const d = bagDue(bag.targetDate, now)
     return d.tone === 'bad' || bagSnippet(bag).bad
   }) ?? null
-  const dueSoonCount = (fullSummary?.activeBags ?? []).filter(bag => {
+  let overdueCount = 0
+  let dueTodayCount = 0
+  let dueSoonCount = 0
+  for (const bag of activeBags) {
     const d = bagDue(bag.targetDate, now)
-    return d.tone === 'bad' || d.tone === 'strong'
-  }).length
+    if (d.primary === '已过期') overdueCount += 1
+    else if (d.primary === '今天交') dueTodayCount += 1
+    else if (d.tone === 'strong') dueSoonCount += 1
+  }
   const freeNotesCount = fullSummary?.counts?.freeNotes ?? 0
-  const hasProofItems = Boolean(urgentSponsored || dueSoonCount > 0 || freeNotesCount > 0)
+  const hasProofItems = Boolean(urgentSponsored || overdueCount > 0 || dueTodayCount > 0 || dueSoonCount > 0 || freeNotesCount > 0)
   const historyLabel = [
     summary.promotedBags.length ? `已成稿 ${summary.promotedBags.length}` : '',
     summary.archivedBags.length ? `已归档 ${summary.archivedBags.length}` : '',
@@ -334,6 +340,12 @@ export function PrepView({ data }) {
                   >
                     {urgentSponsored.title}（{bagDue(urgentSponsored.targetDate, now).primary === '没定日子' ? '要点卡待补' : bagDue(urgentSponsored.targetDate, now).primary}）
                   </button>
+                ) : null}
+                {overdueCount > 0 ? (
+                  <span className="ws-ed-proof-item is-warn"><b>{overdueCount}</b> 袋已过期</span>
+                ) : null}
+                {dueTodayCount > 0 ? (
+                  <span className="ws-ed-proof-item is-warn"><b>{dueTodayCount}</b> 袋今日交</span>
                 ) : null}
                 {dueSoonCount > 0 ? (
                   <span className="ws-ed-proof-item is-warn"><b>{dueSoonCount}</b> 袋 3 天内交</span>

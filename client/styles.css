@@ -8645,6 +8645,12 @@ button.ws-ed-proof-item:hover { text-decoration: underline; text-underline-offse
   font-style: normal; font-family: var(--dh-serif); font-size: 11px;
   color: var(--ink2); background: var(--card); border: 1px solid var(--line);
 }
+@container prep (max-width: 760px) {
+  .ws-root[data-ui-skin="editorial"] .ws-prep-body {
+    grid-template-areas: "capture" "bags" "notes";
+    row-gap: 40px;
+  }
+}
 @container prep (max-width: 720px) {
   .ws-root[data-ui-skin="editorial"] .ws-prep-bag-list { grid-template-columns: minmax(0, 1fr); }
 }

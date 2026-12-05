@@ -66,7 +66,7 @@ export function GapsPanel({ gaps, drafts, pending, onImport, onOpenDetail }) {
   const [expanded, setExpanded] = React.useState(false)
   const shown = showAll ? gaps : gaps.slice(0, FOLD)
   return (
-    <aside className={`ws-review-side ws-review-gaps${expanded ? ' is-expanded' : ''}`} aria-label="补资料" aria-busy={pending ? true : undefined}>
+    <aside id="ws-review-gaps" className={`ws-review-side ws-review-gaps${expanded ? ' is-expanded' : ''}`} aria-label="补资料" aria-busy={pending ? true : undefined}>
       {gaps.length ? <div className="ws-review-gaps-head">
         <h2>补资料 <span><AnimatedNumber value={gaps.length} /></span></h2>
         <small>补齐才能诊断</small>

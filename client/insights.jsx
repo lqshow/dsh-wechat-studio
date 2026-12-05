@@ -3,7 +3,7 @@
 import React from 'react'
 import { compareArticle, diagnoseArticle } from './article-score.js'
 import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setState, useStudio } from './state.js'
-import { AnimatedNumber, SlidingTabs, useDialogClose } from './motion.jsx'
+import { AnimatedNumber, SlidingTabs, scrollBehavior, useDialogClose } from './motion.jsx'
 import { EXPERIMENT_RESULTS, STAGE_ACTIONS, articleVerdicts, buildGaps, experimentProgress, overviewLine, scoreFeedback } from './review-model.js'
 import { ArticleList } from './review-articles.jsx'
 import { GapsPanel } from './review-gaps.jsx'
@@ -484,8 +484,19 @@ export function InsightsView() {
 
   const lowCount = [...verdicts.values()].filter(v => v.kind === 'low').length
   const ruleCount = insights.rulesInsufficient ? 0 : (insights.rules?.length ?? 0)
-  const missingDetailCount = gaps.length
-  const hasReviewProof = lowCount > 0 || ruleCount > 0 || missingDetailCount > 0
+  const missingDetailCount = gaps.filter(g => g.type === 'detail-missing').length
+  const otherGapCount = gaps.length - missingDetailCount
+  const hasReviewProof = lowCount > 0 || ruleCount > 0 || missingDetailCount > 0 || otherGapCount > 0
+  const scrollTo = id => document.getElementById(id)?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
+  const proofAction = missingDetailCount > 0
+    ? <button type="button" className="ws-ed-ulink" onClick={chooseFile}>补齐数据</button>
+    : otherGapCount > 0
+      ? <button type="button" className="ws-ed-ulink" onClick={() => scrollTo('ws-review-gaps')}>去补资料</button>
+      : ruleCount > 0
+        ? <button type="button" className="ws-ed-ulink" onClick={() => scrollTo('ws-review-patterns-title')}>去确认规矩</button>
+        : lowCount > 0
+          ? <button type="button" className="ws-ed-ulink" onClick={() => scrollTo('ws-review-articles-title')}>查看偏低文章</button>
+          : null
 
   return shell(<>
     {hasReviewProof ? (
@@ -495,10 +506,11 @@ export function InsightsView() {
           <>
             {lowCount > 0 ? <span className="ws-ed-proof-item is-warn"><b>{lowCount}</b> 篇低于同题材中位</span> : null}
             {ruleCount > 0 ? <span className="ws-ed-proof-item is-warn"><b>{ruleCount}</b> 条规矩待你确认</span> : null}
-            {missingDetailCount > 0 ? <span className="ws-ed-proof-item"><b>{missingDetailCount}</b> 项待补齐明细</span> : null}
+            {missingDetailCount > 0 ? <span className="ws-ed-proof-item"><b>{missingDetailCount}</b> 篇待补齐明细</span> : null}
+            {otherGapCount > 0 ? <span className="ws-ed-proof-item"><b>{otherGapCount}</b> 项资料待补</span> : null}
           </>
         )}
-        action={<button type="button" className="ws-ed-ulink" onClick={chooseFile}>补齐数据</button>}
+        action={proofAction}
       />
     ) : null}
     <section className="ws-review-summary" aria-label="本期概况">
