@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildToday, todayHeadline, todayJump, todayTone, TODAY_LIMIT } from '../client/today-model.js'
+import { buildToday, summarizeTodayProof, todayHeadline, todayJump, todayTone, TODAY_LIMIT } from '../client/today-model.js'
 
 const now = new Date(2026, 11, 2, 10, 0).getTime() // 本地 2026-12-02 10:00
 const at = (d, h = 20) => new Date(2026, 11, d, h, 0).toISOString()
@@ -160,4 +160,25 @@ test('今日条目带发出时间，大字那句话按第一条生成', () => {
 test('今日条目的圆点样式', () => {
   assert.deepEqual(['overdue', 'today', 'review', 'bag-due', 'ready', 'needs-data', 'experiment', '别的'].map(todayTone),
     ['ink', 'ink', 'bad', 'bad', 'hollow', 'hollow', 'hollow', 'hollow'])
+})
+
+test('校样保留真实篇数和每份副本的定位入口，同时按标题归拢过点副本', () => {
+  const articles = [
+    draft('main', { title: '同题', scheduledFor: at(1, 7) }),
+    draft('copy1', { title: '同题（副本）', scheduledFor: at(1, 8) }),
+    draft('copy2', { title: '同题（副本 2）', scheduledFor: at(1, 9) }),
+    draft('today', { scheduledFor: at(2, 20) }),
+    draft('review', { review: 2 }),
+    ...Array.from({ length: 6 }, (_, i) => draft(`g${i}`, { readiness: ready })),
+  ]
+  const proof = summarizeTodayProof({ articles, now, placeholders: [{ id: 'bag', title: '备稿', targetDate: '2026-12-02' }] })
+  assert.equal(proof.total, 12)
+  assert.deepEqual(proof.buckets.map(({ id, count }) => [id, count]), [['overdue', 3], ['today', 1], ['review', 1]])
+  assert.deepEqual(proof.groups.map(group => group.id), ['overdue', 'today', 'review', 'bag-due', 'ready'])
+  const [family] = proof.groups[0].items
+  assert.equal(proof.groups[0].items.length, 1)
+  assert.equal(family.copyCount, 2)
+  assert.deepEqual(family.copies.map(copy => copy.action.draftId), ['copy1', 'copy2'])
+  assert.equal(proof.groups.at(-1).items.length, 6)
+  assert.deepEqual(summarizeTodayProof({}), { total: 0, buckets: [], groups: [] })
 })

@@ -355,7 +355,10 @@ export function ScheduleView({ data }) {
   React.useEffect(() => {
     if (!scheduleLocateId) return
     const draft = data.articles.find(a => a.id === scheduleLocateId && !a.archivedAt)
-    if (draft && Number.isFinite(Date.parse(pubSlot(draft)))) locate(draft)
+    if (draft) {
+      if (Number.isFinite(Date.parse(pubSlot(draft)))) locate(draft)
+      else setPicker({ id: draft.id, day: firstOpenDay(week, todayKey) })
+    }
     setState({ scheduleLocateId: null })
   }, [scheduleLocateId])
   const savePublication = (draft, at) => withCardLock(draft.id, async () => {

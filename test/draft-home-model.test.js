@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildDraftHome, canDeleteDraft, draftFamilyKey, draftStatus, HOME_TABS, homeInsightsSource, isDraftReady, readinessHint, readMinutes, readsByDraft } from '../client/draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, draftDotStates, draftFamilyKey, draftStatus, HOME_TABS, homeInsightsSource, isDraftReady, readinessHint, readMinutes, readsByDraft, resolveHeroPlan, scheduledLabel } from '../client/draft-home-model.js'
+import { articleExcerpt, cleanDisplayTitle, createArticle, listMeta } from '../src/article.js'
 
 const makeReadiness = doneCount => ({
   done: doneCount,
@@ -29,7 +30,7 @@ test('canDeleteDraft 仅允许已归档稿件删除', () => {
 const NOW = new Date(2026, 11, 2, 18, 0).getTime()
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
 const STEPS = ['正文', '标题', '质检', '封面', '横幅']
-const ready = done => ({ done, total: 5, items: STEPS.map((label, i) => ({ id: label, label, done: i < done })) })
+const ready = done => ({ done, total: 5, items: STEPS.map((label, i) => ({ id: ['body', 'title', 'quality', 'cover', 'banner'][i], label, done: i < done })) })
 const draft = (id, extra = {}) => ({ id, title: `稿 ${id}`, updatedAt: at(2026, 12, 1), chars: 1000, review: 0, archivedAt: null, publishedAt: null, scheduledFor: null, readiness: ready(2), ...extra })
 
 test('页签：三个阶段互斥，数量不受搜索影响', () => {
@@ -55,28 +56,30 @@ test('继续写：只在未归档未发布的稿件里选，优先当前稿件',
   assert.equal(buildDraftHome([articles[0], articles[3]], { now: NOW }).featured, null)
 })
 
-test('进行中：已排期按发出时间升序在前，在写保持原顺序，空组不出现', () => {
+test('进行中：待发按时间升序，过点随后倒序，在写保持原顺序，空组不出现', () => {
   const articles = [
     draft('w1'), draft('s-late', { scheduledFor: at(2026, 12, 5, 20) }), draft('w2'),
     draft('s-soon', { scheduledFor: at(2026, 12, 2, 23, 30) }), draft('s-past', { scheduledFor: at(2026, 12, 1, 8) }),
+    draft('s-older', { scheduledFor: at(2026, 11, 30, 8) }),
   ]
   const { groups } = buildDraftHome(articles, { now: NOW })
   assert.deepEqual(groups.map(g => [g.id, g.label, g.rows.map(r => r.draft.id)]), [
-    ['scheduled', '已排期', ['s-past', 's-soon', 's-late']],
+    ['scheduled', '已排期', ['s-soon', 's-late', 's-past', 's-older']],
     ['writing', '在写', ['w1', 'w2']],
   ])
-  assert.deepEqual(groups[0].rows[1].status, { tone: 'ink', text: '今天 23:30 发' })
+  assert.equal(groups[0].overdueCount, 2)
+  assert.equal(groups[0].upcomingCount, 2)
+  assert.equal(scheduledLabel(groups[0].rows[0].draft.scheduledFor, NOW), '23:30')
+  assert.equal(scheduledLabel(groups[0].rows[1].draft.scheduledFor, NOW), '12/05 20:00')
   assert.deepEqual(buildDraftHome([draft('w1')], { now: NOW }).groups.map(g => g.id), ['writing'])
 })
 
-test('行状态：按顺序取第一条符合的', () => {
+test('行状态：过点、标红、就绪和在写依次优先', () => {
   assert.deepEqual(draftStatus(draft('a', { review: 3, scheduledFor: at(2026, 12, 5, 20) }), NOW), { tone: 'bad', text: '标红 3 段' })
-  assert.deepEqual(draftStatus(draft('b', { scheduledFor: at(2026, 12, 1, 8) }), NOW), { tone: 'bad', text: '已过点，待确认' })
-  assert.deepEqual(draftStatus(draft('c', { scheduledFor: at(2026, 12, 5, 20) }), NOW), { tone: 'ink', text: '12 月 5 日 20:00 发' })
-  assert.deepEqual(draftStatus(draft('d', { scheduledFor: at(2026, 12, 2, 23, 5) }), NOW), { tone: 'ink', text: '今天 23:05 发' })
-  assert.deepEqual(draftStatus(draft('e', { readiness: ready(5) }), NOW), { tone: 'ink', text: '已就绪，还没排期' })
-  assert.deepEqual(draftStatus(draft('f'), NOW), { tone: 'none', text: '在写' })
-  assert.deepEqual(draftStatus(draft('g', { readiness: undefined, scheduledFor: '不是日期' }), NOW), { tone: 'none', text: '在写' })
+  assert.deepEqual(draftStatus(draft('b', { review: 3, scheduledFor: at(2026, 12, 1, 8) }), NOW), { tone: 'bad', text: '过点，待确认' })
+  assert.deepEqual(draftStatus(draft('e', { readiness: ready(5) }), NOW), { tone: 'ready', text: '已就绪' })
+  assert.deepEqual(draftStatus(draft('f'), NOW), { tone: 'none', text: '1,000 字' })
+  assert.deepEqual(draftStatus(draft('g', { chars: 0, readiness: undefined, scheduledFor: '不是日期' }), NOW), { tone: 'none', text: '在写' })
 })
 
 test('就绪提示：列出还差的项，全过时提示可以排期，缺数据时为空', () => {
@@ -139,9 +142,9 @@ test('首页阅读数来源：仓库里正好是全时段数据才直接用，�
 test('行状态跟着时间走：同一篇排期稿过了发出时间就变成已过点', () => {
   const articles = [draft('s1', { scheduledFor: at(2026, 12, 2, 20) })]
   const status = now => buildDraftHome(articles, { now }).groups[0].rows[0].status
-  assert.deepEqual(status(new Date(2026, 11, 2, 19, 59).getTime()), { tone: 'ink', text: '今天 20:00 发' })
-  assert.deepEqual(status(new Date(2026, 11, 2, 20, 1).getTime()), { tone: 'bad', text: '已过点，待确认' })
-  assert.deepEqual(status(new Date(2026, 11, 1, 23, 59).getTime()), { tone: 'ink', text: '12 月 2 日 20:00 发' })
+  assert.deepEqual(status(new Date(2026, 11, 2, 19, 59).getTime()), { tone: 'none', text: '1,000 字' })
+  assert.deepEqual(status(new Date(2026, 11, 2, 20, 1).getTime()), { tone: 'bad', text: '过点，待确认' })
+  assert.deepEqual(status(new Date(2026, 11, 1, 23, 59).getTime()), { tone: 'none', text: '1,000 字' })
 })
 
 test('同名归拢的 key：剥掉全/半角副本标记、折叠空白，未起名的稿件不参与', () => {
@@ -168,7 +171,7 @@ test('在写：同名和副本收拢到最新一篇下面，已排期的不参�
     ['scheduled', 1, [['s', []]]],
     ['writing', 6, [['c', ['d', 'a']], ['b', []], ['u1', []], ['u2', []]]],
   ])
-  assert.deepEqual(groups[1].rows[0].copies[0].status, { tone: 'none', text: '在写' })
+  assert.deepEqual(groups[1].rows[0].copies[0].status, { tone: 'none', text: '1,000 字' })
 })
 
 test('在写按最近 7 天分层：更早的收进折叠组，标红的始终留在上面', () => {
@@ -198,4 +201,32 @@ test('只剩更早的草稿时默认展开；搜索先筛再归拢，能直接�
   const found = buildDraftHome(old, { now: NOW, query: '副本' })
   assert.equal(found.counts.active, 3)
   assert.deepEqual(found.groups.map(g => [g.id, g.rows.map(r => [r.draft.id, r.copies.length])]), [['older', [['o2', 0]]]])
+})
+
+test('导语优先摘要，跳过标题、代码和图片，标题转义只在展示和搜索中清理', () => {
+  const article = createArticle({ markdown: '# CLAUDE\\.md 与 A\\_B\n\n## 小标题\n\n~~~js\ncode\n~~~\n\n![图](test.png)\n\n[图：占位]\n\n**可读正文**和 [链接](https://example.com)。' })
+  const meta = listMeta(article)
+  assert.equal(meta.title, 'CLAUDE\\.md 与 A\\_B')
+  assert.equal(cleanDisplayTitle(meta.title), 'CLAUDE.md 与 A_B')
+  assert.equal(meta.excerpt, '可读正文和 链接。')
+  assert.equal(buildDraftHome([meta], { query: 'CLAUDE.md A_B' }).empty, false)
+  assert.equal(articleExcerpt({ ...article, summary: '  自定义摘要  ' }), '自定义摘要')
+  assert.equal(articleExcerpt({ summary: '😀甲乙' }, 2), '😀甲…')
+  assert.equal(articleExcerpt({ blocks: [{ text: '## 目录' }] }), '')
+})
+
+test('案头主操作和五点刻度走同一套工序，已排期直接预览', () => {
+  const incomplete = draft('featured')
+  const plan = resolveHeroPlan(incomplete)
+  assert.deepEqual(draftDotStates(incomplete), ['done', 'done', 'next', 'pending', 'pending'])
+  assert.equal(plan.steps[2].glyph, '检')
+  assert.equal(plan.steps[3].target.sideTab, 'images')
+  assert.equal(plan.primary.label, '去做质检 →')
+  assert.equal(plan.primary.target.sideTab, 'quality')
+  assert.equal(plan.note, '还差 3 道工序就能排期')
+  const complete = draft('ready', { readiness: ready(5) })
+  assert.deepEqual(resolveHeroPlan(complete).primary.target, { type: 'schedule', draftId: 'ready' })
+  const scheduled = resolveHeroPlan({ ...complete, scheduledFor: at(2026, 12, 5) })
+  assert.equal(scheduled.primary.label, '预览成稿 →')
+  assert.equal(scheduled.primary.target.view, 'layout')
 })

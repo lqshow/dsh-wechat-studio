@@ -1,4 +1,5 @@
 // 稿面首页的纯函数汇总与筛选模型（零外部依赖，便于单测）。
+import { cleanDisplayTitle } from '../src/article.js'
 
 /** 按公众号阅读速度（约 420 字/分钟）估算阅读时长，至少 1 分钟。 */
 export function readMinutes(chars) {
@@ -22,6 +23,54 @@ const MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月', '七
 const pad = value => String(value).padStart(2, '0')
 const parseTime = value => (value ? Date.parse(value) : Number.NaN)
 const clock = date => `${pad(date.getHours())}:${pad(date.getMinutes())}`
+
+export const READINESS_GLYPHS = { body: '文', title: '题', quality: '检', cover: '封', banner: '幅' }
+const HERO_STEPS = [
+  ['body', '正文', '继续写正文 →', { type: 'paper', view: 'paper' }],
+  ['title', '标题', '去定标题 →', { type: 'paper', view: 'paper', sideTab: 'article' }],
+  ['quality', '质检', '去做质检 →', { type: 'paper', view: 'paper', sideTab: 'quality' }],
+  ['cover', '封面', '去生成封面 →', { type: 'paper', view: 'paper', sideTab: 'images' }],
+  ['banner', '横幅', '去配横幅 →', { type: 'paper', view: 'layout' }],
+]
+
+function readinessStates(draft) {
+  const items = draft?.readiness?.items ?? []
+  let foundNext = false
+  return HERO_STEPS.map(([id], index) => {
+    const done = items.length
+      ? items.some(item => item.id === id && item.done)
+      : index < (draft?.readiness?.done ?? 0)
+    if (done) return 'done'
+    if (foundNext) return 'pending'
+    foundNext = true
+    return 'next'
+  })
+}
+
+export function draftDotStates(draft) {
+  return readinessStates(draft)
+}
+
+export function resolveHeroPlan(draft) {
+  const states = readinessStates(draft)
+  const steps = HERO_STEPS.map(([id, label, , target], index) => ({
+    id, glyph: READINESS_GLYPHS[id], label, target, state: states[index],
+  }))
+  const doneCount = states.filter(state => state === 'done').length
+  const totalCount = steps.length
+  const next = HERO_STEPS[states.indexOf('next')]
+  const preview = { label: '打开排版预览', target: { type: 'paper', view: 'layout' } }
+  const primary = next
+    ? { label: next[2], target: next[3] }
+    : Number.isFinite(parseTime(draft?.scheduledFor))
+      ? { ...preview, label: '预览成稿 →' }
+      : { label: '去排期发车 →', target: { type: 'schedule', draftId: draft?.id } }
+  const secondary = primary.target.view === 'layout'
+    ? { label: '回稿面改稿', target: { type: 'paper', view: 'paper' } }
+    : preview
+  const note = next ? `还差 ${totalCount - doneCount} 道工序就能排期` : '五道工序齐备，随时可发'
+  return { steps, doneCount, totalCount, primary, secondary, note }
+}
 
 /** 复盘数据趋势里每篇稿件的阅读数；同一篇对上多行时取最大值。 */
 export function readsByDraft(insights) {
@@ -51,7 +100,7 @@ const UNTITLED = new Set(['未命名', '未命名文章', '未命名稿件', '�
 
 /** 同名归拢的 key：NFKC、折叠空白、剥掉末尾副本标记后转小写；没起名的稿件返回 ''，不参与归拢。 */
 export function draftFamilyKey(title) {
-  let out = String(title ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')
+  let out = cleanDisplayTitle(title).normalize('NFKC').trim().replace(/\s+/g, ' ')
   while (COPY_SUFFIX.test(out)) out = out.replace(COPY_SUFFIX, '')
   return UNTITLED.has(out) ? '' : out.toLowerCase()
 }
@@ -73,19 +122,22 @@ function groupFamilies(drafts, now) {
   })
 }
 
-/** 列表行右侧的状态。tone: 'bad' 警示色圆点 | 'ink' 深色圆点 | 'none' 无圆点。 */
+/** 目录状态按过点、标红、就绪和正文进度依次取值。 */
 export function draftStatus(draft, now = Date.now()) {
-  if ((draft?.review ?? 0) > 0) return { tone: 'bad', text: `标红 ${draft.review} 段` }
   const at = parseTime(draft?.scheduledFor)
-  if (Number.isFinite(at)) {
-    if (at < now) return { tone: 'bad', text: '已过点，待确认' }
-    const date = new Date(at)
-    const today = new Date(now)
-    const sameDay = date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()
-    return { tone: 'ink', text: `${sameDay ? '今天' : `${date.getMonth() + 1} 月 ${date.getDate()} 日`} ${clock(date)} 发` }
-  }
-  if (isDraftReady(draft)) return { tone: 'ink', text: '已就绪，还没排期' }
-  return { tone: 'none', text: '在写' }
+  if (at < now) return { tone: 'bad', text: '过点，待确认' }
+  if ((draft?.review ?? 0) > 0) return { tone: 'bad', text: `标红 ${draft.review} 段` }
+  if (isDraftReady(draft)) return { tone: 'ready', text: '已就绪' }
+  return { tone: 'none', text: draft?.chars > 0 ? `${draft.chars.toLocaleString('zh-CN')} 字` : '在写' }
+}
+
+export function scheduledLabel(value, now) {
+  const at = parseTime(value)
+  if (!Number.isFinite(at)) return ''
+  const date = new Date(at)
+  return date.toDateString() === new Date(now).toDateString()
+    ? clock(date)
+    : `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${clock(date)}`
 }
 
 /** 「继续写」卡片里圆环旁的第二行字。 */
@@ -127,7 +179,8 @@ export function buildDraftHome(articles = [], { currentId = null, tab = 'active'
   const match = hasQuery
     ? item => {
       const title = String(item.title ?? '').normalize('NFKC').toLowerCase()
-      return terms.every(term => title.includes(term))
+      const display = cleanDisplayTitle(item.title).normalize('NFKC').toLowerCase()
+      return terms.every(term => title.includes(term) || display.includes(term))
     }
     : () => true
 
@@ -138,7 +191,9 @@ export function buildDraftHome(articles = [], { currentId = null, tab = 'active'
   if (tab === 'active') {
     const rows = active.filter(match).map(draft => ({ draft, at: parseTime(draft.scheduledFor) }))
     const toRow = ({ draft }) => ({ draft, status: draftStatus(draft, now), copies: [] })
-    const scheduled = rows.filter(row => Number.isFinite(row.at)).sort((a, b) => a.at - b.at).map(toRow)
+    const upcoming = rows.filter(row => row.at >= now).sort((a, b) => a.at - b.at)
+    const overdue = rows.filter(row => row.at < now).sort((a, b) => b.at - a.at)
+    const scheduled = [...upcoming, ...overdue].map(toRow)
     const families = groupFamilies(rows.filter(row => !Number.isFinite(row.at)).map(row => row.draft), now)
     // 主行近 7 天动过，或簇里有标红待处理的，留在上面；其余收进默认折叠的「更早的草稿」
     const since = now - RECENT_DRAFT_DAYS * DAY
@@ -146,7 +201,7 @@ export function buildDraftHome(articles = [], { currentId = null, tab = 'active'
     const writing = families.filter(isRecent).map(({ at, ...row }) => row)
     const older = families.filter(row => !isRecent(row)).map(({ at, ...row }) => row)
     const draftCount = list => list.reduce((sum, row) => sum + 1 + row.copies.length, 0)
-    if (scheduled.length) groups.push({ id: 'scheduled', label: '已排期', rows: scheduled, draftCount: scheduled.length })
+    if (scheduled.length) groups.push({ id: 'scheduled', label: '已排期', rows: scheduled, draftCount: scheduled.length, upcomingCount: upcoming.length, overdueCount: overdue.length })
     if (writing.length) groups.push({ id: 'writing', label: '在写', rows: writing, draftCount: draftCount(writing) })
     if (older.length) {
       groups.push({ id: 'older', label: '更早的草稿', rows: older, draftCount: draftCount(older), collapsible: true, defaultOpen: !scheduled.length && !writing.length })

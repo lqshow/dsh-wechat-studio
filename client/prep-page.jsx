@@ -1,6 +1,7 @@
 import React from 'react'
 import { usePresence } from './motion.jsx'
 import { bagDue, bagSnippet, isEditableTarget, prepDateline, prepOverview, summarizePrep } from './prep-model.js'
+import { searchShortcutLabel, useSearchShortcut } from './editorial-chrome.jsx'
 import { loadPrep, prepAct, refresh, setState, toast, uploadPrepAsset, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
 import { PrepIcon, pendingPromotion, savePendingPromotion, submitPromotion, validateImageFile, openArticleInPaper, useFilePreview, ImageLightbox } from './prep-shared.jsx'
@@ -105,7 +106,10 @@ export function PrepView({ data }) {
     }
   }, [prep?.notes, selectedIds])
 
-  // Single-key shortcuts on prep view: N focuses capture bar, / focuses search (strictly guarded by isEditableTarget)
+  const shortcutsBlocked = Boolean(dialog || quickCaptureOpen || activeBagId || createBagModal || clusterOpen || lightbox)
+  useSearchShortcut(searchInputRef, shortcutsBlocked)
+
+  // N 聚焦速记，避开弹窗和正在输入的区域。
   React.useEffect(() => {
     const onKeyDown = event => {
       if (dialog || quickCaptureOpen || activeBagId || createBagModal || clusterOpen || lightbox) return
@@ -114,9 +118,6 @@ export function PrepView({ data }) {
       if (event.key === 'n' || event.key === 'N') {
         event.preventDefault()
         captureInputRef.current?.focus()
-      } else if (event.key === '/') {
-        event.preventDefault()
-        searchInputRef.current?.focus()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -291,7 +292,14 @@ export function PrepView({ data }) {
                 placeholder="搜索"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
+                onKeyDown={event => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                  event.preventDefault()
+                  setQuery('')
+                  event.currentTarget.blur()
+                }}
               />
+              <kbd>{searchShortcutLabel()}</kbd>
             </label>
             <button
               type="button"

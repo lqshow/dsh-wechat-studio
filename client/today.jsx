@@ -1,7 +1,9 @@
-// 稿面首页顶部的「今日」区：日期、一句话提要，以及排期、质检、备稿、复盘四处待办收成的最多 6 张卡片，点一下直达。
+// 稿面首页内联的今日校样和跨模块待办入口。
 import React from 'react'
+import { cleanDisplayTitle } from '../src/article.js'
+import { ProofBar } from './editorial-chrome.jsx'
 import { act, getState, loadInsights, openPrepBag, setState, useStudio } from './state.js'
-import { buildToday, todayHeadline, todayJump, todayTone } from './today-model.js'
+import { summarizeTodayProof, todayJump } from './today-model.js'
 
 /** 每分钟（以及切回页面时）刷新一次的当前时间，卸载时清掉计时器。 */
 export function useMinuteNow() {
@@ -16,14 +18,15 @@ export function useMinuteNow() {
   return now
 }
 
-export function TodayStrip({ data }) {
+export function TodayStrip({ data, now }) {
   const insights = useStudio(s => s.insights)
   const pending = useStudio(s => s.pending)
-  const now = useMinuteNow()
+  const [open, setOpen] = React.useState(null)
+  const drawerId = React.useId()
   // 复盘数据只为多出两类条目；读不到就少两类，不提示加载或错误。
   React.useEffect(() => { if (!getState().insights) void loadInsights() }, [])
-  const { items, total } = React.useMemo(
-    () => buildToday({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }),
+  const { buckets, groups, total } = React.useMemo(
+    () => summarizeTodayProof({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }),
     [data.articles, data.prepPlaceholders, insights, now],
   )
   const run = async ({ action }) => {
@@ -36,23 +39,52 @@ export function TodayStrip({ data }) {
     if (id !== data.current?.id && !await act('articles/select', { id })) return
     setState({ module: 'paper', paperHome: false, view: 'paper', editing: null, sideTabSeed: { articleId: id, tab: 'quality' } })
   }
-  const { lead, rest } = todayHeadline({ items, total })
+  if (!total) return null
+  const visible = open === 'all' ? groups : groups.filter(group => group.id === open)
+  const expanded = visible.length > 0
+  const toggle = id => setOpen(value => value === id ? null : id)
+  const renderItem = item => (
+    <button type="button" className="ws-proof-entry" disabled={Boolean(pending)} onClick={() => void run(item)}>
+      <strong>{cleanDisplayTitle(item.title)}</strong>
+      <span>{item.note}</span>
+    </button>
+  )
   return (
-    <section className="ws-today" aria-label="今日">
-      <h1 className="ws-today-headline">{lead}{rest ? <><br /><span>{rest}</span></> : null}</h1>
-      {items.length ? (
-        <ul className="ws-today-list">
-          {items.map(item => (
-            <li key={item.id}>
-              <button type="button" className="ws-today-item ws-calm-row" title={item.title} disabled={Boolean(pending)} onClick={() => void run(item)}>
-                <span className="ws-today-meta"><i className={`ws-today-dot is-${todayTone(item.kind)}`} aria-hidden="true" /><span>{item.label} · {item.note}</span></span>
-                <strong>{item.title}</strong>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {total > items.length ? <span className="ws-today-more">另有 {total - items.length} 项</span> : null}
-    </section>
+    <ProofBar
+      label="今日校样"
+      items={buckets.map(bucket => (
+        <button key={bucket.id} type="button" className={`ws-proof-count is-${bucket.tone}`}
+          aria-controls={drawerId} aria-expanded={open === bucket.id} onClick={() => toggle(bucket.id)}>
+          <b>{bucket.count}</b> {bucket.text}
+        </button>
+      ))}
+      action={(
+        <button type="button" className="ws-proof-all" aria-controls={drawerId} aria-expanded={open === 'all'} onClick={() => toggle('all')}>
+          {open === 'all' ? '收起清单 ↑' : `逐条处理 ${total} 项 ↓`}
+        </button>
+      )}
+      expanded={expanded}
+    >
+      <div className="ws-proof-drawer ws-view-enter" id={drawerId}>
+        {visible.map(group => (
+          <section key={group.id}>
+            <h3>{group.label}</h3>
+            <ul>
+              {group.items.map(item => (
+                <li key={item.id}>
+                  {renderItem(item)}
+                  {item.copyCount > 0 ? (
+                    <details className="ws-proof-copies">
+                      <summary>另 {item.copyCount} 份副本</summary>
+                      <ul>{item.copies.map(copy => <li key={copy.id}>{renderItem(copy)}</li>)}</ul>
+                    </details>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </ProofBar>
   )
 }

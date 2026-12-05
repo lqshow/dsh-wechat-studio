@@ -67,6 +67,10 @@ export function parseMarkdownGallery(text) {
 const UNESCAPE_MD_RE = /\\([\\`*_{}[\]()#+\-.!])/g
 const unescapeMarkdown = text => String(text ?? '').replace(UNESCAPE_MD_RE, '$1')
 
+export function cleanDisplayTitle(title) {
+  return unescapeMarkdown(title)
+}
+
 export function blockKind(text) {
   if (/^\s*(```|~~~)/.test(text)) return 'code'
   if (/^\s*<!--[\s\S]*?-->\s*$/.test(text)) return 'comment'
@@ -315,10 +319,25 @@ export function unpublish(article) {
   touch(article)
 }
 
+export function articleExcerpt(article, maxLen = 96) {
+  let text = typeof article.summary === 'string' ? article.summary.trim() : ''
+  if (!text) {
+    for (const { text: raw } of article.blocks ?? []) {
+      const block = raw.trim()
+      if (!block || /^#\s/.test(block) || blockKind(block) !== 'para') continue
+      text = plainOf(block)
+      if (text) break
+    }
+  }
+  const chars = Array.from(text.replace(/\s+/g, ' '))
+  return chars.length > maxLen ? `${chars.slice(0, maxLen).join('')}…` : chars.join('')
+}
+
 export function listMeta(article, { bannerReady = false } = {}) {
   const chars = article.blocks.reduce((sum, block) => sum + plainOf(block.text).length, 0)
   return {
     id: article.id, title: article.title || article.topic || '未命名文章', updatedAt: article.updatedAt, chars,
+    excerpt: articleExcerpt(article),
     hook: article.hook ?? null,
     lastView: article.lastView === 'layout' ? 'layout' : 'paper',
     archivedAt: article.archivedAt ?? null,

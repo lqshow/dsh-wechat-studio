@@ -1,7 +1,7 @@
 // 稿面首页「今日台」的纯函数模型：把排期、质检、备稿、复盘四处的待办收成一个有序列表。
 import { dayKey } from '../src/schedule-time.js'
 import { articleWindow } from './article-score.js'
-import { isDraftReady } from './draft-home-model.js'
+import { draftFamilyKey, isDraftReady } from './draft-home-model.js'
 
 export const TODAY_LIMIT = 6
 
@@ -40,9 +40,9 @@ function bagNote(days, sponsored) {
  * 汇总今日台条目。优先级：过点 → 今日要发 → 备稿临期 → 标红 → 就绪未排期 → 待导数据 → 尝试待结论。
  * 复盘视图为空或缺字段时，只是没有后两类。
  * @param {{ articles?: Array<object>, placeholders?: Array<object>, insights?: object | null, now?: number }} input
- * @returns {{ items: Array<{ id: string, kind: string, label: string, title: string, note: string, time?: string, action: object }>, total: number }}
+ * @returns {Array<{ id: string, kind: string, label: string, title: string, note: string, time?: string, action: object }>}
  */
-export function buildToday({ articles, placeholders, insights = null, now = Date.now() } = {}) {
+function collectToday({ articles, placeholders, insights = null, now = Date.now() } = {}, { individualReady = false } = {}) {
   const active = (Array.isArray(articles) ? articles : []).filter(draft => draft && !draft.archivedAt)
   const open = active.filter(draft => !draft.publishedAt)
   const todayKey = dayKey(new Date(now))
@@ -77,7 +77,11 @@ export function buildToday({ articles, placeholders, insights = null, now = Date
   }
 
   const ready = open.filter(draft => !draft.scheduledFor && isDraftReady(draft))
-  if (ready.length) {
+  if (individualReady) {
+    for (const draft of ready) {
+      all.push({ id: `ready:${draft.id}`, kind: 'ready', label: '就绪未排期', title: draft.title, note: '还没排期', action: { type: 'schedule', draftId: draft.id } })
+    }
+  } else if (ready.length) {
     all.push({ id: 'ready', kind: 'ready', label: '就绪未排期', title: ready.length === 1 ? ready[0].title : `${ready.length} 篇已就绪`, note: '还没排期', action: { type: 'schedule' } })
   }
 
@@ -108,7 +112,51 @@ export function buildToday({ articles, placeholders, insights = null, now = Date
     all.push({ id: `experiment:${item.id}`, kind: 'experiment', label: '尝试待结论', title: item.action, note: '新稿数据齐了，可以下结论', action: { type: 'insights-detail', key: source.key, experimentId: item.id } })
   }
 
+  return all
+}
+
+export function buildToday(input) {
+  const all = collectToday(input)
   return { items: all.slice(0, TODAY_LIMIT), total: all.length }
+}
+
+const PROOF_BUCKETS = [
+  ['overdue', 'warn', '篇过了发出时间，等你确认'],
+  ['today', 'calm', '篇今天要发'],
+  ['review', 'warn', '篇标红待处理'],
+  ['bag-due', 'warn', '份备稿临期'],
+  ['ready', 'calm', '篇就绪未排期'],
+  ['needs-data', 'calm', '篇待导数据'],
+  ['experiment', 'calm', '项尝试待结论'],
+]
+
+export function summarizeTodayProof(input) {
+  const all = collectToday(input, { individualReady: true })
+  const groups = []
+  const buckets = []
+  for (const [id, tone, text] of PROOF_BUCKETS) {
+    const entries = all.filter(item => item.kind === id)
+    if (!entries.length) continue
+    const families = new Map()
+    const items = []
+    for (const entry of entries) {
+      const name = id === 'overdue' ? draftFamilyKey(entry.title) : ''
+      const family = families.get(name)
+      if (family) {
+        family.copies.push(entry)
+        family.copyCount += 1
+      } else if (name) {
+        const item = { ...entry, copies: [], copyCount: 0 }
+        families.set(name, item)
+        items.push(item)
+      } else {
+        items.push(entry)
+      }
+    }
+    groups.push({ id, label: entries[0].label, items })
+    buckets.push({ id, tone, count: entries.length, text })
+  }
+  return { total: all.length, buckets: buckets.slice(0, 3), groups }
 }
 
 /** 首页大字那句话，分两半；rest 可能为空字符串。 */
