@@ -1,6 +1,6 @@
-import { CHATGPT_SUB_MODEL, COVER_PROVIDER_META, COVER_PROVIDERS, modelsFor } from './cover-options.js'
+import { CHATGPT_SUB_MODEL, COMPAT_DEFAULT_SIZE, COVER_PROVIDER_META, COVER_PROVIDERS, modelsFor } from './cover-options.js'
 import { readChatGPTSubStatus } from './chatgpt-sub.js'
-import { normalizeGeminiBaseUrl, normalizeOpenAIBaseUrl } from './cover.js'
+import { normalizeCompatBaseUrl, normalizeGeminiBaseUrl, normalizeOpenAIBaseUrl } from './cover.js'
 import { DEFAULT_PERSONA, normalizePersona, PERSONA_GENDERS, PERSONA_OUTFITS } from './cover-persona.js'
 import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { writeJsonAtomic } from './fs-json.js'
@@ -25,7 +25,49 @@ const SETTING_GROUPS = [
   { id: 'minimax', fields: { key: 'minimaxKey', model: 'minimaxModel' } },
   { id: 'gemini', fields: { key: 'geminiKey', model: 'geminiModel', baseUrl: 'geminiBaseUrl' } },
   { id: 'openai', fields: { key: 'openaiKey', model: 'openaiModel', baseUrl: 'openaiBaseUrl' } },
+  {
+    id: 'openai-compat',
+    fields: {
+      key: 'compatKey',
+      model: 'compatModel',
+      baseUrl: 'compatBaseUrl',
+      coverSize: 'compatCoverSize',
+      inlineSize: 'compatInlineSize',
+      edits: 'compatEdits',
+      extraBody: 'compatExtraBody',
+    },
+  },
 ]
+const COMPAT_SIZE_PATTERN = /^\d{2,5}x\d{2,5}$/
+const COMPAT_EXTRA_BODY_MAX_BYTES = 4096
+const COMPAT_MODEL_MAX = 200
+
+/**
+ * 解析自定义生图接口的额外请求参数（JSON 对象文本）。空文本返回空对象，非法时抛 400。
+ * @param {string} text
+ */
+export function parseCompatExtraBody(text) {
+  const raw = typeof text === 'string' ? text.trim() : ''
+  if (!raw) return {}
+  const invalid = message => Object.assign(new Error(message), { status: 400 })
+  if (Buffer.byteLength(raw, 'utf8') > COMPAT_EXTRA_BODY_MAX_BYTES) throw invalid('额外请求参数不能超过 4 KB。')
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw invalid('额外请求参数需要是合法的 JSON 对象。')
+  }
+  if (!isRecord(parsed)) throw invalid('额外请求参数需要是 JSON 对象，例如 {"watermark": false}。')
+  if (Object.hasOwn(parsed, 'prompt')) throw invalid('额外请求参数里不能包含 prompt，提示词由工作台生成。')
+  return parsed
+}
+
+const cleanCompatSize = value => {
+  if (value === undefined || value === null) return COMPAT_DEFAULT_SIZE
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (!text) return ''
+  return COMPAT_SIZE_PATTERN.test(text) ? text : COMPAT_DEFAULT_SIZE
+}
 const IMAGE_PROVIDERS = SETTING_GROUPS.filter(group => group.id !== 'zhuque')
 const LEGACY_FIELDS = new Map(SETTING_GROUPS.flatMap(group => Object.values(group.fields).map(field => [field, group])))
 const isRecord = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -147,6 +189,19 @@ function normalizeSettings(raw) {
       try { return normalizeOpenAIBaseUrl(saved.openaiBaseUrl) } catch { return '' }
     })(),
     chatgptSubModel: CHATGPT_SUB_MODEL,
+    compatKey: typeof saved.compatKey === 'string' ? saved.compatKey : '',
+    compatModel: typeof saved.compatModel === 'string' ? saved.compatModel.trim().slice(0, COMPAT_MODEL_MAX) : '',
+    compatBaseUrl: (() => {
+      if (typeof saved.compatBaseUrl !== 'string' || !saved.compatBaseUrl.trim()) return ''
+      try { return normalizeCompatBaseUrl(saved.compatBaseUrl) } catch { return '' }
+    })(),
+    compatCoverSize: cleanCompatSize(saved.compatCoverSize),
+    compatInlineSize: cleanCompatSize(saved.compatInlineSize),
+    compatEdits: saved.compatEdits === true,
+    compatExtraBody: (() => {
+      if (typeof saved.compatExtraBody !== 'string' || !saved.compatExtraBody.trim()) return ''
+      try { parseCompatExtraBody(saved.compatExtraBody); return saved.compatExtraBody.trim() } catch { return '' }
+    })(),
     portraitUrl: typeof saved.portraitUrl === 'string' ? saved.portraitUrl : '',
     persona: normalizePersona(saved.persona),
     cloudinary: {
@@ -288,6 +343,31 @@ export async function updateSettings(root, body) {
   if (typeof body.openaiBaseUrl === 'string') {
     next.openaiBaseUrl = body.openaiBaseUrl.trim() ? normalizeOpenAIBaseUrl(body.openaiBaseUrl) : ''
   }
+  if (typeof body.compatKey === 'string') next.compatKey = body.compatKey.trim().slice(0, 400)
+  if (typeof body.compatModel === 'string') {
+    const model = body.compatModel.trim()
+    if (model.length > COMPAT_MODEL_MAX) throw Object.assign(new Error('自定义生图模型名不能超过 200 个字符。'), { status: 400 })
+    next.compatModel = model
+  }
+  if (typeof body.compatBaseUrl === 'string') {
+    next.compatBaseUrl = body.compatBaseUrl.trim() ? normalizeCompatBaseUrl(body.compatBaseUrl) : ''
+  }
+  for (const [field, label] of [['compatCoverSize', '封面尺寸'], ['compatInlineSize', '插图尺寸']]) {
+    if (typeof body[field] !== 'string') continue
+    const size = body[field].trim().toLowerCase()
+    if (size && !COMPAT_SIZE_PATTERN.test(size)) {
+      throw Object.assign(new Error(`自定义生图的${label}需要写成 宽x高（例如 1536x1024），留空表示不传尺寸。`), { status: 400 })
+    }
+    next[field] = size
+  }
+  if (body.compatEdits !== undefined) {
+    if (typeof body.compatEdits !== 'boolean') throw Object.assign(new Error('图生图开关只能是开或关。'), { status: 400 })
+    next.compatEdits = body.compatEdits
+  }
+  if (typeof body.compatExtraBody === 'string') {
+    parseCompatExtraBody(body.compatExtraBody)
+    next.compatExtraBody = body.compatExtraBody.trim()
+  }
   if (typeof body.portraitUrl === 'string') {
     const value = body.portraitUrl.trim().slice(0, 2000)
     const url = value ? (URL.canParse(value) ? new URL(value) : null) : null
@@ -416,6 +496,14 @@ export function publicSettings(settings, chatgptSub = null) {
     chatgptSubModel: settings.chatgptSubModel ?? CHATGPT_SUB_MODEL,
     chatgptSubLoggedIn: Boolean(chatgptSub?.loggedIn),
     chatgptSubEmail: typeof chatgptSub?.email === 'string' ? chatgptSub.email : '',
+    compatBaseUrl: settings.compatBaseUrl ?? '',
+    compatModel: settings.compatModel ?? '',
+    compatCoverSize: settings.compatCoverSize ?? COMPAT_DEFAULT_SIZE,
+    compatInlineSize: settings.compatInlineSize ?? COMPAT_DEFAULT_SIZE,
+    compatEdits: settings.compatEdits === true,
+    compatExtraBody: settings.compatExtraBody ?? '',
+    compatKeySet: Boolean(settings.compatKey),
+    compatReady: Boolean(settings.compatKey && settings.compatModel && settings.compatBaseUrl),
     portraitUrl: settings.portraitUrl,
     persona: settings.persona ?? DEFAULT_PERSONA,
     portraitIsAuthorSample: settings.portraitUrl === AUTHOR_SAMPLE_PORTRAIT,
@@ -455,7 +543,35 @@ export async function hasImageProviderAuth(root, settings, provider = settings?.
     const status = await readChatGPTSubStatus(root)
     return Boolean(status.loggedIn)
   }
-  const envVal = env && meta.envKey ? env[meta.envKey] : undefined
-  const key = String(envVal ?? (meta.keyField ? settings?.[meta.keyField] : '') ?? '').trim()
-  return Boolean(key)
+  const config = imageProviderConfig(settings, provider, env)
+  if (!config.apiKey.trim()) return false
+  if (provider === 'openai-compat') return Boolean(config.model.trim() && config.baseUrl.trim())
+  return true
+}
+
+/**
+ * 取出某个生图提供方的调用参数；环境变量优先于设置里的 Key 与地址。
+ * compat 只在自定义接口时返回尺寸、额外参数与图生图开关，其他提供方为 null。
+ */
+export function imageProviderConfig(settings, provider = settings?.coverProvider, env = null) {
+  const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
+  const envKey = env && meta?.envKey ? env[meta.envKey] : undefined
+  const envBaseUrl = env && meta?.baseUrlEnvKey ? env[meta.baseUrlEnvKey] : undefined
+  const apiKey = String(envKey ?? (meta?.keyField ? settings?.[meta.keyField] : '') ?? '')
+  const model = String((meta?.modelField ? settings?.[meta.modelField] : '') ?? '')
+  const baseUrl = String((typeof envBaseUrl === 'string' && envBaseUrl.trim() ? envBaseUrl.trim() : (meta?.baseUrlField ? settings?.[meta.baseUrlField] : '')) ?? '')
+  if (provider !== 'openai-compat') return { apiKey, model, baseUrl, compat: null }
+  let extraBody = {}
+  try { extraBody = parseCompatExtraBody(settings?.compatExtraBody) } catch {}
+  return {
+    apiKey,
+    model,
+    baseUrl,
+    compat: {
+      coverSize: cleanCompatSize(settings?.compatCoverSize),
+      inlineSize: cleanCompatSize(settings?.compatInlineSize),
+      extraBody,
+      edits: settings?.compatEdits === true,
+    },
+  }
 }

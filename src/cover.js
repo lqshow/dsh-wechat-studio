@@ -342,6 +342,22 @@ export function normalizeOpenAIBaseUrl(value) {
   return `${parsed.origin}${pathname}`
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+export function normalizeCompatBaseUrl(value) {
+  const trimmed = typeof value === 'string' ? value.trim().slice(0, 500) : ''
+  const parsed = trimmed && URL.canParse(trimmed) ? new URL(trimmed) : null
+  const protocolOk = parsed && (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)))
+  if (!protocolOk || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw Object.assign(
+      new Error('自定义生图接口地址需要是不带账号密码的 https:// 地址（本机服务可用 http://localhost 或 http://127.0.0.1）。'),
+      { status: 400 },
+    )
+  }
+  const pathname = parsed.pathname.replace(/\/+$/, '').replace(/\/images\/(?:generations|edits)$/i, '').replace(/\/+$/, '')
+  return `${parsed.origin}${pathname}`
+}
+
 function openaiRequestId(body, res, apiKey) {
   return [
     body?.request_id,
