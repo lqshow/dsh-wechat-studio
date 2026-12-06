@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { deflateSync } from 'node:zlib'
 import { COVER_PROVIDERS, INLINE_IMAGE_SIZES, acceptsReferenceImage, modelsFor, providerFormats, providerMeta } from '../src/cover-options.js'
-import { normalizeCompatBaseUrl } from '../src/cover.js'
+import { generateCompatCover, generateCoverImage, normalizeCompatBaseUrl } from '../src/cover.js'
 import { hasImageProviderAuth, imageProviderConfig, publicSettings, readSettings, updateSettings } from '../src/settings.js'
 
 const crcTable = (() => {
@@ -165,4 +165,143 @@ test('openai-compat：hasImageProviderAuth 与 imageProviderConfig', async () =>
   assert.equal(envCfg.baseUrl, 'https://env.example.com/v1')
   assert.deepEqual(imageProviderConfig({ arkKey: 'ak', arkModel: 'doubao' }, 'ark'), { apiKey: 'ak', model: 'doubao', baseUrl: '', compat: null })
   assert.deepEqual(imageProviderConfig({ chatgptSubModel: 'gpt-image-2.6-flare' }, 'chatgpt-sub'), { apiKey: '', model: 'gpt-image-2.6-flare', baseUrl: '', compat: null })
+})
+
+const pngBytes = makePng(64, 32)
+const pngB64 = pngBytes.toString('base64')
+const jsonRes = (body, status = 200, headers = {}) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
+const compatOptions = (overrides = {}) => ({
+  apiKey: COMPAT.compatKey,
+  model: 'Qwen/Qwen-Image',
+  baseUrl: 'https://relay.example.com/v1',
+  format: 'png',
+  compat: { coverSize: '1536x1024', inlineSize: '1024x576', extraBody: { watermark: false }, edits: false },
+  ...overrides,
+})
+const recorder = responder => {
+  const calls = []
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url: String(url), init })
+    return responder(String(url), init, calls.length)
+  }
+  return { calls, fetchImpl }
+}
+
+test('generateCompatCover：文生图请求体、尺寸与画幅引导', async () => {
+  const { calls, fetchImpl } = recorder(() => jsonRes({ data: [{ b64_json: pngB64 }] }))
+  const image = await generateCompatCover('一只猫', compatOptions(), fetchImpl)
+  assert.equal(image.toString('hex', 0, 8), '89504e470d0a1a0a')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, 'https://relay.example.com/v1/images/generations')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.redirect, 'error')
+  assert.equal(calls[0].init.headers.authorization, `Bearer ${COMPAT.compatKey}`)
+  const body = JSON.parse(calls[0].init.body)
+  assert.deepEqual(Object.keys(body).sort(), ['model', 'n', 'prompt', 'size', 'watermark'])
+  assert.equal(body.model, 'Qwen/Qwen-Image')
+  assert.equal(body.n, 1)
+  assert.equal(body.size, '1536x1024')
+  assert.equal(body.watermark, false)
+  assert.ok(body.prompt.startsWith('一只猫'))
+  assert.match(body.prompt, /47:20/)
+})
+
+test('generateCompatCover：额外参数覆盖尺寸，空尺寸不发 size，按画幅选尺寸', async () => {
+  const run = async (opts) => {
+    const { calls, fetchImpl } = recorder(() => jsonRes({ data: [{ b64_json: pngB64 }] }))
+    await generateCompatCover('p', compatOptions(opts), fetchImpl)
+    return JSON.parse(calls[0].init.body)
+  }
+  assert.equal((await run({ compat: { coverSize: '1536x1024', inlineSize: '', extraBody: { size: '2048x872' }, edits: false } })).size, '2048x872')
+  assert.ok(!('size' in await run({ compat: { coverSize: '', inlineSize: '1024x576', extraBody: {}, edits: false } })))
+  const inline = await run({ aspectRatio: '16:9' })
+  assert.equal(inline.size, '1024x576')
+  assert.match(inline.prompt, /16:9/)
+  assert.equal((await run({ aspectRatio: '1:1' })).size, '1024x1024')
+  assert.equal((await run({ aspectRatio: '3:4' })).size, '1024x1536')
+  assert.ok(!('size' in await run({ aspectRatio: '1:1', compat: { coverSize: '1536x1024', inlineSize: '', extraBody: {}, edits: false } })))
+})
+
+test('generateCompatCover：开启图生图走 /images/edits multipart，未开启直接拒绝', async () => {
+  const ref = `data:image/png;base64,${pngB64}`
+  const { calls, fetchImpl } = recorder(() => jsonRes({ data: [{ b64_json: pngB64 }] }))
+  await generateCompatCover('p', compatOptions({
+    referenceImage: ref,
+    compat: { coverSize: '1536x1024', inlineSize: '', extraBody: { watermark: false, extra: { a: 1 } }, edits: true },
+  }), fetchImpl)
+  assert.equal(calls[0].url, 'https://relay.example.com/v1/images/edits')
+  const form = calls[0].init.body
+  assert.ok(form instanceof FormData)
+  assert.equal(calls[0].init.headers['content-type'], undefined)
+  assert.equal(form.get('model'), 'Qwen/Qwen-Image')
+  assert.equal(form.get('size'), '1536x1024')
+  assert.equal(form.get('n'), '1')
+  assert.equal(form.get('watermark'), 'false')
+  assert.equal(form.get('extra'), '{"a":1}')
+  assert.ok(form.get('image') instanceof Blob)
+
+  const denied = recorder(() => jsonRes({ data: [{ b64_json: pngB64 }] }))
+  await assert.rejects(
+    generateCompatCover('p', compatOptions({ referenceImage: ref }), denied.fetchImpl),
+    err => err.nonRetryable === true && /图生图/.test(err.message),
+  )
+  assert.equal(denied.calls.length, 0)
+})
+
+test('generateCompatCover：解析 b64 前缀、绝对与相对图片地址', async () => {
+  const prefixed = recorder(() => jsonRes({ data: [{ b64_json: `data:image/png;base64,${pngB64}` }] }))
+  assert.equal((await generateCompatCover('p', compatOptions(), prefixed.fetchImpl)).toString('hex', 0, 4), '89504e47')
+
+  const cross = recorder((url) => url.endsWith('/images/generations')
+    ? jsonRes({ images: [{ url: 'https://cdn.example.net/a.png' }] })
+    : new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } }))
+  await generateCompatCover('p', compatOptions(), cross.fetchImpl)
+  assert.equal(cross.calls[1].url, 'https://cdn.example.net/a.png')
+  assert.equal(cross.calls[1].init.headers?.authorization, undefined)
+
+  const same = recorder((url) => url.endsWith('/images/generations')
+    ? jsonRes({ data: [{ url: '/files/a.png' }] })
+    : new Response(pngBytes, { status: 200 }))
+  await generateCompatCover('p', compatOptions(), same.fetchImpl)
+  assert.equal(same.calls[1].url, 'https://relay.example.com/files/a.png')
+  assert.equal(same.calls[1].init.headers.authorization, `Bearer ${COMPAT.compatKey}`)
+
+  const local = recorder((url) => url.endsWith('/images/generations')
+    ? jsonRes({ data: [{ url: 'http://127.0.0.1:8080/out/a.png' }] })
+    : new Response(pngBytes, { status: 200 }))
+  await generateCompatCover('p', compatOptions({ baseUrl: 'http://127.0.0.1:8080/v1' }), local.fetchImpl)
+  assert.equal(local.calls[1].url, 'http://127.0.0.1:8080/out/a.png')
+
+  const insecure = recorder(() => jsonRes({ data: [{ url: 'http://cdn.example.net/a.png' }] }))
+  await assert.rejects(generateCompatCover('p', compatOptions(), insecure.fetchImpl), /https/)
+})
+
+test('generateCompatCover：WebP、异步任务、HTML、HTTP 错误文案且不泄露 Key', async () => {
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(16)])
+  const cases = [
+    [() => jsonRes({ data: [{ b64_json: webp.toString('base64') }] }), /WebP.*output_format/],
+    [() => jsonRes({ task_id: 'x', status: 'pending' }), /异步/],
+    [() => new Response('<!doctype html><html></html>', { status: 200, headers: { 'content-type': 'text/html' } }), /接口地址/],
+    [() => new Response('<html>404</html>', { status: 404, headers: { 'content-type': 'text/html' } }), /接口地址/],
+    [() => jsonRes({ error: { message: `bad key ${COMPAT.compatKey}` } }, 401), /鉴权失败/],
+    [() => jsonRes({ error: { message: 'model not found' } }, 404), /404/],
+    [() => jsonRes({ error: { message: 'slow down' } }, 429), /限流|余额/],
+    [() => jsonRes({ error: { message: `invalid size Bearer ${COMPAT.compatKey}` } }, 400), /HTTP 400.*invalid size/],
+    [() => jsonRes({ data: [] }), /未返回/],
+  ]
+  for (const [responder, pattern] of cases) {
+    const { fetchImpl } = recorder(responder)
+    await assert.rejects(generateCompatCover('p', compatOptions(), fetchImpl), err => {
+      assert.match(err.message, pattern)
+      assert.ok(!err.message.includes(COMPAT.compatKey), err.message)
+      return true
+    })
+  }
+})
+
+test('generateCompatCover：经 generateCoverImage 分发并转换 JPEG', async () => {
+  const { calls, fetchImpl } = recorder(() => jsonRes({ data: [{ b64_json: pngB64 }] }))
+  const image = await generateCoverImage('openai-compat', 'p', compatOptions({ format: 'jpeg' }), fetchImpl)
+  assert.equal(image.toString('hex', 0, 3), 'ffd8ff')
+  assert.equal(calls.length, 1)
 })
