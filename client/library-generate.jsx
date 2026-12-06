@@ -19,6 +19,7 @@ export function GenerateDrawer({
   initialStyleId = '',
   initialBindTo = null,
   styles = [],
+  img2imgBlocked = false,
   onClose,
 }) {
   const library = useStudio(s => s.library)
@@ -87,7 +88,7 @@ export function GenerateDrawer({
   }, [onClose])
 
   const pickFile = async file => {
-    if (!file) return
+    if (!file || img2imgBlocked) return
     if (!/^image\/(png|jpeg)$/.test(file.type)) {
       toast('参考图只支持 PNG 或 JPEG 格式。', true)
       return
@@ -206,7 +207,9 @@ export function GenerateDrawer({
                 <b>参考图</b>
                 <span>可选 · 传图即转为图生图</span>
               </div>
-              {ref ? (
+              {img2imgBlocked && !ref ? (
+                <p className="ws-lib-drop is-disabled">当前自定义生图接口没开图生图，只能文生图。可以在设置里打开。</p>
+              ) : ref ? (
                 <div className="ws-lib-ref">
                   <img src={apiUrl(ref.url)} alt="" />
                   <div className="ws-lib-ref-info">

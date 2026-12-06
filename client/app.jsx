@@ -1,7 +1,7 @@
 import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown } from '../src/article.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, parseGalleryBlock } from '../src/gallery.js'
 import magentaPreview from './assets/cover-styles/magenta.webp'
-import { COVER_PROVIDERS, providerFormats, COVER_RESOLUTIONS, MAX_COVER_COUNT } from '../src/cover-options.js'
+import { acceptsReferenceImage, COVER_PROVIDERS, providerFormats, providerMeta, COVER_RESOLUTIONS, MAX_COVER_COUNT } from '../src/cover-options.js'
 import classicPreview from './assets/cover-styles/classic.webp'
 import editorialPreview from './assets/cover-styles/editorial.webp'
 import campaignPreview from './assets/cover-styles/campaign.webp'
@@ -2685,7 +2685,9 @@ function CoverStyleDialog({ article }) {
   const selectedSrc = previewSrcOf(selectedStyle)
   const selectedIsCustom = selectedStyle?.source === 'custom'
   const providerName = COVER_PROVIDERS.find(item => item.id === provider)?.name ?? ''
-  const resolutionSummary = provider === 'chatgpt-sub' ? '服务端尺寸' : resolution
+  const fixedResolution = Boolean(provider && providerMeta(provider).fixedResolution)
+  const resolutionSummary = provider === 'openai-compat' ? (settings?.compatCoverSize || '接口默认尺寸') : fixedResolution ? '服务端尺寸' : resolution
+  const referenceIgnored = Boolean(provider && settings?.portraitUrl && !acceptsReferenceImage(provider, settings))
 
   return (
     <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
@@ -2819,7 +2821,12 @@ function CoverStyleDialog({ article }) {
             ) : null}
 
             <div className="ws-cs-params">
-              {provider === 'chatgpt-sub' ? (
+              {provider === 'openai-compat' ? (
+                <div className="ws-cs-spec-row">
+                  <span className="ws-cs-spec-label">输出尺寸</span>
+                  <span className="ws-cs-spec-val" title="自定义接口按设置里的封面尺寸请求，留空则交给接口默认">{settings?.compatCoverSize || '接口默认'}</span>
+                </div>
+              ) : fixedResolution ? (
                 <div className="ws-cs-spec-row">
                   <span className="ws-cs-spec-label">输出分辨率</span>
                   <span className="ws-cs-spec-val" title="ChatGPT 订阅通道的输出尺寸由服务端决定，不支持手动切换">服务端自动决定</span>
@@ -2873,7 +2880,9 @@ function CoverStyleDialog({ article }) {
                       </button>
                     </div>
                   </div>
-                  {settings?.portraitIsAuthorSample ? (
+                  {referenceIgnored ? (
+                    <p className="ws-cs-notice" role="status">当前接口没开图生图，参考照不会发送，成图不会出现你的形象。</p>
+                  ) : settings?.portraitIsAuthorSample ? (
                     <div className="ws-cs-portrait-warn" role="status">
                       <p>当前使用作者示例参考照，成图会出镜示例人脸。</p>
                       <button
@@ -3037,7 +3046,7 @@ function CoverHistoryDialog({ article }) {
   const specs = run
     ? [
       run.model,
-      run.provider === 'chatgpt-sub' ? '服务端尺寸' : run.resolution,
+      run.provider === 'chatgpt-sub' ? '服务端尺寸' : run.provider === 'openai-compat' ? '自定义尺寸' : run.resolution,
       run.format?.toUpperCase(),
     ].filter(Boolean)
     : []

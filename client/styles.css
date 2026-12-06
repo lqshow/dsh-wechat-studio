@@ -14637,6 +14637,8 @@ body[data-ds-dark-theme] .ws-lib {
   background: var(--lib-sheet);
 }
 .ws-lib-btn.is-line:hover { border-color: var(--ink3); }
+.ws-lib-btn:disabled { opacity: .45; cursor: not-allowed; }
+.ws-lib-btn.is-line:disabled:hover { border-color: var(--line); }
 .ws-lib-ulink {
   color: var(--ink);
   border-bottom: 1px solid var(--ink3);
@@ -15028,6 +15030,7 @@ body[data-ds-dark-theme] .ws-lib {
   color: #f7f4ee;
 }
 .ws-lib-ops button.is-pri:hover { background: #000; }
+.ws-lib-ops button:disabled { opacity: .5; cursor: not-allowed; background: rgb(251 249 244 / .94); }
 
 /* 图注 */
 .ws-lib-cap {
@@ -15591,6 +15594,8 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
 .ws-lib-drop:hover,
 .ws-lib-drop.is-active { border-color: var(--ink); color: var(--ink); background: var(--bg); }
 .ws-lib-drop.is-uploading { opacity: .65; cursor: progress; }
+.ws-lib-drop.is-disabled { margin: 0; padding: 0 16px; text-align: center; cursor: default; }
+.ws-lib-drop.is-disabled:hover { border-color: var(--line); color: var(--ink3); background: none; }
 .ws-lib-drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 
 /* 绑定对话框 */
