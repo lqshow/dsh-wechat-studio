@@ -2,7 +2,6 @@
 
 - 日期：2026-12-06
 - 状态：已确认
-- 参考实现：`https://github.com/shanliuling/dsh-image-gen`（`src/subscription/` 及设置卡片）
 
 ## 1. 意图与背景
 
@@ -24,7 +23,7 @@
 - 不支持修改订阅通道模型（固定为 `gpt-image-2.6-flare`），也不支持 GIF 输出。
 
 ### 反目标
-- 绝不读取或复用 `dsh-image-gen` / Codex CLI 的 OAuth 文件，避免 OpenAI 刷新令牌轮换导致跨应用互相踢下线。
+- 绝不读取或复用其他应用 / Codex CLI 的 OAuth 文件，避免 OpenAI 刷新令牌轮换导致跨应用互相踢下线。
 - 绝不在登录、退出或自动刷新令牌时改写 `settings.json` 中的任何 API Key 或默认提供方。
 - 绝不向前端响应、日志或报错文案输出 `accessToken`、`refreshToken`、`accountId` 或敏感字段。
 
@@ -44,7 +43,7 @@
 | 方案 B | 接入 DSH `ctx.credentials` 服务 | Antigravity 与 CLI 无 DSH `credentials` 服务，需额外维护两套存储 | 放弃 |
 | 方案 C | 将 OAuth token 存入 `settings.json` | 后台刷新令牌频繁改写设置文件，违背隔离原则且易与保存设置冲突 | 放弃 |
 
-**「测试连接」按钮决策（已确认）**：采用纯本地登录态检查（与 `dsh-image-gen` 一致），不主动发起额外的 `refresh_token` 轮换请求，只在生图且令牌临近过期时才按需刷新，降低异常令牌刷新频率；未登录时返回明确引导错误，已登录时返回当前登录邮箱。并在设置面板中增加明确风险提示（复用订阅登录通道，仅供个人低频交互使用；如需官方合规稳定，请使用 OpenAI API Key）。
+**「测试连接」按钮决策（已确认）**：采用纯本地登录态检查，不主动发起额外的 `refresh_token` 轮换请求，只在生图且令牌临近过期时才按需刷新，降低异常令牌刷新频率；未登录时返回明确引导错误，已登录时返回当前登录邮箱。并在设置面板中增加明确风险提示（复用订阅登录通道，仅供个人低频交互使用；如需官方合规稳定，请使用 OpenAI API Key）。
 
 ## 5. 详细设计
 
@@ -67,7 +66,7 @@
 - `providerFormats('chatgpt-sub')` 返回 `['png', 'jpeg']`（输出后由 `normalizeImageFormat` 转换）。
 
 ### 5.2 OAuth 与凭证管理模块（`src/chatgpt-sub.js`）
-- 常量对齐 `dsh-image-gen/src/subscription/vendors/codex.ts`：
+- 常量对齐 Codex 订阅登录流程：
   - `CODEX_AUTH = 'https://auth.openai.com/oauth/authorize'`
   - `CODEX_TOKEN = 'https://auth.openai.com/oauth/token'`
   - `CODEX_SCOPE = 'openid profile email offline_access api.connectors.read api.connectors.invoke'`
