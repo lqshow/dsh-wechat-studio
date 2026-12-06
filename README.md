@@ -385,6 +385,7 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 | MiniMax | 生成封面图和正文插图（MiniMax H3 Image / Highspeed，支持 PNG/JPEG 与人物参考图） | 在「设置 → 封面生成」选择 MiniMax，填写国内开放平台（platform.minimax.cn）的 API Key 并选择生图模型。 |
 | Google Gemini | 生成封面图和正文插图（Nano Banana 2.1 / 2 / Pro，支持 PNG/JPEG 与人物参考图） | 在「设置 → 封面生成」选择 Google Gemini，填写 Google AI Studio 付费层级 API Key 并选择模型；可选填自定义 API 地址。 |
 | OpenAI | 生成封面图和正文插图（GPT Image 2.6 / 2.5 / 2 / 1.5，支持 PNG/JPEG 与人物参考图） | 在「设置 → 生图模型」选择 OpenAI，填写官方 Platform API Key 并选择模型；可选填自定义 API 地址。 |
+| 自定义接口（OpenAI 兼容） | 生成封面图和正文插图，接入任意兼容 `/images/generations` 的生图服务（中转站、自建网关、本机服务），返回 PNG/JPEG | 在「设置 → 生图模型」选择「自定义接口」，填写接口地址（通常以 `/v1` 结尾，必须是 HTTPS，本机地址可用 HTTP）、API Key 和模型名；可分别设置封面和插图尺寸（留空则不传 `size`）、附加 JSON 参数，并用「测试连接」「拉取模型」核对配置。图生图默认关闭，关闭时封面和插图会忽略人物参考图，图库的图生图入口不可用；服务支持 `/images/edits` 时可手动打开。只支持同步返回的接口（`b64_json` 或图片地址），不支持异步任务和 WebP。也可用环境变量 `OPENAI_COMPAT_API_KEY`、`OPENAI_COMPAT_BASE_URL` 提供。 |
 | Cloudinary | 转存飞书图片、上传本地图片，并在确认插入正文插图时取得可发表的 HTTPS 地址 | 在「设置 → 图片图床」填写 Cloud Name、API Key 和 API Secret。 |
 
 导入飞书 Markdown 后，图片会在后台转存，成功后正文使用 Cloudinary 的可访问地址。如果失败，可以在稿面重试。飞书链接过期时，请重新从飞书复制 Markdown。编辑正文时也可直接粘贴剪贴板图片，或在「插入 → 图片与图注 / 长图卡」中选择本地 PNG、JPEG、GIF、WebP（不超过 10 MB）；确认插入后上传到 Cloudinary，再写入普通 Markdown 图片。
@@ -427,7 +428,7 @@ an OVERSIZED, RELAXED-FIT heavyweight waffle-knit short-sleeve polo shirt in Mid
 
 从旧版本升级时，首次启动会自动把 `state.json` 迁移到 `articles/` 目录，原文件改名为 `state.json.v1.bak`，无需手动操作。迁移后**不支持降级**：装回旧版本会看到空的稿件列表，旧版本里新写的内容也不会被新版本读取。如果必须回到旧版本，先退出插件，把 `state.json.v1.bak` 改名回 `state.json`；迁移后在新版本里做的修改不会带回去。
 
-未保存的段落文字和上次编辑位置保存在当前宿主的本地存储中。调用模型、朱雀、火山方舟、阿里云百炼、MiniMax、Google Gemini、OpenAI 或 Cloudinary 时，相应任务的数据会发送给所用服务。
+未保存的段落文字和上次编辑位置保存在当前宿主的本地存储中。调用模型、朱雀、火山方舟、阿里云百炼、MiniMax、Google Gemini、OpenAI、你配置的自定义生图接口或 Cloudinary 时，相应任务的数据会发送给所用服务。自定义接口由你自行选择，提示词、API Key 以及开启图生图后的参考图都会发到你填写的地址，请只填写信任的服务。
 
 可覆盖的内置技能包括 [写作](skills/writer.md)、[标题](skills/headline.md)、[去 AI 味](skills/humanizer.md)、[朱雀流程](skills/zhuque.md)、[开头横幅](skills/banner.md)、[串推派生](skills/repurpose-thread.md)和[小红书派生](skills/repurpose-xhs.md)。将同名文件放进数据目录的 `skills/`，下一次调用就会读取该版本。
 
