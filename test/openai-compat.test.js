@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { deflateSync } from 'node:zlib'
+import { rankImageModels } from '../src/compat-models.js'
 import { COVER_PROVIDERS, INLINE_IMAGE_SIZES, acceptsReferenceImage, modelsFor, providerFormats, providerMeta } from '../src/cover-options.js'
 import { generateCompatCover, generateCoverImage, normalizeCompatBaseUrl } from '../src/cover.js'
 import { resolveCoverReferenceImage } from '../src/custom-cover-styles.js'
@@ -362,4 +363,59 @@ test('图库：自定义接口的比例参数，未开图生图时拒绝参考�
   assert.equal(res.status, 400)
   assert.match(res.body.error, /未开启图生图/)
   assert.equal(calls, 0)
+})
+
+test('rankImageModels：生图模型优先、去重并保持组内顺序', () => {
+  assert.deepEqual(rankImageModels(['gpt-4o', 'Qwen/Qwen-Image', 'deepseek-chat', 'black-forest-labs/FLUX.1-dev', 'gpt-4o', '']), [
+    'Qwen/Qwen-Image', 'black-forest-labs/FLUX.1-dev', 'gpt-4o', 'deepseek-chat',
+  ])
+})
+
+test('image-compat 路由：测试连接与拉取模型', async () => {
+  const seen = []
+  let mode = 'ok'
+  const fetchImpl = async (url, init = {}) => {
+    seen.push({ url: String(url), init })
+    if (mode === 'ok') return jsonRes({ data: [{ id: 'deepseek-chat' }, { id: 'Qwen/Qwen-Image' }] })
+    if (mode === '404') return new Response('not found', { status: 404 })
+    if (mode === '401') return jsonRes({ error: { message: 'bad' } }, 401)
+    return jsonRes({ error: { message: `boom ${COMPAT.compatKey}` } }, 500)
+  }
+  const lib = await setupLibrary({ fetchImpl })
+  const { store } = lib
+  // route() 抛出的错误由 createHandler 统一转成 JSON，这里按同样的规则还原状态码。
+  const request = (path, payload) => lib.request(path, payload).catch(err => ({ status: err.status || 500, body: { error: err.message } }))
+  const missing = await request('image-compat/models', {})
+  assert.equal(missing.status, 400)
+
+  await updateSettings(store.root, COMPAT)
+  const models = await request('image-compat/models', {})
+  assert.equal(models.status, 200, models.body.error)
+  assert.deepEqual(models.body.models, ['Qwen/Qwen-Image', 'deepseek-chat'])
+  assert.equal(seen.at(-1).url, 'https://relay.example.com/v1/models')
+  assert.equal(seen.at(-1).init.headers.authorization, `Bearer ${COMPAT.compatKey}`)
+
+  const draft = await request('image-compat/test', { compatBaseUrl: 'http://127.0.0.1:9/v1', compatKey: 'sk-draft', compatModel: 'Qwen/Qwen-Image' })
+  assert.equal(draft.status, 200, draft.body.error)
+  assert.equal(draft.body.ok, true)
+  assert.equal(draft.body.modelFound, true)
+  assert.equal(seen.at(-1).url, 'http://127.0.0.1:9/v1/models')
+  assert.equal(seen.at(-1).init.headers.authorization, 'Bearer sk-draft')
+
+  assert.equal((await request('image-compat/test', { compatBaseUrl: 'http://10.0.0.1/v1' })).status, 400)
+
+  mode = '404'
+  const unsupported = await request('image-compat/test', {})
+  assert.equal(unsupported.body.unsupported, true)
+  assert.equal(unsupported.body.modelFound, null)
+
+  mode = '401'
+  const denied = await request('image-compat/test', {})
+  assert.equal(denied.status, 400)
+  assert.match(denied.body.error, /鉴权失败/)
+
+  mode = '500'
+  const broken = await request('image-compat/models', {})
+  assert.equal(broken.status, 502)
+  assert.ok(!broken.body.error.includes(COMPAT.compatKey))
 })

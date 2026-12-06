@@ -82,6 +82,7 @@ import { pdfToText } from './report.js'
 import { extractH2Sections, summarizeH2Subtitles } from './section-subtitles.js'
 import { MAX_BRIEF_FILE_BYTES, readBriefFile } from './brief-file.js'
 import { beginChatGPTSubLogin, disposeChatGPTSubLogin, logoutChatGPTSub, readChatGPTSubStatus, testChatGPTSubConnection } from './chatgpt-sub.js'
+import { listCompatModels } from './compat-models.js'
 import { cacheMpHeadImg, hasImageProviderAuth, imageProviderConfig, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { scheduleTime as parseScheduleTime } from './schedule-time.js'
 import { JsonStore, Store } from './store.js'
@@ -2387,6 +2388,24 @@ export async function route(deps, req, res) {
     case 'chatgpt-sub/test': {
       const result = await testChatGPTSubConnection(store.root)
       return json(res, 200, result)
+    }
+    case 'image-compat/test':
+    case 'image-compat/models': {
+      // 草稿里填了就用草稿值，没填用已保存的；地址同样经过协议校验。
+      const settings = await readSettings(store.root)
+      const pick = (field) => typeof body[field] === 'string' && body[field].trim() ? body[field].trim() : settings[field]
+      const baseUrl = pick('compatBaseUrl')
+      const apiKey = pick('compatKey')
+      if (!baseUrl || !apiKey) throw Object.assign(new Error('请先填写自定义生图接口的地址和 API Key。'), { status: 400 })
+      const result = await listCompatModels({ baseUrl, apiKey, fetchImpl: deps.fetchImpl })
+      if (path === 'image-compat/models') return json(res, 200, result)
+      const model = pick('compatModel')
+      return json(res, 200, {
+        ok: true,
+        count: result.count,
+        unsupported: Boolean(result.unsupported),
+        modelFound: result.unsupported || !model ? null : result.models.includes(model),
+      })
     }
     case 'zhuque/test': {
       // 用一句固定的话试一次，确认密钥和接口地址能用。填了新密钥就试新的，没填就试已保存的。

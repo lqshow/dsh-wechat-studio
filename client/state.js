@@ -1268,6 +1268,24 @@ export async function testChatGPTSub() {
   }
 }
 
+/** 试连自定义生图接口（GET /models）。返回 {ok, count, unsupported, modelFound} 或 {error}。 */
+export async function testImageCompat(patch) {
+  try {
+    return await request('image-compat/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch ?? {}) })
+  } catch (err) {
+    return { error: err.message }
+  }
+}
+
+/** 拉取自定义生图接口的模型列表。返回 {ok, models, count, unsupported} 或 {error}。 */
+export async function listImageCompatModels(patch) {
+  try {
+    return await request('image-compat/models', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch ?? {}) })
+  } catch (err) {
+    return { error: err.message }
+  }
+}
+
 export async function loadModels() {
   return request('models')
 }
