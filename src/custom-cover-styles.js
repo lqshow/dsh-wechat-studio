@@ -4,11 +4,11 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rm, unlink, writeFil
 import { join, sep } from 'node:path'
 import { callModel, extractJson, modelVisionSupport } from './ai.js'
 import { generateCoverImage } from './cover.js'
-import { COVER_PROVIDER_META, COVER_RESOLUTIONS, providerFormats } from './cover-options.js'
+import { COVER_PROVIDER_META, COVER_RESOLUTIONS, acceptsReferenceImage, providerFormats } from './cover-options.js'
 import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, hasPortraitMarkers, isCustomStyleId } from './cover-styles.js'
 import { coverPrompt, findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { parseDataImageUri } from './derive-shared.js'
-import { hasImageProviderAuth } from './settings.js'
+import { hasImageProviderAuth, imageProviderConfig } from './settings.js'
 import { withFileLock } from './store.js'
 
 export const CUSTOM_STYLE_PREVIEW_FILES = new Set(['preview.png', 'preview.jpg', 'preview.jpeg'])
@@ -410,8 +410,11 @@ export async function readCustomStyleReferenceDataUrl(root, id) {
   }
 }
 
-export async function resolveCoverReferenceImage(root, resolvedStyle, settings) {
+export async function resolveCoverReferenceImage(root, resolvedStyle, settings, provider = settings?.coverProvider) {
   if (!resolvedStyle) return { referenceImage: null, referenceKind: null }
+  if (!acceptsReferenceImage(provider, settings) && (resolvedStyle.usePortrait || (resolvedStyle.source === 'custom' && resolvedStyle.useStyleReference))) {
+    return { referenceImage: null, referenceKind: null, referenceIgnored: true }
+  }
   if (resolvedStyle.usePortrait) {
     const portrait = settings?.portraitUrl || null
     return { referenceImage: portrait, referenceKind: portrait ? 'portrait' : null }
@@ -1035,20 +1038,19 @@ export async function previewCustomCoverStyle(ctx, root, settings, { draft, test
   const provider = settings?.coverProvider || 'ark'
   const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
   if (!meta) throw httpError(400, '请选择有效的生图提供方。')
-  const apiKey = meta.keyField ? settings?.[meta.keyField] : ''
-  const model = settings?.[meta.modelField]
-  const baseUrl = meta.baseUrlField ? settings?.[meta.baseUrlField] : ''
+  const { apiKey, model, baseUrl, compat } = imageProviderConfig(settings, provider)
   const format = providerFormats(provider)[0] || 'png'
   if (!(await hasImageProviderAuth(root, settings, provider))) throw httpError(400, meta.missingKeyError)
 
   const usePortrait = Boolean(draft?.usePortrait)
   const useStyleReference = !usePortrait && Boolean(draft?.useStyleReference)
+  const referenceAllowed = acceptsReferenceImage(provider, settings)
   let referenceImage = null
   let referenceKind = null
-  if (usePortrait) {
+  if (referenceAllowed && usePortrait) {
     referenceImage = settings?.portraitUrl || null
     referenceKind = referenceImage ? 'portrait' : null
-  } else if (useStyleReference) {
+  } else if (referenceAllowed && useStyleReference) {
     if (styleReferenceImage) {
       referenceImage = prepareStyleReferenceImage(styleReferenceImage).dataUrl
     } else if (isCustomStyleId(draft?.id)) {
@@ -1082,7 +1084,7 @@ export async function previewCustomCoverStyle(ctx, root, settings, { draft, test
 
   onStage?.('generating')
   const rawImage = await generateCoverImage(provider, prompt, {
-    apiKey, model, resolution, format, referenceImage, baseUrl, storeRoot: root, subject: '样例封面',
+    apiKey, model, resolution, format, referenceImage, baseUrl, compat, storeRoot: root, subject: '样例封面',
   }, fetchImpl)
 
   onStage?.('saving')

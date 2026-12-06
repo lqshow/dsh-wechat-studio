@@ -34,7 +34,7 @@ import {
   savePrepAsset,
   transferPromotedArticleImages,
 } from './prep.js'
-import { hasImageProviderAuth, readPublicSettings, readSettings, updateSettings } from './settings.js'
+import { hasImageProviderAuth, imageProviderConfig, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { dshHome, JsonStore, Store } from './store.js'
 import { pushWechatDraft, verifyCredentials } from './wechat.js'
 import { analyzeWritingStyle, applyWritingStyle, buildAnalyzePrompt, buildPreviewPrompt, previewWritingStyle, readStyleState, restoreDefaultStyle } from './writing-style.js'
@@ -737,7 +737,7 @@ async function handleCover(argv, io, secrets) {
   if (!values['prompt-only'] && !providerFormats(provider).includes(values.format)) {
     throw new UsageError(`提供方 ${provider} 仅支持格式：${providerFormats(provider).join(', ')}`)
   }
-  const { referenceImage, referenceKind } = await resolveCoverReferenceImage(dataDir, resolvedStyle, settings)
+  const { referenceImage, referenceKind } = await resolveCoverReferenceImage(dataDir, resolvedStyle, settings, provider)
   const customStyle = resolvedStyle.source === 'custom' ? resolvedStyle : null
 
   let prompt
@@ -775,19 +775,18 @@ async function handleCover(argv, io, secrets) {
   }
 
   const meta = providerMeta(provider)
-  const apiKey = meta.keyField ? String((meta.envKey ? io.env[meta.envKey] : undefined) ?? settings[meta.keyField] ?? '').trim() : ''
+  const config = imageProviderConfig(settings, provider, io.env)
+  const apiKey = config.apiKey.trim()
   if (apiKey) secrets.push(apiKey)
   if (!(await hasImageProviderAuth(dataDir, settings, provider, io.env))) {
     throw new UsageError(meta.authMode === 'subscription'
       ? meta.missingKeyError
       : `缺少 ${provider} 生图 API Key，请设置环境变量 ${meta.envKey} 或在工作区设置中保存。`)
   }
-  const model = settings[meta.modelField]
-  const baseUrl = meta.baseUrlField
-    ? String((meta.baseUrlEnvKey ? io.env[meta.baseUrlEnvKey] : undefined) ?? settings[meta.baseUrlField] ?? '').trim()
-    : ''
+  const { model, compat } = config
+  const baseUrl = config.baseUrl.trim()
   const rawImage = await generateCoverImage(provider, prompt, {
-    apiKey, model, resolution: values.resolution, format: values.format, referenceImage, baseUrl, storeRoot: dataDir,
+    apiKey, model, resolution: values.resolution, format: values.format, referenceImage, baseUrl, compat, storeRoot: dataDir,
   }, io.fetchImpl)
   const id = await saveCover(dataDir, rawImage, values.format)
   const savedPath = join(dataDir, 'covers', `${id}.${values.format}`)

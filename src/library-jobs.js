@@ -3,12 +3,12 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { generateCoverImage } from './cover.js'
-import { providerMeta } from './cover-options.js'
+import { acceptsReferenceImage, providerMeta } from './cover-options.js'
 import { addAssetRecord, libraryStoreFor, saveLibraryFile } from './image-library.js'
 import { loadInlineStyle } from './inline-skill.js'
 import { acquireJobLeaseSync } from './job-lease.js'
 import { readRefImage, toDataUrl } from './library-refs.js'
-import { hasImageProviderAuth, readSettings } from './settings.js'
+import { hasImageProviderAuth, imageProviderConfig, readSettings } from './settings.js'
 
 export const LIBRARY_ASPECTS = {
   cover: { ratio: [47, 20], dims: [3008, 1280], bailian: '2048*872', label: '2.35:1', gemini: '21:9' },
@@ -23,6 +23,7 @@ export function libraryImageOptions(provider, aspect) {
   const spec = LIBRARY_ASPECTS[aspect]
   if (!spec) throw Object.assign(new Error('图片比例无效。'), { status: 400 })
   if (provider === 'gemini') return { resolution: '2K', size: '2K', aspectRatio: spec.gemini }
+  if (provider === 'openai-compat') return { aspectRatio: aspect === 'cover' ? '47:20' : spec.gemini }
   const dims = provider === 'bailian' ? spec.bailian : `${spec.dims[0]}x${spec.dims[1]}`
   return { resolution: dims, size: dims, ...(provider === 'chatgpt-sub' ? { aspectRatio: spec.gemini } : {}) }
 }
@@ -54,12 +55,7 @@ export async function resolveImageProvider(root) {
   const provider = settings.coverProvider
   const meta = providerMeta(provider)
   if (!(await hasImageProviderAuth(root, settings, provider))) throw Object.assign(new Error(meta.missingKeyError), { status: 400 })
-  return {
-    provider,
-    apiKey: meta.keyField ? settings[meta.keyField] : '',
-    model: settings[meta.modelField],
-    baseUrl: meta.baseUrlField ? settings[meta.baseUrlField] : '',
-  }
+  return { provider, ...imageProviderConfig(settings, provider), acceptsReference: acceptsReferenceImage(provider, settings) }
 }
 
 export async function validateGenerateInput(deps, body) {
@@ -99,6 +95,9 @@ export async function validateGenerateInput(deps, body) {
 export async function startLibraryGeneration(deps, input, { bindAfter = null } = {}) {
   const { store, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
   const provider = await resolveImageProvider(store.root)
+  if (input.referenceRef && !provider.acceptsReference) {
+    throw Object.assign(new Error('当前自定义生图接口未开启图生图，不能基于参考图生成或精修。可以在「设置 → 生图模型」里开启（需要该服务支持 /images/edits）。'), { status: 400 })
+  }
   const libraryStore = libraryStoreFor(store)
   let referenceImage = null
   if (input.referenceRef) {
@@ -117,7 +116,7 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
   const lease = acquireJobLeaseSync(store.root, 'library', `gen-${job.id.slice(0, 8)}`, { ownerId, host: hostLabel, label: '图库生图', kind: 'library', jobId: job.id })
   table(store).set(job.id, job)
   const prompt = buildLibraryPrompt({ ...input, hasReference: Boolean(referenceImage) })
-  const options = { ...libraryImageOptions(provider.provider, input.aspect), apiKey: provider.apiKey, model: provider.model, baseUrl: provider.baseUrl, format: 'png', referenceImage, storeRoot: store.root, subject: '图片' }
+  const options = { ...libraryImageOptions(provider.provider, input.aspect), apiKey: provider.apiKey, model: provider.model, baseUrl: provider.baseUrl, ...(provider.compat ? { compat: provider.compat } : {}), format: 'png', referenceImage, storeRoot: store.root, subject: '图片' }
   const run = async () => {
     const { toRatio } = await import('../dist/image-ops.mjs')
     for (let index = 1; index <= input.count; index++) {

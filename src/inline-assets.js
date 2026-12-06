@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { generateCoverImage } from './cover.js'
-import { INLINE_IMAGE_SIZES } from './cover-options.js'
+import { INLINE_IMAGE_SIZES, acceptsReferenceImage } from './cover-options.js'
 import { STYLE_REFERENCE_DIRECTIVE } from './cover-prompt.js'
 import { readCustomInlineStyleReferenceDataUrl } from './custom-inline-styles.js'
 import { loadInlineStyle } from './inline-skill.js'
@@ -44,18 +44,21 @@ export async function inlineDiagramPrompt(diagram, style, { skillsDir, storeRoot
   return buildInlineDiagramPrompt(diagram, selected, { referenceImage })
 }
 
-export async function generateInlineImage(diagram, { style, provider, model, apiKey, baseUrl = '', skillsDir, storeRoot }, fetchImpl = fetch) {
+export async function generateInlineImage(diagram, { style, provider, model, apiKey, baseUrl = '', compat = null, skillsDir, storeRoot }, fetchImpl = fetch) {
   if (!Object.hasOwn(INLINE_IMAGE_SIZES, provider)) {
     throw Object.assign(new Error('请选择有效的生图提供方。'), { status: 400 })
   }
-  const { selected, referenceImage } = await resolveInlineStyle(style, { skillsDir, storeRoot })
+  const resolved = await resolveInlineStyle(style, { skillsDir, storeRoot })
+  const { selected } = resolved
+  const referenceImage = acceptsReferenceImage(provider, { compatEdits: compat?.edits === true }) ? resolved.referenceImage : null
   const prompt = buildInlineDiagramPrompt(diagram, selected, { referenceImage })
   const options = {
     apiKey, model, referenceImage, format: 'png', resolution: INLINE_IMAGE_SIZES[provider],
     size: INLINE_IMAGE_SIZES[provider], subject: '插图',
     ...(storeRoot ? { storeRoot } : {}),
     ...(baseUrl ? { baseUrl } : {}),
-    ...(provider === 'gemini' ? { aspectRatio: '16:9' } : {}),
+    ...(compat ? { compat } : {}),
+    ...(provider === 'gemini' || compat ? { aspectRatio: '16:9' } : {}),
   }
   return generateCoverImage(provider, prompt, options, fetchImpl)
 }
