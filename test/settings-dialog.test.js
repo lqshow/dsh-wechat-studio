@@ -207,3 +207,50 @@ test('chatgpt-sub: readiness, dirty tracking, and settings patch handle keyField
   assert.equal(Object.hasOwn(patch, 'undefined'), false)
   assert.equal(Object.hasOwn(patch, 'chatgptSubModel'), false)
 })
+
+test('openai-compat: free-form model, compat fields, readiness and patch', () => {
+  const settings = {
+    ...BASE_SETTINGS,
+    compatBaseUrl: 'https://relay.example.com/v1',
+    compatModel: 'Qwen/Qwen-Image',
+    compatCoverSize: '1536x1024',
+    compatInlineSize: '1536x1024',
+    compatEdits: false,
+    compatExtraBody: '',
+    compatKeySet: true,
+    compatReady: true,
+  }
+  const emptyDraft = {
+    brand: {}, coverProvider: null, coverModels: {}, coverKeys: {}, coverBaseUrls: {}, compat: {},
+    portraitUrl: null, persona: {}, cloudinary: {}, key: '', endpoint: null, fixed: null, preflightWords: null, mp: null,
+  }
+  assert.equal(computeReadinessSummary(settings, { coverProvider: 'openai-compat' }).byPage.cover, true)
+  assert.equal(computeReadinessSummary({ ...settings, compatReady: false }, { coverProvider: 'openai-compat' }).byPage.cover, false)
+  assert.deepEqual(computeDirtyPages(settings, emptyDraft), [])
+  assert.deepEqual(computeDirtyPages(settings, { ...emptyDraft, coverModels: { 'openai-compat': ' Qwen/Qwen-Image ' } }), [])
+  assert.deepEqual(computeDirtyPages(settings, { ...emptyDraft, compat: { coverSize: '1536x1024', edits: false } }), [])
+  assert.deepEqual(computeDirtyPages(settings, { ...emptyDraft, compat: { edits: true } }), ['cover'])
+  assert.deepEqual(computeDirtyPages(settings, { ...emptyDraft, compat: { extraBody: '{"watermark":false}' } }), ['cover'])
+  assert.deepEqual(computeDirtyPages(settings, { ...emptyDraft, compat: { inlineSize: '' } }), ['cover'])
+
+  const untouched = buildSettingsPatch(settings, emptyDraft)
+  assert.equal(Object.hasOwn(untouched, 'compatModel'), false)
+  assert.equal(Object.hasOwn(untouched, 'compatEdits'), false)
+
+  const patch = buildSettingsPatch(settings, {
+    ...emptyDraft,
+    coverProvider: 'openai-compat',
+    coverModels: { 'openai-compat': '  black-forest-labs/FLUX.1-schnell  ' },
+    coverKeys: { 'openai-compat': ' sk-new ' },
+    coverBaseUrls: { 'openai-compat': ' https://api.siliconflow.cn/v1 ' },
+    compat: { coverSize: ' 1024x1024 ', inlineSize: '', edits: true, extraBody: ' {"watermark":false} ' },
+  })
+  assert.equal(patch.coverProvider, 'openai-compat')
+  assert.equal(patch.compatModel, 'black-forest-labs/FLUX.1-schnell')
+  assert.equal(patch.compatKey, 'sk-new')
+  assert.equal(patch.compatBaseUrl, 'https://api.siliconflow.cn/v1')
+  assert.equal(patch.compatCoverSize, '1024x1024')
+  assert.equal(patch.compatInlineSize, '')
+  assert.equal(patch.compatEdits, true)
+  assert.equal(patch.compatExtraBody, '{"watermark":false}')
+})

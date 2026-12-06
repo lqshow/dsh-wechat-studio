@@ -17,17 +17,41 @@ import {
   beginChatGPTSubLogin,
   copyText,
   getChatGPTSubStatus,
+  listImageCompatModels,
   loadSettings,
   logoutChatGPTSub,
   saveSettings,
   setState,
   testChatGPTSub,
+  testImageCompat,
   testWechat,
   testZhuque,
   toast,
   uploadPortrait,
   useStudio,
 } from './state.js'
+
+const COMPAT_SIZE_PATTERN = /^\d{2,5}x\d{2,5}$/
+
+function validateExtraBody(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return ''
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return '额外请求参数不是合法的 JSON。'
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '额外请求参数需要是 JSON 对象，例如 {"watermark": false}。'
+  if (Object.hasOwn(parsed, 'prompt')) return '额外请求参数里不能包含 prompt。'
+  if (new TextEncoder().encode(raw).length > 4096) return '额外请求参数不能超过 4 KB。'
+  return ''
+}
+
+function compatTestSummary(result) {
+  if (result.unsupported) return '连接可用 · 该服务不提供模型列表'
+  return `连接可用 · 返回 ${result.count} 个模型`
+}
 
 function SecretInput({ value, placeholder, onChange, disabled }) {
   const [revealed, setRevealed] = React.useState(false)
@@ -104,6 +128,10 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [coverModels, setCoverModels] = React.useState({})
   const [coverKeys, setCoverKeys] = React.useState({})
   const [coverBaseUrls, setCoverBaseUrls] = React.useState({})
+  const [compatDraft, setCompatDraft] = React.useState({})
+  const [compatTest, setCompatTest] = React.useState(null)
+  const [compatModels, setCompatModels] = React.useState(null)
+  const [extraBodyError, setExtraBodyError] = React.useState('')
   const [portraitUrl, setPortraitUrl] = React.useState(null)
   const [persona, setPersona] = React.useState({})
   const [portraitBusy, setPortraitBusy] = React.useState(false)
@@ -197,6 +225,10 @@ export function SettingsDialog({ onOpenPlugin }) {
     setCoverModels({})
     setCoverKeys({})
     setCoverBaseUrls({})
+    setCompatDraft({})
+    setCompatTest(null)
+    setCompatModels(null)
+    setExtraBodyError('')
     setPortraitUrl(null)
     setPersona({})
     setPortraitPreview(null)
@@ -220,6 +252,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     coverModels,
     coverKeys,
     coverBaseUrls,
+    compat: compatDraft,
     portraitUrl,
     persona,
     cloudinary,
@@ -228,7 +261,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     fixed,
     preflightWords,
     mp,
-  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
+  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
 
   const dirtyPages = React.useMemo(() => computeDirtyPages(settings, draft), [settings, draft])
   const dirtySet = React.useMemo(() => new Set(dirtyPages), [dirtyPages])
@@ -236,6 +269,12 @@ export function SettingsDialog({ onOpenPlugin }) {
 
   const doSave = React.useCallback(async () => {
     if (!settings || busy) return
+    const extraError = draft.compat?.extraBody !== undefined ? validateExtraBody(draft.compat.extraBody) : ''
+    if (extraError) {
+      setExtraBodyError(extraError)
+      toast(extraError, true)
+      return
+    }
     setBusy(true)
     const ok = await saveSettings(buildSettingsPatch(settings, draft))
     if (!mountedRef.current) return
@@ -505,6 +544,31 @@ export function SettingsDialog({ onOpenPlugin }) {
 
   const activeCoverModels = modelsFor(providerValue)
   const currentCoverModel = coverModels[providerValue] ?? settings[pMeta.modelField]
+  const compatBaseUrlValue = coverBaseUrls['openai-compat'] ?? settings.compatBaseUrl ?? ''
+  const compatModelValue = coverModels['openai-compat'] ?? settings.compatModel ?? ''
+  const compatCoverSizeValue = compatDraft.coverSize ?? settings.compatCoverSize ?? ''
+  const compatInlineSizeValue = compatDraft.inlineSize ?? settings.compatInlineSize ?? ''
+  const compatEditsValue = compatDraft.edits ?? settings.compatEdits === true
+  const compatExtraBodyValue = compatDraft.extraBody ?? settings.compatExtraBody ?? ''
+  const compatSizeInvalid = [compatCoverSizeValue, compatInlineSizeValue].some(value => value.trim() && !COMPAT_SIZE_PATTERN.test(value.trim().toLowerCase()))
+  const compatDraftKey = (coverKeys['openai-compat'] ?? '').trim()
+  const compatCanQuery = Boolean(compatBaseUrlValue.trim() && (compatDraftKey || settings.compatKeySet))
+  const compatQuery = () => ({
+    compatBaseUrl: compatBaseUrlValue.trim() || undefined,
+    compatKey: compatDraftKey || undefined,
+    compatModel: compatModelValue.trim() || undefined,
+  })
+  const runCompatTest = async () => {
+    setCompatTest({ running: true })
+    const result = await testImageCompat(compatQuery())
+    if (mountedRef.current) setCompatTest(result)
+  }
+  const pullCompatModels = async () => {
+    setCompatModels(prev => ({ ...(prev ?? {}), running: true, error: '' }))
+    const result = await listImageCompatModels(compatQuery())
+    if (!mountedRef.current) return
+    setCompatModels(result?.error ? { models: [], error: result.error } : { models: result.models ?? [], unsupported: Boolean(result.unsupported) })
+  }
   const mpNameValue = mp?.name ?? settings.mp?.name ?? ''
   const mpAuthorValue = mp?.author ?? settings.mp?.author ?? ''
   const mpAppIdValue = mp?.appId ?? settings.mp?.appId ?? ''
@@ -854,8 +918,9 @@ export function SettingsDialog({ onOpenPlugin }) {
             {/* 3. 生图模型 */}
             <fieldset className="ws-st-pane" hidden={page !== 'cover'}>
               {(() => {
-                const apiProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).authMode !== 'subscription')
+                const apiProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).authMode !== 'subscription' && !providerMeta(item.id).freeModel)
                 const subProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).authMode === 'subscription')
+                const customProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).freeModel)
                 const readyApiCount = apiProviders.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
                 const readySubCount = subProviders.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
                 const renderProviderCard = (item, { wide = false } = {}) => {
@@ -863,6 +928,8 @@ export function SettingsDialog({ onOpenPlugin }) {
                   const ready = Boolean(settings[meta.keySetField])
                   const active = providerValue === item.id
                   const subEmail = meta.emailField ? settings[meta.emailField] : ''
+                  const readyText = meta.freeModel ? (settings[meta.modelField] || '已配置') : (subEmail || '已登录')
+                  const idleText = meta.freeModel ? (settings.compatKeySet ? '待补全' : '未配置') : '未登录'
                   return (
                     <button
                       key={item.id}
@@ -882,10 +949,10 @@ export function SettingsDialog({ onOpenPlugin }) {
                             {ready ? (
                               <>
                                 <span className="ws-st-provider-dot" aria-hidden="true" />
-                                <span>{subEmail || '已登录'}</span>
+                                <span>{readyText}</span>
                               </>
                             ) : (
-                              <span>未登录</span>
+                              <span>{idleText}</span>
                             )}
                           </span>
                         </>
@@ -939,6 +1006,21 @@ export function SettingsDialog({ onOpenPlugin }) {
                           data-count={subProviders.length >= 3 ? '3+' : String(subProviders.length)}
                         >
                           {subProviders.map(item => renderProviderCard(item, { wide: subProviders.length === 1 }))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {customProviders.length > 0 ? (
+                      <div className="ws-st-provider-group">
+                        <div className="ws-st-provider-group-head">
+                          <span className="ws-st-provider-group-title">
+                            <DialogIcon name="link" size={12} />
+                            <span>自定义接口</span>
+                          </span>
+                          <span className="ws-st-provider-group-meta">OpenAI 兼容 · 自填地址与模型</span>
+                        </div>
+                        <div className="ws-st-providers is-sub" data-count="1">
+                          {customProviders.map(item => renderProviderCard(item, { wide: true }))}
                         </div>
                       </div>
                     ) : null}
@@ -1080,7 +1162,163 @@ export function SettingsDialog({ onOpenPlugin }) {
                     <p>暂未注册该订阅提供方的登录适配器，请先注册后再使用。</p>
                   </div>
                 )
-              ) : (
+              ) : pMeta.freeModel ? (
+                <div key={providerValue} className="ws-st-api-stage ws-view-enter">
+                  <div className="ws-st-section">
+                    <label className="ws-st-field">
+                      <span className="ws-st-label">
+                        <span>接口地址</span>
+                        <span className="ws-st-counter">通常以 /v1 结尾</span>
+                      </span>
+                      <input
+                        type="url"
+                        spellCheck={false}
+                        disabled={busy}
+                        value={compatBaseUrlValue}
+                        placeholder="例如 https://api.siliconflow.cn/v1"
+                        onChange={e => { setCoverBaseUrls(prev => ({ ...prev, [providerValue]: e.target.value })); setCompatTest(null) }}
+                      />
+                    </label>
+
+                    <label className="ws-st-field">
+                      <span className="ws-st-label">
+                        <span>API Key</span>
+                        {settings.compatKeySet ? <span className="ws-st-saved-tag">已保存密钥</span> : null}
+                      </span>
+                      <SecretInput
+                        value={coverKeys[providerValue] ?? ''}
+                        disabled={busy}
+                        placeholder={settings.compatKeySet ? '已保存，留空保持不变' : pMeta.keyPlaceholder}
+                        onChange={e => { setCoverKeys(prev => ({ ...prev, [providerValue]: e.target.value })); setCompatTest(null) }}
+                      />
+                    </label>
+
+                    <div className="ws-st-field">
+                      <span className="ws-st-label">
+                        <label htmlFor="ws-st-compat-model">模型</label>
+                        <span className="ws-st-counter">
+                          {compatModels?.models?.length ? `已拉取 ${compatModels.models.length} 个，可下拉选择` : '原样发给接口'}
+                        </span>
+                      </span>
+                      <div className="ws-st-input-row">
+                        <input
+                          id="ws-st-compat-model"
+                          type="text"
+                          list="ws-st-compat-model-list"
+                          autoComplete="off"
+                          spellCheck={false}
+                          disabled={busy}
+                          value={compatModelValue}
+                          placeholder="例如 Qwen/Qwen-Image"
+                          onChange={e => { setCoverModels(prev => ({ ...prev, [providerValue]: e.target.value })); setCompatTest(null) }}
+                        />
+                        <button
+                          type="button"
+                          className="ws-btn ws-st-btn"
+                          disabled={busy || compatModels?.running || !compatCanQuery}
+                          onClick={pullCompatModels}
+                        >
+                          {compatModels?.running ? '正在拉取…' : '拉取模型列表'}
+                        </button>
+                      </div>
+                      <datalist id="ws-st-compat-model-list">
+                        {(compatModels?.models ?? []).map(id => <option key={id} value={id} />)}
+                      </datalist>
+                      {compatModels?.unsupported ? <p className="ws-st-note">这个服务没有提供模型列表接口，请照服务文档手动填写模型名。</p> : null}
+                      {compatModels?.error ? <p className="ws-st-text-bad">{compatModels.error}</p> : null}
+                    </div>
+
+                    <div className="ws-st-grid-2">
+                      <label className="ws-st-field">
+                        <span className="ws-st-label"><span>封面尺寸</span></span>
+                        <input
+                          type="text"
+                          spellCheck={false}
+                          disabled={busy}
+                          value={compatCoverSizeValue}
+                          placeholder="留空则不传 size"
+                          onChange={e => setCompatDraft(prev => ({ ...prev, coverSize: e.target.value }))}
+                        />
+                      </label>
+                      <label className="ws-st-field">
+                        <span className="ws-st-label"><span>插图尺寸</span></span>
+                        <input
+                          type="text"
+                          spellCheck={false}
+                          disabled={busy}
+                          value={compatInlineSizeValue}
+                          placeholder="留空则不传 size"
+                          onChange={e => setCompatDraft(prev => ({ ...prev, inlineSize: e.target.value }))}
+                        />
+                      </label>
+                    </div>
+                    {compatSizeInvalid ? <p className="ws-st-text-bad">尺寸要写成 宽x高，比如 1536x1024；留空表示不传 size。</p> : (
+                      <p className="ws-st-note">默认 1536x1024。生成后会自动裁成公众号封面（47:20）和插图（16:9）比例，提示词里也会带上画幅要求。</p>
+                    )}
+
+                    <div className="ws-st-switch-row">
+                      <span className="ws-st-switch-text">
+                        <b id="ws-st-compat-edits">支持图生图</b>
+                        <span>开启后，人物参考图、风格参考图和图库精修会发到 /images/edits；服务不支持时请保持关闭。</span>
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={compatEditsValue}
+                        aria-labelledby="ws-st-compat-edits"
+                        className="ws-lp-switch"
+                        disabled={busy}
+                        onClick={() => setCompatDraft(prev => ({ ...prev, edits: !compatEditsValue }))}
+                      >
+                        <span aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <details className="ws-st-fold" open={Boolean(compatExtraBodyValue.trim()) || undefined}>
+                      <summary>高级 · 额外请求参数</summary>
+                      <div className="ws-st-fold-body">
+                        <label className="ws-st-field">
+                          <span className="ws-st-label">
+                            <span>JSON 对象</span>
+                            <span className="ws-st-counter">会合并进请求体，不能包含 prompt</span>
+                          </span>
+                          <textarea
+                            rows={3}
+                            spellCheck={false}
+                            disabled={busy}
+                            value={compatExtraBodyValue}
+                            placeholder={'例如 {"watermark": false}'}
+                            onChange={e => { setCompatDraft(prev => ({ ...prev, extraBody: e.target.value })); setExtraBodyError('') }}
+                            onBlur={() => setExtraBodyError(validateExtraBody(compatExtraBodyValue))}
+                          />
+                        </label>
+                        {extraBodyError ? <p className="ws-st-text-bad">{extraBodyError}</p> : null}
+                      </div>
+                    </details>
+
+                    <div className="ws-st-action-bar">
+                      <button
+                        type="button"
+                        className="ws-btn ws-st-btn"
+                        disabled={busy || compatTest?.running || !compatCanQuery}
+                        onClick={runCompatTest}
+                      >
+                        {compatTest?.running ? '正在测试…' : '测试连接'}
+                      </button>
+                      {compatTest?.ok ? (
+                        <span className="ws-st-receipt is-ok">
+                          <DialogIcon name="check" size={13} />
+                          <span>{compatTestSummary(compatTest)}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                    {compatTest?.error ? <p className="ws-st-text-bad">{compatTest.error}</p> : null}
+                    {compatTest?.ok && compatTest.modelFound === false ? (
+                      <p className="ws-st-note">模型列表里没找到「{compatModelValue.trim()}」。有些服务的列表不全，可以先试着生成一张。</p>
+                    ) : null}
+                    <p className="ws-st-note">测试连接只读取模型列表（GET /models），不会生成图片，也不会产生生图费用。{pMeta.hint}</p>
+                  </div>
+                </div>              ) : (
                 <div key={providerValue} className="ws-st-api-stage ws-view-enter">
                   <div className="ws-st-field">
                     <span className="ws-st-label">
