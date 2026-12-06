@@ -7,7 +7,8 @@ import { GenerateDrawer } from './library-generate.jsx'
 import { buildLibrarySections, cardKind, groupByChain, KIND_LABELS, LIBRARY_FILTERS, plainTitle, splitArticleCards } from './library-model.js'
 import { openArticleInPaper } from './prep-shared.jsx'
 import { apiUrl } from './runtime.js'
-import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, requestLibraryJobMask, setState, toast, uploadLibraryImage, useStudio } from './state.js'
+import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, loadSettings, requestLibraryJobMask, setState, toast, uploadLibraryImage, useStudio } from './state.js'
+import { acceptsReferenceImage } from '../src/cover-options.js'
 
 const ZH_DAYS = ['日', '一', '二', '三', '四', '五', '六']
 const JOB_ASPECT_AR = { cover: 2.35, inline: 1.777, square: 1, portrait: 0.75 }
@@ -142,6 +143,8 @@ export function LibraryView() {
   const currentArticleId = useStudio(s => s.data?.current?.id ?? null)
   const error = useStudio(s => s.libraryError)
   const inlineStyles = useStudio(s => s.inlineStyles?.styles ?? [])
+  const settings = useStudio(s => s.settings)
+  const img2imgBlocked = settings ? !acceptsReferenceImage(settings.coverProvider, settings) : false
   const [kind, setKind] = React.useState('all')
   const [query, setQuery] = React.useState('')
   const [layout, setLayout] = React.useState('article')
@@ -170,6 +173,7 @@ export function LibraryView() {
   React.useEffect(() => {
     loadLibrary()
     loadInlineStyles?.({ quiet: true })
+    loadSettings()
   }, [])
   usePoll(Boolean(library?.jobs?.some(job => job.status === 'running')), () => loadLibrary({ quiet: true }), 1500)
 
@@ -593,6 +597,7 @@ export function LibraryView() {
                         onPreview={setLightbox}
                         onRefine={card => { setCanvasEdit(null); setCanvasCard(card) }}
                         onImg2Img={lead => setDrawer({ reference: lead })}
+                        img2imgBlocked={img2imgBlocked}
                         onBind={setBindCard}
                         onDelete={handleDeleteAsset}
                       />
@@ -636,6 +641,7 @@ export function LibraryView() {
           onClose={() => setLightbox(null)}
           onRefine={card => { setLightbox(null); setCanvasEdit(null); setCanvasCard(card) }}
           onImg2Img={lead => { setLightbox(null); setDrawer({ reference: lead }) }}
+          img2imgBlocked={img2imgBlocked}
           onBind={card => { setLightbox(null); setBindCard(card) }}
           onDelete={handleDeleteAsset}
         />
@@ -650,6 +656,7 @@ export function LibraryView() {
           initialStyleId={drawer.initialStyleId ?? ''}
           initialBindTo={drawer.initialBindTo ?? null}
           styles={inlineStyles}
+          img2imgBlocked={img2imgBlocked}
           onClose={() => setDrawer(null)}
         />
       ) : null}
@@ -717,7 +724,7 @@ function LibrarySection({
   globalHistoryOpen, historyOpen, onToggleHistory,
   expanded, onToggleExpanded, forceExpand,
   brokenKeys, onMarkBroken, onPreview,
-  onRefine, onImg2Img, onBind, onDelete,
+  onRefine, onImg2Img, img2imgBlocked, onBind, onDelete,
 }) {
   const isArticle = !isLoose && !isFlat
   const parts = React.useMemo(
@@ -725,7 +732,7 @@ function LibrarySection({
     [isArticle, section],
   )
   const isBroken = card => Boolean(card.lead.broken) || brokenKeys.has(card.lead.key)
-  const cardHandlers = { onMarkBroken, onPreview, onRefine, onImg2Img, onBind, onDelete }
+  const cardHandlers = { onMarkBroken, onPreview, onRefine, onImg2Img, img2imgBlocked, onBind, onDelete }
 
   if (isFlat) {
     return (
@@ -883,7 +890,9 @@ function LibrarySection({
   )
 }
 
-function LibraryCard({ card, broken, variant = 'strip', hideState = false, revealed = false, onMarkBroken, onPreview, onRefine, onImg2Img, onBind, onDelete }) {
+const IMG2IMG_BLOCKED_TITLE = '当前自定义生图接口没开图生图，可以在设置里打开'
+
+function LibraryCard({ card, broken, variant = 'strip', hideState = false, revealed = false, onMarkBroken, onPreview, onRefine, onImg2Img, img2imgBlocked, onBind, onDelete }) {
   const [ar, setAr] = React.useState(() => initialAspect(card))
   const kind = cardKind(card)
   const lead = card.lead
@@ -967,7 +976,7 @@ function LibraryCard({ card, broken, variant = 'strip', hideState = false, revea
               {isAsset ? (
                 <button type="button" onClick={event => { event.stopPropagation(); onBind(card) }}>绑定</button>
               ) : (
-                <button type="button" onClick={event => { event.stopPropagation(); onImg2Img(lead) }}>图生图</button>
+                <button type="button" disabled={img2imgBlocked} title={img2imgBlocked ? IMG2IMG_BLOCKED_TITLE : undefined} onClick={event => { event.stopPropagation(); onImg2Img(lead) }}>图生图</button>
               )}
             </div>
           </div>
@@ -975,7 +984,7 @@ function LibraryCard({ card, broken, variant = 'strip', hideState = false, revea
         {!broken && (isAsset || !isRemoteBody) ? (
           <div className="ws-lib-quick" onClick={event => event.stopPropagation()}>
             {isAsset ? (
-              <button type="button" className="ws-lib-qbtn" data-tip="以此图生图" aria-label="以此图生图" onClick={() => onImg2Img(lead)}>
+              <button type="button" className="ws-lib-qbtn" data-tip={img2imgBlocked ? '自定义接口没开图生图' : '以此图生图'} aria-label="以此图生图" disabled={img2imgBlocked} onClick={() => onImg2Img(lead)}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /></svg>
               </button>
             ) : null}
@@ -1006,7 +1015,7 @@ function LibraryCard({ card, broken, variant = 'strip', hideState = false, revea
     </figure>
   )
 }
-function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, onBind, onDelete }) {
+function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, img2imgBlocked, onBind, onDelete }) {
   const kind = cardKind(card)
   const lead = card.lead
   const isAsset = lead.kind === 'asset'
@@ -1090,7 +1099,7 @@ function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, onBind
           <div className="ws-lib-lb-actions">
             <button type="button" className="ws-lib-btn is-dark" onClick={() => onRefine(card)}>精修</button>
             {isAsset ? <button type="button" className="ws-lib-btn is-line" onClick={() => onBind(card)}>绑定</button> : null}
-            <button type="button" className="ws-lib-btn is-line" onClick={() => onImg2Img(lead)}>图生图</button>
+            <button type="button" className="ws-lib-btn is-line" disabled={img2imgBlocked} title={img2imgBlocked ? IMG2IMG_BLOCKED_TITLE : undefined} onClick={() => onImg2Img(lead)}>图生图</button>
             {card.articleId ? <button type="button" className="ws-lib-btn is-line" onClick={jump}>去稿面</button> : null}
             {!isRemoteBody ? (
               <a className="ws-lib-btn is-line" href={apiUrl(`${lead.url}${lead.url.includes('?') ? '&' : '?'}download=1`)} download>下载原图</a>

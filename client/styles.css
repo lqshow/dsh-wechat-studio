@@ -14953,6 +14953,8 @@ body[data-ds-dark-theme] .ws-lib {
   background: var(--lib-sheet);
 }
 .ws-lib-btn.is-line:hover { border-color: var(--ink3); }
+.ws-lib-btn:disabled { opacity: .45; cursor: not-allowed; }
+.ws-lib-btn.is-line:disabled:hover { border-color: var(--line); }
 .ws-lib-ulink {
   color: var(--ink);
   border-bottom: 1px solid var(--ink3);
@@ -15640,6 +15642,8 @@ body[data-ds-dark-theme] .ws-lib-qbtn[data-tip]::before {
 body[data-ds-dark-theme] .ws-lib-card.is-v-strip .ws-lib-plate {
   box-shadow: 0 1px 2px rgb(0 0 0 / .4), 0 0 0 1px rgb(255 255 255 / .06);
 }
+.ws-lib-ops button:disabled { opacity: .5; cursor: not-allowed; }
+.ws-lib-qbtn:disabled { opacity: .4; cursor: not-allowed; }
 
 /* 图注：只在散页与平铺出现，展册里藏进悬停 */
 .ws-lib-cap {

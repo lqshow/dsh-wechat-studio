@@ -33,6 +33,7 @@ export function GenerateDrawer({
   initialStyleId = '',
   initialBindTo = null,
   styles = [],
+  img2imgBlocked = false,
   onClose,
 }) {
   const library = useStudio(s => s.library)
@@ -105,7 +106,7 @@ export function GenerateDrawer({
   }, [onClose])
 
   const pickFile = async file => {
-    if (!file) return
+    if (!file || img2imgBlocked) return
     if (!/^image\/(png|jpeg)$/.test(file.type)) {
       toast('参考图只支持 PNG 或 JPEG 格式。', true)
       return
@@ -230,6 +231,8 @@ export function GenerateDrawer({
               role="tab"
               aria-selected={mode === 'img2img'}
               className={mode === 'img2img' ? 'is-on' : ''}
+              disabled={img2imgBlocked}
+              title={img2imgBlocked ? '当前自定义生图接口没开图生图，可以在设置里打开' : undefined}
               onClick={() => setMode('img2img')}
             >
               图生图
