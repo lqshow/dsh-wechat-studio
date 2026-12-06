@@ -1,6 +1,7 @@
 export const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com'
 export const OPENAI_DEFAULT_BASE_URL = 'https://api.openai.com/v1'
 export const CHATGPT_SUB_MODEL = 'gpt-image-2.6-flare'
+export const COMPAT_DEFAULT_SIZE = '1536x1024'
 
 export const COVER_PROVIDERS = [
   { id: 'ark', name: '火山方舟' },
@@ -9,6 +10,7 @@ export const COVER_PROVIDERS = [
   { id: 'gemini', name: 'Google Gemini' },
   { id: 'openai', name: 'OpenAI' },
   { id: 'chatgpt-sub', name: 'ChatGPT 订阅' },
+  { id: 'openai-compat', name: '自定义（OpenAI 兼容）' },
 ]
 
 export const COVER_MODELS = [
@@ -131,6 +133,26 @@ export const COVER_PROVIDER_META = {
     missingKeyError: '请先在设置中登录 ChatGPT 订阅账号。',
     hint: '',
   },
+  'openai-compat': {
+    id: 'openai-compat',
+    name: '自定义（OpenAI 兼容）',
+    subtitle: '任意 /images/generations 接口',
+    freeModel: true,
+    fixedResolution: true,
+    modelField: 'compatModel',
+    keyField: 'compatKey',
+    keySetField: 'compatReady',
+    baseUrlField: 'compatBaseUrl',
+    baseUrlEnvKey: ['OPENAI', 'COMPAT', 'BASE', 'URL'].join('_'),
+    defaultBaseUrl: '',
+    envKey: ['OPENAI', 'COMPAT', 'API', 'KEY'].join('_'),
+    description: '接入任意兼容 OpenAI Images API（/images/generations）的生图服务，比如硅基流动、各类中转站或本机服务。',
+    link: '',
+    linkLabel: '',
+    keyPlaceholder: '输入该服务的 API Key',
+    missingKeyError: '请先在设置中完成自定义生图配置（接口地址、模型和 API Key）。',
+    hint: '只支持同步返回图片的接口（b64_json 或图片地址），返回 PNG 或 JPEG。',
+  },
 }
 
 export const providerMeta = provider => COVER_PROVIDER_META[provider] ?? COVER_PROVIDER_META.ark
@@ -150,5 +172,8 @@ export const MINIMAX_SIZES = { '1K': '1504x640', '1.5K': '2256x960', '2K': '3008
 // gpt-image-1.5 仅支持固定尺寸，请求时自动回退至横版 1536x1024 并由 saveCover 中心裁切至 47:20。
 export const OPENAI_SIZES = { '1K': '1504x640', '1.5K': '2256x960', '2K': '3008x1280' }
 export const OPENAI_LEGACY_LANDSCAPE_SIZE = '1536x1024'
-export const INLINE_IMAGE_SIZES = { ark: '2048x1152', bailian: '2048*1152', minimax: '2048x1152', gemini: '2K', openai: '2048x1152', 'chatgpt-sub': '2048x1152' }
+export const INLINE_IMAGE_SIZES = { ark: '2048x1152', bailian: '2048*1152', minimax: '2048x1152', gemini: '2K', openai: '2048x1152', 'chatgpt-sub': '2048x1152', 'openai-compat': COMPAT_DEFAULT_SIZE }
 export const providerFormats = provider => (provider === 'bailian' ? ['png'] : COVER_FORMATS)
+// 自定义接口默认只走 /images/generations；用户显式开启图生图后才会把参考图发给 /images/edits。
+export const acceptsReferenceImage = (provider, settings) =>
+  provider === 'openai-compat' ? settings?.compatEdits === true : true
