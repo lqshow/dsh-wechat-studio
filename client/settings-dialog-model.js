@@ -52,6 +52,19 @@ export function computeReadinessSummary(settings, { coverProvider = null, portra
   }
 }
 
+const COMPAT_DRAFT_FIELDS = [
+  ['coverSize', 'compatCoverSize'],
+  ['inlineSize', 'compatInlineSize'],
+  ['edits', 'compatEdits'],
+  ['extraBody', 'compatExtraBody'],
+]
+const cleanCompatValue = value => (typeof value === 'string' ? value.trim() : value)
+
+function draftModel(meta, draft, providerId) {
+  const value = draft.coverModels?.[providerId]
+  return meta.freeModel && typeof value === 'string' ? value.trim() : value
+}
+
 export function computeDirtyPages(settings, draft) {
   if (!settings || !draft) return []
   const dirty = []
@@ -79,7 +92,7 @@ export function computeDirtyPages(settings, draft) {
   if (!coverChanged) {
     for (const item of COVER_PROVIDERS) {
       const meta = providerMeta(item.id)
-      if (!meta.fixedModel && (draft.coverModels?.[item.id] ?? settings[meta.modelField]) !== settings[meta.modelField]) {
+      if (!meta.fixedModel && (draftModel(meta, draft, item.id) ?? settings[meta.modelField]) !== settings[meta.modelField]) {
         coverChanged = true
         break
       }
@@ -94,6 +107,11 @@ export function computeDirtyPages(settings, draft) {
         }
       }
     }
+  }
+  if (!coverChanged) {
+    coverChanged = COMPAT_DRAFT_FIELDS.some(([field, settingField]) => (
+      draft.compat?.[field] !== undefined && cleanCompatValue(draft.compat[field]) !== (settings[settingField] ?? (field === 'edits' ? false : ''))
+    ))
   }
   if (coverChanged) dirty.push('cover')
 
@@ -138,7 +156,11 @@ export function buildSettingsPatch(settings, draft) {
   out.coverProvider = providerValue
   for (const item of COVER_PROVIDERS) {
     const meta = providerMeta(item.id)
-    if (!meta.fixedModel) {
+    if (meta.freeModel) {
+      // 自定义接口的模型名是自由文本，只在改过时提交，避免把未配置的空值回写成校验错误。
+      const value = draftModel(meta, draft, item.id)
+      if (value !== undefined) out[meta.modelField] = value
+    } else if (!meta.fixedModel) {
       out[meta.modelField] = draft.coverModels?.[item.id] ?? settings[meta.modelField]
     }
     if (meta.keyField) {
@@ -148,6 +170,9 @@ export function buildSettingsPatch(settings, draft) {
     if (meta.baseUrlField && draft.coverBaseUrls?.[item.id] !== undefined) {
       out[meta.baseUrlField] = draft.coverBaseUrls[item.id].trim()
     }
+  }
+  for (const [field, settingField] of COMPAT_DRAFT_FIELDS) {
+    if (draft.compat?.[field] !== undefined) out[settingField] = cleanCompatValue(draft.compat[field])
   }
   out.persona = { ...settings.persona, ...(draft.persona ?? {}) }
   // 只有改过才提交，避免把读到的旧值（可能是作者示例照片）再写一遍

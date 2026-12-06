@@ -10401,6 +10401,41 @@ body[data-ds-dark-theme] .ws-root .ws-st-provider.is-on {
   gap: 10px;
   flex-wrap: wrap;
 }
+.ws-st-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ws-st-input-row > input {
+  flex: 1;
+}
+.ws-st-input-row > .ws-st-btn {
+  flex: none;
+}
+.ws-st-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.ws-st-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ws-st-switch-text > span {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink2);
+}
 .ws-btn.ws-st-btn {
   min-height: 34px;
   border-radius: 9.5px;
