@@ -7,7 +7,12 @@ import { test } from 'node:test'
 import { deflateSync } from 'node:zlib'
 import { COVER_PROVIDERS, INLINE_IMAGE_SIZES, acceptsReferenceImage, modelsFor, providerFormats, providerMeta } from '../src/cover-options.js'
 import { generateCompatCover, generateCoverImage, normalizeCompatBaseUrl } from '../src/cover.js'
+import { resolveCoverReferenceImage } from '../src/custom-cover-styles.js'
+import { saveCustomInlineStyle } from '../src/custom-inline-styles.js'
+import { generateInlineImage } from '../src/inline-assets.js'
+import { libraryImageOptions } from '../src/library-jobs.js'
 import { hasImageProviderAuth, imageProviderConfig, publicSettings, readSettings, updateSettings } from '../src/settings.js'
+import { setupLibrary } from './library-routes.test.js'
 
 const crcTable = (() => {
   const table = []
@@ -304,4 +309,57 @@ test('generateCompatCover：经 generateCoverImage 分发并转换 JPEG', async 
   const image = await generateCoverImage('openai-compat', 'p', compatOptions({ format: 'jpeg' }), fetchImpl)
   assert.equal(image.toString('hex', 0, 3), 'ffd8ff')
   assert.equal(calls.length, 1)
+})
+
+test('resolveCoverReferenceImage：未开启图生图时丢弃人物与风格参考图', async () => {
+  const root = tempRoot()
+  const style = { id: 'x', usePortrait: true }
+  const settings = { portraitUrl: 'https://x.example.com/p.png', compatEdits: false }
+  assert.deepEqual(await resolveCoverReferenceImage(root, style, settings, 'openai-compat'), { referenceImage: null, referenceKind: null, referenceIgnored: true })
+  assert.deepEqual(await resolveCoverReferenceImage(root, style, { ...settings, compatEdits: true }, 'openai-compat'), { referenceImage: 'https://x.example.com/p.png', referenceKind: 'portrait' })
+  assert.deepEqual(await resolveCoverReferenceImage(root, style, settings, 'ark'), { referenceImage: 'https://x.example.com/p.png', referenceKind: 'portrait' })
+  assert.deepEqual(await resolveCoverReferenceImage(root, { id: 'plain' }, settings, 'openai-compat'), { referenceImage: null, referenceKind: null })
+})
+
+test('generateInlineImage：自定义接口走文生图、插图尺寸，未开图生图时不带风格参考', async () => {
+  const root = tempRoot()
+  const saved = await saveCustomInlineStyle(root, {
+    name: '参考图风格',
+    description: '描',
+    template: 'Flat vector diagram, mint and charcoal palette, rounded cards, thin connectors, generous whitespace, crisp labels.',
+    useStyleReference: true,
+    styleReferenceImage: `data:image/png;base64,${pngB64}`,
+  })
+  const { calls, fetchImpl } = recorder(() => jsonRes({ data: [{ b64_json: pngB64 }] }))
+  const image = await generateInlineImage({ kind: 'flow', title: '任务接力', brief: '输入 → 处理 → 输出' }, {
+    style: saved.style.id,
+    provider: 'openai-compat',
+    model: 'Qwen/Qwen-Image',
+    apiKey: COMPAT.compatKey,
+    baseUrl: COMPAT.compatBaseUrl,
+    compat: { coverSize: '1536x1024', inlineSize: '1024x576', extraBody: {}, edits: false },
+    skillsDir: join(root, 'skills'),
+    storeRoot: root,
+  }, fetchImpl)
+  assert.equal(image.toString('hex', 0, 8), '89504e470d0a1a0a')
+  assert.equal(calls[0].url, 'https://relay.example.com/v1/images/generations')
+  const body = JSON.parse(calls[0].init.body)
+  assert.equal(body.size, '1024x576')
+  assert.doesNotMatch(body.prompt, /STYLE REFERENCE DIRECTIVE/)
+  assert.match(body.prompt, /16:9/)
+})
+
+test('图库：自定义接口的比例参数，未开图生图时拒绝参考图任务', async () => {
+  assert.deepEqual(libraryImageOptions('openai-compat', 'square'), { aspectRatio: '1:1' })
+  assert.deepEqual(libraryImageOptions('openai-compat', 'cover'), { aspectRatio: '47:20' })
+  assert.deepEqual(libraryImageOptions('openai-compat', 'inline'), { aspectRatio: '16:9' })
+  let calls = 0
+  const fetchImpl = async () => { calls += 1; return jsonRes({ data: [{ b64_json: pngB64 }] }) }
+  const { request, store } = await setupLibrary({ fetchImpl })
+  await updateSettings(store.root, { ...COMPAT, coverProvider: 'openai-compat' })
+  const up = await request('library/upload?origin=upload', pngBytes)
+  const res = await request('library/generate', { prompt: '改成黄昏', aspect: 'cover', count: 1, referenceRef: { kind: 'asset', assetId: up.body.uploadedAssetId } })
+  assert.equal(res.status, 400)
+  assert.match(res.body.error, /未开启图生图/)
+  assert.equal(calls, 0)
 })

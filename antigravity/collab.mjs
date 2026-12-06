@@ -945,7 +945,7 @@ export async function getCollabPrompt({ store, prepStore = null, root, skillsDir
     const { style: styleId, resolution, count, format } = normalizeCoverParams(params, provider)
     const resolved = await resolveCoverStyle(resolvedRoot, styleId)
     if (!resolved) throw fail(`找不到封面风格：${styleId}。`, 400)
-    const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(resolvedRoot, resolved, settings)
+    const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(resolvedRoot, resolved, settings, provider)
     const personaHasReference = referenceKind === 'style' ? false : Boolean(resolvedRef)
     const req = await buildCoverPromptRequest(article.title, toMarkdown(article), resolved.id, settings.persona, {
       hasReference: personaHasReference,
@@ -1836,7 +1836,7 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
     const { style: styleId, resolution, count, format } = normalizeCoverParams(params, provider, snap)
     const resolved = await resolveCoverStyle(resolvedRoot, styleId)
     if (!resolved) throw fail(`找不到封面风格：${styleId}。`, 400)
-    const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(resolvedRoot, resolved, settings)
+    const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(resolvedRoot, resolved, settings, provider)
     const personaHasReference = referenceKind === 'style' ? false : Boolean(resolvedRef)
     const req = await buildCoverPromptRequest(target.title, toMarkdown(target), resolved.id, settings.persona, {
       hasReference: personaHasReference,
