@@ -278,7 +278,7 @@ agy plugin uninstall wechat-studio
 </td>
 <td width="33.3%" valign="top">
   <strong>出版级装裱组件</strong>
-  <p>内置<strong>索引标签卡配图框</strong>（<code>![短标 | 解读]</code> 自适应居中）、<strong>3 套苹果质感视频装裱卡</strong>（原色钛金属 / 典藏白页 / 悬浮视窗）、横滑图集、长图卡、长提示词卡与 <strong>5 套文末收尾印记</strong>（落日余晖 / 刊尾星印 / 余音终止 / 卷终朱印 / 瑞士终符）。</p>
+  <p>内置<strong>索引标签卡配图框</strong>（<code>![短标 | 解读]</code> 自适应居中）、<strong>6 套视频装裱卡</strong>（原色钛金属 / 典藏白页 / 悬浮视窗 + 导演监视器 / 田野磁带机 / 放映暗盒 3 套 SMIL 动态硬件装裱）、横滑图集、长图卡、长提示词卡与 <strong>5 套文末收尾印记</strong>（落日余晖 / 刊尾星印 / 余音终止 / 卷终朱印 / 瑞士终符）。</p>
 </td>
 <td width="33.3%" valign="top">
   <strong>一键复制 &amp; 直推草稿箱</strong>

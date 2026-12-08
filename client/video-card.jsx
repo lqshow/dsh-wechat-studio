@@ -34,8 +34,8 @@ function buildSamplePreviewHtml(styleId, accent, isDark) {
     const winBorder = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.96)'
     const barBg = isDark ? 'rgba(255,255,255,0.12)' : '#E8EBF1'
     const labelColor = isDark ? '#A1A1A6' : '#6E6E73'
-    return `<section style="height:164px;background:${bg};display:flex;align-items:center;justify-content:center;padding:18px;">`
-      + `<section style="width:76%;height:112px;border-radius:11px;background:${winBg};border:1px solid ${winBorder};box-shadow:0 12px 28px rgba(15,23,42,${isDark ? '0.32' : '0.07'});padding:12px 14px;display:flex;flex-direction:column;justify-content:space-between;">`
+    return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;padding:14px;">`
+      + `<section style="width:76%;height:96px;border-radius:10px;background:${winBg};border:1px solid ${winBorder};box-shadow:0 12px 28px rgba(15,23,42,${isDark ? '0.32' : '0.07'});padding:10px 12px;display:flex;flex-direction:column;justify-content:space-between;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;">`
       + `<span style="font-size:10px;font-weight:600;color:${labelColor};letter-spacing:0.4px;">Workflow Benchmark</span>`
       + `<span style="font-family:ui-monospace,Menlo,monospace;font-size:10px;font-weight:600;color:${accent};">60 FPS</span>`
@@ -50,6 +50,26 @@ function buildSamplePreviewHtml(styleId, accent, isDark) {
       + `</section></section></section>`
   }
 
+  if (styleId === 'monitor' || styleId === 'reel') {
+    const bg = styleId === 'reel'
+      ? 'radial-gradient(circle at 68% 36%,rgba(255,112,67,0.28) 0%,transparent 54%),radial-gradient(circle at 22% 74%,rgba(86,128,196,0.26) 0%,transparent 56%),linear-gradient(155deg,#12141A 0%,#1B1A1F 52%,#0D0E12 100%)'
+      : 'radial-gradient(circle at 30% 34%,rgba(92,158,214,0.34) 0%,transparent 54%),radial-gradient(circle at 76% 68%,rgba(218,162,118,0.24) 0%,transparent 56%),linear-gradient(155deg,#11161D 0%,#191C22 54%,#0F1115 100%)'
+    return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;">`
+      + `<section style="width:42px;height:42px;border-radius:50%;background:rgba(20,21,26,0.68);border:1px solid rgba(255,255,255,0.26);box-shadow:0 8px 24px rgba(0,0,0,0.36);display:flex;align-items:center;justify-content:center;">`
+      + `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="13" viewBox="0 0 13 14" style="display:block;margin-left:2px;"><polygon points="1.5,1 12,7 1.5,13" fill="#F5F5F7"/></svg>`
+      + `</section></section>`
+  }
+  if (styleId === 'field') {
+    const bg = isDark
+      ? 'radial-gradient(circle at 72% 30%,rgba(255,90,44,0.26) 0%,transparent 56%),linear-gradient(155deg,#1D1C1A 0%,#141312 100%)'
+      : 'radial-gradient(circle at 72% 30%,rgba(255,180,140,0.52) 0%,transparent 56%),radial-gradient(circle at 24% 76%,rgba(196,208,224,0.55) 0%,transparent 55%),linear-gradient(155deg,#EFECE5 0%,#E2DDD2 54%,#D6CFC2 100%)'
+    const ringBg = isDark ? 'rgba(24,24,26,0.78)' : 'rgba(23,23,22,0.82)'
+    return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;">`
+      + `<section style="width:42px;height:42px;border-radius:50%;background:${ringBg};border:1px solid rgba(255,255,255,0.22);box-shadow:0 8px 22px rgba(23,23,22,0.18);display:flex;align-items:center;justify-content:center;">`
+      + `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="13" viewBox="0 0 13 14" style="display:block;margin-left:2px;"><polygon points="1.5,1 12,7 1.5,13" fill="#FAF7F2"/></svg>`
+      + `</section></section>`
+  }
+
   const bg = styleId === 'editorial'
     ? (isDark
       ? 'radial-gradient(circle at 64% 34%,rgba(218,186,148,0.28) 0%,transparent 56%),linear-gradient(160deg,#23201C 0%,#171513 100%)'
@@ -62,9 +82,9 @@ function buildSamplePreviewHtml(styleId, accent, isDark) {
   const ringBorder = isDark ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.95)'
   const triColor = isDark ? '#F5F5F7' : '#1D1D1F'
 
-  return `<section style="height:164px;background:${bg};display:flex;align-items:center;justify-content:center;">`
-    + `<section style="width:44px;height:44px;border-radius:50%;background:${ringBg};border:1px solid ${ringBorder};box-shadow:0 8px 22px rgba(0,0,0,${isDark ? '0.28' : '0.08'});display:flex;align-items:center;justify-content:center;">`
-    + `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="14" viewBox="0 0 13 14" style="display:block;margin-left:2px;"><polygon points="1.5,1 12,7 1.5,13" fill="${triColor}"/></svg>`
+  return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;">`
+    + `<section style="width:42px;height:42px;border-radius:50%;background:${ringBg};border:1px solid ${ringBorder};box-shadow:0 8px 22px rgba(0,0,0,${isDark ? '0.28' : '0.08'});display:flex;align-items:center;justify-content:center;">`
+    + `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="13" viewBox="0 0 13 14" style="display:block;margin-left:2px;"><polygon points="1.5,1 12,7 1.5,13" fill="${triColor}"/></svg>`
     + `</section></section>`
 }
 
@@ -96,6 +116,70 @@ function StyleSwatchThumb({ styleId, accent, soft }) {
             </span>
             <span className="ws-video-mini-bar" style={{ width: 10, height: 1.5, background: '#AEAEB2' }} />
           </div>
+        </div>
+      </div>
+    )
+  }
+  if (styleId === 'monitor') {
+    return (
+      <div className="ws-video-mini is-monitor" aria-hidden="true">
+        <div className="ws-video-mini-row">
+          <span className="ws-video-mini-inline">
+            <span className="ws-video-mini-dot" style={{ background: '#FF453A' }} />
+            <span className="ws-video-mini-bar" style={{ width: 9, height: 2, background: '#E5E7EB' }} />
+          </span>
+          <span className="ws-video-mini-vu">
+            <span style={{ background: '#E8E4DC' }} />
+            <span style={{ background: '#E8E4DC' }} />
+            <span style={{ background: '#F5A623' }} />
+            <span style={{ background: accent }} />
+          </span>
+          <span className="ws-video-mini-bar" style={{ width: 7, height: 3, background: '#32D74B' }} />
+        </div>
+        <div className="ws-video-mini-dark-well" />
+        <div className="ws-video-mini-row">
+          <span className="ws-video-mini-bar" style={{ width: 22, height: 2, background: '#D4D6DC' }} />
+          <span className="ws-video-mini-bar" style={{ width: 10, height: 1.5, background: '#6E717C' }} />
+        </div>
+      </div>
+    )
+  }
+  if (styleId === 'field') {
+    return (
+      <div className="ws-video-mini is-field" aria-hidden="true">
+        <div className="ws-video-mini-field-hud">
+          <span className="ws-video-mini-reel-dot" style={{ borderColor: accent }} />
+          <span className="ws-video-mini-wave">
+            <span style={{ height: 3, background: '#8E887E' }} />
+            <span style={{ height: 6, background: '#FAF7F2' }} />
+            <span style={{ height: 7, background: accent }} />
+            <span style={{ height: 5, background: '#FAF7F2' }} />
+            <span style={{ height: 3, background: '#8E887E' }} />
+          </span>
+          <span className="ws-video-mini-chip" style={{ width: 7, height: 4, background: accent }} />
+        </div>
+        <div className="ws-video-mini-ti-well" />
+        <div className="ws-video-mini-row">
+          <span className="ws-video-mini-bar" style={{ width: 22, height: 2, background: '#171716' }} />
+          <span className="ws-video-mini-bar" style={{ width: 9, height: 1.5, background: '#8E887E' }} />
+        </div>
+      </div>
+    )
+  }
+  if (styleId === 'reel') {
+    return (
+      <div className="ws-video-mini is-reel" aria-hidden="true">
+        <div className="ws-video-mini-row">
+          <span className="ws-video-mini-chip" style={{ width: 10, height: 4, background: accent }} />
+          <span className="ws-video-mini-bar" style={{ width: 14, height: 2, background: '#8E8C86' }} />
+        </div>
+        <span className="ws-video-mini-scan" style={{ background: accent }} />
+        <div className="ws-video-mini-dark-well" />
+        <div className="ws-video-mini-row">
+          <span className="ws-video-mini-bar" style={{ width: 20, height: 2, background: '#EAE6DD' }} />
+          <span className="ws-video-mini-sprockets">
+            <span /><span /><span />
+          </span>
         </div>
       </div>
     )
@@ -350,7 +434,6 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
 
               <div className="ws-video-stage-center">
                 <div className={`ws-video-paper-strip${stagePaper === 'dark' ? ' is-dark' : ''}`}>
-                  <div className="ws-video-ghost-line" aria-hidden="true" />
                   <div className="ws-video-ghost-line is-short" aria-hidden="true" />
                   <div
                     key={`${style}-${stagePaper}`}
@@ -365,6 +448,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
                 <div className="ws-video-swatches" role="radiogroup" aria-label="视频装裱样式">
                   {VIDEO_CARD_STYLES.map(item => {
                     const active = style === item.id
+                    const animated = item.id === 'monitor' || item.id === 'field' || item.id === 'reel'
                     return (
                       <button
                         key={item.id}
@@ -372,22 +456,28 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
                         role="radio"
                         aria-checked={active}
                         className={`ws-video-swatch${active ? ' is-on' : ''}`}
+                        title={`${item.name}（${item.tag}）— ${item.desc}`}
                         disabled={uploading}
                         onClick={() => setStyle(item.id)}
                       >
                         <StyleSwatchThumb styleId={item.id} accent={theme.main} soft={theme.soft} />
                         <div className="ws-video-swatch-meta">
                           <span className="ws-video-swatch-name">{item.name}</span>
-                          <span className="ws-video-swatch-en">{item.en}</span>
+                          <span className="ws-video-swatch-en">
+                            {animated ? <span className="ws-video-swatch-live" style={{ background: theme.main }} aria-hidden="true" /> : null}
+                            {item.en}
+                          </span>
                         </div>
-                        <span className="ws-video-swatch-tag">{item.tag}</span>
                       </button>
                     )
                   })}
                 </div>
                 <p className="ws-video-whisper">
                   <span className="ws-video-whisper-mark" style={{ color: theme.main }} aria-hidden="true">ⓘ</span>
-                  <span>纯内联样式与白名单 SVG · 贴进公众号后删掉框内提示行，再点顶部「视频」插入原片</span>
+                  <span>
+                    <strong>{(VIDEO_CARD_STYLES.find(item => item.id === style) ?? VIDEO_CARD_STYLES[0]).tag}</strong>
+                    {' · '}贴进公众号删掉框内提示行，点顶部「视频」插入原片
+                  </span>
                 </p>
               </div>
             </aside>

@@ -22,6 +22,27 @@ export const VIDEO_CARD_STYLES = [
     tag: '软件录屏 · Bento 演示',
     desc: 'Apple 官网 Bento 柔雾托盘嵌套全出血纯白浮卡，轻盈通透，适合软件录屏、工具与产品演示',
   },
+  {
+    id: 'monitor',
+    name: '导演监视器',
+    en: 'MONITOR',
+    tag: '动态电平 · 摄影监视器',
+    desc: '阳极氧化磨砂黑一体机身、呼吸红灯与 12 段双声道动态电平表，适合实拍与 AI 视频实测',
+  },
+  {
+    id: 'field',
+    name: '田野磁带机',
+    en: 'FIELD',
+    tag: '旋转磁轮 · 动态声波',
+    desc: '暖砂铝壳嵌套暗墨遥测视窗、匀速旋转磁带轮与 9 段呼吸声波，纸面编辑部原创工业质感',
+  },
+  {
+    id: 'reel',
+    name: '放映暗盒',
+    en: 'REEL',
+    tag: '35mm 胶片 · 光学扫线',
+    desc: '深墨电影暗盒配微雕胶片齿孔、双轨光学电平与流光扫描细线，适合短片与电影感样片',
+  },
 ]
 
 export const VIDEO_CARD_STYLE_IDS = VIDEO_CARD_STYLES.map(s => s.id)
@@ -418,11 +439,321 @@ function renderAirCard(card, T, previewSlotHtml) {
     + `</section></section>`
 }
 
+// 04. 导演监视器 · Monitor（id: monitor）— 磨砂黑铝一体机身 + 呼吸 REC 红灯 + 12 段 L/R 动态电平表
+function monitorTallySvg() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" style="display:block;flex-shrink:0;">`
+    + `<circle cx="6" cy="6" r="5.2" fill="#FF453A" opacity="0.24">`
+    + `<animate attributeName="opacity" values="0.14;0.38;0.14" dur="1.6s" repeatCount="indefinite"/>`
+    + `<animate attributeName="r" values="4.4;5.6;4.4" dur="1.6s" repeatCount="indefinite"/>`
+    + `</circle>`
+    + `<circle cx="6" cy="6" r="3" fill="#FF453A">`
+    + `<animate attributeName="opacity" values="1;0.55;1" dur="1.6s" repeatCount="indefinite"/>`
+    + `</circle>`
+    + `</svg>`
+}
+
+function monitorVuMeterSvg(accent) {
+  const xs = [11, 19, 27, 35, 43, 51, 59, 67, 75, 83, 91, 99]
+  const dim = xs.map(x => `<rect x="${x}" y="2" width="6" height="5" rx="1"/>`).join('')
+    + xs.map(x => `<rect x="${x}" y="11" width="6" height="5" rx="1"/>`).join('')
+  const led = (x, y, fill, values = '', keyTimes = '', dur = '') => (
+    values
+      ? `<rect x="${x}" y="${y}" width="6" height="5" rx="1" fill="${fill}"><animate attributeName="opacity" values="${values}" keyTimes="${keyTimes}" dur="${dur}" repeatCount="indefinite"/></rect>`
+      : `<rect x="${x}" y="${y}" width="6" height="5" rx="1" fill="${fill}"/>`
+  )
+  const left = [
+    led(11, 2, '#E8E4DC'),
+    led(19, 2, '#E8E4DC'),
+    led(27, 2, '#E8E4DC'),
+    led(35, 2, '#E8E4DC'),
+    led(43, 2, '#E8E4DC', '1;1;0.2;1;1;1', '0;0.45;0.55;0.65;0.85;1', '1.9s'),
+    led(51, 2, '#E8E4DC', '1;0;0;1;1;0;1', '0;0.15;0.30;0.42;0.70;0.82;1', '1.9s'),
+    led(59, 2, '#E8E4DC', '0;1;1;0;1;0;0', '0;0.12;0.28;0.42;0.62;0.76;1', '1.9s'),
+    led(67, 2, '#E8E4DC', '0;1;0;0;1;0;0', '0;0.16;0.26;0.55;0.66;0.74;1', '1.9s'),
+    led(75, 2, '#F5A623', '0;0;1;0;0;1;0', '0;0.14;0.20;0.30;0.60;0.67;1', '1.9s'),
+    led(83, 2, '#F5A623', '0;0;1;0;0;0;0', '0;0.17;0.22;0.29;0.60;0.70;1', '1.9s'),
+    led(91, 2, accent, '0;0;1;1;0;0', '0;0.19;0.22;0.38;0.44;1', '1.9s'),
+  ].join('')
+  const right = [
+    led(11, 11, '#E8E4DC'),
+    led(19, 11, '#E8E4DC'),
+    led(27, 11, '#E8E4DC'),
+    led(35, 11, '#E8E4DC'),
+    led(43, 11, '#E8E4DC'),
+    led(51, 11, '#E8E4DC', '0;1;1;0;1;1;0', '0;0.10;0.40;0.52;0.66;0.88;1', '2.3s'),
+    led(59, 11, '#E8E4DC', '0;0;1;1;0;1;0', '0;0.18;0.26;0.44;0.55;0.76;1', '2.3s'),
+    led(67, 11, '#E8E4DC', '0;0;1;0;0;1;0', '0;0.24;0.34;0.46;0.70;0.80;1', '2.3s'),
+    led(75, 11, '#F5A623', '0;0;0;1;0;1;0', '0;0.26;0.32;0.38;0.46;0.82;1', '2.3s'),
+    led(83, 11, '#F5A623', '0;0;0;1;0;0;0', '0;0.30;0.34;0.40;0.48;0.80;1', '2.3s'),
+    led(91, 11, accent, '0;0;0;1;1;0', '0;0.33;0.36;0.40;0.56;1', '2.3s'),
+  ].join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="112" height="18" viewBox="0 0 112 18" style="display:block;flex-shrink:0;">`
+    + `<g font-family="${MONO}" font-size="7.5" font-weight="700" fill="#767984"><text x="0" y="7.5">L</text><text x="0" y="16.5">R</text></g>`
+    + `<g fill="#2A2C33">${dim}</g>`
+    + `<g>${left}</g><g>${right}</g>`
+    + `</svg>`
+}
+
+function monitorBatterySvg() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="11" viewBox="0 0 22 11" style="display:block;flex-shrink:0;">`
+    + `<rect x="0.7" y="1.2" width="18" height="8.6" rx="2" fill="none" stroke="#6E717C" stroke-width="1.1"/>`
+    + `<rect x="19.6" y="3.8" width="1.8" height="3.4" rx="0.6" fill="#6E717C"/>`
+    + `<rect x="2.6" y="3" width="3.8" height="5" rx="0.6" fill="#D2D4DC"/>`
+    + `<rect x="7.4" y="3" width="3.8" height="5" rx="0.6" fill="#D2D4DC"/>`
+    + `<rect x="12.2" y="3" width="4.4" height="5" rx="0.6" fill="#32D74B">`
+    + `<animate attributeName="opacity" values="1;0.55;1" dur="3.2s" repeatCount="indefinite"/>`
+    + `</rect>`
+    + `</svg>`
+}
+
+function renderMonitorCard(card, T, previewSlotHtml) {
+  const isDark = T.st === 'dark' || T.st === 'noir'
+  const shellBg = isDark
+    ? 'linear-gradient(180deg,#24262C 0%,#191B20 52%,#131418 100%)'
+    : 'linear-gradient(180deg,#1F2024 0%,#151619 52%,#101114 100%)'
+  const shellBorder = isDark ? '#3A3D47' : '#2D2F36'
+  const shellShadow = isDark
+    ? '0 20px 44px rgba(0,0,0,0.52),inset 0 1px 0 rgba(255,255,255,0.12)'
+    : '0 18px 40px rgba(15,16,20,0.22),0 2px 6px rgba(15,16,20,0.10),inset 0 1px 0 rgba(255,255,255,0.09)'
+  const slotBg = 'linear-gradient(180deg,#111216 0%,#0B0C0F 100%)'
+  const slotBorder = isDark ? '#32353E' : '#272931'
+  const slotName = card.title || card.index || '导演监视器视频框'
+
+  const badgeText = card.index || 'REC'
+  const rightSpec = card.spec || card.model || '1080P'
+  const leftSub = card.spec && card.model ? card.model : ''
+
+  const hasFooterTitle = Boolean(card.title || card.duration)
+  const footerTitleHtml = hasFooterTitle
+    ? `<section style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:10px 8px 0;">`
+      + (card.title
+        ? `<span style="font-family:${SANS};font-size:14.5px;font-weight:600;letter-spacing:-0.01em;color:#F2F2F5;line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
+        : `<span style="font-size:12px;">&#8203;</span>`)
+      + (card.duration
+        ? `<span style="flex-shrink:0;font-family:${MONO};font-size:10.5px;font-weight:600;letter-spacing:1px;color:#9A9DA8;">${esc(formatTimecode(card.duration))}</span>`
+        : '')
+      + `</section>`
+    : ''
+
+  const noteHtml = card.note
+    ? `<p style="margin:${hasFooterTitle ? '5px' : '10px'} 8px 0;font-family:${SANS};font-size:12.5px;line-height:1.65;color:#9396A1;text-align:left;">${esc(card.note)}</p>`
+    : ''
+
+  return `<section style="margin:26px 0;border-radius:18px;padding:8px 8px ${hasFooterTitle || card.note ? '13px' : '8px'};background:${shellBg};border:1px solid ${shellBorder};box-shadow:${shellShadow};">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:4px 8px 10px;">`
+    + `<section style="display:inline-flex;align-items:center;gap:7px;min-width:0;">`
+    + monitorTallySvg()
+    + `<span style="font-family:${MONO};font-size:10.5px;font-weight:700;letter-spacing:1.4px;color:#F5F5F7;line-height:1;">${esc(badgeText)}</span>`
+    + (leftSub
+      ? `<span style="display:inline-block;width:1px;height:9px;background:#34363E;"></span>`
+        + `<span style="font-family:${MONO};font-size:10px;font-weight:500;letter-spacing:0.8px;color:#9A9CA6;line-height:1;">${esc(leftSub)}</span>`
+      : '')
+    + `</section>`
+    + monitorVuMeterSvg(T.main)
+    + `<section style="display:inline-flex;align-items:center;gap:7px;flex-shrink:0;">`
+    + `<span style="font-family:${MONO};font-size:10px;font-weight:600;letter-spacing:0.9px;color:#C8CAD2;line-height:1;">${esc(rightSpec)}</span>`
+    + monitorBatterySvg()
+    + `</section>`
+    + `</section>`
+    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: slotBg, color: '#8A8D98', pad: '58px 18px', border: slotBorder, radius: '10px' }, previewSlotHtml)
+    + `</section>`
+    + footerTitleHtml
+    + noteHtml
+    + `</section>`
+}
+
+// 05. 田野磁带机 · Field（id: field）— Teenage Engineering / 纸面编辑部原创旋转磁带轮 + 9 段呼吸声波
+function fieldTapeReelSvg(accent) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" style="display:block;flex-shrink:0;">`
+    + `<circle cx="9" cy="9" r="7.8" fill="#232220" stroke="#45433E" stroke-width="1"/>`
+    + `<g>`
+    + `<animateTransform attributeName="transform" type="rotate" from="0 9 9" to="360 9 9" dur="4.5s" repeatCount="indefinite"/>`
+    + `<line x1="9" y1="3.2" x2="9" y2="6.2" stroke="#EDE9DF" stroke-width="1.3" stroke-linecap="round"/>`
+    + `<line x1="14" y1="11.9" x2="11.4" y2="10.4" stroke="#EDE9DF" stroke-width="1.3" stroke-linecap="round"/>`
+    + `<line x1="4" y1="11.9" x2="6.6" y2="10.4" stroke="#EDE9DF" stroke-width="1.3" stroke-linecap="round"/>`
+    + `<circle cx="9" cy="3.2" r="1.05" fill="${accent}"/>`
+    + `</g>`
+    + `<circle cx="9" cy="9" r="2.2" fill="#171716" stroke="#78746C" stroke-width="0.9"/>`
+    + `</svg>`
+}
+
+function fieldWaveformSvg(accent) {
+  const bars = [
+    [2, 6, 4, '#8E887E', '6;3;6', '4;10;4', '1.3s'],
+    [8, 4, 8, '#D7D2C8', '5;2;6;5', '6;12;4;6', '1.7s'],
+    [14, 3, 10, '#FAF7F2', '3;6;1.5;3', '10;4;13;10', '1.5s'],
+    [20, 2, 12, accent, '2;5.5;1;2', '12;5;14;12', '1.9s'],
+    [26, 4, 8, accent, '5;1.5;4.5;5', '6;13;7;6', '1.4s'],
+    [32, 3, 10, '#FAF7F2', '2.5;6;2;2.5', '11;4;12;11', '2.1s'],
+    [38, 5, 6, '#D7D2C8', '6;2.5;5;6', '4;11;6;4', '1.6s'],
+    [44, 5, 6, '#9A948A', '4.5;6.5;3.5;4.5', '7;3;9;7', '1.8s'],
+    [50, 6, 4, '#6E6961', '6.5;4.5;6.5', '3;7;3', '1.2s'],
+  ]
+  const rects = bars.map(([x, y, h, fill, yVals, hVals, dur]) => (
+    `<rect x="${x}" y="${y}" width="2.2" height="${h}" rx="1.1" fill="${fill}">`
+    + `<animate attributeName="y" values="${yVals}" dur="${dur}" repeatCount="indefinite"/>`
+    + `<animate attributeName="height" values="${hVals}" dur="${dur}" repeatCount="indefinite"/>`
+    + `</rect>`
+  )).join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="56" height="16" viewBox="0 0 56 16" style="display:block;flex-shrink:0;">${rects}</svg>`
+}
+
+function renderFieldCard(card, T, previewSlotHtml) {
+  const isDark = T.st === 'dark' || T.st === 'noir'
+  const shellBg = isDark
+    ? 'linear-gradient(180deg,#28272A 0%,#1E1D20 100%)'
+    : 'linear-gradient(180deg,#F5F2EB 0%,#EBE6DC 100%)'
+  const shellBorder = isDark ? '#3A393F' : '#D5CEC0'
+  const shellShadow = isDark
+    ? '0 18px 42px rgba(0,0,0,0.44),inset 0 1px 0 rgba(255,255,255,0.07)'
+    : '0 16px 38px rgba(23,23,22,0.085),inset 0 1px 0 rgba(255,255,255,0.88)'
+  const wellBg = isDark ? '#111113' : '#171716'
+  const slotBg = isDark
+    ? 'linear-gradient(180deg,#141417 0%,#0E0E11 100%)'
+    : 'linear-gradient(180deg,#FFFFFF 0%,#F8F6F1 100%)'
+  const slotBorder = isDark ? '#333238' : '#CFC8BA'
+  const slotInk = isDark ? '#8E8E93' : '#857E72'
+  const ink = isDark ? '#F5F3EE' : '#171716'
+  const muted = isDark ? '#A39E95' : '#736C61'
+  const metaInk = isDark ? '#8E8980' : '#827A6E'
+  const slotName = card.title || card.index || '田野磁带机视频框'
+
+  const takeLabel = card.index || 'TAKE 01'
+  const pillLabel = card.spec || 'FIELD'
+  const footRight = card.model || ''
+
+  const hasFooterTitle = Boolean(card.title || footRight)
+  const footerHtml = hasFooterTitle
+    ? `<section style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:11px 6px 0;">`
+      + (card.title
+        ? `<span style="font-family:${SANS};font-size:15px;font-weight:600;letter-spacing:-0.015em;color:${ink};line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
+        : `<span style="font-size:12px;">&#8203;</span>`)
+      + (footRight
+        ? `<span style="flex-shrink:0;font-family:${MONO};font-size:10px;letter-spacing:1px;color:${metaInk};">${esc(footRight)}</span>`
+        : '')
+      + `</section>`
+    : ''
+
+  const noteHtml = card.note
+    ? `<p style="margin:${hasFooterTitle ? '5px' : '10px'} 6px 0;font-family:${SANS};font-size:12.5px;line-height:1.65;color:${muted};text-align:left;">${esc(card.note)}</p>`
+    : ''
+
+  return `<section style="margin:26px 0;border-radius:20px;padding:9px 9px ${hasFooterTitle || card.note ? '14px' : '9px'};background:${shellBg};border:1px solid ${shellBorder};box-shadow:${shellShadow};">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 11px;margin-bottom:8px;border-radius:11px;background:${wellBg};box-shadow:inset 0 1px 2px rgba(0,0,0,0.45);">`
+    + `<section style="display:inline-flex;align-items:center;gap:8px;min-width:0;">`
+    + fieldTapeReelSvg(T.main)
+    + `<span style="font-family:${MONO};font-size:10.5px;font-weight:700;letter-spacing:1.4px;color:#FAF7F2;line-height:1;">${esc(takeLabel)}</span>`
+    + `</section>`
+    + fieldWaveformSvg(T.main)
+    + `<section style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">`
+    + (card.duration
+      ? `<span style="font-family:${MONO};font-size:10px;font-weight:600;letter-spacing:0.9px;color:#D7D2C8;">${esc(card.duration)}</span>`
+      : '')
+    + `<span style="display:inline-block;padding:2px 6px;border-radius:4px;background:${T.main};font-family:${MONO};font-size:9px;font-weight:700;letter-spacing:0.8px;color:#FFFFFF;line-height:1.2;">${esc(pillLabel)}</span>`
+    + `</section>`
+    + `</section>`
+    + `<section data-video-slot="${esc(slotName)}" style="border-radius:11px;overflow:hidden;font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '58px 18px', border: slotBorder, radius: '11px' }, previewSlotHtml)
+    + `</section>`
+    + footerHtml
+    + noteHtml
+    + `</section>`
+}
+
+// 06. 放映暗盒 · Reel（id: reel）— 35mm 胶片电影暗盒 + 双轨光学电平 + 流光扫描线 + 微雕齿孔
+function reelOpticalVuSvg(accent) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="38" height="10" viewBox="0 0 38 10" style="display:block;flex-shrink:0;">`
+    + `<rect x="0" y="1" width="38" height="3" rx="1.5" fill="#26262C"/>`
+    + `<rect x="0" y="1" width="24" height="3" rx="1.5" fill="#E8E4DC">`
+    + `<animate attributeName="width" values="14;31;20;36;18;28;14" dur="2.1s" repeatCount="indefinite"/>`
+    + `</rect>`
+    + `<rect x="0" y="6" width="38" height="3" rx="1.5" fill="#26262C"/>`
+    + `<rect x="0" y="6" width="20" height="3" rx="1.5" fill="${accent}">`
+    + `<animate attributeName="width" values="22;12;33;16;29;19;22" dur="2.5s" repeatCount="indefinite"/>`
+    + `</rect>`
+    + `</svg>`
+}
+
+function reelScanSeamSvg(accent) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="2" viewBox="0 0 600 2" preserveAspectRatio="none" style="display:block;width:100%;height:2px;">`
+    + `<rect width="600" height="2" fill="#242429"/>`
+    + `<rect x="-120" y="0" width="120" height="2" fill="${accent}" opacity="0.92">`
+    + `<animate attributeName="x" values="-120;600" dur="3.8s" repeatCount="indefinite"/>`
+    + `</rect>`
+    + `</svg>`
+}
+
+function reelSprocketsSvg() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="46" height="8" viewBox="0 0 46 8" style="display:block;flex-shrink:0;">`
+    + `<rect x="0" y="1" width="8" height="6" rx="1.5" fill="#232328" stroke="#36363F" stroke-width="0.7"/>`
+    + `<rect x="12" y="1" width="8" height="6" rx="1.5" fill="#232328" stroke="#36363F" stroke-width="0.7"/>`
+    + `<rect x="24" y="1" width="8" height="6" rx="1.5" fill="#232328" stroke="#36363F" stroke-width="0.7"/>`
+    + `<rect x="36" y="1" width="8" height="6" rx="1.5" fill="#232328" stroke="#36363F" stroke-width="0.7"/>`
+    + `</svg>`
+}
+
+function renderReelCard(card, T, previewSlotHtml) {
+  const isDark = T.st === 'dark' || T.st === 'noir'
+  const shellBg = isDark ? '#18181C' : '#131315'
+  const shellBorder = isDark ? '#383842' : '#2A2A30'
+  const shellShadow = isDark
+    ? '0 22px 48px rgba(0,0,0,0.56)'
+    : '0 20px 44px rgba(10,10,14,0.26)'
+  const headBg = isDark
+    ? 'linear-gradient(180deg,#222228 0%,#18181C 100%)'
+    : 'linear-gradient(180deg,#1B1B1F 0%,#141417 100%)'
+  const slotName = card.title || card.index || '放映暗盒视频框'
+
+  const leftMeta = [card.index || 'REEL 01', card.model].filter(Boolean).join(' · ')
+  const rightMeta = [card.spec, card.duration].filter(Boolean).join(' · ')
+
+  const hasFooter = Boolean(card.title || card.note)
+  const footerHtml = hasFooter
+    ? `<section style="padding:11px 14px 12px;background:${shellBg};border-top:1px solid #242429;">`
+      + `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;">`
+      + (card.title
+        ? `<span style="font-family:'Songti SC','STSong','Noto Serif SC',Georgia,serif;font-size:15.5px;font-weight:600;letter-spacing:0.3px;color:#F2EFE8;line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
+        : `<span style="font-size:12px;">&#8203;</span>`)
+      + reelSprocketsSvg()
+      + `</section>`
+      + (card.note
+        ? `<p style="margin:6px 0 0;font-family:${SANS};font-size:12.5px;line-height:1.65;color:#93908A;text-align:left;">${esc(card.note)}</p>`
+        : '')
+      + `</section>`
+    : ''
+
+  return `<section style="margin:26px 0;border-radius:16px;padding:0;overflow:hidden;background:${shellBg};border:1px solid ${shellBorder};box-shadow:${shellShadow};">`
+    + `<section style="padding:9px 14px 8px;background:${headBg};">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">`
+    + `<section style="display:inline-flex;align-items:center;gap:8px;min-width:0;">`
+    + `<span style="display:inline-block;padding:2px 6px;border-radius:3px;border:1px solid ${T.main};background:rgba(255,255,255,0.04);font-family:${MONO};font-size:9px;font-weight:700;letter-spacing:1.2px;color:${T.main};line-height:1.2;">35MM</span>`
+    + `<span style="font-family:${MONO};font-size:10px;font-weight:600;letter-spacing:1.1px;color:#D8D5CE;">${esc(leftMeta)}</span>`
+    + `</section>`
+    + `<section style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">`
+    + reelOpticalVuSvg(T.main)
+    + (rightMeta
+      ? `<span style="font-family:${MONO};font-size:10px;letter-spacing:1px;color:#8E8C86;">${esc(rightMeta)}</span>`
+      : '')
+    + `</section>`
+    + `</section>`
+    + `</section>`
+    + reelScanSeamSvg(T.main)
+    + `<section data-video-slot="${esc(slotName)}" style="font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: '#0A0A0C', color: '#8A8882', pad: '60px 18px' }, previewSlotHtml)
+    + `</section>`
+    + footerHtml
+    + `</section>`
+}
+
 export function renderVideoCardHtml(rawCard, theme = {}, options = {}) {
   const card = normalizeVideoCard(rawCard)
   const T = { ...DEFAULT_THEME, ...(theme || {}) }
   const previewSlotHtml = typeof options?.previewSlotHtml === 'string' ? options.previewSlotHtml : ''
   if (card.style === 'editorial') return renderGalleryCard(card, T, previewSlotHtml)
   if (card.style === 'studio') return renderAirCard(card, T, previewSlotHtml)
+  if (card.style === 'monitor') return renderMonitorCard(card, T, previewSlotHtml)
+  if (card.style === 'field') return renderFieldCard(card, T, previewSlotHtml)
+  if (card.style === 'reel') return renderReelCard(card, T, previewSlotHtml)
   return renderTitaniumCard(card, T, previewSlotHtml)
 }
