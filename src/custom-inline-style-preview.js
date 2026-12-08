@@ -1,10 +1,10 @@
 // 自定义正文插图风格的测试正文拆图与样图试生成。
 import { callModel, extractJson } from './ai.js'
 import { generateCoverImage } from './cover.js'
-import { COVER_PROVIDER_META, INLINE_IMAGE_SIZES } from './cover-options.js'
+import { COVER_PROVIDER_META, INLINE_IMAGE_SIZES, acceptsReferenceImage } from './cover-options.js'
 import { buildInlineDiagramPrompt } from './inline-assets.js'
 import { DIAGRAM_KINDS } from './inline-diagrams.js'
-import { hasImageProviderAuth } from './settings.js'
+import { hasImageProviderAuth, imageProviderConfig } from './settings.js'
 import {
   CUSTOM_INLINE_STYLE_LIMITS,
   isCustomInlineStyleId,
@@ -150,13 +150,11 @@ export async function previewCustomInlineStyle(ctx, root, settings, {
   const provider = settings?.coverProvider || 'ark'
   const meta = Object.hasOwn(COVER_PROVIDER_META, provider) ? COVER_PROVIDER_META[provider] : null
   if (!meta || !Object.hasOwn(INLINE_IMAGE_SIZES, provider)) throw httpError(400, '请选择有效的生图提供方。')
-  const apiKey = meta.keyField ? settings?.[meta.keyField] : ''
-  const model = settings?.[meta.modelField]
-  const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
+  const { apiKey, model, baseUrl, compat } = imageProviderConfig(settings, provider)
   if (!(await hasImageProviderAuth(root, settings, provider))) throw httpError(400, meta.missingKeyError)
 
   let referenceImage = null
-  if (validated.useStyleReference) {
+  if (validated.useStyleReference && acceptsReferenceImage(provider, settings)) {
     if (styleReferenceImage) referenceImage = prepareInlineStyleReferenceImage(styleReferenceImage).dataUrl
     else if (isCustomInlineStyleId(draft?.id)) referenceImage = await readCustomInlineStyleReferenceDataUrl(root, draft.id)
   }
@@ -176,7 +174,8 @@ export async function previewCustomInlineStyle(ctx, root, settings, {
     storeRoot: root,
     subject: '样图',
     ...(baseUrl ? { baseUrl } : {}),
-    ...(provider === 'gemini' ? { aspectRatio: '16:9' } : {}),
+    ...(compat ? { compat } : {}),
+    ...(provider === 'gemini' || compat ? { aspectRatio: '16:9' } : {}),
   }, fetchImpl)
   onStage?.('saving')
   const saved = await saveInlineDraftPreview(root, image)

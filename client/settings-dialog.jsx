@@ -1,6 +1,7 @@
 import React from 'react'
-import { COVER_PROVIDERS, modelsFor, providerMeta } from '../src/cover-options.js'
+import { COMPAT_DEFAULT_SIZE, modelsFor, providerMeta } from '../src/cover-options.js'
 import { UI_SKINS } from '../src/ui-skin-shared.js'
+import { CompatModelPicker } from './compat-model-picker.jsx'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
 import { getHostBridge } from './runtime.js'
@@ -9,25 +10,53 @@ import {
   computeDirtyPages,
   computeReadinessSummary,
   countFixedLines,
+  coverProviderMode,
+  describeCoverSelectionStatus,
   firstDisplayChar,
+  groupCoverProviders,
   parsePreflightTerms,
+  pickCoverProviderForMode,
   resolveBrandPreview,
 } from './settings-dialog-model.js'
 import {
   beginChatGPTSubLogin,
   copyText,
   getChatGPTSubStatus,
+  listImageCompatModels,
   loadSettings,
   logoutChatGPTSub,
   saveSettings,
   setState,
   testChatGPTSub,
+  testImageCompat,
   testWechat,
   testZhuque,
   toast,
   uploadPortrait,
   useStudio,
 } from './state.js'
+
+const COMPAT_SIZE_PATTERN = /^\d{2,5}x\d{2,5}$/
+
+function validateExtraBody(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return ''
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return '额外请求参数不是合法的 JSON。'
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '额外请求参数需要是 JSON 对象，例如 {"watermark": false}。'
+  if (Object.hasOwn(parsed, 'prompt')) return '额外请求参数里不能包含 prompt。'
+  if (new TextEncoder().encode(raw).length > 4096) return '额外请求参数不能超过 4 KB。'
+  return ''
+}
+
+function compatTestSummary(result) {
+  if (result.unsupported) return '连接可用 · 该服务不提供模型列表'
+  return `连接可用 · 返回 ${result.count} 个模型`
+}
 
 function SecretInput({ value, placeholder, onChange, disabled }) {
   const [revealed, setRevealed] = React.useState(false)
@@ -104,6 +133,14 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [coverModels, setCoverModels] = React.useState({})
   const [coverKeys, setCoverKeys] = React.useState({})
   const [coverBaseUrls, setCoverBaseUrls] = React.useState({})
+  const [compatDraft, setCompatDraft] = React.useState({})
+  const [compatTest, setCompatTest] = React.useState(null)
+  const [compatModels, setCompatModels] = React.useState(null)
+  const [compatPickerOpen, setCompatPickerOpen] = React.useState(false)
+  const compatPickerOpenRef = React.useRef(false)
+  compatPickerOpenRef.current = compatPickerOpen
+  const [extraBodyError, setExtraBodyError] = React.useState('')
+  const [compatAdvOpen, setCompatAdvOpen] = React.useState(null)
   const [portraitUrl, setPortraitUrl] = React.useState(null)
   const [persona, setPersona] = React.useState({})
   const [portraitBusy, setPortraitBusy] = React.useState(false)
@@ -132,6 +169,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const mountedRef = React.useRef(true)
   const uploadSeqRef = React.useRef(0)
   const doSaveRef = React.useRef(null)
+  const lastCoverByModeRef = React.useRef({})
 
   React.useEffect(() => {
     mountedRef.current = true
@@ -189,6 +227,7 @@ export function SettingsDialog({ onOpenPlugin }) {
 
   const resetDrafts = React.useCallback(() => {
     uploadSeqRef.current += 1
+    lastCoverByModeRef.current = {}
     setPortraitBusy(false)
     setCloudinary({})
     setBrand({})
@@ -197,6 +236,12 @@ export function SettingsDialog({ onOpenPlugin }) {
     setCoverModels({})
     setCoverKeys({})
     setCoverBaseUrls({})
+    setCompatDraft({})
+    setCompatTest(null)
+    setCompatModels(null)
+    setCompatPickerOpen(false)
+    setExtraBodyError('')
+    setCompatAdvOpen(null)
     setPortraitUrl(null)
     setPersona({})
     setPortraitPreview(null)
@@ -220,6 +265,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     coverModels,
     coverKeys,
     coverBaseUrls,
+    compat: compatDraft,
     portraitUrl,
     persona,
     cloudinary,
@@ -228,7 +274,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     fixed,
     preflightWords,
     mp,
-  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
+  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
 
   const dirtyPages = React.useMemo(() => computeDirtyPages(settings, draft), [settings, draft])
   const dirtySet = React.useMemo(() => new Set(dirtyPages), [dirtyPages])
@@ -236,6 +282,12 @@ export function SettingsDialog({ onOpenPlugin }) {
 
   const doSave = React.useCallback(async () => {
     if (!settings || busy) return
+    const extraError = draft.compat?.extraBody !== undefined ? validateExtraBody(draft.compat.extraBody) : ''
+    if (extraError) {
+      setExtraBodyError(extraError)
+      toast(extraError, true)
+      return
+    }
     setBusy(true)
     const ok = await saveSettings(buildSettingsPatch(settings, draft))
     if (!mountedRef.current) return
@@ -268,6 +320,10 @@ export function SettingsDialog({ onOpenPlugin }) {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
+        if (compatPickerOpenRef.current) {
+          setCompatPickerOpen(false)
+          return
+        }
         if (!busy) close()
         return
       }
@@ -349,22 +405,24 @@ export function SettingsDialog({ onOpenPlugin }) {
   const pMeta = providerMeta(providerValue)
   const readiness = computeReadinessSummary(settings, { coverProvider: providerValue, portraitUrl })
   const portraitConfigured = readiness.byPage.persona
+  const coverStatusBadge = describeCoverSelectionStatus(settings, {
+    providerId: providerValue,
+    modelId: coverModels[providerValue] ?? settings[pMeta.modelField],
+    draftKey: coverKeys[providerValue] ?? '',
+    draftBaseUrl: coverBaseUrls[providerValue] ?? '',
+  })
 
   const pages = [
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '定制文章开头横幅与文末关注卡呈现的品牌标识。' },
-    { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设定封面出镜人物的参考照、性别、穿搭与外貌特征。', statusBadge: { ok: portraitConfigured, label: portraitConfigured ? '已设参考图' : '随机人物' } },
+    { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设定封面出镜人物的参考照、性别、穿搭与外貌特征。', statusBadge: { tone: portraitConfigured ? 'ok' : 'muted', label: portraitConfigured ? '已设参考图' : '随机人物' } },
     {
       id: 'cover',
       group: '视觉与媒体',
       title: '生图模型',
       icon: 'spark',
-      description: pMeta.description,
+      description: '配置封面、插图与图库精修所用的生图通道，支持官方 API、订阅账号或兼容接口。',
       ready: readiness.byPage.cover,
-      statusBadge: pMeta.authMode === 'subscription'
-        ? { ok: readiness.byPage.cover, label: readiness.byPage.cover ? '已登录' : '未登录' }
-        : null,
-      link: pMeta.link,
-      linkLabel: pMeta.linkLabel,
+      statusBadge: coverStatusBadge,
     },
     { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
@@ -435,7 +493,34 @@ export function SettingsDialog({ onOpenPlugin }) {
   const visibleSubAuthUrl = isSubWaitingHere ? subAuthUrl : ''
 
   const selectCoverProvider = nextId => {
+    lastCoverByModeRef.current[coverProviderMode(nextId)] = nextId
     setCoverProvider(nextId)
+  }
+
+  const selectCoverMode = nextMode => {
+    lastCoverByModeRef.current[coverProviderMode(providerValue)] = providerValue
+    const target = pickCoverProviderForMode(nextMode, {
+      settings,
+      lastByMode: lastCoverByModeRef.current,
+    })
+    selectCoverProvider(target)
+  }
+
+  const stepListByArrow = (event, items, currentId, onPick) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    const idx = items.findIndex(item => item.id === currentId)
+    if (idx < 0) return
+    event.preventDefault()
+    const nextIdx = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : (idx + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length
+    const next = items[nextIdx]
+    if (!next) return
+    onPick(next.id)
+    const buttons = event.currentTarget.parentElement?.querySelectorAll('button[role="radio"], button[role="tab"]')
+    buttons?.[nextIdx]?.focus()
   }
 
   const startSubLogin = async () => {
@@ -505,13 +590,58 @@ export function SettingsDialog({ onOpenPlugin }) {
 
   const activeCoverModels = modelsFor(providerValue)
   const currentCoverModel = coverModels[providerValue] ?? settings[pMeta.modelField]
+  const compatBaseUrlValue = coverBaseUrls['openai-compat'] ?? settings.compatBaseUrl ?? ''
+  const compatModelValue = coverModels['openai-compat'] ?? settings.compatModel ?? ''
+  const compatCoverSizeValue = compatDraft.coverSize ?? settings.compatCoverSize ?? ''
+  const compatInlineSizeValue = compatDraft.inlineSize ?? settings.compatInlineSize ?? ''
+  const compatEditsValue = compatDraft.edits ?? settings.compatEdits === true
+  const compatExtraBodyValue = compatDraft.extraBody ?? settings.compatExtraBody ?? ''
+  const compatCoverTrim = compatCoverSizeValue.trim()
+  const compatInlineTrim = compatInlineSizeValue.trim()
+  const compatSizeInvalid = [compatCoverTrim, compatInlineTrim].some(value => value && !COMPAT_SIZE_PATTERN.test(value.toLowerCase()))
+  const compatSizesCustom = compatCoverTrim !== COMPAT_DEFAULT_SIZE || compatInlineTrim !== COMPAT_DEFAULT_SIZE
+  const compatHasExtra = Boolean(compatExtraBodyValue.trim())
+  const compatAdvExpanded = Boolean(compatSizeInvalid || extraBodyError || (compatAdvOpen ?? (compatHasExtra || compatSizesCustom)))
+  const compatSizeSummary = !compatCoverTrim && !compatInlineTrim
+    ? '不传 size'
+    : compatCoverTrim === compatInlineTrim
+      ? (compatCoverTrim === COMPAT_DEFAULT_SIZE ? `默认 ${COMPAT_DEFAULT_SIZE}` : compatCoverTrim)
+      : `封面 ${compatCoverTrim || '不传'} / 插图 ${compatInlineTrim || '不传'}`
+  const compatAdvMeta = compatHasExtra ? `${compatSizeSummary} · 含额外参数` : compatSizeSummary
+  const compatDraftKey = (coverKeys['openai-compat'] ?? '').trim()
+  const compatCanQuery = Boolean(compatBaseUrlValue.trim() && (compatDraftKey || settings.compatKeySet))
+  const compatQuery = () => ({
+    compatBaseUrl: compatBaseUrlValue.trim() || undefined,
+    compatKey: compatDraftKey || undefined,
+    compatModel: compatModelValue.trim() || undefined,
+  })
+  const runCompatTest = async () => {
+    setCompatTest({ running: true })
+    const result = await testImageCompat(compatQuery())
+    if (mountedRef.current) setCompatTest(result)
+  }
+  const pullCompatModels = async () => {
+    setCompatModels(prev => ({ ...(prev ?? {}), running: true, error: '' }))
+    const result = await listImageCompatModels(compatQuery())
+    if (!mountedRef.current) return
+    if (result?.error) {
+      setCompatModels({ models: [], error: result.error })
+      setCompatPickerOpen(false)
+      return
+    }
+    const models = result.models ?? []
+    setCompatModels({ models, unsupported: Boolean(result.unsupported) })
+    if (models.length) setCompatPickerOpen(true)
+  }
   const mpNameValue = mp?.name ?? settings.mp?.name ?? ''
   const mpAuthorValue = mp?.author ?? settings.mp?.author ?? ''
   const mpAppIdValue = mp?.appId ?? settings.mp?.appId ?? ''
   const showMpCard = Boolean(settings.mp?.headImg || mpTest?.nickname || mpNameValue.trim() || mpAppIdValue.trim())
 
   const selectedBadge = selected.statusBadge
-    ?? (selected.ready !== undefined ? { ok: selected.ready, label: selected.ready ? '已配置' : '未配置' } : null)
+    ?? (selected.ready !== undefined ? { tone: selected.ready ? 'ok' : 'muted', label: selected.ready ? '已配置' : '未配置' } : null)
+  const selectedBadgeTone = selectedBadge?.tone ?? (selectedBadge?.ok ? 'ok' : 'muted')
+  const selectedBadgeDot = selectedBadgeTone === 'pending' ? 'is-pinned' : selectedBadgeTone === 'ok' ? 'is-ok' : 'is-muted'
 
   return (
     <div
@@ -600,8 +730,8 @@ export function SettingsDialog({ onOpenPlugin }) {
                 <h3>{selected.title}</h3>
                 <div className="ws-st-page-meta">
                   {selectedBadge ? (
-                    <span className={`ws-st-pill ${selectedBadge.ok ? 'is-ok' : 'is-muted'}`}>
-                      <i className={`ws-md-dot ${selectedBadge.ok ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+                    <span className={`ws-st-pill is-${selectedBadgeTone}`} title={selectedBadge.label}>
+                      <i className={`ws-md-dot ${selectedBadgeDot}`} aria-hidden="true" />
                       <span>{selectedBadge.label}</span>
                     </span>
                   ) : null}
@@ -852,303 +982,513 @@ export function SettingsDialog({ onOpenPlugin }) {
             </fieldset>
 
             {/* 3. 生图模型 */}
-            <fieldset className="ws-st-pane" hidden={page !== 'cover'}>
+            <fieldset className="ws-st-pane ws-st-cover-pane" hidden={page !== 'cover'}>
               {(() => {
-                const apiProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).authMode !== 'subscription')
-                const subProviders = COVER_PROVIDERS.filter(item => providerMeta(item.id).authMode === 'subscription')
-                const readyApiCount = apiProviders.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
-                const readySubCount = subProviders.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
-                const renderProviderCard = (item, { wide = false } = {}) => {
-                  const meta = providerMeta(item.id)
-                  const ready = Boolean(settings[meta.keySetField])
-                  const active = providerValue === item.id
-                  const subEmail = meta.emailField ? settings[meta.emailField] : ''
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={`ws-st-provider${active ? ' is-on' : ''}${wide ? ' is-wide' : ''}`}
-                      onClick={() => setCoverProvider(item.id)}
-                    >
-                      {wide ? (
-                        <>
-                          <span className="ws-st-provider-wide-main">
-                            <strong>{item.name}</strong>
-                            {meta.subtitle ? <small>{meta.subtitle}</small> : null}
-                          </span>
-                          <span className={`ws-st-provider-status${ready ? ' is-ok' : ''}`}>
-                            {ready ? (
-                              <>
-                                <span className="ws-st-provider-dot" aria-hidden="true" />
-                                <span>{subEmail || '已登录'}</span>
-                              </>
-                            ) : (
-                              <span>未登录</span>
-                            )}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="ws-st-provider-top">
-                            <strong>{item.name}</strong>
-                            {ready ? (
-                              <span
-                                className="ws-st-provider-dot"
-                                title={meta.authMode === 'subscription' ? '已登录订阅账号' : '已配置 API Key'}
-                                aria-label={meta.authMode === 'subscription' ? '已登录' : '已配置'}
-                              />
-                            ) : null}
-                          </span>
-                          {meta.subtitle ? <small>{meta.subtitle}</small> : null}
-                        </>
-                      )}
-                    </button>
-                  )
-                }
+                const groups = groupCoverProviders()
+                const activeMode = coverProviderMode(providerValue)
+                const readyApiCount = groups.api.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
+                const readySubCount = groups.subscription.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
+                const readyCustomCount = groups.custom.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
+                const modes = [
+                  {
+                    id: 'api',
+                    label: '官方 API',
+                    icon: 'key',
+                    ready: readyApiCount > 0,
+                    meta: `${readyApiCount}/${groups.api.length}`,
+                  },
+                  ...(groups.subscription.length ? [{
+                    id: 'subscription',
+                    label: '账号订阅',
+                    icon: 'spark',
+                    ready: readySubCount > 0,
+                    meta: readySubCount > 0 ? '已登录' : '',
+                  }] : []),
+                  ...(groups.custom.length ? [{
+                    id: 'custom',
+                    label: '自定义接口',
+                    icon: 'link',
+                    ready: readyCustomCount > 0,
+                    meta: readyCustomCount > 0 ? '已就绪' : '',
+                  }] : []),
+                ]
+
+                const renderVendorStrip = (items, ariaLabel) => (
+                  <SlidingTabs
+                    activeKey={page === 'cover' ? providerValue : ''}
+                    mode="underline"
+                    underlineOffset={-2}
+                    className="ws-st-vendor-strip"
+                    thumbClassName="ws-st-vendor-bar"
+                    role="radiogroup"
+                    aria-label={ariaLabel}
+                  >
+                    {items.map(item => {
+                      const meta = providerMeta(item.id)
+                      const ready = Boolean(settings[meta.keySetField])
+                      const active = providerValue === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`ws-st-vendor-tab${active ? ' is-on' : ''}${ready ? ' is-ready' : ''}`}
+                          onClick={() => selectCoverProvider(item.id)}
+                          onKeyDown={event => stepListByArrow(event, items, providerValue, selectCoverProvider)}
+                        >
+                          <span className="ws-st-vendor-name">{item.name}</span>
+                          {ready ? (
+                            <span
+                              className="ws-st-provider-dot"
+                              title={meta.authMode === 'subscription' ? '已登录订阅账号' : '已配置 API Key'}
+                              aria-label={meta.authMode === 'subscription' ? '已登录' : '已配置'}
+                            />
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </SlidingTabs>
+                )
 
                 return (
-                  <div className="ws-st-provider-groups" role="radiogroup" aria-label="生图提供方">
-                    <div className="ws-st-provider-group">
-                      <div className="ws-st-provider-group-head">
-                        <span className="ws-st-provider-group-title">
-                          <DialogIcon name="key" size={12} />
-                          <span>API 密钥</span>
-                        </span>
-                        <span className="ws-st-provider-group-meta">已配置 {readyApiCount}/{apiProviders.length}</span>
-                      </div>
-                      <div className="ws-st-providers">
-                        {apiProviders.map(item => renderProviderCard(item))}
-                      </div>
-                    </div>
-
-                    {subProviders.length > 0 ? (
-                      <div className="ws-st-provider-group">
-                        <div className="ws-st-provider-group-head">
-                          <span className="ws-st-provider-group-title">
-                            <DialogIcon name="spark" size={12} />
-                            <span>账号订阅</span>
-                          </span>
-                          <span className="ws-st-provider-group-meta">
-                            {readySubCount > 0 ? `免 API Key · ${readySubCount} 已登录` : '免 API Key · 授权直连'}
-                          </span>
-                        </div>
-                        <div
-                          className="ws-st-providers is-sub"
-                          data-count={subProviders.length >= 3 ? '3+' : String(subProviders.length)}
-                        >
-                          {subProviders.map(item => renderProviderCard(item, { wide: subProviders.length === 1 }))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              })()}
-
-              {pMeta.authMode === 'subscription' ? (
-                subAdapter ? (
-                  <div key={providerValue} className="ws-st-sub-stage ws-view-enter">
-                    <div className={`ws-st-sub-pass${subLoggedIn ? ' is-ready' : ''}`}>
-                      <div className="ws-st-sub-pass-head">
-                        <span className={`ws-st-sub-seal${subLoggedIn ? ' is-on' : ''}`} aria-hidden="true">
-                          {subLoggedIn
-                            ? firstDisplayChar(subEmail, subAdapter.sealFallback).toUpperCase()
-                            : <DialogIcon name="user" size={16} />}
-                        </span>
-                        <div className="ws-st-sub-ident">
-                          <strong>
-                            {subLoggedIn
-                              ? (subEmail || subAdapter.accountFallback)
-                              : subAdapter.emptyTitle}
-                          </strong>
-                          <span>{subLoggedIn ? subAdapter.readyDesc : subAdapter.emptyDesc}</span>
-                        </div>
-                        <span className={`ws-st-pill ${subLoggedIn ? 'is-ok' : 'is-muted'}`}>
-                          <i className={`ws-md-dot ${subLoggedIn ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
-                          <span>{subLoggedIn ? '已登录' : '未登录'}</span>
-                        </span>
-                      </div>
-
-                      <dl className="ws-st-sub-specs">
-                        <div>
-                          <dt>固定模型</dt>
-                          <dd><code>{currentCoverModel || subAdapter.defaultModel}</code></dd>
-                        </div>
-                        <div>
-                          <dt>通道能力</dt>
-                          <dd>{subAdapter.capabilityText}</dd>
-                        </div>
-                      </dl>
-
-                      <div className="ws-st-sub-pass-foot">
-                        <div className="ws-st-action-bar">
-                          {!subLoggedIn ? (
-                            <button
-                              type="button"
-                              className="ws-btn is-primary ws-st-btn"
-                              disabled={busy || Boolean(subBusy)}
-                              onClick={startSubLogin}
-                            >
-                              {subBusy === 'login' ? '正在打开授权页…' : isSubWaitingHere ? '重新打开授权页' : subAdapter.loginLabel}
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="ws-btn ws-st-btn"
-                            disabled={busy || Boolean(subBusy) || visibleSubTest?.running}
-                            onClick={runSubTest}
-                          >
-                            {visibleSubTest?.running ? '正在测试…' : '测试连接'}
-                          </button>
-                          {visibleSubTest?.ok ? (
-                            <span className="ws-st-receipt is-ok">
-                              <DialogIcon name="check" size={13} />
-                              <span>连接就绪{visibleSubTest.email ? ` · ${visibleSubTest.email}` : ''}</span>
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {subLoggedIn ? (
-                          <button
-                            type="button"
-                            className="ws-st-ghost-btn is-bad"
-                            disabled={busy || Boolean(subBusy)}
-                            onClick={doSubLogout}
-                          >
-                            {subBusy === 'logout' ? '正在退出…' : '退出登录'}
-                          </button>
-                        ) : null}
-                      </div>
-
-                      {visibleSubTest?.error || visibleSubNotice || (visibleSubAuthUrl && !subLoggedIn) ? (
-                        <div className="ws-st-sub-feedback">
-                          {visibleSubTest?.error ? <p className="ws-st-text-bad">{visibleSubTest.error}</p> : null}
-                          {visibleSubNotice ? (
-                            <p className={visibleSubNotice.ok ? 'ws-st-note' : 'ws-st-text-bad'} role="status">{visibleSubNotice.text}</p>
-                          ) : null}
-                          {visibleSubAuthUrl && !subLoggedIn ? (
-                            <div className="ws-st-action-bar">
-                              <a className="ws-st-ext-link" href={visibleSubAuthUrl} target="_blank" rel="noreferrer">
-                                <span>打开授权页</span>
-                                <DialogIcon name="arrowUpRight" size={12} />
-                              </a>
-                              <button
-                                type="button"
-                                className="ws-st-ghost-btn"
-                                onClick={() => void copyText(visibleSubAuthUrl, subAdapter.copyLinkToast)}
-                              >
-                                复制授权链接
-                              </button>
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-
-                    <div className="ws-st-sub-footnotes">
-                      <div className="ws-st-sub-advisory" role="note">
-                        <DialogIcon name="alert" size={13} />
-                        <p>
-                          <strong>风险提示：</strong>{subAdapter.riskText}
-                          {subAdapter.fallbackProvider ? (
-                            <button
-                              type="button"
-                              className="ws-st-inline-link"
-                              onClick={() => selectCoverProvider(subAdapter.fallbackProvider)}
-                            >
-                              {subAdapter.fallbackLabel}
-                            </button>
-                          ) : null}
-                          。
-                        </p>
-                      </div>
-
-                      {subAdapter.proxyNote ? (
-                        <details className="ws-st-fold">
-                          <summary>{subAdapter.proxyTitle}</summary>
-                          <div className="ws-st-fold-body">
-                            <p className="ws-st-note">{subAdapter.proxyNote}</p>
-                          </div>
-                        </details>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : (
-                  <div key={providerValue} className="ws-st-callout ws-view-enter">
-                    <strong>{pMeta.name}</strong>
-                    <p>暂未注册该订阅提供方的登录适配器，请先注册后再使用。</p>
-                  </div>
-                )
-              ) : (
-                <div key={providerValue} className="ws-st-api-stage ws-view-enter">
-                  <div className="ws-st-field">
-                    <span className="ws-st-label">
-                      <span>图片模型</span>
-                      <span className="ws-st-counter">{activeCoverModels.length} 款可选</span>
-                    </span>
-                    <div className="ws-st-ledger" role="radiogroup" aria-label="图片模型">
-                      {activeCoverModels.map(model => {
-                        const on = currentCoverModel === model.id
+                  <>
+                    {/* 一级切换：三种生图接入范式（免平铺三组堆叠挤占首屏） */}
+                    <SlidingTabs
+                      activeKey={page === 'cover' ? activeMode : ''}
+                      className="ws-st-mode-bar"
+                      role="tablist"
+                      aria-label="生图接入方式"
+                    >
+                      {modes.map(mode => {
+                        const on = activeMode === mode.id
                         return (
                           <button
-                            key={model.id}
+                            key={mode.id}
                             type="button"
-                            role="radio"
-                            aria-checked={on}
-                            className={`ws-st-ledger-row${on ? ' is-on' : ''}`}
-                            onClick={() => setCoverModels(prev => ({ ...prev, [providerValue]: model.id }))}
+                            role="tab"
+                            aria-selected={on}
+                            className={`ws-st-mode-tab${on ? ' is-on' : ''}`}
+                            onClick={() => selectCoverMode(mode.id)}
+                            onKeyDown={event => stepListByArrow(event, modes, activeMode, selectCoverMode)}
                           >
-                            <RadioMark selected={on} saving={false} />
-                            <span className="ws-st-ledger-main">
-                              <span className="ws-st-ledger-name">{model.name}</span>
-                              <code className="ws-st-ledger-id">{model.id}</code>
-                            </span>
-                            {on ? (
-                              <span className="ws-md-state is-on">当前选用</span>
-                            ) : (
-                              <span className="ws-md-state is-hover" aria-hidden="true">选用</span>
-                            )}
+                            <DialogIcon name={mode.icon} size={13} />
+                            <span className="ws-st-mode-label">{mode.label}</span>
+                            {mode.ready ? <span className="ws-st-mode-dot" aria-hidden="true" /> : null}
+                            {mode.meta ? <span className="ws-st-mode-meta">{mode.meta}</span> : null}
                           </button>
                         )
                       })}
-                    </div>
-                  </div>
+                    </SlidingTabs>
 
-                  <div className="ws-st-section">
-                    <label className="ws-st-field">
-                      <span className="ws-st-label">
-                        <span>API Key</span>
-                        {settings[pMeta.keySetField] ? <span className="ws-st-saved-tag">已保存密钥</span> : null}
-                      </span>
-                      <SecretInput
-                        value={coverKeys[providerValue] ?? ''}
-                        disabled={busy}
-                        placeholder={settings[pMeta.keySetField] ? '已保存，留空保持不变' : pMeta.keyPlaceholder}
-                        onChange={e => setCoverKeys(prev => ({ ...prev, [providerValue]: e.target.value }))}
-                      />
-                    </label>
+                    {/* 二级工坊活页：按所选接入方式直接展开对应配置舞台 */}
+                    {activeMode === 'subscription' ? (
+                      <div key={providerValue} className="ws-st-sub-stage ws-view-enter">
+                        {groups.subscription.length > 1 ? (
+                          <div className="ws-st-folio is-strip-only">
+                            {renderVendorStrip(groups.subscription, '账号订阅提供方')}
+                          </div>
+                        ) : null}
+                        {subAdapter ? (
+                          <>
+                            <div className={`ws-st-sub-pass${subLoggedIn ? ' is-ready' : ''}`}>
+                              <div className="ws-st-sub-pass-head">
+                                <span className={`ws-st-sub-seal${subLoggedIn ? ' is-on' : ''}`} aria-hidden="true">
+                                  {subLoggedIn
+                                    ? firstDisplayChar(subEmail, subAdapter.sealFallback).toUpperCase()
+                                    : <DialogIcon name="user" size={16} />}
+                                </span>
+                                <div className="ws-st-sub-ident">
+                                  <strong>
+                                    {subLoggedIn
+                                      ? (subEmail || subAdapter.accountFallback)
+                                      : subAdapter.emptyTitle}
+                                  </strong>
+                                  <span>{subLoggedIn ? subAdapter.readyDesc : subAdapter.emptyDesc}</span>
+                                </div>
+                                <span className={`ws-st-pill ${subLoggedIn ? 'is-ok' : 'is-muted'}`}>
+                                  <i className={`ws-md-dot ${subLoggedIn ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+                                  <span>{subLoggedIn ? '已登录' : '未登录'}</span>
+                                </span>
+                              </div>
 
-                    {pMeta.baseUrlField ? (
-                      <label className="ws-st-field">
-                        <span className="ws-st-label">
-                          <span>API 地址（选填）</span>
-                          <span className="ws-st-counter">默认官方接口</span>
-                        </span>
-                        <input
-                          type="url"
-                          spellCheck={false}
-                          value={coverBaseUrls[providerValue] ?? settings[pMeta.baseUrlField] ?? ''}
-                          placeholder={`${pMeta.defaultBaseUrl}，留空使用官方地址`}
-                          onChange={e => setCoverBaseUrls(prev => ({ ...prev, [providerValue]: e.target.value }))}
-                        />
-                      </label>
-                    ) : null}
+                              <dl className="ws-st-sub-specs">
+                                <div>
+                                  <dt>固定模型</dt>
+                                  <dd><code>{currentCoverModel || subAdapter.defaultModel}</code></dd>
+                                </div>
+                                <div>
+                                  <dt>通道能力</dt>
+                                  <dd>{subAdapter.capabilityText}</dd>
+                                </div>
+                              </dl>
 
-                    {pMeta.hint ? <p className="ws-st-note">{pMeta.hint}</p> : null}
-                  </div>
-                </div>
-              )}
+                              <div className="ws-st-sub-pass-foot">
+                                <div className="ws-st-action-bar">
+                                  {!subLoggedIn ? (
+                                    <button
+                                      type="button"
+                                      className="ws-btn is-primary ws-st-btn"
+                                      disabled={busy || Boolean(subBusy)}
+                                      onClick={startSubLogin}
+                                    >
+                                      {subBusy === 'login' ? '正在打开授权页…' : isSubWaitingHere ? '重新打开授权页' : subAdapter.loginLabel}
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    className="ws-btn ws-st-btn"
+                                    disabled={busy || Boolean(subBusy) || visibleSubTest?.running}
+                                    onClick={runSubTest}
+                                  >
+                                    {visibleSubTest?.running ? '正在测试…' : '测试连接'}
+                                  </button>
+                                  {visibleSubTest?.ok ? (
+                                    <span className="ws-st-receipt is-ok">
+                                      <DialogIcon name="check" size={13} />
+                                      <span>连接就绪{visibleSubTest.email ? ` · ${visibleSubTest.email}` : ''}</span>
+                                    </span>
+                                  ) : null}
+                                </div>
+
+                                {subLoggedIn ? (
+                                  <button
+                                    type="button"
+                                    className="ws-st-ghost-btn is-bad"
+                                    disabled={busy || Boolean(subBusy)}
+                                    onClick={doSubLogout}
+                                  >
+                                    {subBusy === 'logout' ? '正在退出…' : '退出登录'}
+                                  </button>
+                                ) : null}
+                              </div>
+
+                              {visibleSubTest?.error || visibleSubNotice || (visibleSubAuthUrl && !subLoggedIn) ? (
+                                <div className="ws-st-sub-feedback">
+                                  {visibleSubTest?.error ? <p className="ws-st-text-bad">{visibleSubTest.error}</p> : null}
+                                  {visibleSubNotice ? (
+                                    <p className={visibleSubNotice.ok ? 'ws-st-note' : 'ws-st-text-bad'} role="status">{visibleSubNotice.text}</p>
+                                  ) : null}
+                                  {visibleSubAuthUrl && !subLoggedIn ? (
+                                    <div className="ws-st-action-bar">
+                                      <a className="ws-st-ext-link" href={visibleSubAuthUrl} target="_blank" rel="noreferrer">
+                                        <span>打开授权页</span>
+                                        <DialogIcon name="arrowUpRight" size={12} />
+                                      </a>
+                                      <button
+                                        type="button"
+                                        className="ws-st-ghost-btn"
+                                        onClick={() => void copyText(visibleSubAuthUrl, subAdapter.copyLinkToast)}
+                                      >
+                                        复制授权链接
+                                      </button>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+
+                            <div className="ws-st-sub-footnotes">
+                              <div className="ws-st-sub-advisory" role="note">
+                                <DialogIcon name="alert" size={13} />
+                                <p>
+                                  <strong>风险提示：</strong>{subAdapter.riskText}
+                                  {subAdapter.fallbackProvider ? (
+                                    <button
+                                      type="button"
+                                      className="ws-st-inline-link"
+                                      onClick={() => selectCoverProvider(subAdapter.fallbackProvider)}
+                                    >
+                                      {subAdapter.fallbackLabel}
+                                    </button>
+                                  ) : null}
+                                  。
+                                </p>
+                              </div>
+
+                              {subAdapter.proxyNote ? (
+                                <details className="ws-st-fold">
+                                  <summary>{subAdapter.proxyTitle}</summary>
+                                  <div className="ws-st-fold-body">
+                                    <p className="ws-st-note">{subAdapter.proxyNote}</p>
+                                  </div>
+                                </details>
+                              ) : null}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="ws-st-callout">
+                            <strong>{pMeta.name}</strong>
+                            <p>暂未注册该订阅提供方的登录适配器，请先注册后再使用。</p>
+                          </div>
+                        )}
+                      </div>
+                    ) : activeMode === 'custom' ? (
+                      <div key={providerValue} className="ws-st-folio ws-view-enter">
+                        <div className="ws-st-folio-head is-tinted">
+                          <div className="ws-st-folio-ident">
+                            <strong>OpenAI 兼容接口</strong>
+                            <span>任意 /images/generations 同步生图服务（硅基流动、中转站、本机等）</span>
+                          </div>
+                          <span className={`ws-st-pill ${settings.compatReady ? 'is-ok' : 'is-muted'}`}>
+                            <i className={`ws-md-dot ${settings.compatReady ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+                            <span>{settings.compatReady ? '已就绪' : settings.compatKeySet ? '待补全' : '未配置'}</span>
+                          </span>
+                        </div>
+
+                        <div className="ws-st-folio-body">
+                          <div className="ws-st-section">
+                            <label className="ws-st-field">
+                              <span className="ws-st-label">
+                                <span>接口地址</span>
+                                <span className="ws-st-counter">通常以 /v1 结尾</span>
+                              </span>
+                              <input
+                                type="url"
+                                spellCheck={false}
+                                disabled={busy}
+                                value={compatBaseUrlValue}
+                                placeholder="例如 https://api.siliconflow.cn/v1"
+                                onChange={e => { setCoverBaseUrls(prev => ({ ...prev, [providerValue]: e.target.value })); setCompatTest(null) }}
+                              />
+                            </label>
+
+                            <label className="ws-st-field">
+                              <span className="ws-st-label">
+                                <span>API Key</span>
+                                {settings.compatKeySet ? <span className="ws-st-saved-tag">已保存密钥</span> : null}
+                              </span>
+                              <SecretInput
+                                value={coverKeys[providerValue] ?? ''}
+                                disabled={busy}
+                                placeholder={settings.compatKeySet ? '已保存，留空保持不变' : pMeta.keyPlaceholder}
+                                onChange={e => { setCoverKeys(prev => ({ ...prev, [providerValue]: e.target.value })); setCompatTest(null) }}
+                              />
+                            </label>
+
+                            <div className="ws-st-field">
+                              <span className="ws-st-label">
+                                <label htmlFor="ws-st-compat-model">模型</label>
+                                <span className="ws-st-counter">
+                                  {compatModels?.models?.length ? `已拉取 ${compatModels.models.length} 个，点击选择或手填` : '原样发给接口'}
+                                </span>
+                              </span>
+                              <CompatModelPicker
+                                id="ws-st-compat-model"
+                                value={compatModelValue}
+                                models={compatModels?.models ?? []}
+                                running={Boolean(compatModels?.running)}
+                                canPull={compatCanQuery}
+                                disabled={busy}
+                                open={compatPickerOpen}
+                                onOpenChange={setCompatPickerOpen}
+                                onChange={nextValue => { setCoverModels(prev => ({ ...prev, [providerValue]: nextValue })); setCompatTest(null) }}
+                                onPull={pullCompatModels}
+                              />
+                              {compatModels?.unsupported ? <p className="ws-st-note">这个服务没有提供模型列表接口，请照服务文档手动填写模型名。</p> : null}
+                              {compatModels?.error ? <p className="ws-st-text-bad">{compatModels.error}</p> : null}
+                            </div>
+                          </div>
+
+                          <div className="ws-st-folio-rule" />
+
+                          <div className="ws-st-section">
+                            <div className="ws-st-switch-row">
+                              <span className="ws-st-switch-text">
+                                <b id="ws-st-compat-edits">支持图生图</b>
+                                <span>开启后，人物参考图、风格参考图和图库精修会发到 /images/edits；服务不支持时请保持关闭。</span>
+                              </span>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={compatEditsValue}
+                                aria-labelledby="ws-st-compat-edits"
+                                className="ws-lp-switch"
+                                disabled={busy}
+                                onClick={() => setCompatDraft(prev => ({ ...prev, edits: !compatEditsValue }))}
+                              >
+                                <span aria-hidden="true" />
+                              </button>
+                            </div>
+
+                            <details
+                              className="ws-st-fold"
+                              open={compatAdvExpanded}
+                              onToggle={e => setCompatAdvOpen(e.currentTarget.open)}
+                            >
+                              <summary>
+                                <span>高级 · 请求尺寸与额外参数</span>
+                                <span className="ws-st-fold-meta">{compatAdvMeta}</span>
+                              </summary>
+                              <div className="ws-st-fold-body">
+                                <div className="ws-st-grid-2">
+                                  <label className="ws-st-field">
+                                    <span className="ws-st-label"><span>封面请求尺寸</span></span>
+                                    <input
+                                      type="text"
+                                      spellCheck={false}
+                                      disabled={busy}
+                                      value={compatCoverSizeValue}
+                                      placeholder="留空则不传 size"
+                                      onChange={e => setCompatDraft(prev => ({ ...prev, coverSize: e.target.value }))}
+                                    />
+                                  </label>
+                                  <label className="ws-st-field">
+                                    <span className="ws-st-label"><span>插图请求尺寸</span></span>
+                                    <input
+                                      type="text"
+                                      spellCheck={false}
+                                      disabled={busy}
+                                      value={compatInlineSizeValue}
+                                      placeholder="留空则不传 size"
+                                      onChange={e => setCompatDraft(prev => ({ ...prev, inlineSize: e.target.value }))}
+                                    />
+                                  </label>
+                                </div>
+                                {compatSizeInvalid ? <p className="ws-st-text-bad">尺寸要写成 宽x高，比如 1536x1024；留空表示不传 size。</p> : (
+                                  <p className="ws-st-note">发给接口的请求像素（默认 1536x1024，留空则不传 size）；生图时仍会按所选画幅自动裁切。</p>
+                                )}
+
+                                <div className="ws-st-folio-rule" />
+
+                                <label className="ws-st-field">
+                                  <span className="ws-st-label">
+                                    <span>额外请求参数（JSON 对象）</span>
+                                    <span className="ws-st-counter">会合并进请求体，不能包含 prompt</span>
+                                  </span>
+                                  <textarea
+                                    rows={3}
+                                    spellCheck={false}
+                                    disabled={busy}
+                                    value={compatExtraBodyValue}
+                                    placeholder={'例如 {"watermark": false}'}
+                                    onChange={e => { setCompatDraft(prev => ({ ...prev, extraBody: e.target.value })); setExtraBodyError('') }}
+                                    onBlur={() => setExtraBodyError(validateExtraBody(compatExtraBodyValue))}
+                                  />
+                                </label>
+                                {extraBodyError ? <p className="ws-st-text-bad">{extraBodyError}</p> : null}
+                              </div>
+                            </details>
+                          </div>
+                        </div>
+
+                        <div className="ws-st-folio-foot">
+                          <div className="ws-st-action-bar">
+                            <button
+                              type="button"
+                              className="ws-btn ws-st-btn"
+                              disabled={busy || compatTest?.running || !compatCanQuery}
+                              onClick={runCompatTest}
+                            >
+                              {compatTest?.running ? '正在测试…' : '测试连接'}
+                            </button>
+                            {compatTest?.ok ? (
+                              <span className="ws-st-receipt is-ok">
+                                <DialogIcon name="check" size={13} />
+                                <span>{compatTestSummary(compatTest)}</span>
+                              </span>
+                            ) : null}
+                          </div>
+                          {compatTest?.error ? <p className="ws-st-text-bad">{compatTest.error}</p> : null}
+                          {compatTest?.ok && compatTest.modelFound === false ? (
+                            <p className="ws-st-note">模型列表里没找到「{compatModelValue.trim()}」。有些服务的列表不全，可以先试着生成一张。</p>
+                          ) : null}
+                          <p className="ws-st-note">测试连接只读取模型列表（GET /models），不会生成图片，也不会产生生图费用。{pMeta.hint}</p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="ws-st-folio">
+                        {renderVendorStrip(groups.api, '官方 API 提供方')}
+
+                        <div key={providerValue} className="ws-st-folio-body ws-view-enter">
+                          <div className="ws-st-folio-head">
+                            <div className="ws-st-folio-ident">
+                              <strong>{pMeta.name}</strong>
+                              {pMeta.subtitle ? <span>{pMeta.subtitle}</span> : null}
+                            </div>
+                            {pMeta.link ? (
+                              <a className="ws-st-ext-link" href={pMeta.link} target="_blank" rel="noreferrer">
+                                <span>获取 API Key</span>
+                                <DialogIcon name="arrowUpRight" size={12} />
+                              </a>
+                            ) : null}
+                          </div>
+
+                          <div className="ws-st-field">
+                            <span className="ws-st-label">
+                              <span>图片模型</span>
+                              <span className="ws-st-counter">
+                                {activeCoverModels.length === 1 ? '默认模型' : `${activeCoverModels.length} 款可选`}
+                              </span>
+                            </span>
+                            <div className="ws-st-ledger" role="radiogroup" aria-label="图片模型">
+                              {activeCoverModels.map(model => {
+                                const on = currentCoverModel === model.id
+                                return (
+                                  <button
+                                    key={model.id}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={on}
+                                    className={`ws-st-ledger-row${on ? ' is-on' : ''}`}
+                                    onClick={() => setCoverModels(prev => ({ ...prev, [providerValue]: model.id }))}
+                                  >
+                                    <RadioMark selected={on} saving={false} />
+                                    <span className="ws-st-ledger-main">
+                                      <span className="ws-st-ledger-name">{model.name}</span>
+                                      <code className="ws-st-ledger-id">{model.id}</code>
+                                    </span>
+                                    {on ? (
+                                      <span className="ws-md-state is-on">当前选用</span>
+                                    ) : (
+                                      <span className="ws-md-state is-hover" aria-hidden="true">选用</span>
+                                    )}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="ws-st-folio-rule" />
+
+                          <div className="ws-st-section">
+                            <label className="ws-st-field">
+                              <span className="ws-st-label">
+                                <span>API Key</span>
+                                {settings[pMeta.keySetField] ? <span className="ws-st-saved-tag">已保存密钥</span> : null}
+                              </span>
+                              <SecretInput
+                                value={coverKeys[providerValue] ?? ''}
+                                disabled={busy}
+                                placeholder={settings[pMeta.keySetField] ? '已保存，留空保持不变' : pMeta.keyPlaceholder}
+                                onChange={e => setCoverKeys(prev => ({ ...prev, [providerValue]: e.target.value }))}
+                              />
+                            </label>
+
+                            {pMeta.baseUrlField ? (
+                              <label className="ws-st-field">
+                                <span className="ws-st-label">
+                                  <span>API 地址（选填）</span>
+                                  <span className="ws-st-counter">默认官方接口</span>
+                                </span>
+                                <input
+                                  type="url"
+                                  spellCheck={false}
+                                  value={coverBaseUrls[providerValue] ?? settings[pMeta.baseUrlField] ?? ''}
+                                  placeholder={`${pMeta.defaultBaseUrl}，留空使用官方地址`}
+                                  onChange={e => setCoverBaseUrls(prev => ({ ...prev, [providerValue]: e.target.value }))}
+                                />
+                              </label>
+                            ) : null}
+
+                            {pMeta.hint ? <p className="ws-st-note">{pMeta.hint}</p> : null}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
             </fieldset>
 
             {/* 4. 图片图床 */}

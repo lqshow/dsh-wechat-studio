@@ -342,6 +342,22 @@ export function normalizeOpenAIBaseUrl(value) {
   return `${parsed.origin}${pathname}`
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+export function normalizeCompatBaseUrl(value) {
+  const trimmed = typeof value === 'string' ? value.trim().slice(0, 500) : ''
+  const parsed = trimmed && URL.canParse(trimmed) ? new URL(trimmed) : null
+  const protocolOk = parsed && (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)))
+  if (!protocolOk || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw Object.assign(
+      new Error('自定义生图接口地址需要是不带账号密码的 https:// 地址（本机服务可用 http://localhost 或 http://127.0.0.1）。'),
+      { status: 400 },
+    )
+  }
+  const pathname = parsed.pathname.replace(/\/+$/, '').replace(/\/images\/(?:generations|edits)$/i, '').replace(/\/+$/, '')
+  return `${parsed.origin}${pathname}`
+}
+
 function openaiRequestId(body, res, apiKey) {
   return [
     body?.request_id,
@@ -500,7 +516,7 @@ export async function generateOpenAICover(
 
 const CHATGPT_SUB_TIMEOUT_MS = 180_000
 
-function chatgptSubPromptWithAspect(prompt, { size = null, aspectRatio = null } = {}) {
+function promptWithAspect(prompt, { size = null, aspectRatio = null } = {}) {
   let width = 47
   let height = 20
   const ratioMatch = typeof aspectRatio === 'string' ? /^(\d+):(\d+)$/.exec(aspectRatio.trim()) : null
@@ -575,7 +591,7 @@ export async function generateChatGPTSubCover(
   const hasRef = Boolean(referenceImage)
   const endpoint = hasRef ? CODEX_IMAGE_EDIT_URL : CODEX_IMAGE_URL
   const payload = {
-    prompt: chatgptSubPromptWithAspect(prompt, { size, aspectRatio }),
+    prompt: promptWithAspect(prompt, { size, aspectRatio }),
     model: CODEX_IMAGE_MODEL,
     size: OPENAI_LEGACY_LANDSCAPE_SIZE,
   }
@@ -644,6 +660,244 @@ export async function generateChatGPTSubCover(
   }
 }
 
+const COMPAT_TIMEOUT_MS = 180_000
+const COMPAT_LABEL = '自定义生图接口'
+const COMPAT_RATIO_SIZES = { '1:1': '1024x1024', '3:4': '1024x1536' }
+
+function compatSize(compat, aspectRatio) {
+  if (!aspectRatio || aspectRatio === '47:20') return compat?.coverSize ?? ''
+  if (aspectRatio === '16:9') return compat?.inlineSize ?? ''
+  return compat?.inlineSize ? (COMPAT_RATIO_SIZES[aspectRatio] ?? compat.inlineSize) : ''
+}
+
+const looksLikeHtml = text => /^\s*</.test(text)
+
+function compatError(message, nonRetryable = false) {
+  const err = new Error(message)
+  if (nonRetryable) err.nonRetryable = true
+  return err
+}
+
+function compatExplicitError(body, apiKey) {
+  if (!body || typeof body !== 'object') return ''
+  const candidate = [
+    body?.error?.message,
+    body?.message,
+    body?.msg,
+    body?.detail,
+    body?.error_msg,
+    body?.errorMessage,
+    typeof body?.error === 'string' ? body.error : null,
+    body?.error && typeof body.error === 'object' && Object.keys(body.error).length ? body.error : null,
+  ].find(value => (typeof value === 'string' ? value.trim() : value != null))
+  if (candidate == null) return ''
+  return providerDetail(typeof candidate === 'string' ? candidate : JSON.stringify(candidate), 300, apiKey)
+}
+
+function summarizeCompatPayload(body, text, apiKey) {
+  if (body && typeof body === 'object') {
+    try {
+      const compact = JSON.stringify(body, (_key, val) => (
+        typeof val === 'string' && val.length > 120 ? `${val.slice(0, 120)}…(${val.length} chars)` : val
+      ))
+      if (compact && compact !== '{}') return providerDetail(compact, 240, apiKey)
+    } catch {}
+  }
+  return providerDetail(text, 240, apiKey)
+}
+
+function compatHttpError(status, text, apiKey, subject) {
+  if (looksLikeHtml(text)) {
+    return compatError(`${COMPAT_LABEL}返回了网页而不是 JSON（HTTP ${status}），接口地址可能填错了，通常应以 /v1 结尾。`, true)
+  }
+  let body = null
+  try { body = JSON.parse(text) } catch {}
+  const explicit = compatExplicitError(body, apiKey)
+  const fallback = explicit || (body && typeof body === 'object' && !Object.keys(body).length ? '' : summarizeCompatPayload(body, text, apiKey))
+  const reason = fallback ? `原因：${fallback}` : ''
+  if (status === 401 || status === 403) {
+    return compatError(`${COMPAT_LABEL}鉴权失败（HTTP ${status}），请检查 API Key 是否正确、是否有权调用该模型。${reason}`, true)
+  }
+  if (status === 404) {
+    return compatError(`${COMPAT_LABEL}返回 404，请检查接口地址（通常以 /v1 结尾）和模型名是否正确。${reason}`, true)
+  }
+  if (status === 429) {
+    return compatError(`${COMPAT_LABEL}触发限流或余额不足（HTTP ${status}），请稍后再试或检查账户额度。${reason}`, true)
+  }
+  return compatError(`${COMPAT_LABEL}${subject}生成失败（HTTP ${status}）${reason ? `：${reason}` : '，请重试。'}`, status >= 400 && status < 500)
+}
+
+async function downloadCompatImage(href, base, apiKey, subject, fetchImpl) {
+  const baseUrl = new URL(`${base}/`)
+  const imageUrl = URL.canParse(href, baseUrl) ? new URL(href, baseUrl) : null
+  const sameOrigin = imageUrl?.origin === baseUrl.origin
+  if (!imageUrl || imageUrl.username || imageUrl.password || (!sameOrigin && imageUrl.protocol !== 'https:')) {
+    throw compatError(`${COMPAT_LABEL}返回的${subject}地址不是有效的 https 地址。`)
+  }
+  const imageRes = await fetchImpl(imageUrl.href, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(60_000),
+    headers: sameOrigin ? { authorization: `Bearer ${apiKey}` } : {},
+  })
+  if (!imageRes.ok || !imageRes.body) {
+    await imageRes.body?.cancel().catch(() => {})
+    throw compatError(`${COMPAT_LABEL}${subject}下载失败（HTTP ${imageRes.status}），请重试。`)
+  }
+  const tooLarge = () => compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`)
+  if (Number(imageRes.headers?.get?.('content-length')) > MAX_IMAGE) {
+    await imageRes.body.cancel().catch(() => {})
+    throw tooLarge()
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of imageRes.body) {
+    size += chunk.byteLength
+    if (size > MAX_IMAGE) throw tooLarge()
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks, size)
+}
+
+function decodeCompatBase64(encoded, subject) {
+  const cleaned = encoded.trim().replace(/^data:[^,]*;base64,/i, '').replace(/\s+/g, '')
+  if (!cleaned) throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}（返回的 base64 内容为空）。`)
+  if (cleaned.length > MAX_B64_CHARS) throw compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`)
+  const raw = Buffer.from(cleaned, 'base64')
+  if (!raw.length) throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}（base64 解码为空）。`)
+  return raw
+}
+
+function extractCompatImageObject(entry) {
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim()
+    if (!trimmed) return null
+    if (trimmed.startsWith('data:')) return { b64: trimmed }
+    return /^(?:https?:|\/)/i.test(trimmed) ? { url: trimmed } : { b64: trimmed }
+  }
+  if (!entry || typeof entry !== 'object') return null
+  const b64 = [entry.b64_json, entry.b64, entry.base64].find(value => typeof value === 'string' && value.trim())
+  if (b64) return { b64 }
+  const url = [
+    entry.url,
+    typeof entry.image_url === 'string' ? entry.image_url : entry.image_url?.url,
+  ].find(value => typeof value === 'string' && value.trim())
+  if (url) {
+    const trimmed = url.trim()
+    return trimmed.startsWith('data:') ? { b64: trimmed } : { url: trimmed }
+  }
+  if (typeof entry.image === 'string' && entry.image.trim()) {
+    const trimmed = entry.image.trim()
+    return trimmed.startsWith('data:') ? { b64: trimmed } : /^(?:https?:|\/)/i.test(trimmed) ? { url: trimmed } : { b64: trimmed }
+  }
+  return null
+}
+
+function compatImageItem(body) {
+  const list = Array.isArray(body?.data)
+    ? body.data
+    : Array.isArray(body?.images)
+      ? body.images
+      : Array.isArray(body?.output?.results)
+        ? body.output.results
+        : null
+  if (list) return extractCompatImageObject(list[0])
+  if (body && typeof body === 'object' && !body.error) return extractCompatImageObject(body)
+  return null
+}
+
+function describeUnparseableBytes(raw, apiKey) {
+  if (!raw?.length) return '内容为空'
+  const head = raw.subarray(0, Math.min(raw.length, 240))
+  const text = head.toString('utf8').trim()
+  if (text && (text.startsWith('<') || text.startsWith('{') || /^[\x20-\x7e\r\n\t]+$/.test(text))) {
+    const snippet = providerDetail(text, 160, apiKey)
+    if (snippet) return `返回内容：${snippet}`
+  }
+  return `${raw.length} bytes`
+}
+
+/**
+ * 调用用户自填的 OpenAI 兼容生图接口。默认只走 /images/generations；
+ * compat.edits 为 true 且带参考图时走 multipart 的 /images/edits。
+ */
+export async function generateCompatCover(
+  prompt,
+  { apiKey, model, baseUrl, format = 'png', referenceImage = null, compat = null, aspectRatio = null, subject = '封面' },
+  fetchImpl = fetch,
+) {
+  const base = normalizeCompatBaseUrl(baseUrl)
+  const options = compat ?? {}
+  if (referenceImage && options.edits !== true) {
+    throw compatError('当前自定义生图接口未开启图生图，无法使用参考图。可以在「设置 → 生图模型」里开启，前提是该服务支持 /images/edits。', true)
+  }
+  const size = compatSize(options, aspectRatio)
+  const fullPrompt = promptWithAspect(prompt, { aspectRatio: aspectRatio ?? '47:20' })
+  const extraBody = options.extraBody && typeof options.extraBody === 'object' ? options.extraBody : {}
+  const fields = { model, n: 1, ...(size ? { size } : {}), ...extraBody, prompt: fullPrompt }
+
+  let init
+  if (referenceImage) {
+    const ref = await loadReferenceImage(referenceImage, fetchImpl)
+    const ext = ref.mimeType === 'image/jpeg' ? 'jpg' : ref.mimeType === 'image/webp' ? 'webp' : 'png'
+    const form = new FormData()
+    for (const [key, value] of Object.entries(fields)) {
+      if (value === undefined || value === null) continue
+      form.set(key, typeof value === 'object' ? JSON.stringify(value) : String(value))
+    }
+    form.append('image', new Blob([ref.buffer], { type: ref.mimeType }), `reference.${ext}`)
+    init = { method: 'POST', headers: { authorization: `Bearer ${apiKey}` }, body: form }
+  } else {
+    init = {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(fields),
+    }
+  }
+  const endpoint = `${base}/images/${referenceImage ? 'edits' : 'generations'}`
+  let res
+  try {
+    res = await fetchImpl(endpoint, { ...init, redirect: 'error', signal: AbortSignal.timeout(COMPAT_TIMEOUT_MS) })
+  } catch (err) {
+    if (err?.name === 'TimeoutError') throw Object.assign(compatError(`${COMPAT_LABEL}${subject}生成超时（180 秒），请稍后重试。`, true), { cause: err })
+    throw Object.assign(compatError(`无法连接${COMPAT_LABEL}，请检查接口地址和网络。${providerDetail(err?.message, 200, apiKey)}`), { cause: err })
+  }
+  const text = await res.text().catch(() => '')
+  if (!res.ok) throw compatHttpError(res.status, text, apiKey, subject)
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    if (looksLikeHtml(text)) throw compatError(`${COMPAT_LABEL}返回了网页而不是 JSON，接口地址可能填错了，通常应以 /v1 结尾。`, true)
+    const detail = providerDetail(text, 200, apiKey)
+    throw compatError(`${COMPAT_LABEL}返回的不是 JSON，无法保存${subject}${detail ? `（返回：${detail}）` : '。'}`)
+  }
+  const item = compatImageItem(body)
+  if (!item) {
+    if (body && (body.task_id || body.taskId || body.output?.task_id)) {
+      throw compatError(`${COMPAT_LABEL}返回的是异步任务，目前只支持同步返回图片的接口。`, true)
+    }
+    const explicit = compatExplicitError(body, apiKey)
+    if (explicit) {
+      throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}，原因：${explicit}`)
+    }
+    const preview = summarizeCompatPayload(body, text, apiKey)
+    throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}${preview ? `（返回：${preview}）` : '。'}`)
+  }
+  const raw = item.b64
+    ? decodeCompatBase64(item.b64, subject)
+    : await downloadCompatImage(item.url, base, apiKey, subject, fetchImpl)
+  if (raw.length > MAX_IMAGE) throw compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`)
+  if (detectReferenceMimeType(raw) === 'image/webp') {
+    throw compatError(`${COMPAT_LABEL}返回了 WebP 图片，目前只支持 PNG 或 JPEG。如果该服务支持，可以在额外参数里加 {"output_format": "png"}。`, true)
+  }
+  try {
+    const { normalizeImageFormat } = await import('../dist/image-crop.mjs')
+    return normalizeImageFormat(raw, format)
+  } catch {
+    const detail = describeUnparseableBytes(raw, apiKey)
+    throw compatError(`${COMPAT_LABEL}返回了无法解析的${subject}格式（${detail}）。`)
+  }
+}
 export async function generateCoverImage(provider, prompt, options, fetchImpl = fetch) {
   if (provider === 'ark') return generateArkCover(prompt, options, fetchImpl)
   if (provider === 'bailian') return generateBailianCover(prompt, options, fetchImpl)
@@ -651,6 +905,7 @@ export async function generateCoverImage(provider, prompt, options, fetchImpl = 
   if (provider === 'gemini') return generateGeminiCover(prompt, options, fetchImpl)
   if (provider === 'openai') return generateOpenAICover(prompt, options, fetchImpl)
   if (provider === 'chatgpt-sub') return generateChatGPTSubCover(prompt, options, fetchImpl)
+  if (provider === 'openai-compat') return generateCompatCover(prompt, options, fetchImpl)
   throw Object.assign(new Error('请选择有效的生图提供方。'), { status: 400 })
 }
 

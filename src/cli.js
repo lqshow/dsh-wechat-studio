@@ -34,7 +34,7 @@ import {
   savePrepAsset,
   transferPromotedArticleImages,
 } from './prep.js'
-import { hasImageProviderAuth, readPublicSettings, readSettings, updateSettings } from './settings.js'
+import { hasImageProviderAuth, imageProviderConfig, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { dshHome, JsonStore, Store } from './store.js'
 import { pushWechatDraft, verifyCredentials } from './wechat.js'
 import { analyzeWritingStyle, applyWritingStyle, buildAnalyzePrompt, buildPreviewPrompt, previewWritingStyle, readStyleState, restoreDefaultStyle } from './writing-style.js'
@@ -72,6 +72,7 @@ const VALUE_FLAGS = new Set([
   '--prompt-file', '--note', '--topic', '--model', '--base-url',
   '--author', '--slogan', '--cover-provider', '--ark-model', '--bailian-model', '--minimax-model', '--gemini-model', '--openai-model', '--portrait-url',
   '--zhuque-key', '--zhuque-endpoint', '--ark-key', '--bailian-key', '--minimax-key', '--gemini-key', '--gemini-base-url', '--openai-key', '--openai-base-url',
+  '--compat-base-url', '--compat-key', '--compat-model', '--compat-cover-size', '--compat-inline-size', '--compat-edits', '--compat-extra-body',
   '--mp-name', '--mp-app-id', '--mp-app-secret', '--from-json', '--preflight-words',
   '--app-id', '--app-secret', '--cover', '--avatar', '--target', '--variant',
   '--bag', '--article', '--image', '--partner', '--date', '--selling-points', '--must-include', '--taboo', '--markdown',
@@ -196,6 +197,13 @@ const SUB_HELP = {
                                        保存对应服务密钥（传空字符串清除）
   --gemini-base-url <https://...|"">   Google Gemini 自定义 API 地址（选填，传空字符串恢复官方地址）
   --openai-base-url <https://...|"">   OpenAI 自定义 API 地址（选填，传空字符串恢复官方地址）
+  --compat-base-url <https://...>      自定义（OpenAI 兼容）生图接口地址，通常以 /v1 结尾；本机服务可用 http://127.0.0.1
+  --compat-key <key>                   自定义生图接口 API Key（传空字符串清除）
+  --compat-model <id>                  自定义生图接口的模型名，原样发给接口
+  --compat-cover-size / --compat-inline-size <宽x高|"">
+                                       封面 / 插图请求尺寸（默认 1536x1024，传空字符串表示不发 size）
+  --compat-edits <on|off>              是否把参考图发到 /images/edits（图生图，默认 off）
+  --compat-extra-body <json|"">        额外请求参数（JSON 对象，不能包含 prompt，最多 4 KB）
   --mp-name / --mp-author / --mp-app-id / --mp-app-secret <val>
                                        保存公众号名称、草稿作者、AppID、AppSecret
   --preflight-words <词1,词2>          发布体检自定义提醒词（逗号分隔，传空字符串清空）
@@ -737,7 +745,7 @@ async function handleCover(argv, io, secrets) {
   if (!values['prompt-only'] && !providerFormats(provider).includes(values.format)) {
     throw new UsageError(`提供方 ${provider} 仅支持格式：${providerFormats(provider).join(', ')}`)
   }
-  const { referenceImage, referenceKind } = await resolveCoverReferenceImage(dataDir, resolvedStyle, settings)
+  const { referenceImage, referenceKind } = await resolveCoverReferenceImage(dataDir, resolvedStyle, settings, provider)
   const customStyle = resolvedStyle.source === 'custom' ? resolvedStyle : null
 
   let prompt
@@ -775,19 +783,18 @@ async function handleCover(argv, io, secrets) {
   }
 
   const meta = providerMeta(provider)
-  const apiKey = meta.keyField ? String((meta.envKey ? io.env[meta.envKey] : undefined) ?? settings[meta.keyField] ?? '').trim() : ''
+  const config = imageProviderConfig(settings, provider, io.env)
+  const apiKey = config.apiKey.trim()
   if (apiKey) secrets.push(apiKey)
   if (!(await hasImageProviderAuth(dataDir, settings, provider, io.env))) {
     throw new UsageError(meta.authMode === 'subscription'
       ? meta.missingKeyError
       : `缺少 ${provider} 生图 API Key，请设置环境变量 ${meta.envKey} 或在工作区设置中保存。`)
   }
-  const model = settings[meta.modelField]
-  const baseUrl = meta.baseUrlField
-    ? String((meta.baseUrlEnvKey ? io.env[meta.baseUrlEnvKey] : undefined) ?? settings[meta.baseUrlField] ?? '').trim()
-    : ''
+  const { model, compat } = config
+  const baseUrl = config.baseUrl.trim()
   const rawImage = await generateCoverImage(provider, prompt, {
-    apiKey, model, resolution: values.resolution, format: values.format, referenceImage, baseUrl, storeRoot: dataDir,
+    apiKey, model, resolution: values.resolution, format: values.format, referenceImage, baseUrl, compat, storeRoot: dataDir,
   }, io.fetchImpl)
   const id = await saveCover(dataDir, rawImage, values.format)
   const savedPath = join(dataDir, 'covers', `${id}.${values.format}`)
@@ -899,7 +906,7 @@ async function handleStyle(argv, io, secrets) {
 }
 
 function collectPatchSecrets(patch, secrets) {
-  for (const v of [patch.zhuqueKey, patch.arkKey, patch.bailianKey, patch.minimaxKey, patch.geminiKey, patch.openaiKey, patch.cloudinary?.apiSecret, patch.mp?.appSecret]) {
+  for (const v of [patch.zhuqueKey, patch.arkKey, patch.bailianKey, patch.minimaxKey, patch.geminiKey, patch.openaiKey, patch.compatKey, patch.cloudinary?.apiSecret, patch.mp?.appSecret]) {
     if (typeof v === 'string' && v.trim()) secrets.push(v.trim())
   }
 }
@@ -910,11 +917,12 @@ function formatSettingsSummary(pub) {
     `标语：${pub.brand.slogan}`,
     `草稿作者：${pub.mp.author || '(留空)'}`,
     `默认排版：${pub.style ?? 'std（默认）'} · ${pub.theme ?? 'orange（默认）'}`,
-    `封面提供方：${pub.coverProvider}（ark=${pub.arkModel}，bailian=${pub.bailianModel}，minimax=${pub.minimaxModel}，gemini=${pub.geminiModel}，openai=${pub.openaiModel}，chatgpt-sub=${pub.chatgptSubModel}）`,
+    `封面提供方：${pub.coverProvider}（ark=${pub.arkModel}，bailian=${pub.bailianModel}，minimax=${pub.minimaxModel}，gemini=${pub.geminiModel}，openai=${pub.openaiModel}，chatgpt-sub=${pub.chatgptSubModel}，openai-compat=${pub.compatModel || '(未填写)'}）`,
     `参考图：${pub.portraitUrl || '(未设置)'}`,
     `朱雀质检：${pub.zhuqueKeySet ? `已配置（****${pub.zhuqueKeyTail}）` : '未配置'}`,
     `体检自定义词：${pub.preflightWords?.length ? `${pub.preflightWords.length} 个（${pub.preflightWords.slice(0, 5).join('、')}）` : '未配置'}`,
-    `生图密钥：火山方舟 ${pub.arkKeySet ? '已配置' : '未配置'} / 百炼 ${pub.bailianKeySet ? '已配置' : '未配置'} / MiniMax ${pub.minimaxKeySet ? '已配置' : '未配置'} / Gemini ${pub.geminiKeySet ? '已配置' : '未配置'} / OpenAI ${pub.openaiKeySet ? '已配置' : '未配置'} / ChatGPT 订阅 ${pub.chatgptSubLoggedIn ? `已登录（${pub.chatgptSubEmail || '已授权'}）` : '未登录'}`,
+    `生图密钥：火山方舟 ${pub.arkKeySet ? '已配置' : '未配置'} / 百炼 ${pub.bailianKeySet ? '已配置' : '未配置'} / MiniMax ${pub.minimaxKeySet ? '已配置' : '未配置'} / Gemini ${pub.geminiKeySet ? '已配置' : '未配置'} / OpenAI ${pub.openaiKeySet ? '已配置' : '未配置'} / ChatGPT 订阅 ${pub.chatgptSubLoggedIn ? `已登录（${pub.chatgptSubEmail || '已授权'}）` : '未登录'} / 自定义接口 ${pub.compatReady ? '已配置' : pub.compatKeySet ? '缺少地址或模型' : '未配置'}`,
+    ...(pub.compatBaseUrl ? [`自定义接口：${pub.compatBaseUrl} · 封面 ${pub.compatCoverSize || '不传尺寸'} · 插图 ${pub.compatInlineSize || '不传尺寸'} · 图生图 ${pub.compatEdits ? '开' : '关'}`] : []),
     `公众号草稿箱：${pub.mp.appId ? `${pub.mp.name ? `${pub.mp.name} · ` : ''}${pub.mp.appId}（AppSecret ${pub.mp.appSecretSet ? '已配置' : '未配置'}）` : '未配置'}`,
   ].join('\n')
 }
@@ -955,6 +963,13 @@ async function handleSettings(argv, io, secrets) {
       'gemini-base-url': { type: 'string' },
       'openai-key': { type: 'string' },
       'openai-base-url': { type: 'string' },
+      'compat-base-url': { type: 'string' },
+      'compat-key': { type: 'string' },
+      'compat-model': { type: 'string' },
+      'compat-cover-size': { type: 'string' },
+      'compat-inline-size': { type: 'string' },
+      'compat-edits': { type: 'string' },
+      'compat-extra-body': { type: 'string' },
       'mp-name': { type: 'string' },
       'mp-author': { type: 'string' },
       'mp-app-id': { type: 'string' },
@@ -1001,6 +1016,17 @@ async function handleSettings(argv, io, secrets) {
     if (values['gemini-base-url'] !== undefined) patch.geminiBaseUrl = values['gemini-base-url']
     if (values['openai-key'] !== undefined) patch.openaiKey = values['openai-key']
     if (values['openai-base-url'] !== undefined) patch.openaiBaseUrl = values['openai-base-url']
+    if (values['compat-base-url'] !== undefined) patch.compatBaseUrl = values['compat-base-url']
+    if (values['compat-key'] !== undefined) patch.compatKey = values['compat-key']
+    if (values['compat-model'] !== undefined) patch.compatModel = values['compat-model']
+    if (values['compat-cover-size'] !== undefined) patch.compatCoverSize = values['compat-cover-size']
+    if (values['compat-inline-size'] !== undefined) patch.compatInlineSize = values['compat-inline-size']
+    if (values['compat-extra-body'] !== undefined) patch.compatExtraBody = values['compat-extra-body']
+    if (values['compat-edits'] !== undefined) {
+      const flag = values['compat-edits'].trim().toLowerCase()
+      if (!['on', 'off'].includes(flag)) throw new UsageError('--compat-edits 只能是 on 或 off。')
+      patch.compatEdits = flag === 'on'
+    }
     if (values['preflight-words'] !== undefined) {
       patch.preflightWords = values['preflight-words'].trim()
         ? values['preflight-words'].split(/[,，\n]/).map(s => s.trim()).filter(Boolean)

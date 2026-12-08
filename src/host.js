@@ -82,7 +82,8 @@ import { pdfToText } from './report.js'
 import { extractH2Sections, summarizeH2Subtitles } from './section-subtitles.js'
 import { MAX_BRIEF_FILE_BYTES, readBriefFile } from './brief-file.js'
 import { beginChatGPTSubLogin, disposeChatGPTSubLogin, logoutChatGPTSub, readChatGPTSubStatus, testChatGPTSubConnection } from './chatgpt-sub.js'
-import { cacheMpHeadImg, hasImageProviderAuth, readPublicSettings, readSettings, updateSettings } from './settings.js'
+import { listCompatModels } from './compat-models.js'
+import { cacheMpHeadImg, hasImageProviderAuth, imageProviderConfig, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { scheduleTime as parseScheduleTime } from './schedule-time.js'
 import { JsonStore, Store } from './store.js'
 import { createVersionChecker } from './version.js'
@@ -633,7 +634,7 @@ function startCover(deps, article, apiKey, options) {
   if (jobs.has(article.id)) return
   const title = article.title
   const markdown = toMarkdown(article)
-  const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', prebuiltPrompt = null, ...persisted } = options
+  const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', compat = null, prebuiltPrompt = null, ...persisted } = options
   const cleanPrebuilt = typeof prebuiltPrompt === 'string' && prebuiltPrompt.trim() ? prebuiltPrompt.trim() : null
   const { count, style } = persisted
   const record = {
@@ -663,7 +664,7 @@ function startCover(deps, article, apiKey, options) {
         Object.assign(job, { stage: 'generating', index })
         let id
         try {
-          const image = await generateCoverImage(persisted.provider, prompt, { ...persisted, baseUrl, referenceImage: effectiveReferenceImage, apiKey, storeRoot: store.root }, fetchImpl)
+          const image = await generateCoverImage(persisted.provider, prompt, { ...persisted, baseUrl, compat, referenceImage: effectiveReferenceImage, apiKey, storeRoot: store.root }, fetchImpl)
           job.stage = 'saving'
           id = await saveCover(store.root, image, persisted.format)
         } catch (err) {
@@ -802,10 +803,7 @@ function startInlineAnalysis(deps, articleId, blockId) {
 
 function startInlineGeneration(deps, articleId, diagramId, style, styleName, settings) {
   const provider = settings.coverProvider
-  const meta = providerMeta(provider)
-  const model = settings[meta.modelField]
-  const apiKey = meta.keyField ? settings[meta.keyField] : ''
-  const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
+  const { model, apiKey, baseUrl, compat } = imageProviderConfig(settings, provider)
   startInlineJob(deps, articleId, { kind: 'generate', stage: 'generating', diagramId, provider, style }, async () => {
     const diagram = await deps.store.update(state => {
       const article = activeInlineArticle(state, articleId)
@@ -825,6 +823,7 @@ function startInlineGeneration(deps, articleId, diagramId, style, styleName, set
       model,
       apiKey,
       baseUrl,
+      compat,
       skillsDir: join(deps.store.root, 'skills'),
       storeRoot: deps.store.root,
     }, deps.fetchImpl)
@@ -1702,11 +1701,9 @@ export async function route(deps, req, res) {
       const provider = settings.coverProvider
       if (!providerFormats(provider).includes(format)) return json(res, 400, { error: '当前封面提供方只支持 png 格式。' })
       const meta = providerMeta(provider)
-      const apiKey = meta.keyField ? settings[meta.keyField] : ''
-      const model = settings[meta.modelField]
-      const baseUrl = meta.baseUrlField ? settings[meta.baseUrlField] : ''
+      const { apiKey, model, baseUrl, compat } = imageProviderConfig(settings, provider)
       if (!(await hasImageProviderAuth(store.root, settings, provider))) return json(res, 400, { error: meta.missingKeyError })
-      const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(store.root, resolved, settings)
+      const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(store.root, resolved, settings, provider)
       const prebuiltPrompt = hostLabel === 'antigravity' && typeof body.prompt === 'string' && body.prompt.trim()
         ? body.prompt.trim()
         : null
@@ -1719,6 +1716,7 @@ export async function route(deps, req, res) {
         model,
         provider,
         baseUrl,
+        compat,
         referenceImage: referenceKind === 'portrait' ? resolvedRef : null,
         runtimeReferenceImage: referenceKind === 'style' ? resolvedRef : null,
         referenceKind,
@@ -2390,6 +2388,24 @@ export async function route(deps, req, res) {
     case 'chatgpt-sub/test': {
       const result = await testChatGPTSubConnection(store.root)
       return json(res, 200, result)
+    }
+    case 'image-compat/test':
+    case 'image-compat/models': {
+      // 草稿里填了就用草稿值，没填用已保存的；地址同样经过协议校验。
+      const settings = await readSettings(store.root)
+      const pick = (field) => typeof body[field] === 'string' && body[field].trim() ? body[field].trim() : settings[field]
+      const baseUrl = pick('compatBaseUrl')
+      const apiKey = pick('compatKey')
+      if (!baseUrl || !apiKey) throw Object.assign(new Error('请先填写自定义生图接口的地址和 API Key。'), { status: 400 })
+      const result = await listCompatModels({ baseUrl, apiKey, fetchImpl: deps.fetchImpl })
+      if (path === 'image-compat/models') return json(res, 200, result)
+      const model = pick('compatModel')
+      return json(res, 200, {
+        ok: true,
+        count: result.count,
+        unsupported: Boolean(result.unsupported),
+        modelFound: result.unsupported || !model ? null : result.models.includes(model),
+      })
     }
     case 'zhuque/test': {
       // 用一句固定的话试一次，确认密钥和接口地址能用。填了新密钥就试新的，没填就试已保存的。

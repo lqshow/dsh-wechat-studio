@@ -87,6 +87,8 @@ wechat-studio insights summary --range 30 --json
 # 10. 工作区配置（作者/标语/默认排版/服务凭证，不含明文回显）
 wechat-studio settings get --json
 wechat-studio settings set --author "你的公众号名" --slogan "一句话介绍" --style neo --theme forest --json
+# 自定义（OpenAI 兼容 /images/generations）生图接口；尺寸传 "" 表示不传 size，--compat-edits on 才会把参考图发到 /images/edits
+wechat-studio settings set --cover-provider openai-compat --compat-base-url https://example.com/v1 --compat-key "$KEY" --compat-model <model-id> --compat-cover-size 1536x1024 --compat-inline-size 1536x1024 --compat-edits off --json
 
 # 11. 公众号草稿箱推送（支持 --dry-run 本地预检、--bag / --article 商单约束体检，以及环境变量 WECHAT_APP_ID / WECHAT_APP_SECRET）
 wechat-studio draft verify --json

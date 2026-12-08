@@ -1510,3 +1510,65 @@ test('CLI cover 子命令：支持本地自定义封面风格、--prompt-only、
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('CLI：自定义（OpenAI 兼容）生图接口的设置与封面生成', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ws-cli-compat-'))
+  const png = makePngBuffer(94, 40)
+  const secret = 'sk-compat-cli-secret-777'
+  try {
+    const setIo = makeIo()
+    assert.equal(await runCli([
+      'settings', 'set',
+      '--cover-provider', 'openai-compat',
+      '--compat-base-url', 'https://relay.example.com/v1/',
+      '--compat-key', secret,
+      '--compat-model', 'Qwen/Qwen-Image',
+      '--compat-cover-size', '',
+      '--compat-inline-size', '1024x576',
+      '--compat-edits', 'on',
+      '--compat-extra-body', '{"watermark":false}',
+      '--data-dir', dir,
+      '--json',
+    ], setIo), 0)
+    const setOut = setIo.read().out
+    assert.doesNotMatch(setOut, new RegExp(secret))
+    const pub = JSON.parse(setOut).settings
+    assert.equal(pub.coverProvider, 'openai-compat')
+    assert.equal(pub.compatBaseUrl, 'https://relay.example.com/v1')
+    assert.equal(pub.compatModel, 'Qwen/Qwen-Image')
+    assert.equal(pub.compatCoverSize, '')
+    assert.equal(pub.compatInlineSize, '1024x576')
+    assert.equal(pub.compatEdits, true)
+    assert.equal(pub.compatExtraBody, '{"watermark":false}')
+    assert.equal(pub.compatReady, true)
+
+    const humanIo = makeIo()
+    assert.equal(await runCli(['settings', 'get', '--data-dir', dir], humanIo), 0)
+    assert.match(humanIo.read().out, /openai-compat=Qwen\/Qwen-Image/)
+    assert.match(humanIo.read().out, /自定义接口 已配置/)
+
+    const badIo = makeIo()
+    assert.equal(await runCli(['settings', 'set', '--compat-edits', 'maybe', '--data-dir', dir], badIo), 2)
+    assert.match(badIo.read().err, /--compat-edits/)
+
+    const promptPath = join(dir, 'prompt.txt')
+    await writeFile(promptPath, '自定义接口封面提示词', 'utf8')
+    const calls = []
+    const coverIo = makeIo({
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init })
+        return Response.json({ data: [{ b64_json: png.toString('base64') }] })
+      },
+    })
+    assert.equal(await runCli(['cover', '--prompt-file', promptPath, '--data-dir', dir, '--json'], coverIo), 0)
+    assert.equal(calls[0].url, 'https://relay.example.com/v1/images/generations')
+    assert.equal(calls[0].init.headers.authorization, `Bearer ${secret}`)
+    const body = JSON.parse(calls[0].init.body)
+    assert.equal(body.model, 'Qwen/Qwen-Image')
+    assert.equal(body.watermark, false)
+    assert.equal('size' in body, false)
+    assert.doesNotMatch(coverIo.read().out, new RegExp(secret))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

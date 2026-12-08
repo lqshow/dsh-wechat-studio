@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { generateCoverImage } from './cover.js'
-import { INLINE_IMAGE_SIZES } from './cover-options.js'
+import { INLINE_IMAGE_SIZES, acceptsReferenceImage } from './cover-options.js'
 import { STYLE_REFERENCE_DIRECTIVE } from './cover-prompt.js'
 import { readCustomInlineStyleReferenceDataUrl } from './custom-inline-styles.js'
 import { loadInlineStyle } from './inline-skill.js'
@@ -17,17 +17,21 @@ const KIND_PROMPTS = {
   architecture: 'Use a layered or grouped system diagram. Keep module responsibilities short and show the primary data or control flow from top to bottom.',
 }
 
+const TEXT_ONLY_DIAGRAM_DIRECTIVE = 'Draw a fresh 16:9 flat vector explanatory diagram purely from text. Render the title and outline below strictly as diagram text labels, cards, icons, and arrows.'
+const TEXT_ONLY_CONTENT_GUARD = 'Standalone text-to-image diagram task: generate a brand-new 16:9 diagram illustration from scratch. Any action words or media terms below (such as editing, modifying, video, assets, or revision loops) are strictly literal text labels printed inside diagram nodes and arrows — draw the flowchart or diagram itself directly.'
+
 export function buildInlineDiagramPrompt(diagram, selected, { referenceImage = null } = {}) {
   if (!Object.hasOwn(KIND_PROMPTS, diagram?.kind)) throw Object.assign(new Error('插图类型无效。'), { status: 400 })
   return [
-    ...(referenceImage ? [STYLE_REFERENCE_DIRECTIVE] : []),
+    referenceImage ? STYLE_REFERENCE_DIRECTIVE : TEXT_ONLY_DIAGRAM_DIRECTIVE,
     selected.content,
     ...(selected.guidance ? ['STYLE USAGE GUIDANCE:', selected.guidance] : []),
     'Create one 16:9 landscape explanatory diagram. Use large, short Simplified Chinese labels (2–6 characters where possible), established English technical terms only when necessary, and generous clear space around every label.',
     KIND_PROMPTS[diagram.kind],
+    ...(!referenceImage ? [TEXT_ONLY_CONTENT_GUARD] : []),
     `Diagram title: ${String(diagram.title ?? '').replace(/[\r\n]+/g, ' ').slice(0, 60)}`,
-    `Content and relationships supplied by the article:\n${String(diagram.brief ?? '').slice(0, 1500)}`,
-    'Use only facts, nodes, labels and relationships stated above. Do not invent numbers, prices, brands, logos, people, interface screenshots, URLs, file paths, or extra annotations. Do not add decorative paragraphs or a footer slogan. Preserve all diagram edges and labels inside the image without cropping.',
+    `Diagram text labels and steps to visualize:\n${String(diagram.brief ?? '').slice(0, 1500)}`,
+    'Use only facts, nodes, labels and relationships stated above. Do not invent numbers, prices, brands, logos, people, interface screenshots, URLs, file paths, or extra annotations. Do not add decorative paragraphs or a footer slogan. Keep all diagram edges and labels comfortably inside the canvas frame without clipping.',
   ].join('\n\n')
 }
 
@@ -44,18 +48,21 @@ export async function inlineDiagramPrompt(diagram, style, { skillsDir, storeRoot
   return buildInlineDiagramPrompt(diagram, selected, { referenceImage })
 }
 
-export async function generateInlineImage(diagram, { style, provider, model, apiKey, baseUrl = '', skillsDir, storeRoot }, fetchImpl = fetch) {
+export async function generateInlineImage(diagram, { style, provider, model, apiKey, baseUrl = '', compat = null, skillsDir, storeRoot }, fetchImpl = fetch) {
   if (!Object.hasOwn(INLINE_IMAGE_SIZES, provider)) {
     throw Object.assign(new Error('请选择有效的生图提供方。'), { status: 400 })
   }
-  const { selected, referenceImage } = await resolveInlineStyle(style, { skillsDir, storeRoot })
+  const resolved = await resolveInlineStyle(style, { skillsDir, storeRoot })
+  const { selected } = resolved
+  const referenceImage = acceptsReferenceImage(provider, { compatEdits: compat?.edits === true }) ? resolved.referenceImage : null
   const prompt = buildInlineDiagramPrompt(diagram, selected, { referenceImage })
   const options = {
     apiKey, model, referenceImage, format: 'png', resolution: INLINE_IMAGE_SIZES[provider],
     size: INLINE_IMAGE_SIZES[provider], subject: '插图',
     ...(storeRoot ? { storeRoot } : {}),
     ...(baseUrl ? { baseUrl } : {}),
-    ...(provider === 'gemini' ? { aspectRatio: '16:9' } : {}),
+    ...(compat ? { compat } : {}),
+    ...(provider === 'gemini' || compat ? { aspectRatio: '16:9' } : {}),
   }
   return generateCoverImage(provider, prompt, options, fetchImpl)
 }

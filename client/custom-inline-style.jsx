@@ -628,7 +628,7 @@ export function CustomInlineStyleWizard() {
                   </div>
                   {settings && !keyReady ? (
                     <p className="ws-ccw-callout is-warn" role="status">
-                      {providerInfo?.authMode === 'subscription' ? '当前生图提供方尚未登录 ChatGPT 订阅账号。' : '当前生图提供方尚未配置 API Key。'}
+                      {providerInfo?.authMode === 'subscription' ? '当前生图提供方尚未登录 ChatGPT 订阅账号。' : providerInfo?.freeModel ? '自定义生图接口还没配置完整（地址、模型和 API Key）。' : '当前生图提供方尚未配置 API Key。'}
                       <button type="button" className="ws-link" onClick={() => setState({ dialog: 'settings', settingsPage: 'cover' })}>去设置</button>
                     </p>
                   ) : null}

@@ -160,7 +160,7 @@ export function CustomCoverStyleWizard() {
   const coverStyles = useStudio(s => s.coverStyles)
   const currentArticle = useStudio(s => s.data?.current)
   const settings = useStudio(s => s.settings)
-  const fixedResolution = settings?.coverProvider === 'chatgpt-sub'
+  const fixedResolution = settings?.coverProvider === 'chatgpt-sub' || settings?.coverProvider === 'openai-compat'
 
   const mode = wizard?.mode ?? 'create'
   const styleId = wizard?.styleId ?? null
@@ -711,7 +711,7 @@ export function CustomCoverStyleWizard() {
                     </button>
                   </div>
                   {fixedResolution ? (
-                    <p className="ws-ccw-stage-note">ChatGPT 订阅通道的输出尺寸由服务端决定，不支持手动切换分辨率。</p>
+                    <p className="ws-ccw-stage-note">{settings?.coverProvider === 'openai-compat' ? '自定义接口按设置里的封面尺寸出图，不支持在这里切换分辨率。' : 'ChatGPT 订阅通道的输出尺寸由服务端决定，不支持手动切换分辨率。'}</p>
                   ) : null}
                 </div>
 

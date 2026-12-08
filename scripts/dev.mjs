@@ -250,6 +250,8 @@ const fetchImpl = async (url, init) => {
   if (url === 'https://api.cloudinary.com/v1_1/demo/image/upload') {
     return Response.json({ secure_url: 'https://res.cloudinary.com/demo/image/upload/v1/inline-demo.png' })
   }
+  // 自定义生图接口指向本机时走真实网络，方便配合本地兼容服务联调。
+  if (/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url)) return fetch(url, init)
   if (init.headers?.authorization === 'Bearer bad') return send(401, { error: { message: 'invalid api key' } })
   const lines = JSON.parse(init.body).text.split('\n').filter(line => line.trim())
   const segment_labels = lines.map((text, order) => ({ text, order, label: text.includes('不仅') ? 1 : text.includes('值得一提') ? 2 : 0, conf: text.includes('不仅') ? 0.97 : text.includes('值得一提') ? 0.71 : 0.9 }))

@@ -14,7 +14,7 @@
 
 - Node.js >=20, zero new third-party runtime dependencies in `package.json`.
 - OAuth credentials live exclusively in `<dataDir>/chatgpt-sub-auth.json` (permission `0600`); login, logout, and token refresh MUST NOT modify `settings.json` or any API Key / default provider.
-- Do NOT read or share OAuth files from `dsh-image-gen` or Codex CLI (prevents refresh-token rotation conflicts).
+- Do NOT read or share OAuth files from other apps or Codex CLI (prevents refresh-token rotation conflicts).
 - Never return `accessToken`, `refreshToken`, or `accountId` in HTTP responses, `publicSettings`, or error messages; redact all secrets in error formatting.
 - Fixed Codex OAuth constants: client id `app_EMoamEEZ73f0CkXaXp7hrann`, redirect URI `http://localhost:1455/auth/callback`, authorize URL `https://auth.openai.com/oauth/authorize`, token URL `https://auth.openai.com/oauth/token`, generations URL `https://chatgpt.com/backend-api/codex/images/generations`, edits URL `https://chatgpt.com/backend-api/codex/images/edits`, fixed model `gpt-image-2.6-flare`.
 - No new CLI login/logout subcommand (`wechat-studio settings get` displays subscription login state; `wechat-studio cover` reuses workspace login state).
@@ -152,7 +152,7 @@ Expected: FAIL with module not found (`src/chatgpt-sub.js`).
 Key implementation details:
 - Loopback server: bind dual-stack (`server.listen(port)` where `port === 0` supports ephemeral test ports and `1455` is the default from `CODEX_REDIRECT_URI`), await `'listening'` before returning `{ url, port: server.address().port, done }`; guard `remoteAddress` against `new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])`; track active server in module-level `activeLoopback` and close it before binding a new one; on `EADDRINUSE` throw `Object.assign(new Error(\`端口 ${port} 已被其他登录流程占用，请关闭正在进行的授权窗口或稍后重试。\`), { status: 409, code: 'OAUTH_PORT_BUSY' })`.
 - Refresh single-flight: maintain `refreshLocks = new Map()` keyed by resolved `root`; inside the lock, acquire `withFileLock(join(root, 'chatgpt-sub-auth.json.lock'), ...)`, re-read disk blob, skip network refresh if `!forceRefresh && blob.expiresAt - 60_000 > now()`, otherwise call `CODEX_TOKEN` with `grant_type=refresh_token`, merge old `refreshToken`/`accountId`/`email`/`label` when missing, and `writeJsonAtomic` (which uses mode `0o600`).
-- Callback HTML: return bilingual Chinese/English success and failure HTML pages (failure page includes TUN proxy hint matching `dsh-image-gen`), escaping `email` against XSS.
+- Callback HTML: return bilingual Chinese/English success and failure HTML pages (failure page includes a TUN proxy hint), escaping `email` against XSS.
 - In `src/settings.js`: export `readPublicSettings(root, settings = null)` and `hasImageProviderAuth(root, settings, provider = settings?.coverProvider, env = null)` (for `authMode === 'subscription'` check `(await readChatGPTSubStatus(root)).loggedIn`; for API-key providers check `Boolean(String((env && meta.envKey ? env[meta.envKey] : undefined) ?? settings?.[meta.keyField] ?? '').trim())`).
 
 - [ ] **Step 4: Run tests to verify they pass**

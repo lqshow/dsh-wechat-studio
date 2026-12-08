@@ -250,7 +250,7 @@ function GenerateDialog({ article, diagram, onClose }) {
       <div className="ws-dialog-foot ws-inline-generate-foot">
         <div className="ws-inline-generate-meta">
           {settings && !keyReady
-            ? <p className="ws-warn">{meta?.authMode === 'subscription' ? '当前提供方尚未登录 ChatGPT 订阅账号。' : '当前提供方还没有 API Key。'}<button type="button" className="ws-link" onClick={() => openSettings('cover')}>去设置</button></p>
+            ? <p className="ws-warn">{meta?.authMode === 'subscription' ? '当前提供方尚未登录 ChatGPT 订阅账号。' : meta?.freeModel ? '自定义生图接口还没配置完整（地址、模型和 API Key）。' : '当前提供方还没有 API Key。'}<button type="button" className="ws-link" onClick={() => openSettings('cover')}>去设置</button></p>
             : settings
               ? <p className="ws-muted ws-small">{IMAGE_PROVIDERS[provider]} · {modelName} · 16:9 PNG · 仅生成一张，不修改正文</p>
               : <p className="ws-shimmer ws-small">正在读取生图设置…</p>}
