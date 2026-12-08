@@ -11,7 +11,8 @@ import { generateCompatCover, generateCoverImage, normalizeCompatBaseUrl } from 
 import { resolveCoverReferenceImage } from '../src/custom-cover-styles.js'
 import { saveCustomInlineStyle } from '../src/custom-inline-styles.js'
 import { generateInlineImage } from '../src/inline-assets.js'
-import { libraryImageOptions } from '../src/library-jobs.js'
+import { addAssetRecord, libraryStoreFor, saveLibraryFile } from '../src/image-library.js'
+import { libraryImageOptions, listLibraryJobs, startLibraryEdit } from '../src/library-jobs.js'
 import { hasImageProviderAuth, imageProviderConfig, publicSettings, readSettings, updateSettings } from '../src/settings.js'
 import { setupLibrary } from './library-routes.test.js'
 
@@ -293,7 +294,10 @@ test('generateCompatCover：WebP、异步任务、HTML、HTTP 错误文案且不
     [() => jsonRes({ error: { message: 'model not found' } }, 404), /404/],
     [() => jsonRes({ error: { message: 'slow down' } }, 429), /限流|余额/],
     [() => jsonRes({ error: { message: `invalid size Bearer ${COMPAT.compatKey}` } }, 400), /HTTP 400.*invalid size/],
-    [() => jsonRes({ data: [] }), /未返回/],
+    [() => jsonRes({ data: [] }), /未返回.*"data":\[\]/],
+    [() => jsonRes({ error: { message: `safety blocked ${COMPAT.compatKey}` } }, 200), /未返回.*原因：safety blocked/],
+    [() => jsonRes({ code: 500, msg: 'upstream busy' }, 200), /未返回.*原因：upstream busy/],
+    [() => new Response('plain error text', { status: 200, headers: { 'content-type': 'text/plain' } }), /不是 JSON.*plain error text/],
   ]
   for (const [responder, pattern] of cases) {
     const { fetchImpl } = recorder(responder)
@@ -303,6 +307,20 @@ test('generateCompatCover：WebP、异步任务、HTML、HTTP 错误文案且不
       return true
     })
   }
+
+  // Also supports nested image_url.url / output.results and surfaces text body when image URL returns non-image bytes
+  const nestedObj = recorder(url => url.endsWith('/images/generations')
+    ? jsonRes({ data: [{ image_url: { url: 'https://cdn.example.net/ok.png' } }] })
+    : new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } }))
+  assert.equal((await generateCompatCover('p', compatOptions(), nestedObj.fetchImpl)).toString('hex', 0, 4), '89504e47')
+
+  const badImgUrl = recorder(url => url.endsWith('/images/generations')
+    ? jsonRes({ data: [{ url: 'https://cdn.example.net/broken.png' }] })
+    : new Response('{"error":"expired link"}', { status: 200, headers: { 'content-type': 'application/json' } }))
+  await assert.rejects(
+    generateCompatCover('p', compatOptions(), badImgUrl.fetchImpl),
+    /无法解析.*expired link/,
+  )
 })
 
 test('generateCompatCover：经 generateCoverImage 分发并转换 JPEG', async () => {
@@ -418,4 +436,63 @@ test('image-compat 路由：测试连接与拉取模型', async () => {
   const broken = await request('image-compat/models', {})
   assert.equal(broken.status, 502)
   assert.ok(!broken.body.error.includes(COMPAT.compatKey))
+})
+
+test('generateCompatCover: surfaces non-standard JSON error bodies on HTTP 500 with key redaction', async () => {
+  const token = COMPAT.compatKey
+  const cases = [
+    [{ msg: `渠道负载已满 ${token}` }, /渠道负载已满/],
+    [{ error: { code: 'upstream_timeout', type: 'server_error' } }, /upstream_timeout/],
+    [{ err: 'channel_busy' }, /channel_busy/],
+  ]
+  for (const [payload, pattern] of cases) {
+    await assert.rejects(
+      () => generateCompatCover('test', { apiKey: token, model: COMPAT.compatModel, baseUrl: COMPAT.compatBaseUrl, subject: '图片' }, async () => jsonRes(payload, 500)),
+      err => {
+        assert.match(err.message, /HTTP 500/)
+        assert.match(err.message, pattern)
+        assert.ok(!err.message.includes(token))
+        return true
+      },
+    )
+  }
+  await assert.rejects(
+    () => generateCompatCover('test', { apiKey: token, model: COMPAT.compatModel, baseUrl: COMPAT.compatBaseUrl, subject: '图片' }, async () => jsonRes({}, 500)),
+    /HTTP 500），请重试。/,
+  )
+})
+
+test('startLibraryEdit: enforces compat edits flag and forwards compat options to /images/edits', async () => {
+  const lib = await setupLibrary()
+  const { store } = lib
+  const samplePng = makePng(4, 4)
+  const file = await saveLibraryFile(store.root, samplePng)
+  const rec = await libraryStoreFor(store).update(s => addAssetRecord(s, { file, origin: 'upload', prompt: 'ref' }))
+  const ref = { kind: 'asset', assetId: rec.id }
+
+  await updateSettings(store.root, { coverProvider: 'openai-compat', ...COMPAT, compatEdits: false })
+  await assert.rejects(
+    () => startLibraryEdit({ store, fetchImpl: async () => { throw new Error('unexpected') } }, { mode: 'rewrite', ref, instruction: '换暖色调' }),
+    err => err.status === 400 && /未开启图生图/.test(err.message),
+  )
+
+  await updateSettings(store.root, { coverProvider: 'openai-compat', ...COMPAT, compatEdits: true, compatInlineSize: '1536x1024' })
+  const calls = []
+  const job = await startLibraryEdit({
+    store,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init })
+      return jsonRes({ data: [{ b64_json: samplePng.toString('base64') }] })
+    },
+  }, { mode: 'rewrite', ref, instruction: '换暖色调' })
+
+  for (let i = 0; i < 40; i++) {
+    const cur = listLibraryJobs(store).find(j => j.id === job.id)
+    if (cur && cur.status !== 'running') break
+    await new Promise(r => setTimeout(r, 15))
+  }
+  const done = listLibraryJobs(store).find(j => j.id === job.id)
+  assert.equal(done.status, 'succeeded', done.errors.join('; '))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, `${COMPAT.compatBaseUrl}/images/edits`)
 })

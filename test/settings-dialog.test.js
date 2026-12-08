@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  buildCompatModelCatalog,
   buildSettingsPatch,
   computeDirtyPages,
   computeReadinessSummary,
   countFixedLines,
+  coverProviderMode,
+  describeCoverSelectionStatus,
   firstDisplayChar,
+  groupCoverProviders,
+  highlightModelText,
+  parseCompatModelId,
   parsePreflightTerms,
+  pickCoverProviderForMode,
   resolveBrandPreview,
 } from '../client/settings-dialog-model.js'
 
@@ -253,4 +260,134 @@ test('openai-compat: free-form model, compat fields, readiness and patch', () =>
   assert.equal(patch.compatInlineSize, '')
   assert.equal(patch.compatEdits, true)
   assert.equal(patch.compatExtraBody, '{"watermark":false}')
+})
+
+test('compat model catalog: parses vendor/name, ranks OpenAI & compat image models above Gemini, auto-expands search, and highlights hits', () => {
+  const parsed = parseCompatModelId('google/gemini-2.5-flash-image')
+  assert.deepEqual(parsed, {
+    id: 'google/gemini-2.5-flash-image',
+    vendor: 'google',
+    name: 'gemini-2.5-flash-image',
+    monogram: 'G',
+    isImage: true,
+    compatTier: 'gemini-image',
+    compatRank: 2,
+  })
+  assert.equal(parseCompatModelId('gpt-image-2').vendor, '')
+  assert.equal(parseCompatModelId('gpt-image-2').monogram, 'G')
+  assert.equal(parseCompatModelId('gpt-image-2').compatTier, 'openai-image')
+  assert.equal(parseCompatModelId('Qwen/Qwen-Image').compatTier, 'compat-image')
+
+  const sample = [
+    'google/gemini-2.5-flash-image',
+    'openai/gpt-image-2',
+    'Qwen/Qwen-Image',
+    'google/gemini-3-pro-image',
+    'deepseek-ai/deepseek-v3.2',
+    'anthropic/claude-sonnet-4.6',
+    'qwen/qwen3.6-plus',
+  ]
+
+  // Default auto scope lands on 推荐生图 with OpenAI > compat > Gemini ranking
+  const initial = buildCompatModelCatalog(sample, { selectedValue: 'openai/gpt-image-2' })
+  assert.equal(initial.effectiveScope, 'image')
+  assert.equal(initial.totalCount, 7)
+  assert.equal(initial.imageCount, 4)
+  assert.equal(initial.matchedCount, 4)
+  assert.deepEqual(initial.flatItems.map(i => i.id), [
+    'openai/gpt-image-2',
+    'Qwen/Qwen-Image',
+    'google/gemini-2.5-flash-image',
+    'google/gemini-3-pro-image',
+  ])
+  assert.deepEqual(initial.vendors.map(v => v.id), ['openai', 'Qwen', 'google'])
+  assert.equal(initial.flatItems.find(item => item.id === 'openai/gpt-image-2')?.isSelected, true)
+
+  // Searching a non-image model while in image scope auto-expands to all models
+  const expanded = buildCompatModelCatalog(sample, { scope: 'image', query: 'deepseek v3' })
+  assert.equal(expanded.effectiveScope, 'all')
+  assert.equal(expanded.autoExpandedToAll, true)
+  assert.deepEqual(expanded.flatItems.map(i => i.id), ['deepseek-ai/deepseek-v3.2'])
+
+  // All scope groups image models and other models into two labeled sections
+  const allView = buildCompatModelCatalog(sample, { scope: 'all' })
+  assert.deepEqual(allView.sections.map(s => s.id), ['image', 'other'])
+  assert.equal(allView.sections[0].items.length, 4)
+  assert.equal(allView.sections[1].items.length, 3)
+
+  // Highlighting splits overlapping/multiple tokens cleanly
+  assert.deepEqual(highlightModelText('gemini-2.5-flash-image', ['flash', 'img']), [
+    { text: 'gemini-2.5-', hit: false },
+    { text: 'flash', hit: true },
+    { text: '-image', hit: false },
+  ])
+})
+
+test('cover provider mode grouping & memory-aware mode switching', () => {
+  assert.equal(coverProviderMode('ark'), 'api')
+  assert.equal(coverProviderMode('bailian'), 'api')
+  assert.equal(coverProviderMode('openai'), 'api')
+  assert.equal(coverProviderMode('chatgpt-sub'), 'subscription')
+  assert.equal(coverProviderMode('openai-compat'), 'custom')
+
+  const groups = groupCoverProviders()
+  assert.deepEqual(groups.api.map(item => item.id), ['ark', 'bailian', 'minimax', 'gemini', 'openai'])
+  assert.deepEqual(groups.subscription.map(item => item.id), ['chatgpt-sub'])
+  assert.deepEqual(groups.custom.map(item => item.id), ['openai-compat'])
+
+  // Priority: remembered in session > saved coverProvider in mode > first ready provider in mode > first provider
+  const bailianReadySettings = { ...BASE_SETTINGS, coverProvider: 'chatgpt-sub', arkKeySet: false, bailianKeySet: true }
+  assert.equal(pickCoverProviderForMode('api', { settings: bailianReadySettings }), 'bailian')
+  assert.equal(pickCoverProviderForMode('api', { settings: bailianReadySettings, lastByMode: { api: 'openai' } }), 'openai')
+  assert.equal(pickCoverProviderForMode('api', { settings: { ...BASE_SETTINGS, coverProvider: 'minimax', arkKeySet: true } }), 'minimax')
+  assert.equal(pickCoverProviderForMode('api', { settings: { ...BASE_SETTINGS, coverProvider: 'openai-compat', arkKeySet: false } }), 'ark')
+  assert.equal(pickCoverProviderForMode('subscription', { settings: BASE_SETTINGS }), 'chatgpt-sub')
+  assert.equal(pickCoverProviderForMode('custom', { settings: BASE_SETTINGS }), 'openai-compat')
+})
+
+test('describeCoverSelectionStatus: clearly distinguishes active saved model vs pending switch vs missing auth', () => {
+  const minimaxSaved = {
+    ...BASE_SETTINGS,
+    coverProvider: 'minimax',
+    minimaxKeySet: true,
+    minimaxModel: 'MiniMax-H3-Image-Highspeed',
+    bailianKeySet: true,
+    bailianModel: 'qwen-image-3.0-pro',
+    chatgptSubLoggedIn: false,
+    chatgptSubModel: 'gpt-image-2.6-flare',
+  }
+
+  // Saved & ready strips redundant vendor prefix cleanly
+  assert.deepEqual(
+    describeCoverSelectionStatus(minimaxSaved, { providerId: 'minimax', modelId: 'MiniMax-H3-Image-Highspeed' }),
+    { tone: 'ok', label: '当前生效：MiniMax · H3 Image Highspeed' },
+  )
+
+  // Within-vendor model change shows pending activation
+  assert.deepEqual(
+    describeCoverSelectionStatus(minimaxSaved, { providerId: 'minimax', modelId: 'MiniMax-H3-Image' }),
+    { tone: 'pending', label: '保存后生效：MiniMax · H3 Image' },
+  )
+
+  // Switching to another ready provider shows exact target
+  assert.deepEqual(
+    describeCoverSelectionStatus(minimaxSaved, { providerId: 'bailian', modelId: 'qwen-image-3.0-pro' }),
+    { tone: 'pending', label: '保存后生效：阿里云百炼 · Qwen-Image 3.0 Pro' },
+  )
+
+  // Switching to an unconfigured provider warns about missing key until a draft key is entered
+  assert.deepEqual(
+    describeCoverSelectionStatus(minimaxSaved, { providerId: 'openai', modelId: 'gpt-image-2.6-sunburst' }),
+    { tone: 'pending', label: '保存后生效：OpenAI · GPT Image 2.6 Sunburst（待填密钥）' },
+  )
+  assert.deepEqual(
+    describeCoverSelectionStatus(minimaxSaved, { providerId: 'openai', modelId: 'gpt-image-2.6-sunburst', draftKey: 'sk-test' }),
+    { tone: 'pending', label: '保存后生效：OpenAI · GPT Image 2.6 Sunburst' },
+  )
+
+  // Saved unready provider clearly shows current selection + missing auth
+  assert.deepEqual(
+    describeCoverSelectionStatus({ ...minimaxSaved, coverProvider: 'chatgpt-sub' }, { providerId: 'chatgpt-sub' }),
+    { tone: 'muted', label: '当前选中：ChatGPT 订阅 · GPT Image 2.6 Flare · 未登录' },
+  )
 })

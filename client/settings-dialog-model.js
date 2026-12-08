@@ -1,10 +1,96 @@
 // 设置弹窗的纯视图模型：就绪度统计、跨页未保存检测、品牌样张回退、规则计数与保存补丁构造。
 // 不依赖 React 或浏览器 DOM，供单测直接验证；默认值与清洗规则直接复用 src/ 共用模块。
-import { COVER_PROVIDERS, providerMeta } from '../src/cover-options.js'
+import { COVER_PROVIDERS, modelsFor, providerMeta } from '../src/cover-options.js'
 import { DEFAULT_PERSONA } from '../src/cover-persona.js'
 import { cleanFixedLines, cleanPreflightWords, DEFAULT_BRAND, firstDisplayChar } from '../src/settings-shared.js'
 
 export { firstDisplayChar }
+
+export function coverProviderMode(providerId) {
+  const meta = providerMeta(providerId)
+  if (meta.authMode === 'subscription') return 'subscription'
+  if (meta.freeModel) return 'custom'
+  return 'api'
+}
+
+export function groupCoverProviders() {
+  const api = []
+  const subscription = []
+  const custom = []
+  for (const item of COVER_PROVIDERS) {
+    const mode = coverProviderMode(item.id)
+    if (mode === 'subscription') subscription.push(item)
+    else if (mode === 'custom') custom.push(item)
+    else api.push(item)
+  }
+  return { api, subscription, custom }
+}
+
+export function pickCoverProviderForMode(mode, { settings = null, lastByMode = {} } = {}) {
+  const groups = groupCoverProviders()
+  const list = groups[mode] ?? groups.api
+  if (!list.length) return COVER_PROVIDERS[0]?.id ?? 'ark'
+  const remembered = lastByMode?.[mode]
+  if (remembered && list.some(item => item.id === remembered)) return remembered
+  const saved = settings?.coverProvider
+  if (saved && list.some(item => item.id === saved)) return saved
+  const firstReady = list.find(item => Boolean(settings?.[providerMeta(item.id).keySetField]))
+  return firstReady?.id ?? list[0].id
+}
+
+export function describeCoverSelectionStatus(settings, {
+  providerId = null,
+  modelId = null,
+  draftKey = '',
+  draftBaseUrl = '',
+} = {}) {
+  if (!settings) return { tone: 'muted', label: '' }
+  const activeId = providerId ?? settings.coverProvider
+  const meta = providerMeta(activeId)
+  const rawSavedModel = String(settings[meta.modelField] ?? '').trim()
+  const rawCurrentModel = String(modelId ?? settings[meta.modelField] ?? '').trim()
+  const effectiveModel = meta.fixedModel ? rawSavedModel : rawCurrentModel
+
+  const matchedModel = modelsFor(activeId).find(item => item.id === effectiveModel)
+  let modelLabel = matchedModel?.name ?? effectiveModel
+  if (modelLabel && !meta.freeModel && modelLabel.toLowerCase().startsWith(`${meta.name.toLowerCase()} `)) {
+    modelLabel = modelLabel.slice(meta.name.length + 1).trim()
+  }
+
+  const providerLabel = meta.freeModel ? '自定义接口' : meta.name
+  const target = modelLabel ? `${providerLabel} · ${modelLabel}` : providerLabel
+
+  let willBeReady = Boolean(settings[meta.keySetField])
+  if (!willBeReady) {
+    if (meta.freeModel) {
+      const hasUrl = Boolean(String(draftBaseUrl || settings.compatBaseUrl || '').trim())
+      const hasKey = Boolean(String(draftKey || '').trim() || settings.compatKeySet)
+      willBeReady = Boolean(hasUrl && hasKey && effectiveModel)
+    } else if (meta.keyField) {
+      willBeReady = Boolean(String(draftKey || '').trim())
+    }
+  }
+
+  const missingLabel = meta.authMode === 'subscription'
+    ? '未登录'
+    : meta.freeModel
+      ? '待完善'
+      : '待填密钥'
+
+  const selectionChanged = activeId !== settings.coverProvider
+    || (!meta.fixedModel && effectiveModel !== rawSavedModel)
+
+  if (selectionChanged) {
+    return {
+      tone: 'pending',
+      label: willBeReady ? `保存后生效：${target}` : `保存后生效：${target}（${missingLabel}）`,
+    }
+  }
+  if (willBeReady) {
+    return { tone: 'ok', label: `当前生效：${target}` }
+  }
+  return { tone: 'muted', label: `当前选中：${target} · ${missingLabel}` }
+}
 
 export function parsePreflightTerms(text) {
   return cleanPreflightWords(String(text || '').split('\n')) ?? []
@@ -183,4 +269,174 @@ export function buildSettingsPatch(settings, draft) {
   out.mp = { ...(draft.mp ?? {}) }
   if (out.mp.appSecret === '') delete out.mp.appSecret
   return out
+}
+
+const COMPAT_IMAGE_MODEL_HINT = /image|img|flux|seedream|qwen-image|wan|kolors|sd|dall|kontext|imagen|cogview|hidream/i
+const COMPAT_OPENAI_MODEL_HINT = /^(?:openai\/|gpt-image|dall-e)/i
+const COMPAT_GEMINI_MODEL_HINT = /(?:^|\/)gemini\b/i
+
+export function isCompatImageModel(id) {
+  return COMPAT_IMAGE_MODEL_HINT.test(String(id ?? ''))
+}
+
+export function parseCompatModelId(rawId) {
+  const id = String(rawId ?? '').trim()
+  const slash = id.indexOf('/')
+  const vendor = slash > 0 ? id.slice(0, slash) : ''
+  const name = slash > 0 ? id.slice(slash + 1) : id
+  const monogramSource = vendor || name
+  const alpha = monogramSource.match(/[A-Za-z0-9]/)
+  const monogram = alpha ? alpha[0].toUpperCase() : firstDisplayChar(monogramSource, 'M').toUpperCase()
+  const isImage = isCompatImageModel(id)
+  const isOpenAI = COMPAT_OPENAI_MODEL_HINT.test(id)
+  const isGemini = COMPAT_GEMINI_MODEL_HINT.test(id)
+  // 排序优先级：OpenAI 原生生图(0) > 其他 OpenAI 兼容生图(1) > Gemini 生图(2，易不兼容 /images/edits) > 非生图模型(3)
+  const compatTier = isImage
+    ? (isOpenAI ? 'openai-image' : isGemini ? 'gemini-image' : 'compat-image')
+    : 'other'
+  const compatRank = compatTier === 'openai-image' ? 0 : compatTier === 'compat-image' ? 1 : compatTier === 'gemini-image' ? 2 : 3
+  return {
+    id,
+    vendor,
+    name: name || id,
+    monogram,
+    isImage,
+    compatTier,
+    compatRank,
+  }
+}
+
+export function buildCompatModelCatalog(models = [], { query = '', scope = 'auto', vendor = 'all', selectedValue = '' } = {}) {
+  const selectedNorm = String(selectedValue ?? '').trim().toLowerCase()
+  const unique = []
+  const seen = new Set()
+  for (const raw of models ?? []) {
+    const id = String(raw ?? '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const parsed = parseCompatModelId(id)
+    unique.push({
+      ...parsed,
+      isSelected: Boolean(selectedNorm && id.toLowerCase() === selectedNorm),
+    })
+  }
+
+  // 稳定按兼容层级排序，同层级内保持服务端原始顺序
+  unique.sort((a, b) => a.compatRank - b.compatRank)
+
+  const totalCount = unique.length
+  const imageModels = unique.filter(item => item.isImage)
+  const imageCount = imageModels.length
+  const tokens = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const matchesQuery = item => {
+    if (!tokens.length) return true
+    const hay = item.id.toLowerCase()
+    return tokens.every(token => hay.includes(token))
+  }
+
+  const requestedScope = scope === 'auto'
+    ? (imageCount > 0 ? 'image' : 'all')
+    : (scope === 'image' && imageCount === 0 ? 'all' : scope)
+
+  let effectiveScope = requestedScope
+  let autoExpandedToAll = false
+  let scopePool = effectiveScope === 'image' ? imageModels : unique
+
+  if (tokens.length && effectiveScope === 'image') {
+    const inImageHits = scopePool.filter(matchesQuery)
+    if (!inImageHits.length && unique.some(matchesQuery)) {
+      effectiveScope = 'all'
+      autoExpandedToAll = true
+      scopePool = unique
+    }
+  }
+
+  const vendorMap = new Map()
+  for (const item of scopePool) {
+    if (!item.vendor) continue
+    const entry = vendorMap.get(item.vendor) ?? { id: item.vendor, count: 0, preferredImageCount: 0, imageCount: 0 }
+    entry.count += 1
+    if (item.isImage) entry.imageCount += 1
+    if (item.compatRank <= 1) entry.preferredImageCount += 1
+    vendorMap.set(item.vendor, entry)
+  }
+  const vendorList = [...vendorMap.values()].sort((a, b) => (
+    (b.preferredImageCount > 0) - (a.preferredImageCount > 0)
+    || (b.imageCount > 0) - (a.imageCount > 0)
+    || b.count - a.count
+    || a.id.localeCompare(b.id)
+  ))
+  const vendors = vendorList.length >= 2 ? vendorList : []
+  const effectiveVendor = vendor !== 'all' && vendors.some(v => v.id === vendor) ? vendor : 'all'
+
+  const filtered = scopePool.filter(item => (
+    (effectiveVendor === 'all' || item.vendor === effectiveVendor)
+    && matchesQuery(item)
+  ))
+
+  const sections = []
+  if (effectiveScope === 'all' && effectiveVendor === 'all') {
+    const imgItems = filtered.filter(item => item.isImage)
+    const otherItems = filtered.filter(item => !item.isImage)
+    if (imgItems.length && otherItems.length) {
+      sections.push({ id: 'image', label: '推荐生图模型', items: imgItems })
+      sections.push({ id: 'other', label: '其他可用模型', items: otherItems })
+    } else if (filtered.length) {
+      sections.push({ id: 'flat', label: '', items: filtered })
+    }
+  } else if (filtered.length) {
+    sections.push({ id: 'flat', label: '', items: filtered })
+  }
+
+  const trimmedQuery = String(query ?? '').trim()
+  const hasExactMatch = Boolean(trimmedQuery && unique.some(item => item.id.toLowerCase() === trimmedQuery.toLowerCase()))
+
+  return {
+    totalCount,
+    imageCount,
+    matchedCount: filtered.length,
+    effectiveScope,
+    autoExpandedToAll,
+    vendors,
+    effectiveVendor,
+    sections,
+    flatItems: sections.flatMap(sec => sec.items),
+    tokens,
+    showCustomOption: Boolean(trimmedQuery && !hasExactMatch),
+    customValue: trimmedQuery,
+  }
+}
+
+export function highlightModelText(text, tokens = []) {
+  const raw = String(text ?? '')
+  const cleanTokens = [...new Set((tokens ?? []).map(t => String(t ?? '').trim().toLowerCase()).filter(Boolean))]
+  if (!raw || !cleanTokens.length) return [{ text: raw, hit: false }]
+  const lower = raw.toLowerCase()
+  const ranges = []
+  for (const token of cleanTokens) {
+    let idx = 0
+    while ((idx = lower.indexOf(token, idx)) !== -1) {
+      ranges.push([idx, idx + token.length])
+      idx += token.length
+    }
+  }
+  if (!ranges.length) return [{ text: raw, hit: false }]
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1])
+  const merged = []
+  for (const [start, end] of ranges) {
+    if (!merged.length || start > merged[merged.length - 1][1]) {
+      merged.push([start, end])
+    } else if (end > merged[merged.length - 1][1]) {
+      merged[merged.length - 1][1] = end
+    }
+  }
+  const parts = []
+  let cursor = 0
+  for (const [start, end] of merged) {
+    if (start > cursor) parts.push({ text: raw.slice(cursor, start), hit: false })
+    parts.push({ text: raw.slice(start, end), hit: true })
+    cursor = end
+  }
+  if (cursor < raw.length) parts.push({ text: raw.slice(cursor), hit: false })
+  return parts
 }

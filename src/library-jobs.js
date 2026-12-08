@@ -198,6 +198,9 @@ export async function startLibraryEdit(deps, body) {
     mask = Buffer.from(match[1], 'base64')
   }
   const provider = await resolveImageProvider(store.root)
+  if (!provider.acceptsReference) {
+    throw Object.assign(new Error('当前自定义生图接口未开启图生图，不能基于参考图生成或精修。可以在「设置 → 生图模型」里开启（需要该服务支持 /images/edits）。'), { status: 400 })
+  }
   const libraryStore = libraryStoreFor(store)
   const [state, library] = await Promise.all([store.read(), libraryStore.read()])
   const original = await readRefImage({ root: store.root, articles: state.articles, library, fetchImpl }, body.ref)
@@ -218,6 +221,7 @@ export async function startLibraryEdit(deps, body) {
   const options = {
     ...libraryImageOptions(provider.provider, job.aspect),
     apiKey: provider.apiKey, model: provider.model, baseUrl: provider.baseUrl,
+    ...(provider.compat ? { compat: provider.compat } : {}),
     format: 'png', referenceImage: toDataUrl(reference), storeRoot: store.root, subject: '图片',
   }
   const run = async () => {

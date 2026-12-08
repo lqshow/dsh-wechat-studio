@@ -678,16 +678,43 @@ function compatError(message, nonRetryable = false) {
   return err
 }
 
+function compatExplicitError(body, apiKey) {
+  if (!body || typeof body !== 'object') return ''
+  const candidate = [
+    body?.error?.message,
+    body?.message,
+    body?.msg,
+    body?.detail,
+    body?.error_msg,
+    body?.errorMessage,
+    typeof body?.error === 'string' ? body.error : null,
+    body?.error && typeof body.error === 'object' && Object.keys(body.error).length ? body.error : null,
+  ].find(value => (typeof value === 'string' ? value.trim() : value != null))
+  if (candidate == null) return ''
+  return providerDetail(typeof candidate === 'string' ? candidate : JSON.stringify(candidate), 300, apiKey)
+}
+
+function summarizeCompatPayload(body, text, apiKey) {
+  if (body && typeof body === 'object') {
+    try {
+      const compact = JSON.stringify(body, (_key, val) => (
+        typeof val === 'string' && val.length > 120 ? `${val.slice(0, 120)}…(${val.length} chars)` : val
+      ))
+      if (compact && compact !== '{}') return providerDetail(compact, 240, apiKey)
+    } catch {}
+  }
+  return providerDetail(text, 240, apiKey)
+}
+
 function compatHttpError(status, text, apiKey, subject) {
   if (looksLikeHtml(text)) {
     return compatError(`${COMPAT_LABEL}返回了网页而不是 JSON（HTTP ${status}），接口地址可能填错了，通常应以 /v1 结尾。`, true)
   }
   let body = null
   try { body = JSON.parse(text) } catch {}
-  const rawMessage = body?.error?.message ?? body?.message ?? body?.detail ?? (typeof body?.error === 'string' ? body.error : '') ?? ''
-  const message = providerDetail(typeof rawMessage === 'string' ? rawMessage : JSON.stringify(rawMessage), 300, apiKey)
-    || (body ? '' : providerDetail(text, 200, apiKey))
-  const reason = message ? `原因：${message}` : ''
+  const explicit = compatExplicitError(body, apiKey)
+  const fallback = explicit || (body && typeof body === 'object' && !Object.keys(body).length ? '' : summarizeCompatPayload(body, text, apiKey))
+  const reason = fallback ? `原因：${fallback}` : ''
   if (status === 401 || status === 403) {
     return compatError(`${COMPAT_LABEL}鉴权失败（HTTP ${status}），请检查 API Key 是否正确、是否有权调用该模型。${reason}`, true)
   }
@@ -695,7 +722,7 @@ function compatHttpError(status, text, apiKey, subject) {
     return compatError(`${COMPAT_LABEL}返回 404，请检查接口地址（通常以 /v1 结尾）和模型名是否正确。${reason}`, true)
   }
   if (status === 429) {
-    return compatError(`${COMPAT_LABEL}触发限流或余额不足（HTTP 429），请稍后再试或检查账户额度。${reason}`, true)
+    return compatError(`${COMPAT_LABEL}触发限流或余额不足（HTTP ${status}），请稍后再试或检查账户额度。${reason}`, true)
   }
   return compatError(`${COMPAT_LABEL}${subject}生成失败（HTTP ${status}）${reason ? `：${reason}` : '，请重试。'}`, status >= 400 && status < 500)
 }
@@ -733,22 +760,60 @@ async function downloadCompatImage(href, base, apiKey, subject, fetchImpl) {
 
 function decodeCompatBase64(encoded, subject) {
   const cleaned = encoded.trim().replace(/^data:[^,]*;base64,/i, '').replace(/\s+/g, '')
-  if (!cleaned) throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}。`)
+  if (!cleaned) throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}（返回的 base64 内容为空）。`)
   if (cleaned.length > MAX_B64_CHARS) throw compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`)
   const raw = Buffer.from(cleaned, 'base64')
-  if (!raw.length) throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}。`)
+  if (!raw.length) throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}（base64 解码为空）。`)
   return raw
 }
 
-function compatImageItem(body) {
-  const first = Array.isArray(body?.data) ? body.data[0] : Array.isArray(body?.images) ? body.images[0] : null
-  if (typeof first === 'string') return /^(?:https?:|\/)/i.test(first) ? { url: first } : { b64: first }
-  if (!first || typeof first !== 'object') return null
-  const b64 = [first.b64_json, first.b64, first.base64].find(value => typeof value === 'string' && value.trim())
+function extractCompatImageObject(entry) {
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim()
+    if (!trimmed) return null
+    if (trimmed.startsWith('data:')) return { b64: trimmed }
+    return /^(?:https?:|\/)/i.test(trimmed) ? { url: trimmed } : { b64: trimmed }
+  }
+  if (!entry || typeof entry !== 'object') return null
+  const b64 = [entry.b64_json, entry.b64, entry.base64].find(value => typeof value === 'string' && value.trim())
   if (b64) return { b64 }
-  const url = [first.url, first.image_url].find(value => typeof value === 'string' && value.trim())
-  if (url) return url.trim().startsWith('data:') ? { b64: url } : { url: url.trim() }
+  const url = [
+    entry.url,
+    typeof entry.image_url === 'string' ? entry.image_url : entry.image_url?.url,
+  ].find(value => typeof value === 'string' && value.trim())
+  if (url) {
+    const trimmed = url.trim()
+    return trimmed.startsWith('data:') ? { b64: trimmed } : { url: trimmed }
+  }
+  if (typeof entry.image === 'string' && entry.image.trim()) {
+    const trimmed = entry.image.trim()
+    return trimmed.startsWith('data:') ? { b64: trimmed } : /^(?:https?:|\/)/i.test(trimmed) ? { url: trimmed } : { b64: trimmed }
+  }
   return null
+}
+
+function compatImageItem(body) {
+  const list = Array.isArray(body?.data)
+    ? body.data
+    : Array.isArray(body?.images)
+      ? body.images
+      : Array.isArray(body?.output?.results)
+        ? body.output.results
+        : null
+  if (list) return extractCompatImageObject(list[0])
+  if (body && typeof body === 'object' && !body.error) return extractCompatImageObject(body)
+  return null
+}
+
+function describeUnparseableBytes(raw, apiKey) {
+  if (!raw?.length) return '内容为空'
+  const head = raw.subarray(0, Math.min(raw.length, 240))
+  const text = head.toString('utf8').trim()
+  if (text && (text.startsWith('<') || text.startsWith('{') || /^[\x20-\x7e\r\n\t]+$/.test(text))) {
+    const snippet = providerDetail(text, 160, apiKey)
+    if (snippet) return `返回内容：${snippet}`
+  }
+  return `${raw.length} bytes`
 }
 
 /**
@@ -803,14 +868,20 @@ export async function generateCompatCover(
     body = JSON.parse(text)
   } catch {
     if (looksLikeHtml(text)) throw compatError(`${COMPAT_LABEL}返回了网页而不是 JSON，接口地址可能填错了，通常应以 /v1 结尾。`, true)
-    throw compatError(`${COMPAT_LABEL}返回的不是 JSON，无法保存${subject}。`)
+    const detail = providerDetail(text, 200, apiKey)
+    throw compatError(`${COMPAT_LABEL}返回的不是 JSON，无法保存${subject}${detail ? `（返回：${detail}）` : '。'}`)
   }
   const item = compatImageItem(body)
   if (!item) {
     if (body && (body.task_id || body.taskId || body.output?.task_id)) {
       throw compatError(`${COMPAT_LABEL}返回的是异步任务，目前只支持同步返回图片的接口。`, true)
     }
-    throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}。`)
+    const explicit = compatExplicitError(body, apiKey)
+    if (explicit) {
+      throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}，原因：${explicit}`)
+    }
+    const preview = summarizeCompatPayload(body, text, apiKey)
+    throw compatError(`${COMPAT_LABEL}未返回可保存的${subject}${preview ? `（返回：${preview}）` : '。'}`)
   }
   const raw = item.b64
     ? decodeCompatBase64(item.b64, subject)
@@ -823,7 +894,8 @@ export async function generateCompatCover(
     const { normalizeImageFormat } = await import('../dist/image-crop.mjs')
     return normalizeImageFormat(raw, format)
   } catch {
-    throw compatError(`${COMPAT_LABEL}返回了无法解析的${subject}格式。`)
+    const detail = describeUnparseableBytes(raw, apiKey)
+    throw compatError(`${COMPAT_LABEL}返回了无法解析的${subject}格式（${detail}）。`)
   }
 }
 export async function generateCoverImage(provider, prompt, options, fetchImpl = fetch) {

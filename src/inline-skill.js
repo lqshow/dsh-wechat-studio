@@ -24,6 +24,41 @@ function styleName(id, content) {
   return heading?.replace(/^#\s+风格\s*[:：]\s*/, '').replace(/\s*\([^)]*\)\s*$/, '').trim() || id
 }
 
+const NON_PROMPT_SECTION = /^(?:风格基因|补充说明|写内容\s*prompt\s*的规则|与相近风格的区别|三条自检|禁忌)/i
+
+export function extractStylePrefix(raw) {
+  const text = String(raw ?? '')
+  const match = text.match(/```[^\n]*\r?\n([\s\S]*?)```/)
+  if (match) return match[1].trim()
+  return text.replace(/^#\s+[^\r\n]+\r?\n?/, '').trim()
+}
+
+export function extractStyleParts(raw) {
+  const text = String(raw ?? '')
+  const match = text.match(/```[^\n]*\r?\n([\s\S]*?)```/)
+  if (!match) {
+    return { content: text.replace(/^#\s+[^\r\n]+\r?\n?/, '').trim(), guidance: '' }
+  }
+  const content = match[1].trim()
+  const rest = text.slice(match.index + match[0].length)
+  const sections = rest.split(/\r?\n(?=##\s+)/)
+  const guidanceParts = []
+  for (const section of sections) {
+    const trimmed = section.trim()
+    const headingMatch = /^##\s+([^\r\n]+)/.exec(trimmed)
+    if (!headingMatch) continue
+    if (NON_PROMPT_SECTION.test(headingMatch[1].trim())) continue
+    const unwrapped = trimmed
+      .replace(/```[^\n]*\r?\n?([\s\S]*?)```/g, '$1')
+      .split(/\r?\n/)
+      .filter(line => !/prompt_template\.md/i.test(line))
+      .join('\n')
+      .trim()
+    if (unwrapped) guidanceParts.push(unwrapped)
+  }
+  return { content, guidance: guidanceParts.join('\n\n').trim() }
+}
+
 export async function inlineAnalysisSkill(overrideDir) {
   const content = await readFirst(directories(overrideDir), join('references', 'analysis-contract.md'))
   return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim()
@@ -112,7 +147,8 @@ export async function loadInlineStyle(id, overrideDir, { storeRoot } = {}) {
       useStyleReference: custom.useStyleReference,
     }
   }
-  const content = await readFirst(directories(overrideDir), join('references', 'styles', `${id}.md`), false)
-  if (!content) throw Object.assign(new Error('请选择有效的插图风格。'), { status: 400 })
-  return { id, name: styleName(id, content), content }
+  const raw = await readFirst(directories(overrideDir), join('references', 'styles', `${id}.md`), false)
+  if (!raw) throw Object.assign(new Error('请选择有效的插图风格。'), { status: 400 })
+  const { content, guidance } = extractStyleParts(raw)
+  return { id, name: styleName(id, raw), content, ...(guidance ? { guidance } : {}) }
 }

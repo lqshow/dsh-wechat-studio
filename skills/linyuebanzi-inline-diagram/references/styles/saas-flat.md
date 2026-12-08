@@ -5,62 +5,25 @@
 ## 风格基因(每个提示词开头必须包含)
 
 ```
-Style: Clean modern flat vector infographic in the style of a SaaS product website or a polished tech conference slide. Light, airy, calm, highly organized, easy to read at a glance. Strictly flat 2D vector. Not hand-drawn, not 3D, not illustrated scenes.
+Style: Clean modern flat vector infographic in the style of a SaaS product website or a polished tech conference slide. Light, airy, calm, highly organized, strictly flat 2D vector (not hand-drawn, not 3D).
 
-Background: clean white to very faint cool grey-white (#FFFFFF to #F8F9FC), solid, no texture, no grid.
+Background: solid clean white to very faint cool grey-white (#FFFFFF to #F8F9FC), no texture, no grid.
 
 Cards and panels:
-- Rounded-corner rectangular cards (large corner radius) with NO outline stroke and NO border line at all
-- Card fill is an extremely faint pastel tint, almost white, whose edges softly fade and blend into the background like a gentle glow: pale blue (#F0F5FF), pale peach (#FFF6EF), pale mint (#F0FAF4), pale lavender (#F5F3FF), pale pink (#FFF2F5)
-- Adjacent cards use different tints to separate steps or categories
-- An exception / retry loop group sits inside a larger pale pink panel, also borderless; the inner cards are near-white, borderless
-- No drop shadows or only an almost invisible one
+- Borderless rounded-corner rectangular cards (large corner radius, NO outline stroke, no heavy shadow)
+- Extremely faint pastel fills that blend softly into white: pale blue (#F0F5FF), pale peach (#FFF6EF), pale mint (#F0FAF4), pale lavender (#F5F3FF), pale pink (#FFF2F5); alternate tints across adjacent steps
 
 Card internal layout:
-- Card header is LEFT-aligned at the top-left: a small solid black circle badge with a white numeral (1, 2, 3...), then the bold card title on the same line to its right
-- Never write the number as plain text like "1." — always the black circle badge
-- Below the header: one small icon group, centered, occupying at most one third of the card area
-- Below the icon: one or two short lines of small grey caption text
-- Lots of empty space inside every card; icons must never fill the card
+- Top-left header: small solid black circle badge with white numeral (1, 2, 3...) + bold title (#1F2329) on the same line
+- Center: one small consistent flat vector icon (at most 1/3 of card area); use a small head-only blue robot icon for AI/Agent nodes and simple flat app icons (document, code </>, browser, wrench, puzzle) for objects
+- Bottom: 1–2 short lines of small medium-grey caption text (#646A73), generous whitespace inside every card
 
-Arrows and connectors:
-- Main forward flow: short SOLID thick grey arrows (filled block arrow shape, soft grey-blue #9AA3B5 with a slight gradient), not thin outline chevrons
-- Success path: thin solid green line arrow (#3DBE7A) with a small green text label
-- Failure / retry / feedback loop: thin magenta-pink line (#E0457B) with rounded right-angle bends routing around cards, small pink text label
-- Request / response data flow: pairs of thin parallel arrows in opposite directions, purple (#6E56CF) or blue (#2F6FEB), each with a small colored numbered circle and a short label
+Arrows and accents:
+- Main forward flow: short solid filled grey-blue block arrows (#9AA3B5)
+- Semantic paths: green arrow (#3DBE7A) for success/completion, rounded magenta-pink feedback line (#E0457B) for retry/revision loops, blue/violet arrows (#2F6FEB, #6E56CF) for data flow
+- Typography: crisp modern sans-serif, Chinese primary with short 2–8 character labels, restrained centered top headline (≤10% canvas height) with optional violet underline swoosh on one key conclusion
 
-Icons (small, consistent, flat):
-- All icons are small flat vector icons with at most a very subtle soft gradient, simple shapes, same visual weight, like a modern app icon set
-- AI / agent is ALWAYS the same mascot: a small HEAD-ONLY blue robot — rounded blue helmet head, dark navy visor face with two white glowing eyes and a small smile, round ear pieces on both sides, a short antenna with a ball on top. No body, no arms, no white version, no full-body robot. Every robot in the image looks identical
-- Human is ALWAYS the same simple flat cartoon avatar: young man with short black hair, dark top, half body, sitting behind a silver laptop, minimal shading
-- Objects are simple flat icons only: white document with grey lines, code document with blue </>, browser window with three dots, server stack, padlock badge, magnifying glass, wrench, smartphone, puzzle piece, house outline — never realistic objects, never scenes
-- Do not draw real company logos; represent products with generic icons plus their name as text
-
-Color palette:
-- Titles: near-black (#1F2329); captions: medium grey (#646A73)
-- Accents: blue (#2F6FEB), violet (#6E56CF), green (#3DBE7A), orange (#FF7A1A), magenta-pink (#E0457B)
-- Success state: solid green circle with a white check mark
-- Saturated color only on small icons, badges and arrows; all large surfaces stay very pale
-
-Typography:
-- Modern clean sans-serif (like PingFang SC / HarmonyOS Sans), crisp
-- Card titles: bold, medium size; captions: small, regular, grey
-- Optional page headline: large bold (not ultra-black, not oversized) centered at top, taking no more than about 10% of the canvas height, with one grey subtitle line below and small pastel slash marks on both sides
-- Key metrics may be shown as a big bold colored number with a small label underneath
-- A single violet hand-drawn underline swoosh may emphasize one key phrase
-- Text predominantly in Chinese; English only for technical terms and product names
-- Short labels (2-8 characters); each card holds a title plus at most one or two short caption lines
-
-Layout:
-- Wide 16:9 canvas with generous white margins on all sides, including clear empty space above the top row
-- Strong grid alignment, even gaps between cards, clear left-to-right then top-to-bottom reading order
-- Calm and uncrowded; whitespace is a key part of the look
-
-Content fidelity:
-- All text, numbers, and labels must come from the diagram content prompt only
-- Never invent extra metrics, annotations, logos, watermarks, or UI text
-
-Do not use: card borders or outlines, photographs, photorealistic or 3D rendered objects, isometric 3D platforms, painterly or detailed scene illustrations, full-body robots, white robots, oversized ultra-heavy headlines, thin outline chevron arrows for the main flow, dark backgrounds, neon effects, heavy gradients on large surfaces, hand-drawn sketch lines, paper textures, cluttered layouts, watermarks, or social media account names.
+Do not use: card borders, 3D rendering, realistic objects, full-body robots, dark backgrounds, neon effects, heavy gradients, hand-drawn sketch lines, company logos, or watermarks.
 ```
 
 ## 补充说明
@@ -119,50 +82,9 @@ Do not use: card borders or outlines, photographs, photorealistic or 3D rendered
 
 ## 版式原型
 
-同一风格下按内容类型切换构图，一张图只用一种原型。
+按图种选一种构图：
 
-### 原型 A: 横向步骤流 + 异常回环（流程/闭环类）
-
-适合: 研发流程、AI 自动化流水线、审批/测试/修复闭环。
-
-```
-Composition:
-  Top row: 5-6 pastel step cards left to right, each with a black numbered circle badge + bold title, a central icon, and a one-line grey caption. Grey-blue chevron arrows between cards.
-  The last top card is a success card with a big green check circle, reached by a green arrow labeled "符合".
-  Below: a pale pink container panel holding 2-3 exception step cards, flowing right to left.
-  A magenta-pink arrow labeled "不符合" drops from the test step into the exception panel; another magenta-pink rounded line labeled "重新提交" routes from the fix step back up to an earlier step.
-```
-
-### 原型 B: 大标题 + 三栏场景卡（场景/价值/成果类）
-
-适合: "用 AI 做了哪几件事"、能力清单、效果复盘。
-
-```
-Composition:
-  Top: large bold (restrained size) centered Chinese headline, one grey subtitle line, small pastel slash decorations on both sides.
-  Below: three equal-width tall cards, each with a different pale tint (blue / mint / lavender).
-  Each card: a rounded-square colored icon tile + bold card title + one grey caption line at top; then one visual proof block:
-    - before/after mini cards with clock icons ("原来 X" -> "现在 Y"), or
-    - a big bold colored number with a small label and a related icon, or
-    - a browser window with green check marks next to a short quote with a violet underline swoosh.
-```
-
-### 原型 C: 数据流 / 集成架构（架构/调用链类）
-
-适合: MCP 调用链、Agent 与外部服务集成、请求-响应链路。
-
-```
-Composition:
-  Three main nodes in a horizontal row (e.g. client agent -> middleware service -> backend service), each a pale tinted card with a large icon, bold name, and grey role caption.
-  Between each pair of nodes: two parallel arrows in opposite directions (request on top, response below), each with a small colored numbered circle and a short label.
-  Secondary inputs (e.g. code repository, docs) as a pale mint card below, connected by a green upward arrow with a numbered label.
-  Output (e.g. analysis result) as a pale yellow card at the bottom center with a light bulb icon, connected by a violet elbow arrow with a numbered two-line label.
-```
-
-### 原型 D: 左右对比（对比/分类类）
-
-```
-Composition:
-  Two large side-by-side pastel cards (grey-tinted "before / 方案 A" vs blue-tinted "after / 方案 B"), each with a numbered badge, title, icon, and 2-3 short bullet rows with small check or cross icons.
-  A grey chevron arrow or "VS" badge between them. Optional one-line conclusion at the bottom with a violet underline swoosh.
-```
+- **流程/闭环 (Flow)**: 4–6 pastel step cards left to right with solid grey-blue block arrows; green arrow for completion, magenta-pink feedback arrow routing underneath for retry loops.
+- **概念/场景 (Concept)**: Centered headline above three equal-width pastel cards (blue / mint / lavender), each with icon tile, title, short caption, and one proof block or metric.
+- **架构/数据流 (Architecture)**: Main nodes in a row or tiers with paired opposite-direction blue/violet request-response arrows; supporting inputs/outputs below with labeled elbow arrows.
+- **对比 (Comparison)**: Two side-by-side pastel cards (grey vs blue) with numbered badges, icons, and 2–4 aligned check/cross rows, split by an arrow or "VS" badge.
