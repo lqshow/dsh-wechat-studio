@@ -340,6 +340,7 @@ export function LibraryView() {
         instruction: job.prompt || '',
         assetId: job.referenceRef?.kind === 'asset' ? job.referenceRef.assetId : null,
         mask,
+        retryJobId: job.id,
       })
       setCanvasCard(targetCard)
       return
@@ -351,6 +352,7 @@ export function LibraryView() {
       initialCount: job.count || 1,
       initialStyleId: job.styleId || '',
       initialBindTo: job.bindTo || null,
+      retryJobId: job.id,
     })
   }
   let articleOrdinal = 0
@@ -442,11 +444,21 @@ export function LibraryView() {
               return (
                 <div key={job.id} className="ws-lib-failed-row">
                   <span>{bindOnly ? `生图已入库，但绑定失败：${job.bindErrors[0]}` : `${failPrefix}：${job.errors?.[0] || job.bindErrors?.[0] || '请重试'}`}</span>
-                  {!bindOnly ? (
-                    <button type="button" className="ws-lib-ulink" onClick={() => retryJob(job)}>
-                      重试
+                  <div className="ws-lib-failed-ops">
+                    {!bindOnly ? (
+                      <button type="button" className="ws-lib-ulink" onClick={() => retryJob(job)}>
+                        重试
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ws-lib-failed-close"
+                      aria-label="关闭错误提示"
+                      onClick={() => libraryPost('library/dismiss-job', { jobId: job.id })}
+                    >
+                      ×
                     </button>
-                  ) : null}
+                  </div>
                 </div>
               )
             })}
@@ -664,6 +676,7 @@ export function LibraryView() {
           initialCount={drawer.initialCount ?? 1}
           initialStyleId={drawer.initialStyleId ?? ''}
           initialBindTo={drawer.initialBindTo ?? null}
+          retryJobId={drawer.retryJobId ?? null}
           styles={inlineStyles}
           img2imgBlocked={img2imgBlocked}
           onClose={() => setDrawer(null)}

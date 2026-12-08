@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PNG } from 'pngjs'
 import { updateSettings } from '../src/settings.js'
-import { buildLibraryPrompt, libraryImageOptions } from '../src/library-jobs.js'
+import { buildLibraryPrompt, formatLibraryJobError, libraryImageOptions } from '../src/library-jobs.js'
 import { setupLibrary } from './library-routes.test.js'
 
 const png = PNG.sync.write({ width: 320, height: 180, data: Buffer.alloc(320 * 180 * 4, 120) })
@@ -204,4 +204,61 @@ test('局部重绘与整图改写失败时保留重试参数，mask 不随轮询
   assert.equal(rewriteJob.hasMask, false)
   assert.equal(rewriteJob.prompt, '改成冷色调')
   assert.equal((await request(`library/job-mask?id=${rewriteJob.id}`)).status, 404)
+})
+
+test('fetch failed 保留底层 cause 错误码与详情，并脱敏密钥', async () => {
+  const socketErr = Object.assign(new Error('other side closed with secret-key-123'), { code: 'UND_ERR_SOCKET' })
+  const fetchErr = new TypeError('fetch failed', { cause: socketErr })
+  const formatted = formatLibraryJobError(fetchErr, 'secret-key-123')
+  assert.match(formatted, /fetch failed/)
+  assert.match(formatted, /UND_ERR_SOCKET/)
+  assert.doesNotMatch(formatted, /secret-key-123/)
+
+  const aggErr = new TypeError('fetch failed', {
+    cause: new AggregateError([
+      Object.assign(new Error('connect ETIMEDOUT 1.2.3.4:443'), { code: 'ETIMEDOUT' }),
+    ]),
+  })
+  assert.match(formatLibraryJobError(aggErr), /ETIMEDOUT/)
+
+  const failing = async () => { throw fetchErr }
+  const { request, store } = await setupLibrary({ fetchImpl: failing })
+  await updateSettings(store.root, { arkKey: 'secret-key-123' })
+  await request('library/generate', { prompt: '蓝鲸', aspect: 'inline', count: 1 })
+  const done = await waitJobs(request)
+  assert.equal(done.jobs[0].status, 'failed')
+  assert.match(done.jobs[0].errors[0], /UND_ERR_SOCKET/)
+  assert.doesNotMatch(done.jobs[0].errors[0], /secret-key-123/)
+})
+
+test('重试提交后自动清除旧失败任务，且支持手动 dismiss-job 关闭', async () => {
+  let shouldFail = true
+  const fetchImpl = async (...args) => {
+    if (shouldFail) return { ok: false, status: 500, json: async () => ({ error: { message: 'boom' } }) }
+    return arkOk(...args)
+  }
+  const { request, store } = await setupLibrary({ fetchImpl })
+  await updateSettings(store.root, { arkKey: 'k' })
+
+  await request('library/generate', { prompt: '蓝鲸', aspect: 'inline', count: 1 })
+  const first = await waitJobs(request)
+  assert.equal(first.jobs.length, 1)
+  assert.equal(first.jobs[0].status, 'failed')
+  const failedId = first.jobs[0].id
+
+  shouldFail = false
+  await request('library/generate', { prompt: '蓝鲸', aspect: 'inline', count: 1, retryJobId: failedId })
+  const retried = await waitJobs(request)
+  assert.equal(retried.jobs.some(job => job.id === failedId), false)
+  assert.equal(retried.jobs.some(job => job.status === 'failed'), false)
+  assert.equal(retried.jobs[0].status, 'succeeded')
+
+  shouldFail = true
+  await request('library/generate', { prompt: '红鲸', aspect: 'inline', count: 1 })
+  const secondFailed = await waitJobs(request)
+  const target = secondFailed.jobs.find(job => job.status === 'failed')
+  assert.ok(target)
+  const dismissed = await request('library/dismiss-job', { jobId: target.id })
+  assert.equal(dismissed.status, 200)
+  assert.equal(dismissed.body.jobs.some(job => job.id === target.id), false)
 })

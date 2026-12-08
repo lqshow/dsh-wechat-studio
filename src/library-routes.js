@@ -5,7 +5,7 @@ import { buildLibraryView, refKey } from './library-aggregate.js'
 import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile, setAssetAnnotations } from './image-library.js'
 import { applyAsset } from './library-apply.js'
 import { bindAsset, preflightBindTarget } from './library-bind.js'
-import { getLibraryJobMask, listLibraryJobs as jobsOf, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
+import { dismissLibraryJob, getLibraryJobMask, listLibraryJobs as jobsOf, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
 import { readRefImageOrRaw } from './library-refs.js'
 
 export function isLibraryPath(path) {
@@ -149,6 +149,10 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
     case 'library/edit': {
       const job = await startLibraryEdit(deps, body)
       return helpers.json(res, 200, { ...(await libraryView(deps)), jobId: job.id })
+    }
+    case 'library/dismiss-job': {
+      dismissLibraryJob(store, body.jobId)
+      return helpers.json(res, 200, await libraryView(deps))
     }
     case 'library/bind': {
       await bindAsset(deps, body, helpers.guards)

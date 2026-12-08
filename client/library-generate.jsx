@@ -32,6 +32,7 @@ export function GenerateDrawer({
   initialCount = 1,
   initialStyleId = '',
   initialBindTo = null,
+  retryJobId = null,
   styles = [],
   img2imgBlocked = false,
   onClose,
@@ -185,6 +186,7 @@ export function GenerateDrawer({
       styleId: styleId || null,
       referenceRef: activeRef?.ref ?? null,
       bindTo: bind.target === 'none' ? null : bind,
+      ...(retryJobId ? { retryJobId } : {}),
     })
     if (done) onClose()
   }

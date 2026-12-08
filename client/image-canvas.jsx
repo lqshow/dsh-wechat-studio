@@ -151,6 +151,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
   const drag = React.useRef(null)
   const maskDrag = React.useRef(null)
   const compareDrag = React.useRef(false)
+  const retryJobIdRef = React.useRef(initialEdit?.retryJobId ?? null)
 
   const rawChainItems = React.useMemo(() => {
     const items = (library?.items ?? []).filter(item => item.chainKey === card.chainKey)
@@ -737,9 +738,13 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
         mode: tab,
         instruction: instruction.trim(),
         ...(tab === 'inpaint' ? { mask: await buildInpaintMask() } : {}),
+        ...(retryJobIdRef.current ? { retryJobId: retryJobIdRef.current } : {}),
       }
       const res = await libraryPost('library/edit', payload)
-      if (res?.jobId) setActiveJobMeta({ id: res.jobId, sourceAssetId: submittedAssetId })
+      if (res?.jobId) {
+        retryJobIdRef.current = null
+        setActiveJobMeta({ id: res.jobId, sourceAssetId: submittedAssetId })
+      }
     } catch (err) {
       toast(err.message, true)
     } finally {

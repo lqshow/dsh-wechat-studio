@@ -19,6 +19,35 @@ export const LIBRARY_ASPECTS = {
 const KEEP_FINISHED_MS = 10 * 60 * 1000
 const jobTables = new WeakMap()
 
+function redactSecret(text, apiKey) {
+  let out = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (apiKey) out = out.split(apiKey).join('[已隐藏]')
+  return out
+    .replace(/Bearer\s+\S+/gi, 'Bearer [已隐藏]')
+    .replace(/x-goog-api-key[:=\s]+\S+/gi, 'x-goog-api-key [已隐藏]')
+}
+
+export function formatLibraryJobError(err, apiKey = '') {
+  if (err?.name === 'TimeoutError') return '生成超时，请重试。'
+  const base = redactSecret(err?.message || String(err || '未知错误'), apiKey)
+  const details = []
+  const seen = new Set()
+  const collect = node => {
+    if (!node || typeof node !== 'object' || seen.has(node) || details.length >= 3) return
+    seen.add(node)
+    const code = typeof node.code === 'string' && node.code.trim() ? node.code.trim() : ''
+    const msg = typeof node.message === 'string' ? redactSecret(node.message, apiKey) : ''
+    const piece = code && msg && !msg.includes(code) ? `${code}: ${msg}` : (msg || code)
+    if (piece && !base.includes(piece) && !details.includes(piece)) details.push(piece)
+    if (Array.isArray(node.errors)) {
+      for (const sub of node.errors) collect(sub)
+    }
+    if (node.cause) collect(node.cause)
+  }
+  if (err?.cause && !(err.cause?.name === 'TimeoutError' && /超时|600 秒/.test(base))) collect(err.cause)
+  return details.length ? `${base}（${details.join('；')}）` : base
+}
+
 export function libraryImageOptions(provider, aspect) {
   const spec = LIBRARY_ASPECTS[aspect]
   if (!spec) throw Object.assign(new Error('图片比例无效。'), { status: 400 })
@@ -61,6 +90,15 @@ export function getLibraryJobMask(store, jobId) {
   return job.mask
 }
 
+export function dismissLibraryJob(store, jobId) {
+  const id = typeof jobId === 'string' ? jobId.trim() : ''
+  if (!id) return false
+  const jobs = table(store)
+  const job = jobs.get(id)
+  if (!job || job.status === 'running') return false
+  return jobs.delete(id)
+}
+
 export async function resolveImageProvider(root) {
   const settings = await readSettings(root)
   const provider = settings.coverProvider
@@ -99,7 +137,8 @@ export async function validateGenerateInput(deps, body) {
   }
   const styleId = body.styleId || null
   const style = styleId ? await loadInlineStyle(styleId, join(deps.store.root, 'skills'), { storeRoot: deps.store.root }) : null
-  return { prompt, aspect: body.aspect, count, styleId, style, referenceRef: body.referenceRef ?? null, bindTo }
+  const retryJobId = typeof body.retryJobId === 'string' && body.retryJobId.trim() ? body.retryJobId.trim() : null
+  return { prompt, aspect: body.aspect, count, styleId, style, referenceRef: body.referenceRef ?? null, bindTo, retryJobId }
 }
 
 /** 启动文生图或图生图；立即返回任务对象，结果异步写入素材库。 */
@@ -126,6 +165,7 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
   }
   const lease = acquireJobLeaseSync(store.root, 'library', `gen-${job.id.slice(0, 8)}`, { ownerId, host: hostLabel, label: '图库生图', kind: 'library', jobId: job.id })
   table(store).set(job.id, job)
+  if (input.retryJobId) dismissLibraryJob(store, input.retryJobId)
   const prompt = buildLibraryPrompt({ ...input, hasReference: Boolean(referenceImage) })
   const options = { ...libraryImageOptions(provider.provider, input.aspect), apiKey: provider.apiKey, model: provider.model, baseUrl: provider.baseUrl, ...(provider.compat ? { compat: provider.compat } : {}), format: 'png', referenceImage, storeRoot: store.root, subject: '图片' }
   const run = async () => {
@@ -141,7 +181,9 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
         }))
         job.assetIds.push(record.id)
       } catch (err) {
-        job.errors.push(`第 ${index} 张：${err.name === 'TimeoutError' ? '生成超时，请重试。' : err.message}`)
+        const reason = formatLibraryJobError(err, provider.apiKey)
+        console.error(`[library-jobs] ${job.kind} failed (job=${job.id}, provider=${provider.provider}, model=${provider.model || '-'}, baseUrl=${provider.baseUrl || 'default'}, index=${index}): ${reason}`)
+        job.errors.push(`第 ${index} 张：${reason}`)
         if (err.nonRetryable) {
           job.done = index
           break
@@ -217,6 +259,7 @@ export async function startLibraryEdit(deps, body) {
     ownerId, host: hostLabel, label: body.mode === 'inpaint' ? '局部重绘' : '整图改写', kind: 'library', jobId: job.id,
   })
   table(store).set(job.id, job)
+  if (body.retryJobId) dismissLibraryJob(store, body.retryJobId)
   const prompt = body.mode === 'inpaint' ? INPAINT_PROMPT(instruction) : REWRITE_PROMPT(instruction)
   const options = {
     ...libraryImageOptions(provider.provider, job.aspect),
@@ -236,7 +279,9 @@ export async function startLibraryEdit(deps, body) {
       }))
       job.assetIds.push(record.id)
     } catch (err) {
-      job.errors.push(err.name === 'TimeoutError' ? '生成超时，请重试。' : err.message)
+      const reason = formatLibraryJobError(err, provider.apiKey)
+      console.error(`[library-jobs] ${job.kind} failed (job=${job.id}, provider=${provider.provider}, model=${provider.model || '-'}, baseUrl=${provider.baseUrl || 'default'}): ${reason}`)
+      job.errors.push(reason)
     } finally {
       job.done = 1
     }

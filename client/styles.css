@@ -17377,6 +17377,26 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   font-size: 13px;
   color: var(--ink);
 }
+.ws-lib-failed-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.ws-lib-failed-close {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--ink2);
+  font-size: 16px;
+  line-height: 1;
+}
+.ws-lib-failed-close:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
 .ws-lib-scrim {
   position: fixed;
   inset: 0;
