@@ -79,18 +79,21 @@ export function renderTabImageHtml({ src, alt = '', theme = {}, captionHtml } = 
 
   const hasLabel = !parsed.isPlain && Boolean(parsed.label)
   const hasNote = !parsed.isPlain && Boolean(parsed.note)
+  const cardWrapStyle = 'display:inline-block;max-width:100%;text-align:left;vertical-align:top;box-sizing:border-box;'
+  const imgStyle = 'display:block;max-width:100%;height:auto;margin:0 auto;vertical-align:top;border-radius:7px;'
 
   // 没有左凸耳短标时，不强行画空凸耳或默认编号，呈现同色系纯净细边圆角画框
   if (!hasLabel) {
     const body = `<section style="background:${frameBg};border:1px solid ${frameBorder};border-radius:12px;padding:7px;box-sizing:border-box;">`
-      + `<img src="${safeSrc}" style="display:block;width:100%;max-width:100%;height:auto;vertical-align:top;border-radius:7px;"/>`
+      + `<img src="${safeSrc}" style="${imgStyle}"/>`
       + `</section>`
+    const card = `<section style="${cardWrapStyle}">${body}</section>`
     const bottomCap = hasNote
       ? (typeof captionHtml === 'function'
           ? captionHtml(parsed.note)
           : `<p style="margin:10px 0 0;font-size:12.5px;color:${noteColor};text-align:center;line-height:1.6;">${esc(parsed.note)}</p>`)
       : ''
-    return `<section data-image-frame="tab" style="margin:26px 0;text-align:left;">${body}${bottomCap}</section>`
+    return `<section data-image-frame="tab" style="margin:26px 0;text-align:center;">${card}${bottomCap}</section>`
   }
 
   const noteInline = hasNote && Array.from(parsed.note).length <= 22
@@ -106,8 +109,9 @@ export function renderTabImageHtml({ src, alt = '', theme = {}, captionHtml } = 
 
   const topRow = `<section style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding-right:4px;">${tabHtml}${sideNoteHtml}</section>`
   const body = `<section style="background:${frameBg};border:1px solid ${frameBorder};border-radius:0 12px 12px 12px;padding:7px;box-sizing:border-box;">`
-    + `<img src="${safeSrc}" style="display:block;width:100%;max-width:100%;height:auto;vertical-align:top;border-radius:7px;"/>`
+    + `<img src="${safeSrc}" style="${imgStyle}"/>`
     + `</section>`
+  const card = `<section style="${cardWrapStyle}">${topRow}${body}</section>`
 
   const bottomCap = noteBelow
     ? (typeof captionHtml === 'function'
@@ -115,5 +119,5 @@ export function renderTabImageHtml({ src, alt = '', theme = {}, captionHtml } = 
         : `<p style="margin:10px 0 0;font-size:12.5px;color:${noteColor};text-align:center;line-height:1.6;">${esc(parsed.note)}</p>`)
     : ''
 
-  return `<section data-image-frame="tab" style="margin:26px 0;text-align:left;">${topRow}${body}${bottomCap}</section>`
+  return `<section data-image-frame="tab" style="margin:26px 0;text-align:center;">${card}${bottomCap}</section>`
 }

@@ -211,15 +211,20 @@ function playGlyphSvg(accent, dark) {
 }
 
 // 公众号安全视频槽占位：纯单行 <p>，绝不在槽内放 <svg>（微信公众号编辑器在 <svg> 内插入视频会把 SVG 劈成上下两截残片）
-function videoSlotPlaceholderHtml(card, { bg, color, pad = '56px 18px' }) {
-  return `<p style="margin:0;padding:${pad};text-align:center;background:${bg};font-family:${SANS};font-size:12.5px;line-height:1.6;letter-spacing:0.3px;color:${color};">`
+function videoSlotPlaceholderHtml(card, { bg, color, pad = '56px 18px', border = '', borderBottom = '', radius = '' }) {
+  const borderCss = border ? `border:1px solid ${border};` : (borderBottom ? `border-bottom:1px solid ${borderBottom};` : '')
+  const radiusCss = radius ? `border-radius:${radius};` : ''
+  return `<p style="margin:0;padding:${pad};text-align:center;background:${bg};${borderCss}${radiusCss}box-sizing:border-box;font-family:${SANS};font-size:12.5px;line-height:1.6;letter-spacing:0.3px;color:${color};">`
     + `▷ 删掉此行 · 点顶部「视频」插入原片`
     + `</p>`
 }
 
 function renderApertureInner(card, slotStyle, previewSlotHtml = '') {
   if (card.poster) {
-    return `<p style="margin:0;line-height:0;"><img src="${esc(card.poster)}" style="display:block;width:100%;height:auto;vertical-align:top;"/></p>`
+    const bgCss = slotStyle?.bg ? `background:${slotStyle.bg};` : ''
+    const borderCss = slotStyle?.border ? `border:1px solid ${slotStyle.border};` : (slotStyle?.borderBottom ? `border-bottom:1px solid ${slotStyle.borderBottom};` : '')
+    const radiusCss = slotStyle?.radius ? `border-radius:${slotStyle.radius};overflow:hidden;` : ''
+    return `<p style="margin:0;line-height:0;${bgCss}${borderCss}${radiusCss}box-sizing:border-box;"><img src="${esc(card.poster)}" style="display:block;width:100%;height:auto;vertical-align:top;"/></p>`
   }
   if (previewSlotHtml) return previewSlotHtml
   return videoSlotPlaceholderHtml(card, slotStyle)
@@ -267,7 +272,7 @@ function renderTitaniumCard(card, T, previewSlotHtml) {
 
   const hasFooterTitle = Boolean(card.title || card.duration)
   const footerTitleHtml = hasFooterTitle
-    ? `<section style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:13px 8px 0;">`
+    ? `<section style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:8px 8px 0;">`
       + (card.title
         ? `<span style="font-family:${SANS};font-size:15.5px;font-weight:600;letter-spacing:-0.015em;color:${ink};line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
         : `<span style="font-size:12px;">&#8203;</span>`)
@@ -278,18 +283,18 @@ function renderTitaniumCard(card, T, previewSlotHtml) {
     : ''
 
   const noteHtml = card.note
-    ? `<p style="margin:${hasFooterTitle ? '6px' : '12px'} 8px 0;font-family:${SANS};font-size:12.5px;line-height:1.65;color:${muted};text-align:left;">${esc(card.note)}</p>`
+    ? `<p style="margin:${hasFooterTitle ? '6px' : '10px'} 8px 0;font-family:${SANS};font-size:12.5px;line-height:1.65;color:${muted};text-align:left;">${esc(card.note)}</p>`
     : ''
 
-  const bottomPad = (hasFooterTitle || card.note) ? '15px' : '10px'
+  const bottomPad = (hasFooterTitle || card.note) ? '14px' : '10px'
 
   return `<section style="margin:26px 0;border-radius:20px;padding:10px 10px ${bottomPad};background:${shellBg};border:1px solid ${shellBorder};box-shadow:${shellShadow};">`
     + `<section style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 8px 11px;">`
     + `<section style="display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;">${titaniumDotSvg(T.main)}${topMeta}</section>`
     + topRight
     + `</section>`
-    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;background:${wellBg};border:1px solid ${wellBorder};box-shadow:inset 0 1px 3px rgba(28,24,18,${isDark ? '0.28' : '0.04'});">`
-    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '56px 18px' }, previewSlotHtml)
+    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '56px 18px', border: wellBorder, radius: '10px' }, previewSlotHtml)
     + `</section>`
     + footerTitleHtml
     + noteHtml
@@ -336,7 +341,7 @@ function renderGalleryCard(card, T, previewSlotHtml) {
   const colophonLeft = [card.model, card.spec].filter(Boolean).join(' · ')
   const hasColophon = Boolean(colophonLeft || card.duration)
   const colophonHtml = hasColophon
-    ? `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px 0;margin-top:2px;">`
+    ? `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px 0;">`
       + (colophonLeft
         ? `<span style="font-family:${MONO};font-size:10px;letter-spacing:0.9px;color:${metaInk};">${esc(colophonLeft)}</span>`
         : `<span style="font-size:10px;">&#8203;</span>`)
@@ -348,8 +353,8 @@ function renderGalleryCard(card, T, previewSlotHtml) {
 
   return `<section style="margin:26px 0;border-radius:16px;padding:22px 22px ${hasColophon ? '18px' : '22px'};background:${cardBg};border:1px solid ${cardBorder};box-shadow:${cardShadow};">`
     + leadBlockHtml
-    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;background:${wellBg};border:1px solid ${wellBorder};">`
-    + renderApertureInner(card, { bg: wellBg, color: metaInk, pad: '58px 18px' }, previewSlotHtml)
+    + `<section data-video-slot="${esc(slotName)}" style="border-radius:10px;overflow:hidden;font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: wellBg, color: metaInk, pad: '58px 18px', border: wellBorder, radius: '10px' }, previewSlotHtml)
     + `</section>`
     + colophonHtml
     + `</section>`
@@ -382,7 +387,7 @@ function renderAirCard(card, T, previewSlotHtml) {
   const hasChin = Boolean(hasChinHeader || card.note)
 
   const chinHtml = hasChin
-    ? `<section style="padding:13px 16px ${card.note ? '15px' : '14px'};background:${innerBg};">`
+    ? `<section style="padding:10px 16px ${card.note ? '14px' : '13px'};background:${innerBg};">`
       + (hasChinHeader
         ? `<section style="display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;">`
           + `<section style="display:flex;align-items:center;gap:8px;min-width:0;">`
@@ -406,8 +411,8 @@ function renderAirCard(card, T, previewSlotHtml) {
 
   return `<section style="margin:26px 0;border-radius:22px;padding:8px;background:${trayBg};border:1px solid ${trayBorder};">`
     + `<section style="border-radius:14px;overflow:hidden;background:${innerBg};border:1px solid ${innerBorder};box-shadow:${innerShadow};">`
-    + `<section data-video-slot="${esc(slotName)}" style="overflow:hidden;background:${isDark ? '#16161A' : '#F8F9FB'};${hasChin ? `border-bottom:1px solid ${slotDivider};` : ''}">`
-    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '60px 18px' }, previewSlotHtml)
+    + `<section data-video-slot="${esc(slotName)}" style="overflow:hidden;font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '60px 18px', borderBottom: hasChin ? slotDivider : '' }, previewSlotHtml)
     + `</section>`
     + chinHtml
     + `</section></section>`

@@ -64,6 +64,14 @@ test('renderTabImageHtml 在亮色、暗夜和无图注模式下输出合规内�
   })
   assert.match(plain, /data-image-frame="tab"/)
   assert.doesNotMatch(plain, /border-top:2\.5px/)
+
+  // 有标与无标模式均使用居中外层 + inline-block 自适应收缩卡片，图片不强撑 width:100% 且自带居中
+  for (const html of [dual, plain]) {
+    assert.match(html, /data-image-frame="tab" style="margin:26px 0;text-align:center;"/)
+    assert.match(html, /display:inline-block;max-width:100%;text-align:left;vertical-align:top;box-sizing:border-box;/)
+    assert.match(html, /display:block;max-width:100%;height:auto;margin:0 auto;vertical-align:top;border-radius:7px;/)
+    assert.doesNotMatch(html, /<img[^>]*[;"]width:100%/)
+  }
 })
 
 test('renderFragment 在 tab 模式下无短标图片不显示空凸耳，有短标时按语法渲染凸耳与右侧解读', () => {

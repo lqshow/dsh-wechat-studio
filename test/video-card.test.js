@@ -70,9 +70,11 @@ test('video-card 三种风格在全部 10 套排版皮肤下输出公众号合�
       const { html } = renderFragment(md, { style: layoutStyle, theme: 'orange', outro: 'false' })
       assert.match(html, /data-video-slot="《热气球》"/, `${style}/${layoutStyle} 应包含 data-video-slot`)
       assert.doesNotMatch(html, /<script|<iframe|on\w+=/i, `${style}/${layoutStyle} 不应包含脚本或事件属性`)
-      const slotMatch = /data-video-slot="[^"]*"[^>]*>([\s\S]*?)<\/section>/.exec(html)
+      const slotMatch = /data-video-slot="[^"]*"([^>]*)>([\s\S]*?)<\/section>/.exec(html)
       assert.ok(slotMatch, `${style}/${layoutStyle} 应闭合 data-video-slot 容器`)
-      assert.doesNotMatch(slotMatch[1], /<svg/i, `${style}/${layoutStyle} 的视频槽内部不应放 SVG，避免公众号插入视频时劈裂占位`)
+      assert.match(slotMatch[1], /font-size:0;line-height:0;/, `${style}/${layoutStyle} 视频槽应清零字体与行高，避免公众号插入视频后底部留白`)
+      assert.doesNotMatch(slotMatch[1], /border(?:-bottom)?:/i, `${style}/${layoutStyle} 视频槽外层不应带边框，避免公众号预览页视频底部自带外边距把框线撑出空槽`)
+      assert.doesNotMatch(slotMatch[2], /<svg/i, `${style}/${layoutStyle} 的视频槽内部不应放 SVG，避免公众号插入视频时劈裂占位`)
     }
   }
 })
@@ -120,6 +122,12 @@ test('video-card 三套苹果浅色风格联动全部 15 套主题色并兼容�
     const minimalLight = renderVideoCardHtml({ style, title: '极简片段' }, { st: 'std', ...THEMES.orange })
     assert.match(minimalLight, /data-video-slot="极简片段"/)
     assert.doesNotMatch(minimalLight, /undefined|null|NaN/)
+
+    // 封面图内层 <p> 应保留背景色兜底（透明 PNG 或加载失败时不透出外框底色）
+    const posterHtml = renderVideoCardHtml({ style, title: '封面兜底', poster: 'https://example.com/poster.png' }, { st: 'std', ...THEMES.orange })
+    const posterSlotMatch = /data-video-slot="[^"]*"[^>]*><p style="([^"]*)"><img /.exec(posterHtml)
+    assert.ok(posterSlotMatch, `${style} 封面分支应由内层 <p> 包裹 <img>`)
+    assert.match(posterSlotMatch[1], /background:/i, `${style} 封面内层 <p> 应包含背景兜底`)
 
     // 暗夜皮肤应输出深色适配
     const darkHtml = renderVideoCardHtml({ style, index: 'CASE 01', title: '暗夜实测', duration: '00:30' }, { st: 'dark', ...THEMES.orange })
