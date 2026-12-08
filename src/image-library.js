@@ -11,7 +11,7 @@ export const LIBRARY_EMPTY = { v: 1, assets: [] }
 export const LIBRARY_FORMATS = ['png', 'jpeg']
 export const LIBRARY_MIME = { png: 'image/png', jpeg: 'image/jpeg' }
 export const ASSET_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-export const LIBRARY_LIMITS = { maxBytes: 24 * 1024 * 1024, maxAssets: 2000, maxPrompt: 4000, maxAnnotations: 200 }
+export const LIBRARY_LIMITS = { maxBytes: 24 * 1024 * 1024, maxAssets: 2000, maxPrompt: 4000, maxTitle: 120, maxAnnotations: 200 }
 export const ASSET_ORIGINS = ['generate', 'img2img', 'upload', 'refine', 'inpaint', 'rewrite', 'snapshot']
 export const BINDING_TARGETS = ['cover', 'inline', 'bag', 'apply']
 
@@ -68,13 +68,24 @@ export async function removeLibraryFile(root, id, format) {
   await rm(join(root, 'images', `${id}.${format}`), { force: true })
 }
 
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|avif|heic)$/i
+const GENERIC_UPLOAD_NAME_RE = /^(?:image|blob)$/i
+
+export function cleanAssetTitle(value) {
+  if (typeof value !== 'string') return ''
+  const base = value.split(/[/\\]/).pop() ?? ''
+  const stripped = base.replace(IMAGE_EXT_RE, '').replace(/\s+/g, ' ').trim()
+  if (!stripped || GENERIC_UPLOAD_NAME_RE.test(stripped)) return ''
+  return stripped.slice(0, LIBRARY_LIMITS.maxTitle)
+}
+
 function cleanText(value, max, label) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (text.length > max) throw Object.assign(new Error(`${label}不能超过 ${max} 字。`), { status: 400 })
   return text
 }
 
-export function addAssetRecord(state, { file, origin, prompt = '', provider = '', model = '', parentRef = null, annotations = null, baseAssetId = null, now = new Date().toISOString() }) {
+export function addAssetRecord(state, { file, origin, title = '', prompt = '', provider = '', model = '', parentRef = null, annotations = null, baseAssetId = null, now = new Date().toISOString() }) {
   state.assets ??= []
   if (state.assets.length >= LIBRARY_LIMITS.maxAssets) throw Object.assign(new Error(`素材库已满（${LIBRARY_LIMITS.maxAssets} 张），请先删除不用的素材。`), { status: 400 })
   if (!ASSET_ORIGINS.includes(origin)) throw Object.assign(new Error('素材来源无效。'), { status: 400 })
@@ -88,7 +99,7 @@ export function addAssetRecord(state, { file, origin, prompt = '', provider = ''
   else if (parentRef) chainKey = refKey(parentRef)
   const record = {
     id: file.id, format: file.format, width: file.width, height: file.height, bytes: file.bytes,
-    origin, prompt: cleanText(prompt, LIBRARY_LIMITS.maxPrompt, '提示词'),
+    origin, title: cleanAssetTitle(title), prompt: cleanText(prompt, LIBRARY_LIMITS.maxPrompt, '提示词'),
     provider: String(provider ?? ''), model: String(model ?? ''),
     parentRef: parentRef ?? null, chainKey, annotations: annotations ?? null,
     baseAssetId: baseAssetId ?? null,

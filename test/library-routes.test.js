@@ -162,3 +162,25 @@ test('library/import 对 WebP 远程正文图返回 needsTranscode，snapshot �
   assert.equal(reused.body.assetId, firstUpload.body.uploadedAssetId)
   assert.equal(reused.body.needsTranscode, undefined)
 })
+
+test('library/upload 延续上传图片的原始文件名，并过滤扩展名与剪贴板默认名', async () => {
+  const { PNG } = await import('pngjs')
+  const png = PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, 1) })
+  const { request } = await setupLibrary()
+
+  const named = await request(`library/upload?${new URLSearchParams({ origin: 'upload', title: 'HappyWan 首发实测封面.PNG' })}`, png)
+  assert.equal(named.status, 200, named.body.error)
+  const namedItem = named.body.items.find(item => item.ref.assetId === named.body.uploadedAssetId)
+  assert.equal(namedItem.title, 'HappyWan 首发实测封面')
+
+  const generic = await request(`library/upload?${new URLSearchParams({ origin: 'upload', title: 'image.png' })}`, png)
+  assert.equal(generic.status, 200, generic.body.error)
+  const genericItem = generic.body.items.find(item => item.ref.assetId === generic.body.uploadedAssetId)
+  assert.equal(genericItem.title, '')
+
+  const longName = `${'长'.repeat(150)}.jpeg`
+  const truncated = await request(`library/upload?${new URLSearchParams({ origin: 'upload', title: longName })}`, png)
+  assert.equal(truncated.status, 200, truncated.body.error)
+  const truncatedItem = truncated.body.items.find(item => item.ref.assetId === truncated.body.uploadedAssetId)
+  assert.equal(truncatedItem.title.length, 120)
+})

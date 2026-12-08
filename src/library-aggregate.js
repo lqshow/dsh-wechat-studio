@@ -99,7 +99,7 @@ export function assetItem(asset, articleTitles) {
     url: `wechat-studio/library/file?${new URLSearchParams({ id: asset.id })}`,
     format: asset.format, width: asset.width ?? 0, height: asset.height ?? 0,
     prompt: asset.prompt ?? '', provider: asset.provider ?? '', model: asset.model ?? '',
-    createdAt: asset.createdAt ?? '', title: '', anchorBlockId: null, anchorText: '',
+    createdAt: asset.createdAt ?? '', title: asset.title ?? '', anchorBlockId: null, anchorText: '',
     annotations: Array.isArray(asset.annotations) ? asset.annotations : null,
     baseAssetId: asset.baseAssetId ?? null,
     parentRef: asset.parentRef ?? null,

@@ -100,6 +100,7 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
     if (!['upload', 'refine', 'snapshot'].includes(origin)) return helpers.json(res, 400, { error: '素材来源无效。' })
     const parentRef = parseParentParam(url.searchParams.get('parent'))
     const annotations = parseAnnotationsParam(url.searchParams.get('annotations'))
+    const title = url.searchParams.get('title') ?? ''
     const libraryStore = libraryStoreFor(store)
     if (origin === 'snapshot') {
       if (!parentRef || parentRef.kind === 'asset') return helpers.json(res, 400, { error: '快照缺少有效的原图引用。' })
@@ -108,7 +109,7 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
       if (existing) return helpers.json(res, 200, { ...(await libraryView(deps)), uploadedAssetId: existing.id })
     }
     const file = await saveLibraryFile(store.root, buffer)
-    const record = await libraryStore.update(state => addAssetRecord(state, { file, origin, parentRef, annotations }))
+    const record = await libraryStore.update(state => addAssetRecord(state, { file, origin, title, parentRef, annotations }))
     return helpers.json(res, 200, { ...(await libraryView(deps)), uploadedAssetId: record.id })
   }
   const body = await helpers.readJson(req, path === 'library/edit' ? 10_000_000 : undefined)

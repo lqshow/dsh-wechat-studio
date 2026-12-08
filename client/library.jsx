@@ -16,6 +16,8 @@ const ARTICLE_PAGE_SIZE = 6
 const FLAT_PAGE_SIZE = 48
 const STRIP_COLLAPSE_THRESHOLD = 10
 const STRIP_PREVIEW_COUNT = 8
+const LOOSE_COLLAPSE_THRESHOLD = 8
+const LOOSE_PREVIEW_COUNT = 6
 const EXCEPTION_LABELS = { cover: '候选', inline: '未插入', body: '未引用' }
 
 function hiddenCardsLabel(cards) {
@@ -101,6 +103,7 @@ function cardTitle(card) {
   if (lead.title) return plainTitle(lead.title)
   if (lead.anchorText) return lead.anchorText
   if (lead.prompt) return lead.prompt.length > 26 ? `${lead.prompt.slice(0, 26)}…` : lead.prompt
+  if (card.root?.title) return plainTitle(card.root.title)
   if (kind === 'cover') return plainTitle(card.articleTitle) || '文章封面'
   if (kind === 'inline') return '正文插图'
   if (kind === 'body') return '正文图片'
@@ -459,7 +462,11 @@ export function LibraryView() {
                 role="tab"
                 aria-selected={kind === filter.id && !onlyBroken}
                 className={`ws-lib-tab${kind === filter.id && !onlyBroken ? ' is-on' : ''}`}
-                onClick={() => { setKind(filter.id); setOnlyBroken(false) }}
+                onClick={() => {
+                  setKind(filter.id)
+                  setOnlyBroken(false)
+                  if (filter.id === 'asset') setFreeOpen(true)
+                }}
               >
                 {filter.label}
                 {filterCounts[filter.id] ? <sup>{filterCounts[filter.id]}</sup> : null}
@@ -571,6 +578,8 @@ export function LibraryView() {
                   {renderedSections.map(section => {
                     const isLoose = section.id === 'assets'
                     const isFlat = section.id === 'flat'
+                    const forceExpand = Boolean(query.trim()) || onlyBroken || (isLoose && kind === 'asset')
+                    const looseCollapsible = isLoose && !forceExpand
                     if (!isLoose && !isFlat) articleOrdinal += 1
                     const ordinal = isLoose ? '00' : String(articleOrdinal).padStart(2, '0')
                     return (
@@ -583,15 +592,15 @@ export function LibraryView() {
                         articleMeta={!isLoose && !isFlat ? (articleMetaById.get(section.id) ?? null) : null}
                         isDesk={!isLoose && !isFlat && section.id === deskArticleId}
                         runningJobs={isLoose ? runningJobs : []}
-                        collapsed={isLoose && !freeOpen}
-                        onToggleCollapsed={isLoose ? () => setFreeOpen(open => !open) : null}
-                        onOnlyAssets={isLoose ? () => { setKind('asset'); setOnlyBroken(false) } : null}
+                        collapsed={looseCollapsible && !freeOpen}
+                        onToggleCollapsed={looseCollapsible ? () => setFreeOpen(open => !open) : null}
+                        onOnlyAssets={isLoose && kind !== 'asset' ? () => { setKind('asset'); setOnlyBroken(false); setFreeOpen(true) } : null}
                         globalHistoryOpen={globalHistoryOpen}
                         historyOpen={historyOpen.has(section.id)}
                         onToggleHistory={() => toggleHistory(section.id)}
                         expanded={expandedArticles.has(section.id)}
                         onToggleExpanded={() => toggleArticleExpanded(section.id)}
-                        forceExpand={Boolean(query.trim()) || onlyBroken}
+                        forceExpand={forceExpand}
                         brokenKeys={brokenKeys}
                         onMarkBroken={markBroken}
                         onPreview={setLightbox}
@@ -747,10 +756,12 @@ function LibrarySection({
   }
 
   const historyShown = isArticle && (globalHistoryOpen || historyOpen) && parts.history.length > 0
-  const canCollapse = isArticle && !forceExpand && parts.strip.length > STRIP_COLLAPSE_THRESHOLD
+  const collapseThreshold = isLoose ? LOOSE_COLLAPSE_THRESHOLD : STRIP_COLLAPSE_THRESHOLD
+  const previewCount = isLoose ? LOOSE_PREVIEW_COUNT : STRIP_PREVIEW_COUNT
+  const canCollapse = (isArticle || isLoose) && !forceExpand && parts.strip.length > collapseThreshold
   const isExpanded = !canCollapse || expanded
-  const visibleStrip = isExpanded ? parts.strip : parts.strip.slice(0, STRIP_PREVIEW_COUNT)
-  const hiddenStrip = isExpanded ? [] : parts.strip.slice(STRIP_PREVIEW_COUNT)
+  const visibleStrip = isExpanded ? parts.strip : parts.strip.slice(0, previewCount)
+  const hiddenStrip = isExpanded ? [] : parts.strip.slice(previewCount)
   const fanThumbs = cards => cards.filter(card => card.lead?.url && !isBroken(card)).slice(0, 5)
   const onlyHistory = isArticle && !parts.hero.length && !parts.strip.length && !historyShown && parts.history.length > 0
   const title = isArticle ? plainTitle(section.title) : section.title
@@ -765,8 +776,10 @@ function LibrarySection({
         <h3>
           {isArticle ? (
             <button type="button" title="打开稿面" onClick={() => openArticleInPaper(section.id)}>{title}</button>
-          ) : (
+          ) : onToggleCollapsed ? (
             <button type="button" aria-expanded={!collapsed} onClick={onToggleCollapsed}>{title}</button>
+          ) : (
+            <span>{title}</span>
           )}
         </h3>
         <p className="ws-lib-status">
@@ -833,7 +846,7 @@ function LibrarySection({
                     card={card}
                     broken={isBroken(card)}
                     variant={stripVariant}
-                    revealed={canCollapse && idx >= STRIP_PREVIEW_COUNT}
+                    revealed={canCollapse && idx >= previewCount}
                     {...cardHandlers}
                   />
                 ))}
@@ -856,7 +869,7 @@ function LibrarySection({
                 ) : null}
                 <span className="ws-lib-fold-text">
                   {isExpanded
-                    ? <>已展开全部 {parts.strip.length} 张<em>收起至 {STRIP_PREVIEW_COUNT} 张 ↑</em></>
+                    ? <>已展开全部 {parts.strip.length} 张<em>收起至 {previewCount} 张 ↑</em></>
                     : <>其余 {hiddenCardsLabel(hiddenStrip)}<em>展开全部 ↓</em></>}
                 </span>
               </button>

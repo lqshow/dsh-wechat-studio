@@ -1785,10 +1785,11 @@ body[data-ds-dark-theme] .ws-ch-item.is-on {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 28px;
+  padding: calc(28px + min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36) 28px 28px;
   background: rgb(14 13 11 / .86);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  -webkit-app-region: no-drag;
   animation: ws-scrim-in var(--dur-fast) var(--ease-out) both;
 }
 .ws-ch-lightbox-frame {
@@ -16706,11 +16707,12 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   backdrop-filter: blur(6px);
   display: grid;
   place-items: center;
-  padding: 28px;
+  padding: calc(20px + min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36) 28px 28px;
+  -webkit-app-region: no-drag;
 }
 .ws-lib-lb-inner {
   width: min(1040px, 100%);
-  max-height: calc(100dvh - 56px);
+  max-height: calc(100dvh - 48px - min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36);
   background: var(--lib-sheet);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -16718,6 +16720,7 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
+  -webkit-app-region: no-drag;
 }
 .ws-lib-lb-head {
   display: flex;
@@ -16794,7 +16797,7 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
 .ws-lib-lb-board img {
   display: block;
   max-width: min(860px, calc(100vw - 140px));
-  max-height: calc(100dvh - 280px);
+  max-height: calc(100dvh - 280px - min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36);
   width: auto;
   height: auto;
 }
@@ -16921,7 +16924,7 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: calc(20px + min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36) 24px 24px;
   -webkit-app-region: no-drag;
 }
 .ws-lib-drawer {
@@ -16934,6 +16937,7 @@ body[data-ds-dark-theme] .ws-lib-plate.is-broken {
   border-left: 1px solid var(--line);
   box-shadow: var(--lib-lift-shadow);
   display: flex;
+  -webkit-app-region: no-drag;
   animation: ws-lib-slide 180ms var(--ease-out);
 }
 .ws-lib-drawer-body {
@@ -17572,7 +17576,7 @@ legend.ws-lib-flabel {
 /* 绑定对话框 */
 .ws-lib-bind {
   width: min(880px, 100%);
-  height: min(600px, calc(100dvh - 56px));
+  height: min(600px, calc(100dvh - 44px - min(var(--dsh-frame-leading-clearance, 0px), 1px) * 36));
   background: var(--lib-sheet);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -17580,6 +17584,7 @@ legend.ws-lib-flabel {
   display: grid;
   grid-template-columns: 368px minmax(0, 1fr);
   overflow: hidden;
+  -webkit-app-region: no-drag;
   animation: ws-dialog-in 200ms var(--ease-out) both;
 }
 .ws-lib-bprev {

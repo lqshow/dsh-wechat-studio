@@ -722,7 +722,11 @@ export async function libraryPost(path, body = {}) {
 }
 
 export async function uploadLibraryImage(blob, params = {}) {
-  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null && value !== ''))
+  const nextParams = { ...params }
+  if ((nextParams.origin ?? 'upload') === 'upload' && nextParams.title == null && typeof blob?.name === 'string' && blob.name.trim()) {
+    nextParams.title = blob.name
+  }
+  const query = new URLSearchParams(Object.entries(nextParams).filter(([, value]) => value != null && value !== ''))
   try {
     const library = await request(`library/upload?${query}`, {
       method: 'POST', headers: { 'content-type': blob.type || 'image/png' }, body: blob,
