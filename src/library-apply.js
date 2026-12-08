@@ -2,7 +2,7 @@
 // 「用到文章」：把版本链上的某一版替换进链根所在的文章位置。替换前保证原图有 snapshot，版本链不断。
 import { snapshot, touch } from './article.js'
 import { uploadInlineImage, uploadLocalImage } from './cloudinary.js'
-import { removeInlineImages, saveInlineImage } from './inline-assets.js'
+import { recordInlineDiagramVersion, removeInlineImages, saveInlineImage } from './inline-assets.js'
 import { addAssetRecord, addBinding, findAsset, libraryStoreFor, readLibraryFile, saveLibraryFile } from './image-library.js'
 import { bindCover } from './library-bind.js'
 import { bodySource, readRefImage } from './library-refs.js'
@@ -71,9 +71,10 @@ async function applyInline(deps, asset, root, guards) {
   const { normalizeImageFormat } = await import('../dist/image-crop.mjs')
   const png = normalizeImageFormat(await readLibraryFile(deps.store.root, asset.id, asset.format), 'png')
   const newAssetId = await saveInlineImage(deps.store.root, png)
+  let evicted = []
   try {
     const newUrl = block ? await uploadInlineImage(png, cloudinary, { articleId: article.id, assetId: newAssetId }, deps.fetchImpl) : null
-    await deps.store.update(next => {
+    evicted = await deps.store.update(next => {
       const current = next.articles.find(item => item.id === root.articleId)
       const target = current?.inlineDiagrams?.find(item => item.id === root.diagramId)
       if (!target) throw conflict('这条插图已经不在了。')
@@ -85,13 +86,18 @@ async function applyInline(deps, asset, root, guards) {
         if (live?.text !== expectedText) throw conflict('段落在替换期间被改动，请刷新后再试。')
         snapshot(current, '图库替换插图')
         live.text = replaceImageSources(live.text, new Map([[target.publicUrl, newUrl]]))
-        target.publicUrl = newUrl
-      } else {
-        target.publicUrl = null
       }
-      Object.assign(target, { assetId: newAssetId, format: 'png', generatedAt: new Date().toISOString() })
+      const now = new Date().toISOString()
+      const overflow = recordInlineDiagramVersion(
+        target,
+        { assetId: newAssetId, format: 'png', generatedAt: now, ...(newUrl ? { publicUrl: newUrl } : {}) },
+        current.inlineDiagrams,
+      )
+      target.publicUrl = block ? newUrl : null
       touch(current)
+      return overflow
     })
+    if (evicted.length) await removeInlineImages(deps.store.root, evicted).catch(() => {})
     return { appliedAssetId: newAssetId, appliedUrl: newUrl }
   } catch (err) {
     await removeInlineImages(deps.store.root, [{ assetId: newAssetId, format: 'png' }]).catch(() => {})

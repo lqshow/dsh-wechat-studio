@@ -89,10 +89,18 @@ export async function duplicateArticle(root, source, options = {}) {
   )
   let diagrams
   try {
+    const diagramEntries = (source.inlineDiagrams ?? []).flatMap(item => {
+      const list = []
+      if (item?.assetId) list.push({ id: item.assetId, format: item.format ?? 'png' })
+      for (const version of item?.history ?? []) {
+        if (version?.assetId) list.push({ id: version.assetId, format: version.format ?? 'png' })
+      }
+      return list
+    })
     diagrams = await copyAssets(
       root,
       'inline-images',
-      (source.inlineDiagrams ?? []).filter(item => item.assetId).map(item => ({ id: item.assetId, format: item.format ?? 'png' })),
+      diagramEntries,
       /^png$/,
     )
   } catch (err) {
@@ -119,6 +127,13 @@ export async function duplicateArticle(root, source, options = {}) {
       ...structuredClone(item), id: randomUUID(),
       anchorId: blockIds.get(item.anchorId), insertedBlockId: blockIds.get(item.insertedBlockId),
       ...(item.assetId ? { assetId: diagrams.ids.get(item.assetId) } : {}),
+      ...(Array.isArray(item.history)
+        ? {
+            history: item.history
+              .filter(v => v?.assetId && diagrams.ids.has(v.assetId))
+              .map(v => ({ ...structuredClone(v), assetId: diagrams.ids.get(v.assetId) })),
+          }
+        : {}),
     })),
     derivatives: {},
   })

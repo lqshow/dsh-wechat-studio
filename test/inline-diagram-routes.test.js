@@ -208,7 +208,7 @@ test('同名上传冲突后仍可重试，未配置图床不丢本机图', async
   assert.equal(missing.article.inlineDiagrams[0].assetId.length, assetId.length)
 })
 
-test('忽略和恢复不删除已有图片，重新生成后清理旧 PNG', async () => {
+test('忽略和恢复不删除已有图片，重画后旧图保留在历史记录中', async () => {
   const { store, article, request, wait } = await setup({ fetchImpl: arkSuccess })
   const oldAsset = await seedGenerated(store, article)
   await request('inline-diagrams/ignore', { id: article.id, diagramId: 'diagram-1' })
@@ -222,9 +222,62 @@ test('忽略和恢复不删除已有图片，重新生成后清理旧 PNG', asyn
   const retry = await request('inline-diagrams/generate', { id: article.id, diagramId: 'diagram-1', style: 'notebook' })
   assert.ok(!retry.error, retry.error)
   const currentAfterRetry = await wait()
-  const newAsset = currentAfterRetry.inlineDiagrams[0].assetId
+  const diagram = currentAfterRetry.inlineDiagrams[0]
+  const newAsset = diagram.assetId
   assert.notEqual(newAsset, oldAsset)
-  assert.deepEqual(await readdir(join(store.root, 'inline-images')), [`${newAsset}.png`])
+  assert.deepEqual(diagram.history.map(item => item.assetId), [oldAsset, newAsset])
+  const files = (await readdir(join(store.root, 'inline-images'))).sort()
+  assert.deepEqual(files, [`${oldAsset}.png`, `${newAsset}.png`].sort())
+})
+
+test('重画超过 5 版自动淘汰最旧 PNG，支持切换历史版本、权限校验与删除全量清理', async () => {
+  const { store, article, other, request, wait } = await setup({ fetchImpl: async url => String(url).includes('cloudinary') ? cloudSuccess() : arkSuccess() })
+  const styles = ['notebook', 'infographic', 'notebook', 'infographic', 'notebook', 'infographic']
+  const assets = []
+  for (const style of styles) {
+    const res = await request('inline-diagrams/generate', { id: article.id, diagramId: 'diagram-1', style })
+    assert.ok(!res.error, res.error)
+    const current = await wait()
+    assets.push(current.inlineDiagrams[0].assetId)
+  }
+  const latestState = await request('state')
+  const diagram = latestState.current.inlineDiagrams[0]
+  assert.equal(diagram.history.length, 5)
+  assert.deepEqual(diagram.history.map(item => item.assetId), assets.slice(1))
+  assert.equal(diagram.assetId, assets[5])
+
+  // 最旧的第 1 版 PNG 已被自动淘汰清理
+  const diskFiles = (await readdir(join(store.root, 'inline-images'))).sort()
+  assert.deepEqual(diskFiles, assets.slice(1).map(id => `${id}.png`).sort())
+
+  // 历史版本图片可由所属稿件读取，但仍禁止跨稿件读取
+  const histImage = await request(`inline-diagrams/image?id=${article.id}&asset=${assets[1]}`)
+  assert.ok(Buffer.isBuffer(histImage) && histImage.equals(PNG))
+  const crossArticle = await request(`inline-diagrams/image?id=${other.id}&asset=${assets[1]}`)
+  assert.match(crossArticle.error, /没有这张插图/)
+
+  // 切换回第 2 版（style: infographic）
+  const switched = await request('inline-diagrams/select-version', { id: article.id, diagramId: 'diagram-1', assetId: assets[1] })
+  assert.ok(!switched.error, switched.error)
+  assert.equal(switched.current.inlineDiagrams[0].assetId, assets[1])
+  assert.equal(switched.current.inlineDiagrams[0].style, 'infographic')
+  assert.equal(switched.current.inlineDiagrams[0].status, 'generated')
+
+  // 插入正文后禁止直接切换版本
+  const anchorHash = sourceHash(article.blocks[0].text)
+  await request('inline-diagrams/insert', { id: article.id, diagramId: 'diagram-1', expectedAnchorHash: anchorHash })
+  const afterInsert = await wait()
+  assert.equal(afterInsert.inlineDiagrams[0].status, 'inserted')
+  await assert.rejects(
+    request('inline-diagrams/select-version', { id: article.id, diagramId: 'diagram-1', assetId: assets[5] }),
+    err => err.status === 409 && /已插入正文/.test(err.message),
+  )
+
+  // 撤销插入后删除插图记录，应一次性清理全部 5 张历史 PNG
+  await request('undo', { id: article.id })
+  const deleted = await request('inline-diagrams/delete', { id: article.id, diagramId: 'diagram-1' })
+  assert.ok(!deleted.error, deleted.error)
+  assert.deepEqual(await readdir(join(store.root, 'inline-images')), [])
 })
 
 

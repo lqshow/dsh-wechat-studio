@@ -91,8 +91,70 @@ export function readInlineImage(root, id, format = 'png') {
   return readFile(join(root, 'inline-images', `${id}.png`))
 }
 
+export const MAX_INLINE_HISTORY = 5
+
+export function inlineDiagramAssetEntries(diagrams) {
+  const seen = new Set()
+  const entries = []
+  const push = (assetId, format = 'png') => {
+    if (!/^[a-f0-9-]{36}$/.test(assetId ?? '') || format !== 'png' || seen.has(assetId)) return
+    seen.add(assetId)
+    entries.push({ assetId, format: 'png' })
+  }
+  for (const item of diagrams ?? []) {
+    if (!item) continue
+    push(item.assetId, item.format ?? 'png')
+    for (const version of item.history ?? []) {
+      if (version) push(version.assetId, version.format ?? 'png')
+    }
+  }
+  return entries
+}
+
+export function recordInlineDiagramVersion(record, entry, allDiagrams = [record]) {
+  const now = entry.generatedAt ?? new Date().toISOString()
+  const baseHistory = Array.isArray(record.history) && record.history.length
+    ? record.history.filter(item => item?.assetId)
+    : record.assetId
+      ? [{
+          assetId: record.assetId,
+          format: record.format ?? 'png',
+          style: record.style,
+          styleName: record.styleName,
+          provider: record.provider,
+          model: record.model,
+          generatedAt: record.generatedAt ?? null,
+          ...(record.publicUrl ? { publicUrl: record.publicUrl } : {}),
+        }]
+      : []
+  const nextEntry = {
+    assetId: entry.assetId,
+    format: entry.format ?? 'png',
+    style: entry.style ?? record.style,
+    styleName: entry.styleName ?? record.styleName,
+    provider: entry.provider ?? record.provider,
+    model: entry.model ?? record.model,
+    generatedAt: now,
+    ...(entry.publicUrl ? { publicUrl: entry.publicUrl } : {}),
+  }
+  const merged = [...baseHistory.filter(item => item.assetId !== nextEntry.assetId), nextEntry]
+  const overflow = merged.length > MAX_INLINE_HISTORY ? merged.slice(0, merged.length - MAX_INLINE_HISTORY) : []
+  record.history = merged.slice(-MAX_INLINE_HISTORY)
+  Object.assign(record, {
+    assetId: nextEntry.assetId,
+    format: nextEntry.format,
+    style: nextEntry.style,
+    styleName: nextEntry.styleName,
+    provider: nextEntry.provider,
+    model: nextEntry.model,
+    generatedAt: now,
+  })
+  const referenced = new Set(inlineDiagramAssetEntries(allDiagrams).map(item => item.assetId))
+  return overflow.filter(item => !referenced.has(item.assetId))
+}
+
 function inlineAssetIds(diagrams) {
-  return new Set((diagrams ?? []).filter(item => /^[a-f0-9-]{36}$/.test(item?.assetId ?? '') && (item.format ?? 'png') === 'png').map(item => item.assetId))
+  return new Set(inlineDiagramAssetEntries(diagrams).map(item => item.assetId))
 }
 
 export async function removeInlineImageFiles(root, diagrams) {
@@ -134,8 +196,10 @@ export async function removeOrphanInlineImages(root, articles) {
 
 export async function readInlineAsset(root, article, diagramId, assetId) {
   const diagram = article.inlineDiagrams?.find(item => item.id === diagramId)
-  if (!diagram || diagram.assetId !== assetId || diagram.format !== 'png') {
+  const matchesCurrent = Boolean(diagram && diagram.assetId === assetId && (diagram.format ?? 'png') === 'png')
+  const matchesHistory = Boolean(diagram?.history?.some(item => item?.assetId === assetId && (item.format ?? 'png') === 'png'))
+  if (!matchesCurrent && !matchesHistory) {
     throw Object.assign(new Error('这篇文章没有这张插图。'), { status: 404 })
   }
-  return readInlineImage(root, assetId, diagram.format)
+  return readInlineImage(root, assetId, 'png')
 }

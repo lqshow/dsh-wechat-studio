@@ -184,3 +184,68 @@ test('library/upload 延续上传图片的原始文件名，并过滤扩展名�
   const truncatedItem = truncated.body.items.find(item => item.ref.assetId === truncated.body.uploadedAssetId)
   assert.equal(truncatedItem.title.length, 120)
 })
+
+test('library/apply 替换已有 history 的正文插图时同步记录历史并执行 5 版淘汰', async () => {
+  const { readdir } = await import('node:fs/promises')
+  const { PNG } = await import('pngjs')
+  const { saveInlineImage } = await import('../src/inline-assets.js')
+  const { sourceHash } = await import('../src/inline-diagrams.js')
+  const png = PNG.sync.write({ width: 4, height: 4, data: Buffer.alloc(64, 200) })
+
+  const seededIds = []
+  const { store, article, request } = await setupLibrary({
+    prepare: async ({ store, article }) => {
+      for (let i = 0; i < 5; i++) {
+        seededIds.push(await saveInlineImage(store.root, png))
+      }
+      await store.update(() => {
+        article.inlineDiagrams = [{
+          id: 'diagram-hist-1',
+          anchorId: article.blocks[0].id,
+          sourceHash: sourceHash(article.blocks[0].text),
+          kind: 'concept',
+          title: '已有历史的插图',
+          reason: '验证图库替换联动历史',
+          brief: '节点关系',
+          status: 'generated',
+          style: 'notebook',
+          styleName: '网格笔记本手绘风',
+          provider: 'ark',
+          model: 'm',
+          assetId: seededIds[4],
+          format: 'png',
+          history: seededIds.map((assetId, idx) => ({
+            assetId,
+            format: 'png',
+            style: idx % 2 === 0 ? 'notebook' : 'infographic',
+            styleName: idx % 2 === 0 ? '网格笔记本手绘风' : '专业扁平信息图',
+            provider: 'ark',
+            model: 'm',
+            generatedAt: new Date(Date.now() - (5 - idx) * 1000).toISOString(),
+          })),
+        }]
+      })
+    },
+  })
+
+  const parentRef = { kind: 'inline', articleId: article.id, diagramId: 'diagram-hist-1' }
+  const uploaded = await request(`library/upload?${new URLSearchParams({ origin: 'refine', parent: JSON.stringify(parentRef) })}`, png)
+  assert.equal(uploaded.status, 200, uploaded.body.error)
+
+  const applied = await request('library/apply', { assetId: uploaded.body.uploadedAssetId })
+  assert.equal(applied.status, 200, applied.body.error)
+
+  const stateRes = await request('state')
+  const diagram = stateRes.body.current.inlineDiagrams[0]
+  assert.equal(diagram.history.length, 5)
+  assert.ok(diagram.history.some(item => item.assetId === diagram.assetId), '替换后的当前图必须在 history 中')
+  assert.equal(diagram.history.at(-1).assetId, diagram.assetId)
+  assert.deepEqual(diagram.history.map(item => item.assetId), [...seededIds.slice(1), diagram.assetId])
+
+  // 第 1 版旧图已被淘汰并从磁盘清理，替换后的新图可正常读取
+  const diskFiles = (await readdir(join(store.root, 'inline-images'))).sort()
+  assert.deepEqual(diskFiles, [...seededIds.slice(1), diagram.assetId].map(id => `${id}.png`).sort())
+  const imgRes = await request(`inline-diagrams/image?id=${article.id}&asset=${diagram.assetId}`)
+  assert.equal(imgRes.status, 200)
+  assert.ok(Buffer.isBuffer(imgRes.body))
+})

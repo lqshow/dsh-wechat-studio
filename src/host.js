@@ -10,7 +10,7 @@ import { blockKind, clearSchedule, correctPublishedAt, createArticle, fixPlan, H
 import { MAX_LOCAL_IMAGE, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './cloudinary.js'
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
 import { applyMarkdownReimport, planMarkdownReimport } from './markdown-reimport.js'
-import { generateInlineImage, readInlineAsset, readInlineImage, removeInlineImageFiles, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
+import { generateInlineImage, inlineDiagramAssetEntries, readInlineAsset, readInlineImage, recordInlineDiagramVersion, removeInlineImageFiles, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
 import { deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, generateDerivative, redesignXhsCard, selectXhsRun, updateDerivative, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_PLATFORMS } from './derive-shared.js'
@@ -488,7 +488,7 @@ async function flushPendingAssetCleanup(store, prepStore) {
     state.articles.flatMap(a => coverAssetEntries(a).map(item => `${item.id}.${item.format}`)),
   )
   const remainingDiagramIds = new Set(
-    state.articles.flatMap(a => (a.inlineDiagrams ?? []).map(item => item?.assetId).filter(Boolean)),
+    state.articles.flatMap(a => inlineDiagramAssetEntries(a.inlineDiagrams).map(item => item.assetId)),
   )
 
   const coversToRemove = []
@@ -810,10 +810,12 @@ function startInlineGeneration(deps, articleId, diagramId, style, styleName, set
       const record = inlineRecord(article, diagramId)
       record.status = 'generating'
       record.error = null
-      record.style = style
-      record.styleName = styleName
-      record.provider = provider
-      record.model = model
+      if (!record.assetId) {
+        record.style = style
+        record.styleName = styleName
+        record.provider = provider
+        record.model = model
+      }
       article.inlineMessage = null
       return { kind: record.kind, title: record.title, brief: record.brief }
     })
@@ -828,23 +830,25 @@ function startInlineGeneration(deps, articleId, diagramId, style, styleName, set
       storeRoot: deps.store.root,
     }, deps.fetchImpl)
     const assetId = await saveInlineImage(deps.store.root, image)
-    let previous
+    let evicted = []
     try {
-      previous = await deps.store.update(state => {
+      evicted = await deps.store.update(state => {
         const article = activeInlineArticle(state, articleId)
         const record = inlineRecord(article, diagramId)
-        const previous = record.assetId ? { assetId: record.assetId, format: record.format } : null
-        Object.assign(record, { assetId, format: 'png', provider, model, style, styleName, status: 'generated', error: null, generatedAt: new Date().toISOString() })
+        const now = new Date().toISOString()
+        const overflow = recordInlineDiagramVersion(record, { assetId, format: 'png', provider, model, style, styleName, generatedAt: now }, article.inlineDiagrams)
+        record.status = 'generated'
+        record.error = null
         delete record.publicUrl
         delete record.insertedBlockId
-        article.inlineMessage = { error: false, text: '插图已生成，尚未上传图床，正文没有变化。', at: new Date().toISOString() }
-        return previous
+        article.inlineMessage = { error: false, text: '插图已生成，尚未上传图床，正文没有变化。', at: now }
+        return overflow
       })
     } catch (err) {
       await removeInlineImages(deps.store.root, [{ assetId, format: 'png' }]).catch(() => {})
       throw err
     }
-    if (previous && previous.assetId !== assetId) await removeInlineImages(deps.store.root, [previous]).catch(() => {})
+    if (evicted.length) await removeInlineImages(deps.store.root, evicted).catch(() => {})
   })
 }
 
@@ -867,7 +871,11 @@ function startInlineInsertion(deps, articleId, diagramId, expectedAnchorHash, ac
       const publicUrl = await uploadInlineImage(image, cloudinary, { articleId, assetId: prepared.diagram.assetId }, deps.fetchImpl)
       await deps.store.update(state => {
         const diagram = inlineRecord(activeInlineArticle(state, articleId), diagramId)
-        if (diagram.assetId === prepared.diagram.assetId) diagram.publicUrl = publicUrl
+        if (diagram.assetId === prepared.diagram.assetId) {
+          diagram.publicUrl = publicUrl
+          const entry = diagram.history?.find(item => item?.assetId === prepared.diagram.assetId)
+          if (entry) entry.publicUrl = publicUrl
+        }
       })
       job.stage = 'inserting'
     }
@@ -1303,7 +1311,7 @@ export async function route(deps, req, res) {
       if (article.archivedAt) return json(res, 409, { error: '归档稿件不能读取插图。' })
       try {
         const asset = url.searchParams.get('asset')
-        const diagramId = url.searchParams.get('diagram') ?? article.inlineDiagrams?.find(item => item.assetId === asset)?.id
+        const diagramId = url.searchParams.get('diagram') ?? article.inlineDiagrams?.find(item => item.assetId === asset || item.history?.some(h => h?.assetId === asset))?.id
         const image = await readInlineAsset(store.root, article, diagramId, asset)
         const diagram = article.inlineDiagrams?.find(item => item.id === diagramId)
         res.setHeader('content-type', 'image/png')
@@ -1478,9 +1486,36 @@ export async function route(deps, req, res) {
         if (article.blocks.some(block => block.id === diagram.insertedBlockId)) throw Object.assign(new Error('已插入正文的插图不能直接删除，请先在正文中删除图片。'), { status: 409 })
         article.inlineDiagrams = article.inlineDiagrams.filter(item => item.id !== diagram.id)
         article.inlineMessage = null
-        return article.inlineDiagrams.some(item => item.assetId === diagram.assetId) ? null : diagram
+        const remainingIds = new Set(inlineDiagramAssetEntries(article.inlineDiagrams).map(item => item.assetId))
+        return inlineDiagramAssetEntries([diagram]).filter(item => !remainingIds.has(item.assetId))
       })
-      await removeInlineImages(store.root, [removed]).catch(() => {})
+      if (removed.length) await removeInlineImages(store.root, removed).catch(() => {})
+      return ok()
+    }
+    case 'inline-diagrams/select-version': {
+      await store.update(state => {
+        const article = activeInlineArticle(state, body.id)
+        if (activeDiagramJob(store, article.id, ownerId)) throw Object.assign(new Error('请等当前插图任务结束后再操作。'), { status: 409 })
+        const diagram = inlineRecord(article, body.diagramId)
+        if (article.blocks.some(block => block.id === diagram.insertedBlockId)) throw Object.assign(new Error('已插入正文的插图不能直接切换版本，请先删除正文图片。'), { status: 409 })
+        const version = (diagram.history ?? []).find(item => item?.assetId === body.assetId)
+        if (!version) throw Object.assign(new Error('这个插图版本不存在。'), { status: 404 })
+        Object.assign(diagram, {
+          assetId: version.assetId,
+          format: version.format ?? 'png',
+          style: version.style,
+          styleName: version.styleName,
+          provider: version.provider,
+          model: version.model,
+          generatedAt: version.generatedAt ?? null,
+          status: 'generated',
+          error: null,
+        })
+        if (version.publicUrl) diagram.publicUrl = version.publicUrl
+        else delete diagram.publicUrl
+        delete diagram.insertedBlockId
+        article.inlineMessage = null
+      })
       return ok()
     }
     case 'inline-diagrams/generate': {
@@ -2045,14 +2080,14 @@ export async function route(deps, req, res) {
         selection?.clearIf(article.id)
         if (state.currentId === article.id) state.currentId = remaining.findLast(a => !a.archivedAt)?.id ?? null
         const remainingDiagramIds = new Set(
-          remaining.flatMap(a => (a.inlineDiagrams ?? []).map(item => item?.assetId).filter(Boolean)),
+          remaining.flatMap(a => inlineDiagramAssetEntries(a.inlineDiagrams).map(item => item.assetId)),
         )
         const remainingCoverKeys = new Set(
           remaining.flatMap(a => coverAssetEntries(a).map(item => `${item.id}.${item.format}`)),
         )
         const additions = mergePendingAssets([], [
-          ...(article.inlineDiagrams ?? [])
-            .filter(item => item?.assetId && !remainingDiagramIds.has(item.assetId))
+          ...inlineDiagramAssetEntries(article.inlineDiagrams)
+            .filter(item => !remainingDiagramIds.has(item.assetId))
             .map(item => ({ kind: 'inline-image', assetId: item.assetId, format: item.format ?? 'png' })),
           ...coverAssetEntries(article)
             .filter(item => !remainingCoverKeys.has(`${item.id}.${item.format}`))
