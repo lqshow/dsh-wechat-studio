@@ -3,7 +3,8 @@
 // AppSecret 只存在本机 settings.json（600 权限），接口从不回传明文。
 import { deflateSync } from 'node:zlib'
 import { isIP } from 'node:net'
-import { deriveDigest, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
+import { computeWechatCrop1x1, coverSquareFocusOf, deriveDigest, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
+import { imageDimensions } from './image-meta.js'
 
 export { latestCover }
 
@@ -275,9 +276,11 @@ export async function pushWechatDraft({ article, html, settings, cover = null, f
 
   const warnings = []
   let thumb
+  let coverDims = null
   try {
     if (cover) {
       thumb = await uploadThumb(token, cover.buffer, cover.format === 'jpeg' ? 'jpeg' : 'png', fetchImpl)
+      coverDims = imageDimensions(cover.buffer)
     } else {
       thumb = await uploadThumb(token, placeholderPng(), 'png', fetchImpl)
       warnings.push('这篇还没有生成封面，草稿里放了占位图；想用真封面，先生成封面再重新推送。')
@@ -291,6 +294,10 @@ export async function pushWechatDraft({ article, html, settings, cover = null, f
   const { content: rewritten, warnings: imageWarnings } = await rewriteContentImages(content, { token, fetchImpl })
   warnings.push(...imageWarnings)
 
+  const picCrop1x1 = coverDims
+    ? computeWechatCrop1x1(coverDims.width, coverDims.height, coverSquareFocusOf(article))
+    : null
+
   const payload = {
     articles: [{
       title: sliceUtf16Safe(String(article.title ?? '未命名'), MAX_TITLE),
@@ -299,6 +306,7 @@ export async function pushWechatDraft({ article, html, settings, cover = null, f
       content: rewritten,
       content_source_url: '',
       thumb_media_id: thumb,
+      ...(picCrop1x1 ? { pic_crop_1_1: picCrop1x1 } : {}),
       need_open_comment: 1,
       only_fans_can_comment: 0,
     }],

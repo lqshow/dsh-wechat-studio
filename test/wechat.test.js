@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { publicSettings, readSettings, updateSettings } from '../src/settings.js'
 import { contentImageUrls, friendlyWechatError, latestCover, placeholderPng, pushWechatDraft, rewriteContentImages, verifyCredentials } from '../src/wechat.js'
+import { computeWechatCrop1x1, coverSquareFocusLabel, coverSquareObjectPosition, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
 
 test('40164 的报错把 IP 白名单里的 IP 报出来', () => {
   const message = friendlyWechatError(40164, 'invalid ip 203.0.113.7 ipv6 ::ffff:203.0.113.7, not in whitelist rid: 1')
@@ -376,4 +377,58 @@ test('pushWechatDraft 按 8 字口径截断作者，半角字符和 emoji 不越
     `${'文'.repeat(6)}🚀`,
     '文'.repeat(7),
   ])
+})
+
+test('computeWechatCrop1x1 按焦点精确算出 1:1 归一化坐标，pushWechatDraft 推草稿自动携带 pic_crop_1_1', async () => {
+  assert.equal(normalizeCoverSquareFocus(-0.5), 0)
+  assert.equal(normalizeCoverSquareFocus(1.5), 1)
+  assert.equal(normalizeCoverSquareFocus('bad'), 0.5)
+  assert.equal(coverSquareObjectPosition(0), '0% 0%')
+  assert.equal(coverSquareObjectPosition(0.5), '50% 50%')
+  assert.equal(coverSquareObjectPosition(1), '100% 100%')
+  assert.equal(coverSquareFocusLabel(0), '靠左')
+  assert.equal(coverSquareFocusLabel(0.5), '居中')
+  assert.equal(coverSquareFocusLabel(1), '靠右')
+  assert.equal(coverSquareFocusLabel(0.72), '72%')
+
+  // 2000×1000 横图：span = 0.5
+  assert.equal(computeWechatCrop1x1(2000, 1000, 0), '0_0_0.5_1')
+  assert.equal(computeWechatCrop1x1(2000, 1000, 0.5), '0.25_0_0.75_1')
+  assert.equal(computeWechatCrop1x1(2000, 1000, 1), '0.5_0_1_1')
+  // 竖图与方图
+  assert.equal(computeWechatCrop1x1(1000, 2000, 0), '0_0_1_0.5')
+  assert.equal(computeWechatCrop1x1(1000, 2000, 1), '0_0.5_1_1')
+  assert.equal(computeWechatCrop1x1(1000, 1000, 0.3), '0_0_1_1')
+  assert.equal(computeWechatCrop1x1(0, 1000, 0.5), null)
+
+  // 用真实 900×383 PNG 封面推草稿，核对 pic_crop_1_1 落入 draft/add 请求体
+  const realCoverPng = placeholderPng() // 900x383
+  const sentCrops = []
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('add_material')) return Response.json({ media_id: 'THUMB' })
+    if (target.includes('draft/add')) {
+      sentCrops.push(JSON.parse(init.body).articles[0].pic_crop_1_1)
+      return Response.json({ media_id: 'DRAFT' })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+  for (const focus of [0, 0.5, 1]) {
+    await pushWechatDraft({
+      article: { title: '测试标题', coverSquareFocus: focus },
+      html: '<p>正文</p>',
+      settings: { mp: { appId: 'a', appSecret: 'b' } },
+      cover: { buffer: realCoverPng, format: 'png' },
+      fetchImpl,
+    })
+  }
+  assert.equal(sentCrops[0], computeWechatCrop1x1(900, 383, 0))
+  assert.equal(sentCrops[1], computeWechatCrop1x1(900, 383, 0.5))
+  assert.equal(sentCrops[2], computeWechatCrop1x1(900, 383, 1))
+  // 每个坐标框在 900×383 下的像素宽高都严格保持 1:1（383×383）
+  for (const crop of sentCrops) {
+    const [x1, y1, x2, y2] = crop.split('_').map(Number)
+    assert.ok(Math.abs((x2 - x1) * 900 - (y2 - y1) * 383) < 0.01, `比例应严格 1:1：${crop}`)
+  }
 })

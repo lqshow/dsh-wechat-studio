@@ -17,7 +17,7 @@ import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
 import { AgyModelDialog } from './agy-model-dialog.jsx'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
-import { deriveDigest, MAX_DIGEST } from '../src/wechat-meta.js'
+import { COVER_SQUARE_PRESETS, coverSquareFocusLabel, coverSquareFocusOf, coverSquareObjectPosition, deriveDigest, MAX_DIGEST, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
 import { CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-style.jsx'
 import { CustomInlineStyleWizard } from './custom-inline-style.jsx'
@@ -2414,7 +2414,15 @@ function LayoutView({ article, brand, mp }) {
           </div>
           {content}
         </div>
-        {previewMode === 'feed' ? <FeedCardPreview article={article} brand={brand} mp={mp} lead={modeSwitch} /> : null}
+        {previewMode === 'feed' ? (
+          <FeedCardPreview
+            article={article}
+            brand={brand}
+            mp={mp}
+            lead={modeSwitch}
+            onSquareFocusChange={focus => act('cover/square-focus', { id: article.id, focus })}
+          />
+        ) : null}
       </div>
       <LayoutPanel key={article.id} article={article} frameRef={frame} onLook={onLook} info={info && picked ? { ...info, ...picked } : info} ready={ready && !picked} legacy={legacy} onSelect={onSelect} onApplyColor={onApplyColor} />
     </div>
@@ -3053,6 +3061,22 @@ function CoverHistoryDialog({ article }) {
 
   const isCurrentActive = Boolean(activeImage && article.cover?.id === activeImage.id)
   const selectBusy = Boolean(article.coverJob) || pending === 'cover/select'
+  const savedSquareFocus = coverSquareFocusOf(article)
+  const [squareFocus, setSquareFocus] = React.useState(savedSquareFocus)
+  const squareFocusRef = React.useRef(savedSquareFocus)
+  React.useEffect(() => {
+    setSquareFocus(savedSquareFocus)
+    squareFocusRef.current = savedSquareFocus
+  }, [article.id, savedSquareFocus])
+  const commitSquareFocus = next => {
+    const normalized = normalizeCoverSquareFocus(next)
+    setSquareFocus(normalized)
+    squareFocusRef.current = normalized
+    if (Math.abs(normalized - savedSquareFocus) >= 0.0005) {
+      void act('cover/square-focus', { id: article.id, focus: normalized })
+    }
+  }
+  const cropLeftPct = (((1 - 0.425532) * squareFocus) * 100).toFixed(3)
 
   return (
     <div
@@ -3156,16 +3180,54 @@ function CoverHistoryDialog({ article }) {
                     >
                       <img src={imageUrl(activeImage.id)} alt={`封面印样 ${activeImageIndex + 1}`} />
                       {showCropGuide ? (
-                        <span className="ws-ch-crop-guide" aria-hidden="true">
+                        <span
+                          className="ws-ch-crop-guide"
+                          style={{ gridTemplateColumns: `${cropLeftPct}% 42.553% 1fr` }}
+                          aria-hidden="true"
+                        >
                           <span className="ws-ch-crop-mask is-left" />
                           <span className="ws-ch-crop-frame">
-                            <em>1:1 次条裁切区</em>
+                            <em>1:1 裁切区 · {coverSquareFocusLabel(squareFocus)}</em>
                           </span>
                           <span className="ws-ch-crop-mask is-right" />
                         </span>
                       ) : null}
                     </button>
                   </div>
+                  {showCropGuide ? (
+                    <div className="ws-ch-crop-controls" aria-label="调整 1:1 次条裁切位置">
+                      <span className="ws-ch-crop-label">1:1 裁切位置</span>
+                      <div className="ws-feed-crop-presets" role="group" aria-label="快捷裁切位置">
+                        {COVER_SQUARE_PRESETS.map(preset => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={Math.abs(squareFocus - preset.value) <= 0.04 ? 'is-on' : ''}
+                            onClick={() => commitSquareFocus(preset.value)}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        className="ws-feed-crop-slider"
+                        aria-label="滑动调整 1:1 次条裁切位置"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round(squareFocus * 100)}
+                        onChange={e => {
+                          const next = normalizeCoverSquareFocus(Number(e.target.value) / 100)
+                          setSquareFocus(next)
+                          squareFocusRef.current = next
+                        }}
+                        onPointerUp={() => commitSquareFocus(squareFocusRef.current)}
+                        onKeyUp={() => commitSquareFocus(squareFocusRef.current)}
+                        onBlur={() => commitSquareFocus(squareFocusRef.current)}
+                      />
+                    </div>
+                  ) : null}
 
                   <div className="ws-ch-plaque">
                     <div className="ws-ch-plaque-left">
@@ -4915,8 +4977,15 @@ function DraftCover({ draft, onOpen, busy }) {
         <button type="button" className="ws-link" onClick={onOpen} disabled={busy}>{image ? '查看封面' : '生成封面'}</button>
       </div>
       <div className="ws-home-cover-square">
-        {image ? <img src={image} alt="" onError={() => setFailed(true)} /> : <span aria-hidden="true">1:1</span>}
-        <span>{image ? '次条方图 · 1:1 居中裁切' : '生成头条封面后，自动裁出次条方图。'}</span>
+        {image ? (
+          <img
+            src={image}
+            alt=""
+            style={{ objectPosition: coverSquareObjectPosition(draft.coverSquareFocus) }}
+            onError={() => setFailed(true)}
+          />
+        ) : <span aria-hidden="true">1:1</span>}
+        <span>{image ? `次条方图 · 1:1 ${coverSquareFocusLabel(draft.coverSquareFocus)}裁切` : '生成头条封面后，自动裁出次条方图。'}</span>
       </div>
     </aside>
   )

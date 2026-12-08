@@ -71,3 +71,66 @@ export function latestCover(article) {
   const run = runs.at(-1)
   return { id: run.images.at(-1).id, format: run.format ?? 'png' }
 }
+
+// 1:1 次条/转发给好友方图的裁切焦点（0=最左/顶，0.5=居中，1=最右/底）
+export const DEFAULT_COVER_SQUARE_FOCUS = 0.5
+export const COVER_SQUARE_PRESETS = Object.freeze([
+  { id: 'left', label: '靠左', value: 0 },
+  { id: 'center', label: '居中', value: 0.5 },
+  { id: 'right', label: '靠右', value: 1 },
+])
+
+export function normalizeCoverSquareFocus(value) {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return DEFAULT_COVER_SQUARE_FOCUS
+  const clamped = Math.min(1, Math.max(0, n))
+  return Math.round(clamped * 10000) / 10000
+}
+
+export function coverSquareFocusOf(article) {
+  return normalizeCoverSquareFocus(article?.coverSquareFocus)
+}
+
+export function coverSquareObjectPosition(focus) {
+  const pct = (normalizeCoverSquareFocus(focus) * 100).toFixed(2).replace(/\.?0+$/, '')
+  return `${pct}% ${pct}%`
+}
+
+export function coverSquareFocusLabel(focus) {
+  const f = normalizeCoverSquareFocus(focus)
+  if (f <= 0.08) return '靠左'
+  if (f >= 0.92) return '靠右'
+  if (Math.abs(f - 0.5) <= 0.04) return '居中'
+  return `${Math.round(f * 100)}%`
+}
+
+function formatCropCoord(value) {
+  const clamped = Math.min(1, Math.max(0, value))
+  const fixed = clamped.toFixed(6).replace(/\.?0+$/, '')
+  return fixed === '-0' ? '0' : fixed
+}
+
+/**
+ * 计算微信草稿箱 draft/add 接口的 pic_crop_1_1 归一化坐标（X1_Y1_X2_Y2，严格 1:1 比例，最多 6 位小数）。
+ * @param {number} width 原图宽（px）
+ * @param {number} height 原图高（px）
+ * @param {number} [focus=0.5] 0..1 裁切焦点
+ * @returns {string | null}
+ */
+export function computeWechatCrop1x1(width, height, focus = DEFAULT_COVER_SQUARE_FOCUS) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
+  const f = normalizeCoverSquareFocus(focus)
+  if (width > height) {
+    const span = height / width
+    const x1 = (1 - span) * f
+    const x2 = x1 + span
+    return `${formatCropCoord(x1)}_0_${formatCropCoord(x2)}_1`
+  }
+  if (height > width) {
+    const span = width / height
+    const y1 = (1 - span) * f
+    const y2 = y1 + span
+    return `0_${formatCropCoord(y1)}_1_${formatCropCoord(y2)}`
+  }
+  return '0_0_1_1'
+}

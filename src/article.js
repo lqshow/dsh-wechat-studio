@@ -342,6 +342,9 @@ export function listMeta(article, { bannerReady = false } = {}) {
     lastView: article.lastView === 'layout' ? 'layout' : 'paper',
     archivedAt: article.archivedAt ?? null,
     coverId: article.cover?.id ?? null,
+    coverSquareFocus: typeof article.coverSquareFocus === 'number' && Number.isFinite(article.coverSquareFocus)
+      ? Math.round(Math.min(1, Math.max(0, article.coverSquareFocus)) * 10000) / 10000
+      : 0.5,
     review: article.blocks.reduce((count, block) => count + Number(['flag', 'fixed'].includes(block.check?.status)), 0),
     checked: Boolean(article.zhuque?.round),
     scheduledFor: article.scheduledFor ?? null,

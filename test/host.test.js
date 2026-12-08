@@ -1116,3 +1116,39 @@ test('articles/new 忽略请求体携带的旧稿件 id，始终生成新 ID 且
   assert.equal(reloaded.articles.find(a => a.id === existing.id)?.title, '旧文章')
   assert.equal(reloaded.articles.find(a => a.id === created.current.id)?.title, '新导入文章')
 })
+
+test('cover/square-focus 持久化 1:1 裁切焦点，并在 state.current 与列表元数据中同步回显', async () => {
+  const { route } = await import('../src/host.js')
+  const store = new Store(mkdtempSync(join(tmpdir(), 'ws-square-focus-')))
+  const article = createArticle({ markdown: '# 封面焦点\n\n正文。' })
+  await store.update(state => {
+    state.articles.push(article)
+    state.currentId = article.id
+  })
+  const deps = { ctx: { get: () => null }, store, pipeline: { job: () => null, draft() {}, titles() {} } }
+  const call = async (path, payload) => {
+    const req = {
+      url: '/wechat-studio/' + path,
+      method: payload !== undefined ? 'POST' : 'GET',
+      async *[Symbol.asyncIterator]() { if (payload !== undefined) yield Buffer.from(JSON.stringify(payload)) },
+    }
+    const res = { statusCode: 200, setHeader() {}, end(value) { this.body = JSON.parse(value) } }
+    await route(deps, req, res)
+    return res
+  }
+
+  // 非法参数返回 400
+  const bad = await call('cover/square-focus', { id: article.id, focus: 'not-a-number' })
+  assert.equal(bad.statusCode, 400)
+
+  // 保存靠左焦点 0 后，立即响应与重新读取 state 都保留 0
+  const updated = await call('cover/square-focus', { id: article.id, focus: 0 })
+  assert.equal(updated.statusCode, 200)
+  assert.equal(updated.body.current.coverSquareFocus, 0)
+  assert.equal(updated.body.articles[0].coverSquareFocus, 0)
+
+  // 模拟页面重新加载 state
+  const fresh = await call('state')
+  assert.equal(fresh.body.current.coverSquareFocus, 0)
+  assert.equal(fresh.body.articles[0].coverSquareFocus, 0)
+})

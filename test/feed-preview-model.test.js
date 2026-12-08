@@ -142,4 +142,10 @@ test('无 article.cover 时回退到 coverRuns 最新非空批次最后一张，
     article: { id: 'a11', title: '标题', cover: null, coverRuns: [{ images: [] }], blocks: [] },
   })
   assert.equal(none.coverUrl, null)
+  assert.equal(none.coverSquareFocus, 0.5)
+
+  const customFocus = buildFeedCardModel({
+    article: { id: 'a12', title: '标题', coverSquareFocus: 0.88, blocks: [] },
+  })
+  assert.equal(customFocus.coverSquareFocus, 0.88)
 })

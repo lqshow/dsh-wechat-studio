@@ -2012,6 +2012,22 @@ body[data-ds-dark-theme] .ws-ch-item.is-on {
   color: #f7f4ee;
   font-size: 10.5px;
   letter-spacing: .04em;
+  white-space: nowrap;
+}
+.ws-ch-crop-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.ws-ch-crop-label {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--ink2);
+  white-space: nowrap;
 }
 
 /* 展签操作栏 */
@@ -3919,9 +3935,22 @@ body[data-ds-dark-theme] .ws-lp-tip {
 .ws-feed-share-body { display: flex; align-items: flex-start; gap: 12px; }
 .ws-feed-share-summary { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.45; color: #888888; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ws-feed-share-summary.is-empty { color: #B2B2B2; }
-.ws-feed-share-thumb { width: 52px; height: 52px; border-radius: 4px; overflow: hidden; flex: none; background: #F2F3F5; display: flex; align-items: center; justify-content: center; color: #A6A6A6; font-size: 11px; }
-.ws-feed-share-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ws-feed-share-thumb { width: 52px; height: 52px; border-radius: 4px; overflow: hidden; flex: none; background: #F2F3F5; display: flex; align-items: center; justify-content: center; color: #A6A6A6; font-size: 11px; transition: box-shadow var(--dur-fast) var(--ease-out); }
+.ws-feed-share-thumb.is-draggable { cursor: ew-resize; touch-action: none; user-select: none; }
+.ws-feed-share-thumb.is-draggable:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 35%, transparent); }
+.ws-feed-share-thumb.is-dragging { cursor: grabbing; box-shadow: 0 0 0 2px var(--ink); }
+.ws-feed-share-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .ws-feed-share-foot { padding-top: 8px; border-top: 1px solid #F0F0F0; font-size: 11px; line-height: 16px; color: #999999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-feed-crop-bar { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); display: grid; gap: 8px; }
+.ws-feed-crop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ws-feed-crop-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 550; color: var(--ink); }
+.ws-feed-crop-title em { font-style: normal; font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 11px; color: var(--ink2); padding: 1px 6px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
+.ws-feed-crop-presets { display: inline-flex; gap: 4px; flex: none; }
+.ws-feed-crop-presets button { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--ink2); font-size: 11.5px; cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+.ws-feed-crop-presets button:hover:not(.is-on) { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }
+.ws-feed-crop-presets button.is-on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600; }
+.ws-feed-crop-slider { width: 100%; accent-color: var(--primary); cursor: pointer; height: 18px; margin: 0; }
+.ws-feed-crop-hint { font-size: 11px; color: var(--ink2); line-height: 1.4; }
 
 /* 一稿多发 */
 .ws-derive { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

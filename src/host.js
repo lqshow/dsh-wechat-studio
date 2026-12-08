@@ -90,6 +90,7 @@ import { createVersionChecker } from './version.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
 import { latestCover, pushWechatDraft, verifyCredentials } from './wechat.js'
+import { coverSquareFocusOf, normalizeCoverSquareFocus } from './wechat-meta.js'
 import { MAX_DIGEST, sliceUtf16Safe } from './wechat-meta.js'
 import { normalizeStyleProfile } from './writing-style-shared.js'
 import { analyzeWritingStyle, applyWritingStyle, previewWritingStyle, readStyleState, renderHeadlineSkill, renderWriterSkill, restoreDefaultStyle } from './writing-style.js'
@@ -999,7 +1000,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     job: pipeline.job(article.id),
     coverRuns: coverRuns(article).map(run => run.status === 'running' && activeCover?.id !== run.id
       ? { ...run, status: 'interrupted' } : run),
-    cover: article.cover ?? null, coverJob: activeCover, coverError: article.coverError ?? null,
+    cover: article.cover ?? null, coverSquareFocus: coverSquareFocusOf(article), coverJob: activeCover, coverError: article.coverError ?? null,
     imageImport: activeImage ?? article.imageImport ?? null,
     inlineDiagrams: inlineDiagramView(article, store, ownerId),
     inlineDiagramJob: activeDiagram,
@@ -1715,6 +1716,19 @@ export async function route(deps, req, res) {
           ...(styleName ? { styleName } : {}),
           model, createdAt, resolution, count, format, provider,
         }
+        touch(article)
+      })
+      return ok()
+    }
+    case 'cover/square-focus': {
+      const raw = body?.focus
+      if (raw === undefined || raw === null || raw === '' || !Number.isFinite(Number(raw))) {
+        return json(res, 400, { error: '请提供有效的 1:1 裁切位置（0 到 1 之间）。' })
+      }
+      const focus = normalizeCoverSquareFocus(Number(raw))
+      await store.update(state => {
+        const article = mustFind(state, body.id, selection)
+        article.coverSquareFocus = focus
         touch(article)
       })
       return ok()

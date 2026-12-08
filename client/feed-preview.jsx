@@ -1,9 +1,15 @@
 // 信息流卡片预览：按微信发表预览截图进行视觉模拟，展示订阅号信息流大图卡与转发给好友卡片。
 import React from 'react'
+import {
+  COVER_SQUARE_PRESETS,
+  coverSquareFocusLabel,
+  coverSquareObjectPosition,
+  normalizeCoverSquareFocus,
+} from '../src/wechat-meta.js'
 import { buildFeedCardModel, FEED_PREVIEW_WIDTHS, MAX_FEED_DRAFT_TITLE_CHARS, MAX_FEED_MP_TITLE_CHARS } from './feed-preview-model.js'
 import { SlidingTabs } from './motion.jsx'
 
-export function FeedCardPreview({ article, brand, mp, lead }) {
+export function FeedCardPreview({ article, brand, mp, lead, onSquareFocusChange }) {
   const [widthId, setWidthId] = React.useState('375')
   const [avatarFailed, setAvatarFailed] = React.useState(false)
   const [coverFailed, setCoverFailed] = React.useState(false)
@@ -15,6 +21,47 @@ export function FeedCardPreview({ article, brand, mp, lead }) {
     [article, brand, mp],
   )
   const selectedWidth = FEED_PREVIEW_WIDTHS.find(item => item.id === widthId) ?? FEED_PREVIEW_WIDTHS[0]
+  const [squareFocus, setSquareFocus] = React.useState(model.coverSquareFocus)
+  const [draggingThumb, setDraggingThumb] = React.useState(false)
+  const focusRef = React.useRef(model.coverSquareFocus)
+  const dragRef = React.useRef(null)
+
+  React.useEffect(() => {
+    setSquareFocus(model.coverSquareFocus)
+    focusRef.current = model.coverSquareFocus
+  }, [article?.id, model.coverSquareFocus])
+
+  const commitSquareFocus = React.useCallback(next => {
+    const normalized = normalizeCoverSquareFocus(next)
+    setSquareFocus(normalized)
+    focusRef.current = normalized
+    if (typeof onSquareFocusChange === 'function' && Math.abs(normalized - model.coverSquareFocus) >= 0.0005) {
+      void onSquareFocusChange(normalized)
+    }
+  }, [onSquareFocusChange, model.coverSquareFocus])
+
+  const startThumbDrag = event => {
+    if (!showCover || !onSquareFocusChange) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startFocus: focusRef.current }
+    setDraggingThumb(true)
+  }
+  const moveThumbDrag = event => {
+    if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return
+    const dx = event.clientX - dragRef.current.startX
+    // 向左拖动画面 = 视窗向右移动，符合直接抓取图片的手感
+    const next = normalizeCoverSquareFocus(dragRef.current.startFocus - dx / 84)
+    setSquareFocus(next)
+    focusRef.current = next
+  }
+  const endThumbDrag = event => {
+    if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return
+    event.currentTarget.releasePointerCapture?.(event.pointerId)
+    dragRef.current = null
+    setDraggingThumb(false)
+    commitSquareFocus(focusRef.current)
+  }
 
   React.useEffect(() => { setAvatarFailed(false) }, [model.avatarUrl])
   React.useEffect(() => { setCoverFailed(false) }, [model.coverUrl])
@@ -146,11 +193,20 @@ export function FeedCardPreview({ article, brand, mp, lead }) {
                 <p className={`ws-feed-share-summary ${!model.summary ? 'is-empty' : ''}`}>
                   {displaySummary}
                 </p>
-                <div className="ws-feed-share-thumb">
+                <div
+                  className={`ws-feed-share-thumb${showCover && onSquareFocusChange ? ' is-draggable' : ''}${draggingThumb ? ' is-dragging' : ''}`}
+                  title={showCover && onSquareFocusChange ? '左右拖动调整 1:1 裁切位置' : undefined}
+                  onPointerDown={startThumbDrag}
+                  onPointerMove={moveThumbDrag}
+                  onPointerUp={endThumbDrag}
+                  onPointerCancel={endThumbDrag}
+                >
                   {showCover ? (
                     <img
                       src={model.coverUrl}
                       alt=""
+                      draggable={false}
+                      style={{ objectPosition: coverSquareObjectPosition(squareFocus) }}
                       onError={() => setCoverFailed(true)}
                     />
                   ) : (
@@ -162,6 +218,49 @@ export function FeedCardPreview({ article, brand, mp, lead }) {
                 公众号 · {model.accountName}
               </footer>
             </article>
+            {showCover && onSquareFocusChange ? (
+              <div className="ws-feed-crop-bar" aria-label="1:1 分享方图裁切位置">
+                <div className="ws-feed-crop-head">
+                  <span className="ws-feed-crop-title">
+                    1:1 裁切位置
+                    <em>{coverSquareFocusLabel(squareFocus)}</em>
+                  </span>
+                  <div className="ws-feed-crop-presets" role="group" aria-label="快捷裁切位置">
+                    {COVER_SQUARE_PRESETS.map(preset => {
+                      const active = Math.abs(squareFocus - preset.value) <= 0.04
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={active ? 'is-on' : ''}
+                          onClick={() => commitSquareFocus(preset.value)}
+                        >
+                          {preset.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  className="ws-feed-crop-slider"
+                  aria-label="调整 1:1 分享方图裁切位置"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round(squareFocus * 100)}
+                  onChange={e => {
+                    const next = normalizeCoverSquareFocus(Number(e.target.value) / 100)
+                    setSquareFocus(next)
+                    focusRef.current = next
+                  }}
+                  onPointerUp={() => commitSquareFocus(focusRef.current)}
+                  onKeyUp={() => commitSquareFocus(focusRef.current)}
+                  onBlur={() => commitSquareFocus(focusRef.current)}
+                />
+                <span className="ws-feed-crop-hint">左右拖动上方方图或滑杆微调 · 推送草稿箱自动生效</span>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
