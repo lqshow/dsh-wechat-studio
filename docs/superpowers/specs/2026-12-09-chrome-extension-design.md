@@ -2,7 +2,7 @@
 
 - 日期：2026-12-09
 - 分支：`feat/chrome-extension`（基于 `origin/main` / `v0.4.8`）
-- 状态：待评审
+- 状态：待评审（2026-12-09 已按源码核对审查修订：跨窗口任务租约、浏览器手动重定向、内置技能路径、`node:fs` 同步导出、必选域名收窄、示例稿并发、真实 IndexedDB 测试、关页中断提示）
 
 ---
 
@@ -47,7 +47,7 @@
    - Chrome 扩展所有专属代码放在独立目录 `chrome/`；构建脚本为 `scripts/build-chrome.mjs`，通过 `npm run build:chrome` 输出到 `dist-chrome/`（并可打发布包 `dist-chrome.zip`）。
    - `dist-chrome/`、`dist-chrome.zip` 加入 `.gitignore`，且**不加入** `package.json` 的 `files` 字段。
    - 现有 `npm run build`、`npm run build:antigravity`、`npm test`、`npm run check:package`、`npm run smoke:package` 必须全部保持通过且输出契约不变。
-2. **零新增运行时 npm 依赖**：`package.json` 继续不新增 `dependencies`；Chrome 构建期所需的轻量纯 JS 浏览器适配工具（如同步 zlib / Buffer 适配，若有需要）仅作为 `devDependencies` 打入 `dist-chrome/`。
+2. **零新增运行时 npm 依赖**：`package.json` 继续不新增 `dependencies`；Chrome 构建期所需的轻量纯 JS 浏览器适配工具（如同步 zlib / Buffer 适配，若有需要）仅作为 `devDependencies` 打入 `dist-chrome/`；测试用的 `fake-indexeddb` 同样只进 `devDependencies`，不打包。
 3. **MV3 合规与 CSP**：禁止 `eval` / `new Function` / 内联 `<script>` / 远程脚本；所有 JS、CSS、图标、内置 `skills/*.md` 均在构建期打包进扩展包内。
 4. **浏览器基线**：Chrome / Chromium >= 120（与现有 `target: 'chrome120'` 一致，天然支持 IndexedDB、`navigator.locks`、`BroadcastChannel`、`DecompressionStream('deflate-raw')`、Chrome Side Panel API）。
 
@@ -91,8 +91,9 @@
     - `"contextMenus"`（支持右键扩展图标选择在侧边栏打开）
   - `host_permissions`（仅放内置官方 API 域名及其已知图片资产下载域名，全部 HTTPS）：
     - 文本模型预设：`https://api.deepseek.com/*`、`https://api.openai.com/*`、`https://generativelanguage.googleapis.com/*`、`https://openrouter.ai/*`、`https://api.siliconflow.cn/*`、`https://api.moonshot.cn/*`、`https://open.bigmodel.cn/*`、`https://dashscope.aliyuncs.com/*`
-    - 生图、图床与内置资产二级下载域名（*工程决策*）：`https://ark.cn-beijing.volces.com/*`、`https://*.volces.com/*`、`https://*.tos-cn-beijing.volces.com/*`、`https://*.aliyuncs.com/*`（百炼签名 OSS 图片）、`https://*.blob.core.windows.net/*`（OpenAI 返回 URL 图片）、`https://api.minimax.cn/*`、`https://api.cloudinary.com/*`、`https://res.cloudinary.com/*`、`https://r2.cloudnative101.net/*`（默认人像示例图）
+    - 生图与图床 API 主域（*工程决策：只放精确主机，不放通配子域*）：`https://ark.cn-beijing.volces.com/*`、`https://api.minimax.cn/*`、`https://api.cloudinary.com/*`、`https://res.cloudinary.com/*`、`https://r2.cloudnative101.net/*`（默认人像示例图）
     - 朱雀与微信：`https://ai-gateway.edgeone.link/*`、`https://api.weixin.qq.com/*`
+    - **不进必选清单的结果图下载域**（通配子域会放大安装警告并触发商店深度审核）：火山 TOS `https://*.volces.com/*`、百炼签名 OSS `https://*.aliyuncs.com/*`、OpenAI 返回图 `https://*.blob.core.windows.net/*`。这些由 `optional_host_permissions` 的 `https://*/*` 覆盖：用户在设置里**启用/保存对应生图服务商的点击手势内**，一并 `chrome.permissions.request` 该服务商的结果图下载域；漏授权时仍走下方 `HOST_PERMISSION_REQUIRED` 兜底。
   - `optional_host_permissions`（*工程决策：两段式按需授权*）：
     - `["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]`
     - **点击时已知来源**：添加自定义服务商、自定义生图/朱雀接口、导入含外链图片的 Markdown / 图库远程图、或推送含外链图片的公众号草稿时，在点击手势回调内提取精确 origin 并调用 `chrome.permissions.contains` / `chrome.permissions.request({ origins })`。
@@ -119,6 +120,15 @@
   - `background.js` 的 `fetch` 监听器匹配这 9 条路径，复用同一套 IndexedDB VFS 与对应只读 reader 函数，设置原有 `Content-Type`、`Cache-Control`、`X-Content-Type-Options: nosniff` 及 `?download=1` 时的 `Content-Disposition` 响应头，直接返回 `new Response(bytes, { status, headers })`。
   - **首次启动就绪保护**：`chrome/app-entry.jsx` 在挂载 `<Studio />` 前先等待 `navigator.serviceWorker.ready` 且确认 `navigator.serviceWorker.controller` 就绪（若首次安装尚未接管当前页，监听 `controllerchange` 或短暂等待后继续），避免首屏图片 404。
 
+#### 扩展页全局 `fetch` 适配（`chrome/fetch-adapter.js`，*工程决策*）
+- `src/` 里外部请求都以 `fetchImpl = fetch` 默认参数取全局 `fetch`。`chrome/app-entry.jsx` 在挂载前把 `globalThis.fetch` 换成 `createChromeFetch(nativeFetch, chrome.permissions)`，一处覆盖所有调用，不改 `src/`。
+- **手动重定向兼容**：`src/wechat.js:149` 的 `fetchRemoteImage` 用 `redirect: 'manual'` 逐跳跟进并逐跳做公网校验。浏览器里 `manual` 只返回 `opaqueredirect`（`status: 0`、headers 为空、读不到 `location`），会直接报「下载图片失败（0）」。适配器遇到 `redirect: 'manual'` 时改用 `redirect: 'follow'` 发起，拿到响应后：
+  1. 若 `res.redirected`，对 `res.url`（最终地址）重新执行与 `assertPublicHttpUrl` 等价的公网/IP 校验（复用 `chrome/shims/net.js`），不通过则抛同样的中文错误；
+  2. 返回状态为最终响应的 `Response`，`src/wechat.js` 的循环按非 3xx 正常退出。
+  - 代价：浏览器不暴露中间跳，无法逐跳校验，只能校验终点；扩展运行在用户自己的浏览器内且无内网凭据，接受此降级并在测试中固定该行为。
+- **权限感知**：请求外部 origin 因未授权失败（`TypeError: Failed to fetch` 且 `chrome.permissions.contains` 为假）时，改抛 `{ code: 'HOST_PERMISSION_REQUIRED', origin, status: 403 }`；`createPermissionAwareFetch` 即此适配器的一层，不再单独安装。
+- 同源 `wechat-studio/...` 与 `chrome-extension://` 请求原样透传，不做任何改写。
+
 #### 公众号排版预览 iframe 的 MV3 CSP 兼容（*工程决策*）
 - 现状：`client/app.jsx` 的 `LayoutView` 通过 `<iframe srcDoc={layout.html} />` 渲染 `vendor/layout/layout.js` 生成的预览页，其中包含内联 `<script>`（`const D=__DATA__; ... window.studioLayout={...}`）与内联 `onclick="..."` 事件；在 Chrome MV3 中，`srcDoc` iframe 会继承扩展页严格的 `script-src 'self'` CSP，内联脚本与 `onclick` 会全部被拦截。
 - Chrome 端解法（不改 `vendor/layout/layout.js`，确保 DSH / Antigravity 零改动）：
@@ -133,6 +143,14 @@
 - 当用户同时打开全屏标签页（`studio.html`）与侧边栏（`sidepanel.html`）时：
   - **写锁**：VFS 层的原子写入与 `withFileLock` 在 Chrome 端映射到 Web Locks API（`navigator.locks.request('ws-vfs:' + lockKey, ...)`），天然支持同源多标签页/侧边栏跨窗口互斥，且窗口崩溃时浏览器自动释放锁，不存在死锁残留。
   - **状态同步**：每次成功变更 VFS 的写操作后，通过 `BroadcastChannel('wechat-studio-sync')` 广播版本号/变更事件；另一窗口收到通知后使本地 `Store` / `JsonStore` 内存缓存失效并触发 `syncArticleChanges` / 刷新，避免旧缓存覆盖新写入。
+  - **跨窗口任务租约（*工程决策*）**：`src/job-lease.js` 是跨进程互斥（`busyLeaseMessage` 文案即「另一个窗口」），被 `src/host.js`、`src/pipeline.js`、`src/library-jobs.js` 以**同步** API（`acquireJobLeaseSync` / `readActiveJobLeaseSync` / `hasAnyActiveJobLeaseSync`）调用。标签页与侧边栏各自持有一个引擎实例，若替身用每页内存 `Map`，两边互不可见，同一稿件的封面/流水线/图库任务会被并发执行两遍。
+    - Chrome 替身 `chrome/shims/job-lease.js` 改用 **`localStorage`**（同源扩展页共享、同步读写）实现：键 `ws-lease:<articleId>:<scope>`，值沿用原租约记录（`ownerId`、`host: 'chrome'`、`label`、`heartbeatAt` 等）；心跳定时刷新 `heartbeatAt`，超过原 `HEARTBEAT_MS` 宽限即视为过期可回收；`disposeJobOwner` 与 `pagehide` 时释放本页全部租约。
+    - 「检查 + 写入」在单个同步调用内完成；`localStorage` 无跨页原子 CAS，写入后立即回读校验 `ownerId`，不一致即按占用处理，残余竞态窗口仅为同一毫秒级双击，可接受。
+  - **首次示例稿互斥**：`seedOnboardingArticleOnce` 包在 `navigator.locks.request('ws-onboarding', ...)` 内，锁内重读 `ws_onboarded_v1`，防止标签页与侧边栏同时首开各种一篇。
+
+#### 关页即中断的长任务
+- 长耗时任务跑在扩展页内，关掉该页（或侧边栏）即中止，租约随 `pagehide` 释放。
+- 存在本页持有的活跃租约时，注册 `beforeunload` 提示「有任务正在生成，关闭后会中断」；引擎启动时把 VFS 中残留为「进行中」且无活跃租约的任务状态标记为中断，前端显示可重试。
 
 ### 5.3 浏览器虚拟文件系统（IndexedDB VFS）与构建期 Node Shims
 
@@ -152,12 +170,13 @@
 #### 构建期模块重定向清单（`scripts/build-chrome.mjs` esbuild 插件）
 只在 `build:chrome` 打包时生效，绝不修改 `src/` 在 Node 下的解析：
 - `node:fs/promises` → `chrome/shims/fs-promises.js`（对接 IndexedDB VFS + 只读 `/bundled/skills`）
-- `node:fs` → `chrome/shims/fs.js`（导出 `constants` 及极少数同步兜底 stub）
+- `node:fs` → `chrome/shims/fs.js`：必须导出 `src/` 静态 import 到的**全部**名字，否则 esbuild 直接报 `No matching export` 构建失败。当前清单：`constants`（`src/duplicate-article.js`）、`mkdirSync` / `readFileSync` / `writeFileSync`（`src/host.js:5`，仅 `isolateSelection` 选稿持久化用，Chrome 引擎不开启）。同步函数一律抛 `ENOSYS` 错误；`src/job-lease.js` 整体被替换，不依赖此处。构建自检枚举该清单，新增 import 时报错提醒补齐。
 - `node:path` → `chrome/shims/path.js`（POSIX 路径实现）
 - `node:crypto` → `chrome/shims/crypto.js`（`randomUUID`、`randomBytes` 基于 `crypto.getRandomValues`；`createHash('sha1'|'sha256')` 纯 JS 同步实现，满足 `store.js` 摘要、`derive.js`、`cloudinary.js` 签名等同步调用）
 - `node:zlib` → `chrome/shims/zlib.js`（基于轻量纯 JS 同步压缩/解压封装 `deflateSync` / `inflateSync`，供 `pngjs` 与 `src/wechat.js` 使用）
 - `node:net` → `chrome/shims/net.js`（纯正则/校验实现 `isIP`，供 `src/wechat.js` SSRF/IP 校验使用）
-- `node:url` → `chrome/shims/url.js`（`fileURLToPath` 把内置路径映射到 `/bundled/...`）
+- `node:url` → `chrome/shims/url.js`（`fileURLToPath` 只接受 `file://` URL，返回其 pathname）
+- **`import.meta.url` 定值（*工程决策*）**：`src/ai.js`、`src/insights.js`、`src/writing-style.js` 都用 `join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')` 求内置技能目录。打成单文件后 `import.meta.url` 是 `chrome-extension://<id>/studio.js`，按原式会算出 `/skills` 而不是 `/bundled/skills`，内置技能全部读不到。构建时用 esbuild `define: { 'import.meta.url': '"file:///bundled/src/index.js"' }`，使上式恰好得到 `/bundled/skills`；构建自检断言产物不含 `import.meta.url`，并用单测断言三处 `BUNDLED` 路径均为 `/bundled/skills`。
 - `node:os` → `chrome/shims/os.js`（`homedir: () => '/home'`, `tmpdir: () => '/tmp'`）
 - `node:timers/promises` → `chrome/shims/timers-promises.js`（`setTimeout` Promise 封装）
 - `node:child_process` → `chrome/shims/child-process.js`（`execFile` 直接回调 `ENOENT`，让 `src/report.js` 自动走 `unpdf` 路径）
@@ -168,7 +187,7 @@
   - `../dist/image-ops.mjs` → `src/image-ops.js`
   - `../dist/docx-text.mjs` → `chrome/shims/docx-text.js`（基于共享的浏览器 ZIP 解压器 + `saxes` 解析 Word `document.xml` 与超链接，替代依赖 Node Stream 的 `yauzl`）
 - 本地专属模块替身（仅 Chrome 构建）：
-  - `src/job-lease.js` → `chrome/shims/job-lease.js`（内存级任务租约，保持与 `src/host.js` 导出签名一致）
+  - `src/job-lease.js` → `chrome/shims/job-lease.js`（基于 `localStorage` 的跨窗口同步租约，导出签名与原模块完全一致，详见 5.2「跨窗口任务租约」）
   - `src/chatgpt-sub.js` → `chrome/shims/chatgpt-sub.js`（返回 `{ available: false, loggedIn: false }`，发起登录时返回明确提示“浏览器扩展暂不支持本地 OAuth 回调，请改用 API Key 渠道”）
   - `src/version.js` → `chrome/shims/version.js`（Chrome / Edge 商店自动更新，不请求 `registry.npmjs.org`，直接返回当前版本且 `updateAvailable: false`）
 
@@ -257,10 +276,11 @@
   3. 生成 `dist-chrome/manifest.json`、`dist-chrome/studio.html`、`dist-chrome/sidepanel.html` 及 PNG 图标（16/32/48/128）。
   4. 可选参数 `--zip` 直接产出可提交 Chrome Web Store / Edge Add-ons 的 `dist-chrome.zip`，并执行打包自检（校验 `manifest.json` 字段合法性、禁止 `<all_urls>`、禁止遗留未替换的 `node:` import、体积上限检查）。
 - **测试覆盖**：
-  1. **VFS 单元测试**：使用内存/Mock IndexedDB 在 `node:test` 中验证 `chrome/vfs.js` 的全套文件/目录/原子重命名/错误码/锁语义。
-  2. **Chrome 端到端后端集成测试**：在 `node:test` 下用同一套 shims + `createHandler` 跑通创建稿件、排版预览、备稿、图库、多服务商 + 4 槽位模型切换、工作区 `.zip` 导出再导入全链路、以及 9 条 SW 媒体代理路由的响应头与内容。
-  3. **全量回归门禁**：每次提交前必须通过 `npm test`、`npm run build`、`npm run build:antigravity`、`npm run build:chrome`、`npm run check:package`、`npm run smoke:package`。
-  4. **真实 Chrome 手工验收清单**：以「加载已解压的扩展程序」加载 `dist-chrome/`，覆盖首次打开示例稿、排版预览与一键复制、添加多服务商并分槽位调用、动态申请自定义域名权限、生图/封面/插图/图库图片渲染与下载、侧边栏与主标签页双开同步、`.zip` 备份清空重装后完整恢复。
+  1. **VFS 单元测试**：同一套用例在两个后端上各跑一遍——内存后端，以及基于 `fake-indexeddb`（仅 `devDependencies`）的**真实 IndexedDB 后端代码路径**，覆盖文件/目录/原子重命名/错误码/锁语义，避免生产后端只靠手工验收。
+  2. **适配层单元测试**：`localStorage` 任务租约（双实例互斥、过期回收、`pagehide` 释放）、`fetch` 适配器（`manual` 重定向改 `follow` 后终点公网校验、未授权 origin 抛 `HOST_PERMISSION_REQUIRED`）、示例稿并发只种一篇、`import.meta.url` 定值后三处内置技能路径。
+  3. **Chrome 端到端后端集成测试**：在 `node:test` 下用同一套 shims + `createHandler` 跑通创建稿件、排版预览、备稿、图库、多服务商 + 4 槽位模型切换、工作区 `.zip` 导出再导入全链路、以及 9 条 SW 媒体代理路由的响应头与内容。
+  4. **全量回归门禁**：每次提交前必须通过 `npm test`、`npm run build`、`npm run build:antigravity`、`npm run build:chrome`、`npm run check:package`、`npm run smoke:package`。
+  5. **真实 Chrome 手工验收清单**：以「加载已解压的扩展程序」加载 `dist-chrome/`，覆盖首次打开示例稿（标签页与侧边栏同时首开只出一篇）、主标签页生成封面时侧边栏对同稿再点生成应提示「另一个窗口」占用、推送含 302 外链图的草稿成功、排版预览与一键复制、添加多服务商并分槽位调用、动态申请自定义域名权限、生图/封面/插图/图库图片渲染与下载、侧边栏与主标签页双开同步、`.zip` 备份清空重装后完整恢复。
 
 ---
 

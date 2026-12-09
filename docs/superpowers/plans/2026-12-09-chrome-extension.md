@@ -6,17 +6,17 @@
 
 **Architecture:** Reuse ~95% of `client/` and `src/` by introducing an isolated `chrome/` adapter and `scripts/build-chrome.mjs` esbuild pipeline outputting to `dist-chrome/` (excluded from npm `files`). At build time, `node:*` imports and Node prebundles (`../dist/*.mjs`) are aliased to browser shims backed by an IndexedDB Virtual File System (`chrome/vfs.js`) plus statically bundled `skills/**`. All JSON, upload, and long-running AI/image routes execute in-memory inside the extension page (`studio.html` / `sidepanel.html`) via `setApiTransport` to avoid MV3 Service Worker 30s termination, while `background.js` intercepts only the 9 read-only binary media GET routes directly from the same IndexedDB VFS.
 
-**Tech Stack:** React 18, esbuild, Chrome Manifest V3 (`storage`, `unlimitedStorage`, `sidePanel`, `contextMenus`), IndexedDB, Web Locks (`navigator.locks`), `BroadcastChannel`, `DecompressionStream('deflate-raw')`, `client/zip.js`, `fflate` & `buffer` (devDependencies only), `node:test`.
+**Tech Stack:** React 18, esbuild, Chrome Manifest V3 (`storage`, `unlimitedStorage`, `sidePanel`, `contextMenus`), IndexedDB, Web Locks (`navigator.locks`), `BroadcastChannel`, `DecompressionStream('deflate-raw')`, `client/zip.js`, `fflate` & `buffer` (devDependencies only, bundled), `fake-indexeddb` (devDependency, tests only), `localStorage` (cross-window sync job leases), `node:test`.
 
 **Spec:** `docs/superpowers/specs/2026-12-09-chrome-extension-design.md`
 
 ## Global Constraints
 
 - Browser floor: Chromium >= 120 (`target: 'chrome120'`).
-- Zero runtime npm `dependencies` in `package.json` (`fflate` and `buffer` may only be added to `devDependencies`).
+- Zero runtime npm `dependencies` in `package.json` (`fflate`, `buffer`, `fake-indexeddb` may only be added to `devDependencies`).
 - `dist-chrome/` and `dist-chrome.zip` MUST be gitignored and MUST NOT appear in `package.json` `files`.
 - Strict MV3 CSP: zero `eval`, `new Function`, remote scripts, executable inline `<script>`, or `on*=` attributes in extension pages or `layout` preview `srcDoc`.
-- Minimal permissions: `permissions` strictly `["storage", "unlimitedStorage", "sidePanel", "contextMenus"]`; zero `<all_urls>` in `host_permissions`; `optional_host_permissions` strictly `["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]`.
+- Minimal permissions: `permissions` strictly `["storage", "unlimitedStorage", "sidePanel", "contextMenus"]`; zero `<all_urls>` and zero wildcard-subdomain hosts (`https://*.x/*`) in `host_permissions` (image-result CDNs are requested via optional permissions when the image provider is enabled); `optional_host_permissions` strictly `["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]`.
 - Zero regressions on existing hosts: `npm test`, `npm run build`, `npm run build:antigravity`, `npm run check:package`, `npm run smoke:package` must all pass unchanged; `vendor/layout/layout.js` remains untouched; `client/` Chrome-specific behavior is strictly gated on `getHostKind() === 'chrome'`.
 - Secret hygiene: API keys never returned in plaintext to UI snapshots (only `hasApiKey` + last-4 mask); never exported in default `.zip` backups unless explicitly opted in.
 
@@ -26,7 +26,10 @@
 2. **Malicious or corrupt `.zip` backup import (`../` traversal, zip bomb >100 MiB, missing manifest, truncated deflate stream):** Validation aborts completely before mutating `/workspace` or `chrome.storage.local`, preserving existing user data and surfacing a clear Chinese error. (Tested in Task 2 & Task 5)
 3. **Post-async unknown image CDN origin (custom compat image API returning third-party URL after 20s, or WeChat draft push cross-origin redirect):** Returns structured `HOST_PERMISSION_REQUIRED` with `origin` so the UI offers a fresh click-gesture「授权访问该域名并重试」action rather than failing with opaque `TypeError: Failed to fetch`. (Tested in Task 3 & Task 7)
 4. **Service Worker not yet controlling on fresh install first paint:** `chrome/app-entry.jsx` waits for `navigator.serviceWorker.ready` / controller claim (with bounded timeout fallback) before rendering `<Studio />`, preventing broken cover/library/prep images on first load. (Tested in Task 6 & Task 7)
-5. **Provider `baseUrl` origin change without re-entering API key & one-time onboarding sample article:** Changing a provider's `baseUrl` to a new origin without a new key clears the saved key instead of leaking it; empty workspace seeds the sample article once and never re-seeds after user deletion. (Tested in Task 3)
+5. **Provider `baseUrl` origin change without re-entering API key & one-time onboarding sample article:** Changing a provider's `baseUrl` to a new origin without a new key clears the saved key instead of leaking it; empty workspace seeds the sample article once (even when tab + sidepanel open simultaneously, via `navigator.locks`) and never re-seeds after user deletion. (Tested in Task 3)
+6. **Cross-window job exclusion:** `src/job-lease.js` is a cross-process mutex called synchronously by `src/host.js`, `src/pipeline.js`, `src/library-jobs.js`. The Chrome shim MUST be backed by shared `localStorage` (not a per-page `Map`), so a cover/pipeline/library job running in the tab makes the sidepanel report「另一个窗口」busy instead of running it twice. (Tested in Task 3)
+7. **Browser `redirect: 'manual'` is opaque:** `src/wechat.js` `fetchRemoteImage` follows redirects manually; in browsers that yields `status: 0` with no `location`. `chrome/fetch-adapter.js` converts `manual` to `follow` and re-validates `res.url` as public. (Tested in Task 3)
+8. **`import.meta.url` in a single bundle:** `src/ai.js` / `src/insights.js` / `src/writing-style.js` derive bundled skills via `import.meta.url`; build defines it as `file:///bundled/src/index.js` so the result is exactly `/bundled/skills`. (Tested in Task 1 & Task 8)
 
 ---
 
@@ -38,10 +41,12 @@
   - `chrome/shims/fs-promises.js`, `chrome/shims/fs.js` — Node `fs/promises` & minimal `fs` API mapped to `chrome/vfs.js`.
   - `chrome/shims/path.js`, `chrome/shims/crypto.js`, `chrome/shims/zlib.js`, `chrome/shims/net.js`, `chrome/shims/url.js`, `chrome/shims/os.js`, `chrome/shims/timers-promises.js`, `chrome/shims/child-process.js` — pure browser shims.
   - `chrome/shims/docx-text.js` — Word `.docx` text & hyperlink extractor using `chrome/zip-reader.js` + `saxes`.
-  - `chrome/shims/job-lease.js`, `chrome/shims/chatgpt-sub.js`, `chrome/shims/version.js` — Chrome-only module replacements.
+  - `chrome/shims/job-lease.js` — `localStorage`-backed cross-window synchronous job lease with identical exports to `src/job-lease.js`.
+  - `chrome/shims/chatgpt-sub.js`, `chrome/shims/version.js` — Chrome-only module replacements.
   - `chrome/zip-reader.js` — pure browser ZIP reader (STORE + DEFLATE via `DecompressionStream('deflate-raw')`) with traversal & size guards; shared by `.docx` import and `.zip` workspace restore.
 - **Chrome Backend Engine, Providers, Permissions, Backup & Layout CSP (`chrome/*`):**
   - `chrome/permissions.js` — `optional_host_permissions` helper (`ensureOriginPermission`, `HOST_PERMISSION_REQUIRED` error detector/wrapper).
+  - `chrome/fetch-adapter.js` — `createChromeFetch(nativeFetch, permsApi)` installed as `globalThis.fetch` in extension pages: `redirect: 'manual'` → `follow` + final-URL public check, plus permission-aware errors.
   - `chrome/providers.js` — Multi-provider BYOK store in `chrome.storage.local` (`ws_llm_providers_v1`), built-in presets, origin-change key clearing, `/models` discovery, connection test.
   - `chrome/llm-adapter.js` — `createChromeCtx` implementing `ctx.get('llm')` (`listProviders`, `listModels`, `prepareCall`) + `agentDefaultModel` + `connection.admit`.
   - `chrome/engine.js` — In-memory `req/res` bridge to `src/host.js`'s `createHandler`, binary upload support, onboarding sample article seeder.
@@ -61,7 +66,7 @@
 ### Task 1: Browser IndexedDB VFS & Core Node Shims
 
 **Files:**
-- Modify: `package.json` (add `fflate` and `buffer` to `devDependencies` only)
+- Modify: `package.json` (add `fflate`, `buffer`, `fake-indexeddb` to `devDependencies` only)
 - Create: `chrome/vfs.js`
 - Create: `chrome/shims/buffer-global.js`
 - Create: `chrome/shims/fs-promises.js`
@@ -77,19 +82,20 @@
 - Test: `test/chrome-vfs.test.js`
 
 **Interfaces:**
-- Consumes: `fflate` (`zlibSync`, `unzlibSync`), `buffer` (`Buffer`).
+- Consumes: `fflate` (`zlibSync`, `unzlibSync`), `buffer` (`Buffer`), `fake-indexeddb` (tests only).
 - Produces:
-  - `chrome/vfs.js`: `createVfs({ backend?, bundledFiles?, locks?, channel?, rootDir? })` → VFS instance (`init`, `readFile`, `writeFile`, `mkdir`, `readdir`, `stat`, `lstat`, `realpath`, `access`, `rename`, `unlink`, `rm`, `copyFile`, `open`, `mkdtemp`, `listFiles(prefix)`, `withLock(key, fn)`, `notifyChange(detail)`, `subscribeChanges(fn)`, `resetWorkspace()`), plus singleton `getDefaultVfs()` / `setDefaultVfs(vfs)` and `createMemoryIdbBackend()` (in-memory IndexedDB-equivalent backend for Node unit tests).
+  - `chrome/vfs.js`: `createVfs({ backend?, bundledFiles?, locks?, channel?, rootDir? })` → VFS instance (`init`, `readFile`, `writeFile`, `mkdir`, `readdir`, `stat`, `lstat`, `realpath`, `access`, `rename`, `unlink`, `rm`, `copyFile`, `open`, `mkdtemp`, `listFiles(prefix)`, `withLock(key, fn)`, `notifyChange(detail)`, `subscribeChanges(fn)`, `resetWorkspace()`), plus singleton `getDefaultVfs()` / `setDefaultVfs(vfs)`, `createIdbBackend(indexedDB = globalThis.indexedDB)` (the production backend) and `createMemoryIdbBackend()` (in-memory backend for fast Node tests).
+  - `chrome/shims/fs.js`: `constants`, plus `mkdirSync` / `readFileSync` / `writeFileSync` stubs throwing `ENOSYS` (every name `src/` statically imports from `node:fs`, excluding the fully replaced `src/job-lease.js`).
   - `chrome/shims/fs-promises.js`: Node-compatible async exports delegating to `getDefaultVfs()`.
   - `chrome/shims/crypto.js`: `randomUUID()`, `randomBytes(n)`, `createHash('sha1'|'sha256')`.
   - `chrome/shims/zlib.js`: `deflateSync(buf)`, `inflateSync(buf)`.
   - `chrome/shims/net.js`: `isIP(str)` returning `0 | 4 | 6`.
   - `chrome/shims/path.js`: POSIX `join`, `resolve`, `dirname`, `basename`, `extname`, `sep`.
 
-- [ ] **Step 1: Add `fflate` and `buffer` to `devDependencies`**
+- [ ] **Step 1: Add `fflate`, `buffer`, `fake-indexeddb` to `devDependencies`**
 
-Run: `npm install --save-dev fflate buffer`
-Verify `package.json` has zero `dependencies` field and `fflate` + `buffer` appear only in `devDependencies`.
+Run: `npm install --save-dev fflate buffer fake-indexeddb`
+Verify `package.json` has zero `dependencies` field and all three appear only in `devDependencies`.
 
 - [ ] **Step 2: Write the failing test in `test/chrome-vfs.test.js`**
 
@@ -97,15 +103,22 @@ Verify `package.json` has zero `dependencies` field and `fflate` + `buffer` appe
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PNG } from 'pngjs'
-import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
+import { IDBFactory } from 'fake-indexeddb'
+import { createIdbBackend, createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
+import * as fsShim from '../chrome/shims/fs.js'
 import { createHash, randomBytes, randomUUID } from '../chrome/shims/crypto.js'
 import { deflateSync, inflateSync } from '../chrome/shims/zlib.js'
 import { isIP } from '../chrome/shims/net.js'
 import * as posixPath from '../chrome/shims/path.js'
 
-test('chrome VFS: CRUD, atomic rename, fileSig changes, bundled readonly mount, and error codes', async () => {
+const BACKENDS = {
+  memory: () => createMemoryIdbBackend(),
+  indexeddb: () => createIdbBackend(new IDBFactory()), // exercises the real production IndexedDB code path
+}
+
+for (const [backendName, makeBackend] of Object.entries(BACKENDS)) test(`chrome VFS [${backendName}]: CRUD, atomic rename, fileSig changes, bundled readonly mount, and error codes`, async () => {
   const vfs = createVfs({
-    backend: createMemoryIdbBackend(),
+    backend: makeBackend(),
     bundledFiles: { '/bundled/skills/writer.md': '# writer' },
   })
   await vfs.init()
@@ -188,6 +201,20 @@ test('chrome shims: crypto hashes, zlib sync roundtrip, net.isIP, and POSIX path
   assert.equal(isIP('api.weixin.qq.com'), 0)
   assert.equal(posixPath.join('/workspace', 'a', '../b/c.json'), '/workspace/b/c.json')
 })
+
+test('chrome fs shim: exports every name src/ statically imports from node:fs', async () => {
+  const { readdir, readFile } = await import('node:fs/promises')
+  const names = new Set()
+  for (const file of await readdir(new URL('../src/', import.meta.url))) {
+    if (!file.endsWith('.js') || ['job-lease.js', 'cli.js', 'xhs-cli-export.js'].includes(file)) continue
+    const code = await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8')
+    for (const m of code.matchAll(/import\s*\{([^}]+)\}\s*from\s*'node:fs'/g)) {
+      for (const n of m[1].split(',')) names.add(n.trim().split(/\s+as\s+/)[0])
+    }
+  }
+  for (const n of names) assert.ok(n in fsShim, `chrome/shims/fs.js missing export ${n}`)
+  assert.throws(() => fsShim.readFileSync('/x'), err => err.code === 'ENOSYS')
+})
 ```
 
 - [ ] **Step 3: Run test to verify it fails**
@@ -197,11 +224,12 @@ Expected: FAIL with module not found (`chrome/vfs.js`).
 
 - [ ] **Step 4: Implement `chrome/vfs.js` and `chrome/shims/*`**
 
-- `chrome/vfs.js`: IndexedDB database `wechat-studio-vfs` v1 with object store `entries` (`keyPath: 'path'`), storing `{ path, kind: 'dir'|'file', data?: Uint8Array, size, mtimeMs, ino }`. Auto-normalizes paths with POSIX rules, mounts `bundledFiles` read-only (`EACCES` on write/unlink/rename), mounts `/tmp` in-memory, increments `ino` monotonically on every write, implements `open(path, 'wx')` compatible with `src/store.js` and `src/fs-json.js` (using `withLock` backed by `navigator.locks` when available), and broadcasts changes over `BroadcastChannel('wechat-studio-sync')`.
+- `chrome/vfs.js`: `createIdbBackend(indexedDB)` opens IndexedDB database `wechat-studio-vfs` v1 with object store `entries` (`keyPath: 'path'`), storing `{ path, kind: 'dir'|'file', data?: Uint8Array, size, mtimeMs, ino }`. Auto-normalizes paths with POSIX rules, mounts `bundledFiles` read-only (`EACCES` on write/unlink/rename), mounts `/tmp` in-memory, increments `ino` monotonically on every write, implements `open(path, 'wx')` compatible with `src/store.js` and `src/fs-json.js` (using `withLock` backed by `navigator.locks` when available), and broadcasts changes over `BroadcastChannel('wechat-studio-sync')`.
 - `chrome/shims/crypto.js`: pure-JS synchronous SHA-1 & SHA-256 returning Node-compatible `{ update(data, enc?), digest(enc?) }` plus `randomUUID` / `randomBytes` via `globalThis.crypto`.
 - `chrome/shims/zlib.js`: `deflateSync` / `inflateSync` wrapping `fflate.zlibSync` / `fflate.unzlibSync` and returning `Buffer`.
 - `chrome/shims/net.js`: IPv4 + IPv6 validator returning `0 | 4 | 6`.
-- `chrome/shims/url.js`: `fileURLToPath` mapping `file:///...` or bundled module URLs cleanly to `/bundled/...`.
+- `chrome/shims/url.js`: `fileURLToPath` accepting only `file://` URLs and returning the decoded pathname (the build defines `import.meta.url` as `file:///bundled/src/index.js`, see Task 8).
+- `chrome/shims/fs.js`: `constants` plus `ENOSYS`-throwing `mkdirSync` / `readFileSync` / `writeFileSync`.
 - `chrome/shims/os.js`: `homedir: () => '/home'`, `tmpdir: () => '/tmp'`.
 - `chrome/shims/child-process.js`: `execFile` invokes callback with `Object.assign(new Error('ENOENT'), { code: 'ENOENT' })`.
 - `chrome/shims/fs-promises.js`, `fs.js`, `path.js`, `timers-promises.js`, `buffer-global.js`: thin delegation wrappers.
@@ -209,7 +237,7 @@ Expected: FAIL with module not found (`chrome/vfs.js`).
 - [ ] **Step 5: Run tests to verify pass**
 
 Run: `node --test test/chrome-vfs.test.js`
-Expected: PASS (all 3 tests pass, 0 failures).
+Expected: PASS (5 tests: VFS CRUD × 2 backends, locks/channel, shims, fs-shim exports; 0 failures).
 
 - [ ] **Step 6: Commit**
 
@@ -318,6 +346,7 @@ git commit -m "feat(chrome): add browser ZIP reader and docx-text shim"
 - Create: `chrome/shims/chatgpt-sub.js`
 - Create: `chrome/shims/version.js`
 - Create: `chrome/permissions.js`
+- Create: `chrome/fetch-adapter.js`
 - Create: `chrome/providers.js`
 - Create: `chrome/llm-adapter.js`
 - Create: `chrome/engine.js`
@@ -326,8 +355,10 @@ git commit -m "feat(chrome): add browser ZIP reader and docx-text shim"
 **Interfaces:**
 - Consumes: `chrome/vfs.js`, `src/cli-llm.js` (`createStandaloneCtx`), `src/host.js` (`createHandler`), `src/store.js` (`Store`, `JsonStore`), `src/prep.js` (`PREP_EMPTY`), `src/ai.js` (`setModelOverride`, `setModelSlotOverrides`, `modelInfo`).
 - Produces:
+  - `chrome/shims/job-lease.js`: same exports as `src/job-lease.js` (`createJobOwner`, `disposeJobOwner`, `readActiveJobLeaseSync`, `hasAnyActiveJobLeaseSync`, `busyLeaseMessage`, `acquireJobLeaseSync`, …) backed by an injectable synchronous `Storage` (`globalThis.localStorage` by default; `setLeaseStorage(storage)` for tests).
+  - `chrome/fetch-adapter.js`: `createChromeFetch(nativeFetch, permsApi?)` → fetch-compatible function.
   - `chrome/permissions.js`: `originPatternFor(url)`, `hasOriginPermission(url, permsApi?)`, `requestOriginPermission(url, permsApi?)`, `requestOriginsPermission(urls, permsApi?)`, `createPermissionAwareFetch(baseFetch, permsApi?)` (throws `Error` with `code: 'HOST_PERMISSION_REQUIRED'`, `origin`, `status: 403` when a fetch fails on an ungranted external origin).
-  - `chrome/providers.js`: `CHROME_PROVIDER_PRESETS` (DeepSeek, Google Gemini, OpenRouter, OpenAI, SiliconFlow, Moonshot/Kimi, Zhipu/GLM, DashScope/Qwen, Custom), `createProviderStore(storageArea?)` with `list()`, `listPublic()`, `upsert(patch)`, `remove(id)`, `fetchModels(idOrDraft, fetchImpl?)`, `testConnection(idOrDraft, fetchImpl?)`, `exportSanitized()`, `exportFull()`, `importProviders(records, { mode: 'merge-sanitized' | 'merge-full' })`.
+  - `chrome/providers.js`: `CHROME_PROVIDER_PRESETS` (DeepSeek, Google Gemini, OpenRouter, OpenAI, SiliconFlow, Moonshot/Kimi, Zhipu/GLM, DashScope/Qwen, Custom), `createProviderStore(storageArea?)` with `list()`, `listPublic()`, `upsert(patch)`, `remove(id)`, `fetchModels(idOrDraft, fetchImpl?)`, `testConnection(idOrDraft, fetchImpl?)`, `exportSanitized()`, `exportFull()`, `importProviders(records, { mode: 'merge-sanitized' | 'merge-full' })`. `upsert(patch)` with an existing `id` is a **shallow merge** onto the stored record (omitted fields keep their values; `apiKey: ''` or omitted means "keep", unless the merged `baseUrl` origin changed, in which case the key is cleared).
   - `chrome/llm-adapter.js`: `createChromeCtx({ providerStore, fetchImpl })` returning `{ get(name) }` implementing `llm` (`listProviders`, `listModels`, `prepareCall`), `agentDefaultModel` (`currentSelection`), `connection` (`admit: () => true`), and `logger`.
   - `chrome/engine.js`: `createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, transformLayoutHtml? })` returning `{ transport(path, options), handler, ctx, store, prepStore, invalidateCaches() }`, plus `seedOnboardingArticleOnce(store, storageArea?)` → `Promise<boolean>`.
 
@@ -339,8 +370,9 @@ import assert from 'node:assert/strict'
 import { createMemoryIdbBackend, createVfs, setDefaultVfs } from '../chrome/vfs.js'
 import { createProviderStore } from '../chrome/providers.js'
 import { createChromeCtx } from '../chrome/llm-adapter.js'
-import { createPermissionAwareFetch } from '../chrome/permissions.js'
+import { createChromeFetch } from '../chrome/fetch-adapter.js'
 import { createChromeEngine, seedOnboardingArticleOnce } from '../chrome/engine.js'
+import * as lease from '../chrome/shims/job-lease.js'
 import { listModels, modelInfo, setModelOverride, setModelSlotOverrides } from '../src/ai.js'
 
 function makeMemoryStorage() {
@@ -392,13 +424,42 @@ test('providerStore: multi-provider CRUD, key masking, origin-change key scrub, 
   setModelSlotOverrides({})
 })
 
-test('createPermissionAwareFetch: surfaces structured HOST_PERMISSION_REQUIRED on ungranted async origin', async () => {
+test('createChromeFetch: surfaces structured HOST_PERMISSION_REQUIRED on ungranted async origin', async () => {
   const permsApi = { contains: async () => false }
-  const wrapped = createPermissionAwareFetch(async () => { throw new TypeError('Failed to fetch') }, permsApi)
+  const wrapped = createChromeFetch(async () => { throw new TypeError('Failed to fetch') }, permsApi)
   await assert.rejects(
     () => wrapped('https://cdn.third-party.example/img.png'),
     err => err.code === 'HOST_PERMISSION_REQUIRED' && err.origin === 'https://cdn.third-party.example/*',
   )
+})
+
+test('createChromeFetch: converts redirect manual to follow and re-validates the final URL', async () => {
+  const permsApi = { contains: async () => true }
+  const seen = []
+  const finalOk = createChromeFetch(async (url, init) => {
+    seen.push(init.redirect)
+    return Object.assign(new Response('img', { status: 200, headers: { 'content-type': 'image/png' } }), { _url: 'https://cdn.example.com/final.png' })
+  }, permsApi, { responseUrl: res => res._url, redirected: () => true })
+  const res = await finalOk('https://short.example.com/a', { redirect: 'manual' })
+  assert.deepEqual(seen, ['follow'])
+  assert.equal(res.status, 200)
+
+  const toLan = createChromeFetch(async () => Object.assign(new Response('x'), { _url: 'http://192.168.1.1/x.png' }), permsApi, { responseUrl: res => res._url, redirected: () => true })
+  await assert.rejects(() => toLan('https://short.example.com/b', { redirect: 'manual' }), /内网|公网|不安全/)
+})
+
+test('chrome job-lease shim: two windows sharing localStorage exclude each other and release on dispose', () => {
+  const map = new Map()
+  const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k), key: i => [...map.keys()][i] ?? null, get length() { return map.size } }
+  lease.setLeaseStorage(storage)
+  const tab = lease.createJobOwner()
+  const side = lease.createJobOwner()
+  lease.acquireJobLeaseSync('/workspace', 'a1', 'cover', { ownerId: tab, host: 'chrome', label: '生成封面' })
+  assert.throws(() => lease.acquireJobLeaseSync('/workspace', 'a1', 'cover', { ownerId: side, host: 'chrome', label: '生成封面' }), /另一个窗口|生成封面/)
+  assert.equal(lease.hasAnyActiveJobLeaseSync('/workspace'), true)
+  lease.disposeJobOwner(tab)
+  lease.acquireJobLeaseSync('/workspace', 'a1', 'cover', { ownerId: side, host: 'chrome', label: '生成封面' })
+  lease.disposeJobOwner(side)
 })
 
 test('seedOnboardingArticleOnce: seeds sample article once on empty workspace and never re-seeds after deletion', async () => {
@@ -415,6 +476,17 @@ test('seedOnboardingArticleOnce: seeds sample article once on empty workspace an
   const second = await seedOnboardingArticleOnce(fakeStore, storage)
   assert.equal(second, false)
   assert.equal(articles.length, 0)
+
+  // tab + sidepanel first-open race: concurrent calls on a fresh profile seed exactly one article
+  const fresh = makeMemoryStorage()
+  const raced = []
+  const racedStore = {
+    read: async () => ({ articles: raced, currentId: raced[0]?.id ?? null }),
+    create: async input => { const a = { id: `s-${raced.length}`, ...input }; raced.push(a); return a },
+  }
+  const results = await Promise.all([seedOnboardingArticleOnce(racedStore, fresh), seedOnboardingArticleOnce(racedStore, fresh)])
+  assert.equal(results.filter(Boolean).length, 1)
+  assert.equal(raced.length, 1)
 })
 
 test('createChromeEngine: runs state, article creation, and layout transform in-memory over VFS', async () => {
@@ -447,24 +519,25 @@ Expected: FAIL (`chrome/providers.js` not found).
 
 - [ ] **Step 3: Implement stubs, `permissions.js`, `providers.js`, `llm-adapter.js`, and `engine.js`**
 
-- `chrome/shims/job-lease.js`: in-memory `Map` matching all exports of `src/job-lease.js`.
+- `chrome/shims/job-lease.js`: match every export of `src/job-lease.js`; persist lease records under `ws-lease:<storeRoot>:<articleId>:<scope>` in `localStorage` (shared synchronously across tab + sidepanel), refresh `heartbeatAt` on an interval, treat records older than the original `HEARTBEAT_MS` grace as stale and reclaimable, write-then-read-back `ownerId` to detect a lost race, release all of an owner's leases on `disposeJobOwner` and on `pagehide`. `busyLeaseMessage` keeps the「另一个窗口」copy for `host: 'chrome'`.
 - `chrome/shims/chatgpt-sub.js`: exports matching `src/chatgpt-sub.js` returning `{ available: false, loggedIn: false }` and throwing status 400 on login attempts.
 - `chrome/shims/version.js`: `createVersionChecker({ currentVersion })` returning `{ ready: true, failed: false, current: currentVersion, latest: currentVersion, updateAvailable: false }`.
-- `chrome/permissions.js`: extract `https://host/*` (or `http://localhost/*`, `http://127.0.0.1/*`), wrap `fetch` so network/CORS failures against an ungranted external origin rethrow with `{ code: 'HOST_PERMISSION_REQUIRED', origin, status: 403 }`.
+- `chrome/permissions.js`: extract `https://host/*` (or `http://localhost/*`, `http://127.0.0.1/*`) and expose contains/request helpers.
+- `chrome/fetch-adapter.js`: pass same-origin / `chrome-extension:` requests through untouched; for external requests with `redirect: 'manual'` issue `redirect: 'follow'` instead and, when the response was redirected, run the same public-host/IP check as `src/wechat.js` `assertPublicHttpUrl` on the final URL (throwing its Chinese error on failure) before returning the final response; when a request to an external origin fails with `TypeError` and `permsApi.contains` is false, rethrow `{ code: 'HOST_PERMISSION_REQUIRED', origin, status: 403 }`. Third optional arg lets tests inject `responseUrl` / `redirected` readers.
 - `chrome/providers.js`: persist `ws_llm_providers_v1` in `chrome.storage.local` (injected `storageArea` for tests); include all 8 presets + Custom; scrub key on origin change when no new key supplied; mask keys as last-4; `fetchModels` via `GET <baseUrl>/models`; `testConnection` via minimal non-stream chat completion (`max_tokens: 1`).
 - `chrome/llm-adapter.js`: `createChromeCtx` delegating each `prepareCall({ provider, model })` to `createStandaloneCtx({ apiKey, baseUrl, model, fetchImpl })`; fallback `agentDefaultModel` selects first enabled provider with key + first model (or `null`).
-- `chrome/engine.js`: invoke `createHandler` in-memory with synthetic `req` (supporting `AsyncIterable` chunks for JSON or binary `Blob`/`ArrayBuffer`/`Uint8Array` uploads + headers + method + `/wechat-studio/` URL) and synthetic `res` (collecting status, headers, body); route `chrome/providers/*` and `chrome/backup/*` extension-only actions cleanly or expose them on `hostBridge`; run `transformLayoutHtml` when `path === 'layout'` succeeds; implement `seedOnboardingArticleOnce` using `ws_onboarded_v1` flag in `chrome.storage.local`.
+- `chrome/engine.js`: invoke `createHandler` in-memory with synthetic `req` (supporting `AsyncIterable` chunks for JSON or binary `Blob`/`ArrayBuffer`/`Uint8Array` uploads + headers + method + `/wechat-studio/` URL) and synthetic `res` (collecting status, headers, body); route `chrome/providers/*` and `chrome/backup/*` extension-only actions cleanly or expose them on `hostBridge`; run `transformLayoutHtml` when `path === 'layout'` succeeds; implement `seedOnboardingArticleOnce` using `ws_onboarded_v1` flag in `chrome.storage.local`, re-reading the flag inside `navigator.locks.request('ws-onboarding', …)` (fallback to an in-module promise chain when `navigator.locks` is absent, as in Node tests); on engine start, mark VFS job states left "running" without an active lease as interrupted/retryable.
 
 - [ ] **Step 4: Run test to verify pass**
 
 Run: `node --test test/chrome-providers-engine.test.js`
-Expected: PASS (3/3 pass).
+Expected: PASS (6/6 pass).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add chrome/shims/job-lease.js chrome/shims/chatgpt-sub.js chrome/shims/version.js chrome/permissions.js chrome/providers.js chrome/llm-adapter.js chrome/engine.js test/chrome-providers-engine.test.js
-git commit -m "feat(chrome): add multi-provider BYOK store, LLM adapter, permissions, and in-page engine"
+git add chrome/shims/job-lease.js chrome/shims/chatgpt-sub.js chrome/shims/version.js chrome/permissions.js chrome/fetch-adapter.js chrome/providers.js chrome/llm-adapter.js chrome/engine.js test/chrome-providers-engine.test.js
+git commit -m "feat(chrome): add BYOK store, LLM adapter, fetch adapter, cross-window job lease, and in-page engine"
 ```
 
 ---
@@ -688,7 +761,7 @@ import { buildChromeManifest } from '../chrome/manifest.js'
 import { handleMediaRequest, isMediaRoutePath, MEDIA_ROUTE_PATHS } from '../chrome/media-proxy.js'
 import { createMemoryIdbBackend, createVfs, setDefaultVfs } from '../chrome/vfs.js'
 
-test('buildChromeManifest: MV3 compliant, exact permissions, secondary image hosts, zero <all_urls>', () => {
+test('buildChromeManifest: MV3 compliant, exact permissions, exact hosts only, zero <all_urls>', () => {
   const manifest = buildChromeManifest({ version: '0.4.8' })
   assert.equal(manifest.manifest_version, 3)
   assert.equal(manifest.version, '0.4.8')
@@ -696,8 +769,9 @@ test('buildChromeManifest: MV3 compliant, exact permissions, secondary image hos
   assert.ok(!manifest.host_permissions.includes('<all_urls>'))
   assert.ok(manifest.host_permissions.includes('https://api.deepseek.com/*'))
   assert.ok(manifest.host_permissions.includes('https://res.cloudinary.com/*'))
-  assert.ok(manifest.host_permissions.includes('https://*.aliyuncs.com/*'))
-  assert.ok(manifest.host_permissions.includes('https://*.blob.core.windows.net/*'))
+  assert.ok(manifest.host_permissions.includes('https://dashscope.aliyuncs.com/*'))
+  // wildcard-subdomain image CDNs stay optional to avoid broad install warnings / in-depth review
+  assert.ok(manifest.host_permissions.every(h => !h.startsWith('https://*.')))
   assert.ok(manifest.host_permissions.includes('https://r2.cloudnative101.net/*'))
   assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'])
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html')
@@ -744,14 +818,14 @@ Expected: FAIL (`chrome/manifest.js` not found).
 
 - [ ] **Step 3: Implement `chrome/manifest.js`, `chrome/media-proxy.js`, and `chrome/background.js`**
 
-- `chrome/manifest.js`: exact MV3 manifest per Spec Section 5.1 (including built-in secondary asset hosts and 16/32/48/128 PNG icons).
+- `chrome/manifest.js`: exact MV3 manifest per Spec Section 5.1 (exact API hosts only, no `https://*.` wildcard-subdomain hosts; 16/32/48/128 PNG icons). Also export `IMAGE_RESULT_ORIGINS` (`{ ark: ['https://*.volces.com/*'], bailian: ['https://*.aliyuncs.com/*'], openai: ['https://*.blob.core.windows.net/*'] }`) for the settings dialog to request on provider enable.
 - `chrome/media-proxy.js`: dispatch the 9 binary GET routes to the exact `src/` readers against `storeRoot = '/workspace'`, returning `content-type`, `cache-control`, `x-content-type-options: nosniff`, and `?download=1` `content-disposition` headers; return 404 JSON bytes on missing files.
 - `chrome/background.js`: register `install` (`self.skipWaiting()`), `activate` (`self.clients.claim()`), `action.onClicked` (focus existing `studio.html` tab or `chrome.tabs.create`), `contextMenus` item `'open-sidepanel'` (`chrome.sidePanel.open({ windowId })`), and `fetch` handler responding only to same-origin `GET /wechat-studio/<media-route>` after awaiting `getDefaultVfs().init()`.
 
 - [ ] **Step 4: Run test to verify pass**
 
 Run: `node --test test/chrome-media-proxy.test.js`
-Expected: PASS (2/2 pass).
+Expected: PASS (3/3 pass).
 
 - [ ] **Step 5: Commit**
 
@@ -845,15 +919,15 @@ Expected: FAIL (`getHostKind()` returns `'dsh'` for `'chrome'` and `chrome-model
 
 - `client/runtime.js`: accept `'chrome'` alongside `'antigravity'` and `'dsh'`.
 - `client/chrome-model-dialog.jsx`: two tabs — **「分场景模型」** (embedded DSH-identical 4-slot + global default picker backed by `loadModels()` & `saveSettings()`) and **「服务商与密钥」** (preset chips, add/edit/delete provider, API key input with mask/clear, dynamic `optional_host_permissions` request on custom URL save/test, `/models` fetch, manual model add/remove + `supportsImages` toggle, connection test). Auto-selects `'providers'` tab when no provider has a key yet.
-- `client/settings-dialog.jsx`: when `getHostKind() === 'chrome'`, filter out `'chatgpt-sub'` from cover/image providers, hide npm/CLI update commands, and render the「工作区备份与恢复」card (storage estimate, `.zip` export with unchecked「同时包含 API 密钥」checkbox + confirmation, `.zip` import with pre-inspection summary & confirmation).
+- `client/settings-dialog.jsx`: when `getHostKind() === 'chrome'`, filter out `'chatgpt-sub'` from cover/image providers, request `IMAGE_RESULT_ORIGINS[provider]` via `chrome.permissions.request` inside the save/enable click handler for Ark / Bailian / OpenAI image providers, hide npm/CLI update commands, and render the「工作区备份与恢复」card (storage estimate, `.zip` export with unchecked「同时包含 API 密钥」checkbox + confirmation, `.zip` import with pre-inspection summary & confirmation).
 - `client/skills-page.jsx`: when `getHostKind() === 'chrome'`, replace the local-dir footer (`skills.dir` + copy path button) with a concise note pointing to the style wizards and insights rules above.
 - `client/app.jsx` & `client/paper-model.js`: wire `<ChromeModelDialog initialSlot={initialSlot} />`, Chrome empty-state prompt (no DSH/Antigravity mention), sidepanel「新标签页打开」button, and `HOST_PERMISSION_REQUIRED` interactive「授权访问该域名并重试」banner/action.
-- `chrome/sw-ready.js`, `chrome/app-entry.jsx`, `chrome/studio.html`, `chrome/sidepanel.html`: `waitForServiceWorkerReady` waits for SW activation/controller claim (with 1500ms bounded timeout), initializes IndexedDB VFS + `createChromeEngine` + `seedOnboardingArticleOnce`, registers `setHostKind('chrome')`, `setApiBase('wechat-studio/')`, `setApiTransport`, `setHostBridge`, subscribes to `BroadcastChannel` for live cross-window sync, and mounts `<Studio />`.
+- `chrome/sw-ready.js`, `chrome/app-entry.jsx`, `chrome/studio.html`, `chrome/sidepanel.html`: `waitForServiceWorkerReady` waits for SW activation/controller claim (with 1500ms bounded timeout), initializes IndexedDB VFS + `createChromeEngine` + `seedOnboardingArticleOnce`, registers `setHostKind('chrome')`, `setApiBase('wechat-studio/')`, `setApiTransport`, `setHostBridge`, installs `globalThis.fetch = createChromeFetch(nativeFetch, chrome.permissions)`, subscribes to `BroadcastChannel` for live cross-window sync, registers a `beforeunload` prompt (「有任务正在生成，关闭后会中断」) only while this page holds an active job lease, and mounts `<Studio />`.
 
 - [ ] **Step 4: Run test to verify pass**
 
 Run: `node --test test/chrome-ui-model.test.js`
-Expected: PASS (2/2 pass).
+Expected: PASS (3/3 pass).
 
 - [ ] **Step 5: Commit**
 
@@ -901,6 +975,7 @@ test('build:chrome produces a valid MV3 dist-chrome bundle with zero node: leaks
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
   assert.equal(manifest.manifest_version, 3)
   assert.equal(manifest.version, pkg.version)
+  assert.ok(manifest.host_permissions.every(h => !h.startsWith('https://*.')))
   assert.ok(!JSON.stringify(manifest).includes('<all_urls>'))
   assert.ok(!pkg.files.includes('dist-chrome') && !pkg.files.includes('chrome'))
 
@@ -908,7 +983,10 @@ test('build:chrome produces a valid MV3 dist-chrome bundle with zero node: leaks
     const code = readFileSync(join(outDir, jsFile), 'utf8')
     assert.doesNotMatch(code, /from\s*["']node:/)
     assert.doesNotMatch(code, /require\(["']node:/)
+    assert.doesNotMatch(code, /import\.meta\.url/)
   }
+  // bundled skills path resolves to /bundled/skills after the import.meta.url define
+  assert.match(readFileSync(join(outDir, 'studio.js'), 'utf8'), /file:\/\/\/bundled\/src\/index\.js/)
   for (const htmlFile of ['studio.html', 'sidepanel.html']) {
     const html = readFileSync(join(outDir, htmlFile), 'utf8')
     assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i)
@@ -925,11 +1003,11 @@ Expected: FAIL (`scripts/build-chrome.mjs` not found).
 
 - `scripts/build-chrome.mjs`:
   1. Recursively load all files under `skills/` into a virtual esbuild module `virtual:chrome-bundled-skills` mapped to `/bundled/skills/...`.
-  2. Configure esbuild plugin redirecting all `node:*` built-ins, `../dist/{unpdf,image-crop,image-ops,docx-text}.mjs`, and Chrome-replaced modules (`src/job-lease.js`, `src/chatgpt-sub.js`, `src/version.js`) to `chrome/shims/*` (with `inject: ['chrome/shims/buffer-global.js']` and `platform: 'browser'`, `target: 'chrome120'`).
+  2. Configure esbuild plugin redirecting all `node:*` built-ins, `../dist/{unpdf,image-crop,image-ops,docx-text}.mjs`, and Chrome-replaced modules (`src/job-lease.js`, `src/chatgpt-sub.js`, `src/version.js`) to `chrome/shims/*` (with `inject: ['chrome/shims/buffer-global.js']`, `define: { 'import.meta.url': '"file:///bundled/src/index.js"' }`, `platform: 'browser'`, `target: 'chrome120'`).
   3. Build 3 bundles: `dist-chrome/studio.js`, `dist-chrome/layout-preview.js`, `dist-chrome/background.js`.
   4. Write `manifest.json` (via `chrome/manifest.js`), copy `studio.html` & `sidepanel.html`, generate 16/32/48/128 PNG icons into `dist-chrome/icons/` (pure JS via `pngjs` or crisp vector-rasterized fallback matching brand mark).
   5. When `--zip` is passed, package `dist-chrome/**` into `dist-chrome.zip` via `client/zip.js`.
-  6. Run post-build sanity assertions (zero `node:` imports, valid manifest, zero `<all_urls>`, zero inline `<script>`).
+  6. Run post-build sanity assertions (zero `node:` imports, zero `import.meta.url`, valid manifest, zero `<all_urls>`, zero `https://*.` required hosts, zero inline `<script>`).
 
 - [ ] **Step 4: Run full verification & multi-host regression gate**
 
