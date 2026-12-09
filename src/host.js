@@ -131,7 +131,18 @@ async function readJson(req, limit = MAX_JSON) {
 function bannerView(article) {
   const style = article.bannerStyle ?? DEFAULT_BANNER
   const saved = article.banners?.[style]
-  return { style, choices: BANNER_CHOICES.map(id => ({ id, name: BANNER_STYLES[id]?.name ?? '不要横幅' })), ready: style === 'none' || Boolean(saved), warnings: saved?.warnings ?? [], at: saved?.at ?? null }
+  return {
+    style,
+    choices: BANNER_CHOICES.map(id => ({
+      id,
+      name: BANNER_STYLES[id]?.name ?? '不要横幅',
+      desc: BANNER_STYLES[id]?.desc ?? '不显示开头横幅，直接从正文开始',
+      ...(id === 'none' ? {} : { badge: id.toUpperCase() }),
+    })),
+    ready: style === 'none' || Boolean(saved),
+    warnings: saved?.warnings ?? [],
+    at: saved?.at ?? null,
+  }
 }
 
 async function insightsView(deps, range = 'all') {

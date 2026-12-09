@@ -1439,10 +1439,681 @@ function buildPoster(spec, neo, themes) {
  * 画一条横幅，返回 SVG 字符串。themes 用来替换标题卡 / 海报 / 潮酷的配色表（跟着正文配色走时用）。
  * spec 写错时抛 PyError，name/message 与原 Python 脚本的异常一致。
  */
+// ================= 风格五~八：艺术级横幅（gallery / swiss / scroll / noir）=================
+const fStroke = (len, t, d = 0.6) => Fz('stroke-dashoffset', [len, len, 0, 0], [0, t, t + d, TT], ['0 0 1 1', EASE, '0 0 1 1'])
+const ART_SERIF = "'Songti SC','STSong','Source Han Serif SC','Noto Serif SC',Georgia,serif"
+const ART_SANS = "'PingFang SC','Helvetica Neue',sans-serif"
+const ART_MONO = "Menlo,Consolas,'SF Mono',monospace"
+
+function _artAvatar(cx, cy, r, bg, ringCol = null) {
+  const d = Math.round(r / 0.38)
+  return (ringCol ? `<circle cx="${cx}" cy="${cy}" r="${r + 5}" fill="none" stroke="${ringCol}" stroke-width="1.4"/>` : '')
+    + `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${bg}"/>`
+    + `<image x="${cx - Math.round(d / 2)}" y="${cy - Math.round(d / 2)}" width="${d}" height="${d}" preserveAspectRatio="xMidYMax meet" href="GIF_URL_HERE"/>`
+}
+
+function buildGallery(spec, themes) {
+  const c = mapping(g(spec, 'gallery', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const th = tget(themes, g(c, 'theme', 'orange'), themes.orange)
+  const M = th.main, LT = th.light, LN = th.line, BG = th.bg
+  const H_ = 480
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SANS}">`]
+  o.push(`<rect x="2" y="2" width="1242" height="476" fill="#FCFCFA" stroke="#DCD8CE" stroke-width="2"/>`)
+  o.push(`<rect x="20" y="20" width="1206" height="440" fill="none" stroke="${LT}" stroke-width="1.6" stroke-dasharray="3292" stroke-dashoffset="3292">${fStroke(3292, 0.05, 0.85)}</rect>`)
+  for (const [cx, cy] of [[36, 36], [1210, 36], [36, 444], [1210, 444]]) {
+    o.push(`<path d="M${cx - 7} ${cy}H${cx + 7}M${cx} ${cy - 7}V${cy + 7}" stroke="${LN}" stroke-width="1.4"/>`)
+  }
+  const eb = pyStr(g(c, 'eyebrow', '')), ebFs = _fit(eb, 28, 430)
+  const ruleX = Math.min(680, Math.round(126 + _pw(eb, ebFs) + pyLen(eb) * 3))
+  o.push(`<g opacity="0">${fIn(0.2, 0.35)}<polygon points="82,78 90,86 82,94 74,86" fill="${M}"/>`
+    + `<text x="106" y="96" font-size="${ebFs}" font-weight="700" letter-spacing="1.5" fill="${M}">${esc(eb)}</text>`
+    + `<line x1="${ruleX}" y1="86" x2="${ruleX}" y2="86" stroke="${LT}" stroke-width="1.5">${Fz('x2', [ruleX, ruleX, 718, 718], [0, 0.3, 0.75, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</line></g>`)
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 70, 640), _fit(t2, 70, 640))
+  o.push(fRise(0.32, `<text x="74" y="196" font-size="${fs}" font-weight="700" fill="#161513" font-family="${ART_SERIF}">${esc(t1)}</text>`, 16))
+  o.push(fRise(0.5, `<text x="74" y="288" font-size="${fs}" font-weight="700" fill="${M}" font-family="${ART_SERIF}">${esc(t2)}</text>`, 16))
+  const sb = pyStr(g(c, 'sub', ''))
+  if (sb) o.push(fRise(0.68, `<text x="74" y="348" font-size="${_fit(sb, 30, 640)}" font-weight="500" fill="#6B6861">${esc(sb)}</text>`, 10))
+  o.push(`<line x1="74" y1="376" x2="718" y2="376" stroke="#E6E1D6" stroke-width="1.4"/>`)
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  const issue = pyStr(g(c, 'issue', ''))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.85, _artAvatar(100, 412, 22, LT, LN)
+      + `<text x="140" y="423" font-size="${_fit(author, 28, 340)}" font-weight="700" fill="#161513">${esc(author)}</text>`
+      + (issue ? `<text x="718" y="422" font-size="${_fit(issue, 26, 220)}" font-weight="600" fill="#8C867A" text-anchor="end" font-family="${ART_MONO}" letter-spacing="1">${esc(issue)}</text>` : ''), 8))
+  } else {
+    o.push(fRise(0.85, `<text x="74" y="423" font-size="${_fit(author, 28, 400)}" font-weight="700" fill="#161513">${esc(author)}</text>`
+      + (issue ? `<text x="718" y="422" font-size="${_fit(issue, 26, 220)}" font-weight="600" fill="#8C867A" text-anchor="end" font-family="${ART_MONO}" letter-spacing="1">${esc(issue)}</text>` : ''), 8))
+  }
+  // Right exhibition frame
+  o.push(fPop(977, 240, 0.35, `<rect x="768" y="56" width="418" height="368" fill="#FFFFFF" stroke="#DCD8CE" stroke-width="1.6"/>`
+    + `<rect x="784" y="72" width="386" height="288" fill="${BG}"/>`, 1.03))
+  const motif = g(c, 'motif', 'arch')
+  if (motif === 'orbit') {
+    const core = pyStr(g(c, 'core', 'CORE'))
+    const nodes = head_(g(c, 'nodes', ['输入', '编排', '交付']), 3)
+    o.push(`<g opacity="0">${fIn(0.6, 0.4)}<circle cx="977" cy="216" r="110" fill="none" stroke="${LN}" stroke-width="1.4" stroke-dasharray="4 6"/>`
+      + `<ellipse cx="977" cy="216" rx="146" ry="54" fill="none" stroke="${M}" stroke-width="1.5" opacity="0.45" transform="rotate(22 977 216)"/>`
+      + `<ellipse cx="977" cy="216" rx="146" ry="54" fill="none" stroke="${M}" stroke-width="1.5" opacity="0.45" transform="rotate(-22 977 216)"/>`
+      + `<g><circle cx="1087" cy="216" r="7" fill="${M}"/><animateTransform attributeName="transform" type="rotate" from="0 977 216" to="360 977 216" dur="15s" repeatCount="indefinite"/></g></g>`)
+    o.push(fPop(977, 216, 0.72, `<circle cx="977" cy="216" r="48" fill="${M}"/>`
+      + `<text x="977" y="225" font-size="${_fit(core, 26, 80)}" font-weight="700" fill="#FFFFFF" text-anchor="middle" font-family="${ART_MONO}">${esc(core)}</text>`, 1.1))
+    const pos = [[796, 90], [1046, 106], [818, 292]]
+    nodes.forEach((nd, i) => {
+      const [nx, ny] = pos[i], txt = pyStr(nd)
+      o.push(fPop(nx + 56, ny + 23, 0.9 + i * 0.16, `<rect x="${nx}" y="${ny}" width="112" height="46" rx="23" fill="#FFFFFF" stroke="${LN}" stroke-width="1.5"/>`
+        + `<text x="${nx + 56}" y="${ny + 32}" font-size="${_fit(txt, 26, 94)}" font-weight="700" fill="#161513" text-anchor="middle">${esc(txt)}</text>`, 1.08))
+    })
+  } else if (motif === 'steps') {
+    const stList = head_(g(c, 'steps', ['01 建上下文', '02 拆校验门', '03 沉淀技能']), 3)
+    o.push(fPop(850, 156, 0.6, `<circle cx="850" cy="156" r="20" fill="${LT}"><animate attributeName="r" values="18;23;18" dur="3.2s" repeatCount="indefinite"/></circle><circle cx="850" cy="156" r="7" fill="${M}"/>`))
+    const rects = [[812, 272, 330, 54], [856, 206, 286, 54], [904, 140, 238, 54]]
+    const n = stList.length
+    stList.forEach((tx, i) => {
+      const idx = n === 2 ? i + 1 : i
+      const [rx, ry, rw, rh] = rects[idx], last = i === n - 1, s = pyStr(tx)
+      o.push(fRise(0.68 + i * 0.18, `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="6" fill="${last ? M : '#FFFFFF'}" stroke="${last ? M : LN}" stroke-width="1.5"/>`
+        + `<text x="${rx + 18}" y="${ry + 37}" font-size="${_fit(s, 28, rw - 32)}" font-weight="700" fill="${last ? '#FFFFFF' : '#161513'}">${esc(s)}</text>`, 12))
+    })
+  } else if (motif === 'prism') {
+    const bl = pyStr(g(c, 'before_label', 'BEFORE')), bt = pyStr(g(c, 'before_text', '')), bv = pyStr(g(c, 'before_val', ''))
+    const al = pyStr(g(c, 'after_label', 'AFTER')), at = pyStr(g(c, 'after_text', '')), av = pyStr(g(c, 'after_val', ''))
+    o.push(fRise(0.6, `<rect x="806" y="104" width="162" height="224" rx="4" fill="#FFFFFF" stroke="#DCD8CE" stroke-width="1.5"/>`
+      + `<text x="887" y="148" font-size="${_fit(bl, 26, 144)}" font-weight="700" fill="#8C867A" text-anchor="middle" font-family="${ART_MONO}" letter-spacing="1">${esc(bl)}</text>`
+      + `<text x="887" y="216" font-size="${_fit(bv, 42, 136)}" font-weight="800" fill="#4B4740" text-anchor="middle">${esc(bv)}</text>`
+      + `<text x="887" y="282" font-size="${_fit(bt, 28, 144)}" font-weight="600" fill="#6B6861" text-anchor="middle">${esc(bt)}</text>`, 12))
+    o.push(fRise(0.8, `<rect x="986" y="104" width="162" height="224" rx="4" fill="${M}"/>`
+      + `<text x="1067" y="148" font-size="${_fit(al, 26, 144)}" font-weight="700" fill="#FFFFFF" opacity="0.85" text-anchor="middle" font-family="${ART_MONO}" letter-spacing="1">${esc(al)}</text>`
+      + `<text x="1067" y="216" font-size="${_fit(av, 42, 136)}" font-weight="800" fill="#FFFFFF" text-anchor="middle">${esc(av)}</text>`
+      + `<text x="1067" y="282" font-size="${_fit(at, 28, 144)}" font-weight="600" fill="#FFFFFF" opacity="0.94" text-anchor="middle">${esc(at)}</text>`, 12))
+    o.push(fPop(977, 216, 0.96, `<polygon points="977,196 997,216 977,236 957,216" fill="#FCFCFA" stroke="${M}" stroke-width="2"/><path d="M971 216H983M978 211L983 216L978 221" fill="none" stroke="${M}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`, 1.15))
+  } else if (motif === 'quote') {
+    const q1 = pyStr(g(c, 'quote1', '')), q2 = pyStr(g(c, 'quote2', '')), qb = pyStr(g(c, 'quote_by', ''))
+    o.push(fRise(0.6, `<text x="814" y="158" font-size="92" font-weight="700" fill="${LT}" font-family="${ART_SERIF}">“</text>`
+      + `<text x="977" y="188" font-size="${_fit(q1, 34, 310)}" font-weight="700" fill="#161513" text-anchor="middle" font-family="${ART_SERIF}">${esc(q1)}</text>`
+      + `<text x="977" y="238" font-size="${_fit(q2, 34, 310)}" font-weight="700" fill="${M}" text-anchor="middle" font-family="${ART_SERIF}">${esc(q2)}</text>`
+      + `<line x1="932" y1="268" x2="1022" y2="268" stroke="${LN}" stroke-width="1.6"/>`
+      + `<text x="977" y="308" font-size="${_fit(qb, 26, 310)}" font-weight="500" fill="#6B6861" text-anchor="middle">${esc(qb)}</text>`, 12))
+  } else if (motif === 'dial') {
+    const val = pyStr(g(c, 'value', '76%')), lab = pyStr(g(c, 'label', '')), note = pyStr(g(c, 'note', ''))
+    const pctRaw = Number(g(c, 'pct', 76)), pct = Number.isFinite(pctRaw) ? Math.max(0, Math.min(100, pctRaw)) : 76
+    const circ = 653, target = Math.round(circ * (1 - pct / 100))
+    o.push(`<g opacity="0">${fIn(0.55, 0.3)}<circle cx="977" cy="210" r="104" fill="#FFFFFF" stroke="${LT}" stroke-width="12"/>`
+      + `<circle cx="977" cy="210" r="104" fill="none" stroke="${M}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 977 210)">${Fz('stroke-dashoffset', [circ, circ, target, target], [0, 0.65, 1.55, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</circle></g>`)
+    o.push(fPop(977, 210, 0.78, `<text x="977" y="212" font-size="${_fit(val, 58, 164)}" font-weight="800" fill="#161513" text-anchor="middle">${esc(val)}</text>`
+      + `<text x="977" y="252" font-size="${_fit(lab, 28, 154)}" font-weight="700" fill="${M}" text-anchor="middle">${esc(lab)}</text>`, 1.06))
+    if (note) o.push(fRise(1.0, `<text x="977" y="346" font-size="${_fit(note, 26, 346)}" font-weight="500" fill="#6B6861" text-anchor="middle">${esc(note)}</text>`, 6))
+  } else {
+    const focal = pyStr(g(c, 'focal', '')), note = pyStr(g(c, 'note', ''))
+    o.push(`<g opacity="0">${fIn(0.5, 0.35)}<path d="M865 332V198A112 112 0 0 1 1089 198V332Z" fill="#FFFFFF" stroke="${LN}" stroke-width="1.5"/>`
+      + `<path d="M881 332V200A96 96 0 0 1 1073 200V332" fill="none" stroke="${M}" stroke-width="2.4" stroke-dasharray="620" stroke-dashoffset="620">${fStroke(620, 0.55, 0.9)}</path>`
+      + `<circle cx="977" cy="144" r="13" fill="${M}"><animate attributeName="r" values="11;14;11" dur="3s" repeatCount="indefinite"/></circle></g>`)
+    o.push(fRise(0.85, `<text x="977" y="244" font-size="${_fit(focal, 38, 168)}" font-weight="700" fill="#161513" text-anchor="middle" font-family="${ART_SERIF}">${esc(focal)}</text>`
+      + `<line x1="925" y1="268" x2="1029" y2="268" stroke="${LT}" stroke-width="1.6"/>`
+      + `<text x="977" y="304" font-size="${_fit(note, 28, 184)}" font-weight="500" fill="#6B6861" text-anchor="middle">${esc(note)}</text>`, 10))
+  }
+  const pl = pyStr(g(c, 'plate_left', '')), pr = pyStr(g(c, 'plate_right', ''))
+  o.push(`<g opacity="0">${fIn(0.95, 0.3)}` + (pl ? `<text x="786" y="403" font-size="${_fit(pl, 24, 195)}" font-weight="600" fill="#8C867A" font-family="${ART_MONO}">${esc(pl)}</text>` : '')
+    + (pr ? `<text x="1168" y="403" font-size="${_fit(pr, 24, 185)}" font-weight="600" fill="${M}" text-anchor="end" font-family="${ART_MONO}">${esc(pr)}</text>` : '') + '</g>')
+  o.push('</svg>')
+  return o.join('')
+}
+
+function buildSwiss(spec, themes) {
+  const c = mapping(g(spec, 'swiss', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const th = tget(themes, g(c, 'theme', 'orange'), themes.orange)
+  const M = th.main, LT = th.light
+  const H_ = 460
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SANS}">`]
+  o.push(`<rect x="2" y="2" width="1242" height="456" fill="#FFFFFF" stroke="#111111" stroke-width="3"/>`)
+  o.push(`<rect x="2" y="2" width="0" height="12" fill="${M}">${Fz('width', [0, 0, 1242, 1242], [0, 0.05, 0.65, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+  o.push(`<line x1="820" y1="14" x2="820" y2="352" stroke="#111111" stroke-width="2.4"/>`)
+  o.push(`<line x1="2" y1="352" x2="1244" y2="352" stroke="#111111" stroke-width="2.4"/>`)
+  o.push(`<line x1="820" y1="104" x2="1244" y2="104" stroke="#111111" stroke-width="2.4"/>`)
+  const issue = pyStr(g(c, 'issue', 'ISSUE 01'))
+  const iw = Math.min(720, Math.max(180, Math.round(_pw(issue, 28) + pyLen(issue) * 2 + 44)))
+  o.push(fRise(0.18, `<rect x="52" y="42" width="${iw}" height="48" fill="#111111"/>`
+    + `<text x="${52 + Math.round(iw / 2)}" y="76" font-size="${_fit(issue, 28, iw - 28)}" font-weight="700" fill="#FFFFFF" text-anchor="middle" font-family="${ART_MONO}" letter-spacing="1.5">${esc(issue)}</text>`, 10))
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 82, 730), _fit(t2, 82, 730))
+  o.push(fRise(0.32, `<text x="52" y="198" font-size="${fs}" font-weight="900" fill="#111111" letter-spacing="-1">${esc(t1)}</text>`, 18))
+  o.push(fRise(0.48, `<text x="52" y="298" font-size="${fs}" font-weight="900" fill="${M}" letter-spacing="-1">${esc(t2)}</text>`, 18))
+  const kicker = pyStr(g(c, 'kicker', ''))
+  o.push(`<g opacity="0">${fIn(0.4, 0.3)}<text x="852" y="70" font-size="${_fit(kicker, 30, 316)}" font-weight="700" fill="#111111">${esc(kicker)}</text>`
+    + `<rect x="1186" y="48" width="18" height="18" fill="${M}"><animate attributeName="opacity" values="1;1;0.2;1" keyTimes="0;0.6;0.8;1" dur="2.4s" repeatCount="indefinite"/></rect></g>`)
+  o.push(`<rect x="822" y="246" width="0" height="104" fill="${LT}">${Fz('width', [0, 0, 190, 190], [0, 0.55, 1.05, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+  const big = pyStr(g(c, 'big', '01')), bl = pyStr(g(c, 'big_label', ''))
+  o.push(fPop(1032, 232, 0.65, `<text x="1032" y="284" font-size="${_fit(big, 148, 380)}" font-weight="900" fill="#111111" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" letter-spacing="-4">${esc(big)}</text>`, 1.06))
+  if (bl) o.push(fRise(0.85, `<text x="852" y="334" font-size="${_fit(bl, 28, 368)}" font-weight="700" fill="#555555" font-family="${ART_MONO}" letter-spacing="1">${esc(bl)}</text>`, 8))
+  // Bottom bar
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.85, _artAvatar(74, 404, 22, LT)
+      + `<text x="118" y="416" font-size="${_fit(author, 30, 330)}" font-weight="800" fill="#111111">${esc(author)}</text>`, 8))
+  } else {
+    o.push(fRise(0.85, `<text x="52" y="416" font-size="${_fit(author, 30, 390)}" font-weight="800" fill="#111111">${esc(author)}</text>`, 8))
+  }
+  const tags = head_(g(c, 'tags', []), 3)
+  let tx = 466
+  tags.forEach((tg, i) => {
+    const s = pyStr(tg), hl = i === 1 || (tags.length === 1 && i === 0)
+    const tw_ = Math.min(204, Math.max(120, Math.round(_pw(s, 28) + 40)))
+    if (tx + tw_ > 1096) return
+    o.push(fPop(tx + tw_ / 2, 404, 0.92 + i * 0.14, `<rect x="${tx}" y="378" width="${tw_}" height="52" fill="${hl ? M : '#FFFFFF'}" stroke="${hl ? M : '#111111'}" stroke-width="2"/>`
+      + `<text x="${tx + Math.round(tw_ / 2)}" y="414" font-size="${_fit(s, 28, tw_ - 24)}" font-weight="700" fill="${hl ? '#FFFFFF' : '#111111'}" text-anchor="middle">${esc(s)}</text>`, 1.06))
+    tx += tw_ + 14
+  })
+  o.push(`<g opacity="0">${fIn(1.1, 0.3)}<path d="M1126 404H1196M1174 382L1196 404L1174 426" fill="none" stroke="#111111" stroke-width="3" stroke-linecap="square"/></g>`)
+  o.push('</svg>')
+  return o.join('')
+}
+
+function buildScroll(spec, themes) {
+  const c = mapping(g(spec, 'scroll', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const th = tget(themes, g(c, 'theme', 'orange'), themes.orange)
+  const M = th.main, LT = th.light, LN = th.line
+  const H_ = 480
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SERIF}">`]
+  o.push(`<rect x="0" y="0" width="${CW}" height="${H_}" fill="#FAF7F0"/>`)
+  o.push(`<rect x="14" y="14" width="1218" height="452" fill="none" stroke="${M}" stroke-width="3" stroke-dasharray="3340" stroke-dashoffset="3340">${fStroke(3340, 0.05, 0.9)}</rect>`)
+  o.push(`<rect x="26" y="26" width="1194" height="428" fill="none" stroke="${LN}" stroke-width="1.2"/>`)
+  // Center fold + opposing fishtails
+  o.push(`<line x1="872" y1="54" x2="872" y2="426" stroke="${LN}" stroke-width="1.4"/>`)
+  o.push(`<path d="M864 192H880V226L872 216L864 226Z" fill="${M}"/><path d="M864 288H880V254L872 264L864 254Z" fill="${M}"/>`)
+  const plaque = pyStr(g(c, 'plaque', '深度长文'))
+  const pw_ = Math.min(430, Math.max(180, Math.round(_pw(plaque, 28) + pyLen(plaque) * 3 + 48)))
+  o.push(fRise(0.2, `<rect x="74" y="54" width="${pw_}" height="50" fill="#FAF7F0" stroke="${M}" stroke-width="1.8"/>`
+    + `<rect x="79" y="59" width="${pw_ - 10}" height="40" fill="none" stroke="${LN}" stroke-width="1"/>`
+    + `<text x="${74 + Math.round(pw_ / 2)}" y="89" font-size="${_fit(plaque, 28, pw_ - 28)}" font-weight="700" fill="${M}" text-anchor="middle" letter-spacing="3">${esc(plaque)}</text>`, 10))
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 74, 740), _fit(t2, 74, 740))
+  o.push(fRise(0.36, `<text x="74" y="200" font-size="${fs}" font-weight="700" fill="#1C1917">${esc(t1)}</text>`, 16))
+  o.push(fRise(0.54, `<text x="74" y="294" font-size="${fs}" font-weight="700" fill="${M}">${esc(t2)}</text>`, 16))
+  o.push(`<line x1="74" y1="336" x2="796" y2="336" stroke="${LN}" stroke-width="1.4"/>`
+    + `<polygon points="796,331 806,336 796,341" fill="${M}"/>`)
+  const sb = pyStr(g(c, 'sub', ''))
+  if (sb) o.push(fRise(0.72, `<text x="74" y="378" font-size="${_fit(sb, 30, 720)}" font-weight="500" fill="#665E54" font-family="${ART_SANS}">${esc(sb)}</text>`, 10))
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.88, _artAvatar(96, 418, 19, LT, LN)
+      + `<text x="130" y="428" font-size="${_fit(author, 28, 500)}" font-weight="600" fill="#44403C" font-family="${ART_SANS}">${esc(author)}</text>`, 8))
+  } else {
+    o.push(fRise(0.88, `<text x="74" y="428" font-size="${_fit(author, 28, 560)}" font-weight="600" fill="#44403C" font-family="${ART_SANS}">${esc(author)}</text>`, 8))
+  }
+  // Right column: 乌丝栏 + vertical motto + colophon + vermilion seal
+  o.push(`<line x1="1066" y1="56" x2="1066" y2="424" stroke="${LN}" stroke-width="1.2" opacity="0.65"/>`)
+  o.push(`<line x1="1142" y1="56" x2="1142" y2="424" stroke="${LN}" stroke-width="1.2" opacity="0.65"/>`)
+  const vChars = chars(pyStr(g(c, 'vert', ''))).slice(0, 10)
+  const vStep = vChars.length > 8 ? 34 : 38
+  vChars.forEach((ch, i) => {
+    o.push(`<text x="1104" y="${96 + i * vStep}" font-size="32" font-weight="700" fill="#292524" text-anchor="middle" opacity="0">${fIn(0.55 + i * 0.08, 0.25)}${esc(ch)}</text>`)
+  })
+  const colChars = chars(pyStr(g(c, 'colophon', ''))).slice(0, 7)
+  colChars.forEach((ch, i) => {
+    o.push(`<text x="986" y="${92 + i * 34}" font-size="28" font-weight="500" fill="#78716C" text-anchor="middle" opacity="0">${fIn(0.85 + i * 0.06, 0.22)}${esc(ch)}</text>`)
+  })
+  const sealChars = chars(pyStr(g(c, 'seal', '手记'))).slice(0, 2)
+  const sealInner = `<rect x="952" y="318" width="68" height="68" rx="4" fill="#B33A2E"/>`
+    + `<rect x="956" y="322" width="60" height="60" rx="2" fill="none" stroke="#FAF7F0" stroke-width="1.4" opacity="0.85"/>`
+    + (sealChars[0] ? `<text x="986" y="348" font-size="28" font-weight="700" fill="#FAF7F0" text-anchor="middle">${esc(sealChars[0])}</text>` : '')
+    + (sealChars[1] ? `<text x="986" y="378" font-size="28" font-weight="700" fill="#FAF7F0" text-anchor="middle">${esc(sealChars[1])}</text>` : '')
+  o.push(`<g opacity="0">${fIn(1.25, 0.08)}<g transform="translate(986 352)"><g>${Fz(null, ['1.45', '1.45', '0.94', '1', '1'], [0, 1.25, 1.42, 1.54, TT], ['0 0 1 1', '0.6 0 1 1', EASE, '0 0 1 1'], 'scale')}<g transform="translate(-986 -352)">${sealInner}</g></g></g></g>`)
+  o.push('</svg>')
+  return o.join('')
+}
+
+function buildNoir(spec, themes) {
+  const c = mapping(g(spec, 'noir', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const th = tget(themes, g(c, 'theme', 'orange'), themes.orange)
+  const GOLD_ = th.noir || th.line || '#C8B08A'
+  const H_ = 480
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SANS}">`]
+  o.push(`<rect x="2" y="2" width="1242" height="476" rx="6" fill="#11100F" stroke="#2E2A25" stroke-width="2"/>`)
+  o.push(`<rect x="24" y="34" width="6" height="0" fill="${GOLD_}">${Fz('height', [0, 0, 412, 412], [0, 0.08, 0.72, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+  // Right optical aperture
+  o.push(`<g opacity="0">${fIn(0.35, 0.45)}<circle cx="978" cy="240" r="212" fill="none" stroke="#2E2A25" stroke-width="1.5"/>`
+    + `<circle cx="978" cy="240" r="172" fill="none" stroke="${GOLD_}" stroke-width="1.5" opacity="0.4" stroke-dasharray="6 8"/>`
+    + `<circle cx="978" cy="240" r="134" fill="none" stroke="${GOLD_}" stroke-width="1.6" opacity="0.7"/>`
+    + `<circle cx="978" cy="240" r="112" fill="#191715" stroke="#3A352E" stroke-width="1.5"/>`
+    + `<g><circle cx="1150" cy="240" r="6" fill="${GOLD_}"/><animateTransform attributeName="transform" type="rotate" from="0 978 240" to="360 978 240" dur="14s" repeatCount="indefinite"/></g>`
+    + `<path d="M1076 118Q1078 130 1090 132Q1078 134 1076 146Q1074 134 1062 132Q1074 130 1076 118Z" fill="${GOLD_}" opacity="0.9"><animate attributeName="opacity" values="0.4;1;0.4" dur="3s" repeatCount="indefinite"/></path></g>`)
+  const val = pyStr(g(c, 'value', '')), lab = pyStr(g(c, 'label', ''))
+  o.push(fPop(978, 240, 0.65, `<text x="978" y="250" font-size="${_fit(val, 78, 196)}" font-weight="800" fill="#F5F2EC" text-anchor="middle">${esc(val)}</text>`
+    + `<rect x="948" y="272" width="60" height="3" fill="${GOLD_}"/>`
+    + `<text x="978" y="310" font-size="${_fit(lab, 28, 196)}" font-weight="600" fill="${GOLD_}" text-anchor="middle" letter-spacing="1.5">${esc(lab)}</text>`, 1.06))
+  // Left editorial typography
+  const eb = pyStr(g(c, 'eyebrow', ''))
+  o.push(`<g opacity="0">${fIn(0.2, 0.35)}<rect x="74" y="79" width="28" height="3" fill="${GOLD_}"/>`
+    + `<text x="116" y="91" font-size="${_fit(eb, 28, 570)}" font-weight="700" fill="${GOLD_}" font-family="${ART_MONO}" letter-spacing="1.5">${esc(eb)}</text></g>`)
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 72, 640), _fit(t2, 72, 640))
+  o.push(fRise(0.34, `<text x="74" y="194" font-size="${fs}" font-weight="700" fill="#F5F2EC" font-family="${ART_SERIF}">${esc(t1)}</text>`, 16))
+  o.push(fRise(0.52, `<text x="74" y="288" font-size="${fs}" font-weight="700" fill="${GOLD_}" font-family="${ART_SERIF}">${esc(t2)}</text>`, 16))
+  o.push(`<rect x="74" y="324" width="0" height="3" fill="${GOLD_}">${Fz('width', [0, 0, 120, 120], [0, 0.68, 1.08, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+  const sb = pyStr(g(c, 'sub', ''))
+  if (sb) o.push(fRise(0.75, `<text x="74" y="368" font-size="${_fit(sb, 30, 620)}" font-weight="500" fill="#A0998E">${esc(sb)}</text>`, 10))
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.92, _artAvatar(96, 420, 20, '#26221E', GOLD_)
+      + `<text x="134" y="431" font-size="${_fit(author, 28, 500)}" font-weight="600" fill="#E5E0D8">${esc(author)}</text>`, 8))
+  } else {
+    o.push(fRise(0.92, `<text x="74" y="431" font-size="${_fit(author, 28, 560)}" font-weight="600" fill="#E5E0D8">${esc(author)}</text>`, 8))
+  }
+  o.push('</svg>')
+  return o.join('')
+}
+
+// ================= 风格九~十二：动态图解横幅（editorial / studio / cinema / bento）=================
+const STUDIO_PALETTES = {
+  orange: { deep: '#17120F', panel: '#221A15', bright: '#F59E6C' },
+  blue: { deep: '#0E1526', panel: '#162038', bright: '#7AB3FF' },
+  teal: { deep: '#0B1A17', panel: '#122823', bright: '#5EEAD4' },
+  ink: { deep: '#121316', panel: '#1C1E24', bright: '#E5E7EB' },
+  navy: { deep: '#0E1624', panel: '#162236', bright: '#E5C687' },
+  violet: { deep: '#161124', panel: '#211936', bright: '#C4B5FD' },
+  rose: { deep: '#1D1015', panel: '#2B171F', bright: '#FDA4AF' },
+  amber: { deep: '#1A140C', panel: '#271E12', bright: '#FCD34D' },
+  morandi: { deep: '#191615', panel: '#252120', bright: '#D8C7BE' },
+  forest: { deep: '#0E1913', panel: '#16271E', bright: '#D9C08B' },
+  petrol: { deep: '#0B181C', panel: '#12252B', bright: '#67E8F9' },
+  mist: { deep: '#11171D', panel: '#1A232C', bright: '#93C5FD' },
+  matcha: { deep: '#141810', panel: '#1F2518', bright: '#BEF264' },
+  cocoa: { deep: '#1A1310', panel: '#271D18', bright: '#E6C2A5' },
+  dusty: { deep: '#1B1315', panel: '#291C20', bright: '#F5B8BE' },
+}
+
+function _shimmer(x, y, w, h, dur = 3.2) {
+  const slant = R(h * 0.32)
+  return `<path d="M${R(x + 14)} ${R(y)}h36l-${slant} ${R(h)}h-36Z" fill="#FFFFFF" opacity="0">`
+    + `<animateTransform attributeName="transform" type="translate" values="0 0;${R(Math.max(40, w - 64))} 0;${R(Math.max(40, w - 64))} 0" keyTimes="0;0.38;1" dur="${fl(dur)}s" begin="${fl(TT)}s" repeatCount="indefinite"/>`
+    + `<animate attributeName="opacity" values="0;0.24;0.24;0;0" keyTimes="0;0.06;0.32;0.38;1" dur="${fl(dur)}s" begin="${fl(TT)}s" repeatCount="indefinite"/></path>`
+}
+
+function _checkBadge(cx, cy, r = 24, t = 2.0) {
+  return fPop(cx, cy, t, `<circle cx="${R(cx)}" cy="${R(cy)}" r="${r}" fill="${TEAL}" stroke="#FFFFFF" stroke-width="4"/>`
+    + `<path d="M${R(cx - r * 0.42)} ${R(cy)}l${R(r * 0.3)} ${R(r * 0.32)}l${R(r * 0.54)} ${R(-r * 0.58)}" fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`, 1.22)
+}
+
+function buildEditorial(spec, themes) {
+  const c = mapping(g(spec, 'editorial', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const th = tget(themes, g(c, 'theme', 'orange'), themes.orange)
+  const M = th.main, LT = th.light, LN = th.line
+  const H_ = 490, RX = 654, RW = 528
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SANS}">`]
+  o.push(`<rect x="0" y="0" width="${CW}" height="${H_}" fill="#FAF8F4"/>`)
+  o.push(`<rect x="0" y="0" width="${CW}" height="6" fill="#181614"/>`)
+  o.push(`<rect x="0" y="${H_ - 6}" width="${CW}" height="6" fill="#181614"/>`)
+  o.push(`<line x1="612" y1="54" x2="612" y2="54" stroke="#DDD7CC" stroke-width="2">${Fz('y2', [54, 54, 436, 436], [0, 0.25, 0.85, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</line>`)
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 74, 512), _fit(t2, 74, 512))
+  o.push(fRise(0.2, `<text x="64" y="156" font-size="${fs}" font-weight="700" fill="#181614" font-family="${ART_SERIF}">${esc(t1)}</text>`, 16))
+  o.push(fRise(0.38, `<text x="64" y="252" font-size="${fs}" font-weight="700" fill="${M}" font-family="${ART_SERIF}">${esc(t2)}</text>`, 16))
+  o.push(`<rect x="64" y="286" width="0" height="5" rx="2.5" fill="${M}">${Fz('width', [0, 0, 108, 108], [0, 0.55, 0.95, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+  const sb = pyStr(g(c, 'sub', ''))
+  if (sb) o.push(fRise(0.68, `<text x="64" y="346" font-size="${_fit(sb, 30, 512)}" font-weight="500" fill="#665E55">${esc(sb)}</text>`, 10))
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.86, _artAvatar(88, 420, 24, LT, LN)
+      + `<text x="128" y="430" font-size="${_fit(author, 28, 430)}" font-weight="700" fill="#181614" font-family="${ART_SERIF}">${esc(author)}</text>`, 8))
+  } else {
+    o.push(fRise(0.86, `<text x="64" y="430" font-size="${_fit(author, 28, 500)}" font-weight="700" fill="#181614" font-family="${ART_SERIF}">${esc(author)}</text>`, 8))
+  }
+  const mode = g(c, 'mode', 'flip')
+  if (mode === 'steps') {
+    const stList = head_(g(c, 'steps', []), 3)
+    const n = stList.length, ch = 100, gap = n === 2 ? 40 : 24
+    const y0 = Math.round((H_ - (n * ch + Math.max(0, n - 1) * gap)) / 2)
+    if (n > 1) {
+      const yTop = y0 + ch / 2, yBot = y0 + (n - 1) * (ch + gap) + ch / 2
+      o.push(`<line x1="680" y1="${R(yTop)}" x2="680" y2="${R(yTop)}" stroke="${LN}" stroke-width="3" stroke-linecap="round">${Fz('y2', [R(yTop), R(yTop), R(yBot), R(yBot)], [0, 0.75, 1.45, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</line>`)
+    }
+    stList.forEach((st, i) => {
+      const y = y0 + i * (ch + gap), cy = y + ch / 2, last = i === n - 1, ti = 0.75 + i * 0.34
+      const title = pyStr(g(st, 'title', '')), subTxt = pyStr(g(st, 'sub', ''))
+      const card = `<rect x="722" y="${y}" width="460" height="${ch}" rx="12" fill="${last ? M : '#FFFFFF'}" stroke="${last ? M : '#DDD7CC'}" stroke-width="1.8"/>`
+        + `<text x="746" y="${subTxt ? y + 43 : y + 60}" font-size="${_fit(title, 30, 416)}" font-weight="800" fill="${last ? '#FFFFFF' : '#181614'}">${esc(title)}</text>`
+        + (subTxt ? `<text x="746" y="${y + 82}" font-size="${_fit(subTxt, 26, 416)}" font-weight="500" fill="${last ? '#FFFFFF' : '#6B645C'}" opacity="${last ? '0.9' : '1'}">${esc(subTxt)}</text>` : '')
+        + (last ? _shimmer(722, y, 460, ch) : '')
+      const dot = `<circle cx="680" cy="${R(cy)}" r="26" fill="${last ? M : '#FFFFFF'}" stroke="${M}" stroke-width="2.4"/>`
+        + `<text x="680" y="${R(cy + 9)}" font-size="24" font-weight="800" fill="${last ? '#FFFFFF' : M}" text-anchor="middle" font-family="${ART_MONO}">${String(i + 1).padStart(2, '0')}</text>`
+      o.push(`<g>${_cycle(i, n, 1.7, 0.45)}${fPop(680, cy, ti, dot, 1.15)}${fRise(ti, card, 14)}</g>`)
+    })
+  } else if (mode === 'compare') {
+    const ct = pyStr(g(c, 'chart_title', ''))
+    const on = pyStr(g(c, 'old_name', '')), ov = pyStr(g(c, 'old_val', ''))
+    const nn = pyStr(g(c, 'new_name', '')), nv = pyStr(g(c, 'new_val', ''))
+    const opRaw = Number(g(c, 'old_pct', 35)), op = Number.isFinite(opRaw) ? Math.max(0, Math.min(100, opRaw)) : 35
+    const npRaw = Number(g(c, 'new_pct', 92)), np = Number.isFinite(npRaw) ? Math.max(0, Math.min(100, npRaw)) : 92
+    const ow = Math.max(12, Math.round(330 * op / 100)), nw = Math.max(12, Math.round(330 * np / 100))
+    o.push(fPop(RX + RW / 2, 188, 0.65, `<rect x="${RX}" y="68" width="${RW}" height="240" rx="14" fill="#FFFFFF" stroke="#DDD7CC" stroke-width="1.8"/>`
+      + `<text x="${RX + 24}" y="108" font-size="${_fit(ct, 26, 480)}" font-weight="700" fill="#6B645C">${esc(ct)}</text>`
+      + `<line x1="${RX + 24}" y1="124" x2="${RX + RW - 24}" y2="124" stroke="#EFECE5" stroke-width="1.5"/>`
+      + `<text x="${RX + 24}" y="154" font-size="${_fit(on, 26, 330)}" font-weight="600" fill="#78716C">${esc(on)}</text>`
+      + `<rect x="${RX + 24}" y="166" width="330" height="24" rx="12" fill="#EFECE5"/>`
+      + `<rect x="${RX + 24}" y="166" width="0" height="24" rx="12" fill="#B8B2A8">${Fz('width', [0, 0, ow, ow], [0, 0.95, 1.55, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`
+      + `<text x="${RX + 370}" y="187" font-size="${_fit(ov, 28, 136)}" font-weight="800" fill="#78716C">${esc(ov)}</text>`
+      + `<text x="${RX + 24}" y="236" font-size="${_fit(nn, 26, 330)}" font-weight="700" fill="#181614">${esc(nn)}</text>`
+      + `<rect x="${RX + 24}" y="248" width="330" height="24" rx="12" fill="${LT}"/>`
+      + `<rect x="${RX + 24}" y="248" width="0" height="24" rx="12" fill="${M}">${Fz('width', [0, 0, nw, nw], [0, 1.25, 1.9, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`
+      + `<text x="${RX + 370}" y="269" font-size="${_fit(nv, 28, 136)}" font-weight="800" fill="${M}">${esc(nv)}</text>`, 1.03))
+    const res = pyStr(g(c, 'result', ''))
+    o.push(fPop(RX + RW / 2, 376, 1.95, `<rect x="${RX}" y="330" width="${RW}" height="92" rx="14" fill="${M}"/>`
+      + `<text x="${RX + RW / 2}" y="387" font-size="${_fit(res, 32, 476)}" font-weight="800" fill="#FFFFFF" text-anchor="middle">${esc(res)}</text>`
+      + _shimmer(RX, 330, RW, 92), 1.05))
+  } else {
+    const ol = pyStr(g(c, 'old_label', '过去')), ot = pyStr(g(c, 'old_text', ''))
+    const nl = pyStr(g(c, 'new_label', '现在')), nt = pyStr(g(c, 'new_text', '')), ns = pyStr(g(c, 'new_sub', ''))
+    o.push(`<g>${Fz('opacity', [1, 1, 0.52, 0.52], [0, 1.35, 1.85, TT])}${fRise(0.65, `<rect x="${RX}" y="68" width="${RW}" height="122" rx="14" fill="#FFFFFF" stroke="#DDD7CC" stroke-width="1.8"/>`
+      + `<text x="${RX + 24}" y="108" font-size="${_fit(ol, 26, 476)}" font-weight="700" fill="#9A9288" font-family="${ART_MONO}">${esc(ol)}</text>`
+      + `<text x="${RX + 24}" y="158" font-size="${_fit(ot, 34, 476)}" font-weight="700" fill="#3F3A34">${esc(ot)}</text>`
+      + `<line x1="${RX + 24}" y1="146" x2="${RX + 24}" y2="146" stroke="#B33A2E" stroke-width="3.5" stroke-linecap="round">${Fz('x2', [RX + 24, RX + 24, RX + 410, RX + 410], [0, 1.15, 1.6, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</line>`, 14)}</g>`)
+    const ax = RX + RW / 2
+    o.push(fRise(1.55, `<path d="M${ax} 204V256M${ax - 14} 242L${ax} 258L${ax + 14} 242" fill="none" stroke="${M}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`, -10, 0.3))
+    o.push(fPop(RX + RW / 2, 350, 1.85, `<rect x="${RX}" y="276" width="${RW}" height="148" rx="14" fill="${M}"/>`
+      + `<text x="${RX + 24}" y="314" font-size="${_fit(nl, 26, 476)}" font-weight="700" fill="#FFFFFF" opacity="0.85" font-family="${ART_MONO}">${esc(nl)}</text>`
+      + `<text x="${RX + 24}" y="${ns ? 364 : 376}" font-size="${_fit(nt, 38, 476)}" font-weight="800" fill="#FFFFFF">${esc(nt)}</text>`
+      + (ns ? `<text x="${RX + 24}" y="404" font-size="${_fit(ns, 26, 476)}" font-weight="500" fill="#FFFFFF" opacity="0.9">${esc(ns)}</text>` : '')
+      + _shimmer(RX, 276, RW, 148), 1.05))
+    o.push(_checkBadge(1174, 280, 26, 2.25))
+  }
+  o.push('</svg>')
+  return o.join('')
+}
+
+function buildStudio(spec, themes) {
+  const c = mapping(g(spec, 'studio', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const themeKey = g(c, 'theme', 'blue')
+  const th = tget(themes, themeKey, themes.blue)
+  const M = th.main, mark = th.mark || '#FDE68A'
+  const pal = tget(STUDIO_PALETTES, themeKey, { deep: '#12151C', panel: '#1B202B', bright: th.line || '#93C5FD' })
+  const H_ = 490, RX = 626, RW = 560
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SANS}">`]
+  o.push(`<rect x="2" y="2" width="1242" height="486" rx="18" fill="${pal.deep}" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="2"/>`)
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 76, 520), _fit(t2, 76, 520))
+  o.push(fRise(0.2, `<text x="64" y="160" font-size="${fs}" font-weight="900" fill="#FFFFFF">${esc(t1)}</text>`, 16))
+  o.push(fRise(0.38, `<text x="64" y="258" font-size="${fs}" font-weight="900" fill="${pal.bright}">${esc(t2)}</text>`, 16))
+  o.push(`<rect x="64" y="294" width="0" height="6" rx="3" fill="${M}">${Fz('width', [0, 0, 112, 112], [0, 0.55, 0.95, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+  const sb = pyStr(g(c, 'sub', ''))
+  if (sb) o.push(fRise(0.68, `<text x="64" y="354" font-size="${_fit(sb, 30, 520)}" font-weight="500" fill="#9CA3AF">${esc(sb)}</text>`, 10))
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.86, _artAvatar(88, 424, 24, M, pal.bright)
+      + `<text x="128" y="434" font-size="${_fit(author, 28, 430)}" font-weight="700" fill="#E5E7EB">${esc(author)}</text>`, 8))
+  } else {
+    o.push(fRise(0.86, `<text x="64" y="434" font-size="${_fit(author, 28, 500)}" font-weight="700" fill="#E5E7EB">${esc(author)}</text>`, 8))
+  }
+  const mode = g(c, 'mode', 'terminal')
+  if (mode === 'chat') {
+    const ask = pyStr(g(c, 'ask', '')), reply = pyStr(g(c, 'reply', ''))
+    const res = pyStr(g(c, 'result', '')), rsub = pyStr(g(c, 'result_sub', ''))
+    o.push(fPop(RX + RW / 2, 176, 0.6, `<rect x="${RX}" y="54" width="${RW}" height="244" rx="16" fill="${pal.panel}" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.6"/>`, 1.03))
+    const askFs = _fit(ask, 26, 440), askW = Math.min(488, Math.max(160, Math.round(_pw(ask, askFs) + 48)))
+    o.push(fPop(RX + RW - 24 - askW / 2, 108, 0.85, `<rect x="${RX + RW - 24 - askW}" y="80" width="${askW}" height="56" rx="28" fill="${M}"/>`
+      + `<text x="${RX + RW - 24 - Math.round(askW / 2)}" y="117" font-size="${askFs}" font-weight="700" fill="#FFFFFF" text-anchor="middle">${esc(ask)}</text>`, 1.06))
+    o.push(`<g opacity="0">${Fz('opacity', [0, 0, 1, 1, 0, 0], [0, 1.25, 1.32, 1.65, 1.72, TT])}<rect x="${RX + 24}" y="160" width="84" height="56" rx="28" fill="#FFFFFF" fill-opacity="0.12"/>`
+      + [0, 1, 2].map(i => `<circle cx="${RX + 48 + i * 18}" cy="188" r="4.5" fill="${pal.bright}"/>`).join('') + '</g>')
+    const repFs = _fit(reply, 26, 440), repW = Math.min(488, Math.max(160, Math.round(_pw(reply, repFs) + 48)))
+    o.push(fPop(RX + 24 + repW / 2, 188, 1.68, `<rect x="${RX + 24}" y="160" width="${repW}" height="56" rx="28" fill="#FFFFFF" fill-opacity="0.12"/>`
+      + `<text x="${RX + 24 + Math.round(repW / 2)}" y="197" font-size="${repFs}" font-weight="600" fill="#F3F4F6" text-anchor="middle">${esc(reply)}</text>`, 1.06))
+    o.push(fPop(RX + RW / 2, 377, 2.0, `<rect x="${RX}" y="318" width="${RW}" height="118" rx="16" fill="${M}"/>`
+      + `<text x="${RX + 28}" y="${rsub ? 366 : 388}" font-size="${_fit(res, 34, 480)}" font-weight="800" fill="#FFFFFF">${esc(res)}</text>`
+      + (rsub ? `<text x="${RX + 28}" y="408" font-size="${_fit(rsub, 26, 480)}" font-weight="500" fill="#FFFFFF" opacity="0.9">${esc(rsub)}</text>` : '')
+      + _shimmer(RX, 318, RW, 118), 1.05))
+    o.push(_checkBadge(1178, 322, 24, 2.35))
+  } else if (mode === 'pipeline') {
+    const nodes = head_(g(c, 'nodes', []), 3)
+    const cxs = [712, 906, 1100]
+    o.push(`<line x1="712" y1="186" x2="712" y2="186" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="4" stroke-linecap="round">${Fz('x2', [712, 712, 1100, 1100], [0, 0.7, 1.4, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</line>`)
+    o.push(`<g opacity="0">${fIn(1.5, 0.2)}<circle cx="712" cy="186" r="7" fill="${pal.bright}"><animate attributeName="cx" values="712;1100;712" keyTimes="0;0.5;1" dur="2.8s" begin="${fl(TT)}s" repeatCount="indefinite"/></circle></g>`)
+    nodes.forEach((nd, i) => {
+      const cx = cxs[i], x = cx - 86, last = i === nodes.length - 1, ti = 0.75 + i * 0.32
+      const title = pyStr(g(nd, 'title', '')), subTxt = pyStr(g(nd, 'sub', ''))
+      const card = `<rect x="${x}" y="96" width="172" height="180" rx="14" fill="${last ? M : pal.panel}" stroke="${last ? pal.bright : '#FFFFFF'}" stroke-opacity="${last ? '0.6' : '0.14'}" stroke-width="1.8"/>`
+        + `<text x="${cx}" y="138" font-size="24" font-weight="700" fill="${last ? '#FFFFFF' : pal.bright}" opacity="0.88" text-anchor="middle" font-family="${ART_MONO}">${String(i + 1).padStart(2, '0')}</text>`
+        + `<text x="${cx}" y="196" font-size="${_fit(title, 28, 152)}" font-weight="800" fill="#FFFFFF" text-anchor="middle">${esc(title)}</text>`
+        + `<text x="${cx}" y="242" font-size="${_fit(subTxt, 26, 152)}" font-weight="500" fill="${last ? '#FFFFFF' : '#9CA3AF'}" opacity="${last ? '0.92' : '1'}" text-anchor="middle">${esc(subTxt)}</text>`
+        + (last ? _shimmer(x, 96, 172, 180) : '')
+      o.push(`<g>${_cycle(i, nodes.length, 1.5, 0.52)}${fPop(cx, 186, ti, card, 1.07)}</g>`)
+    })
+    const res = pyStr(g(c, 'result', ''))
+    o.push(fPop(RX + RW / 2, 368, 1.9, `<rect x="${RX}" y="316" width="${RW}" height="104" rx="14" fill="${pal.panel}" stroke="${pal.bright}" stroke-opacity="0.35" stroke-width="1.6"/>`
+      + `<text x="${RX + RW / 2}" y="379" font-size="${_fit(res, 30, 504)}" font-weight="800" fill="${mark}" text-anchor="middle">${esc(res)}</text>`, 1.04))
+  } else {
+    const lab = pyStr(g(c, 'label', '')), cmd = pyStr(g(c, 'cmd', '')), status = pyStr(g(c, 'status', ''))
+    const ok1 = pyStr(g(c, 'ok1', '')), ok2 = pyStr(g(c, 'ok2', ''))
+    o.push(fPop(RX + RW / 2, 245, 0.6, `<rect x="${RX}" y="54" width="${RW}" height="382" rx="16" fill="${pal.panel}" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.6"/>`
+      + ['#FF5F57', '#FEBC2E', '#28C840'].map((col, i) => `<circle cx="${RX + 28 + i * 20}" cy="82" r="6" fill="${col}"/>`).join('')
+      + (lab ? `<text x="${RX + RW / 2 + 12}" y="90" font-size="${_fit(lab, 26, 360)}" font-weight="600" fill="#9CA3AF" text-anchor="middle" font-family="${ART_MONO}">${esc(lab)}</text>` : '')
+      + `<line x1="${RX}" y1="108" x2="${RX + RW}" y2="108" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1.5"/>`, 1.03))
+    o.push(`<g opacity="0">${fIn(0.9, 0.2)}<text x="${RX + 28}" y="162" font-size="${_fit('$ ' + cmd, 26, 504)}" font-weight="700" fill="#F3F4F6" font-family="${ART_MONO}"><tspan fill="${pal.bright}">$ </tspan>${esc(cmd)}</text></g>`)
+    if (status) o.push(`<g opacity="0">${fIn(1.2, 0.2)}<text x="${RX + 28}" y="208" font-size="${_fit(status, 26, 504)}" font-weight="500" fill="#9CA3AF" font-family="${ART_MONO}">${esc(status)}</text></g>`)
+    o.push(`<g opacity="0">${fIn(1.35, 0.15)}<rect x="${RX + 28}" y="234" width="504" height="14" rx="7" fill="#FFFFFF" fill-opacity="0.1"/>`
+      + `<rect x="${RX + 28}" y="234" width="0" height="14" rx="7" fill="${M}">${Fz('width', [0, 0, 504, 504], [0, 1.45, 2.15, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect></g>`)
+    if (ok1) o.push(`<g opacity="0">${fIn(2.1, 0.2)}<text x="${RX + 28}" y="298" font-size="${_fit('✓ ' + ok1, 26, 504)}" font-weight="700" fill="#34D399" font-family="${ART_MONO}">✓ ${esc(ok1)}</text></g>`)
+    if (ok2) o.push(`<g opacity="0">${fIn(2.4, 0.2)}<text x="${RX + 28}" y="346" font-size="${_fit('✓ ' + ok2, 26, 504)}" font-weight="700" fill="${mark}" font-family="${ART_MONO}">✓ ${esc(ok2)}</text></g>`)
+    o.push(`<g opacity="0">${fIn(2.65, 0.1)}<text x="${RX + 28}" y="398" font-size="26" font-weight="700" fill="${pal.bright}" font-family="${ART_MONO}">$</text>`
+      + `<rect x="${RX + 50}" y="376" width="12" height="26" fill="#F3F4F6"><animate attributeName="opacity" values="1;1;0;0" keyTimes="0;0.5;0.5;1" dur="1s" begin="${fl(TT)}s" repeatCount="indefinite"/></rect></g>`)
+  }
+  o.push('</svg>')
+  return o.join('')
+}
+
+function buildCinema(spec, themes) {
+  const c = mapping(g(spec, 'cinema', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const th = tget(themes, g(c, 'theme', 'orange'), themes.orange)
+  const M = th.main, LT = th.light, LN = th.line
+  const H_ = 490, RX = 626, RW = 564
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SANS}">`]
+  o.push(`<rect x="0" y="0" width="${CW}" height="${H_}" fill="#F4F3EF"/>`)
+  o.push(`<rect x="0" y="0" width="${CW}" height="30" fill="#18181B"/>`)
+  o.push(`<rect x="0" y="${H_ - 30}" width="${CW}" height="30" fill="#18181B"/>`)
+  let holes = ''
+  for (let hx = 22; hx <= 1230; hx += 44) {
+    holes += `<rect x="${hx}" y="8" width="22" height="14" rx="3" fill="#F4F3EF"/><rect x="${hx}" y="${H_ - 22}" width="22" height="14" rx="3" fill="#F4F3EF"/>`
+  }
+  o.push(holes)
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 76, 520), _fit(t2, 76, 520))
+  o.push(fRise(0.2, `<text x="64" y="164" font-size="${fs}" font-weight="900" fill="#18181B">${esc(t1)}</text>`, 16))
+  o.push(fRise(0.38, `<text x="64" y="258" font-size="${fs}" font-weight="900" fill="${M}">${esc(t2)}</text>`, 16))
+  const sb = pyStr(g(c, 'sub', ''))
+  if (sb) o.push(fRise(0.62, `<text x="64" y="330" font-size="${_fit(sb, 30, 520)}" font-weight="500" fill="#52525B">${esc(sb)}</text>`, 10))
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.84, _artAvatar(88, 404, 24, LT, '#18181B')
+      + `<text x="128" y="414" font-size="${_fit(author, 28, 430)}" font-weight="700" fill="#18181B">${esc(author)}</text>`, 8))
+  } else {
+    o.push(fRise(0.84, `<text x="64" y="414" font-size="${_fit(author, 28, 500)}" font-weight="700" fill="#18181B">${esc(author)}</text>`, 8))
+  }
+  const mode = g(c, 'mode', 'reel')
+  if (mode === 'pick') {
+    for (let i = 0; i < 4; i++) {
+      const col = i % 2, row = Math.floor(i / 2), x = RX + col * 106, y = row === 0 ? 104 : 230
+      const tile = `<rect x="${x}" y="${y}" width="94" height="110" rx="10" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.8"/>`
+        + `<rect x="${x + 16}" y="${y + 22}" width="62" height="36" rx="5" fill="#E4E4E7"/>`
+        + `<rect x="${x + 16}" y="${y + 72}" width="46" height="8" rx="4" fill="#D4D4D8"/>`
+        + `<rect x="${x + 16}" y="${y + 88}" width="34" height="8" rx="4" fill="#E4E4E7"/>`
+      o.push(fPop(x + 47, y + 55, 0.6 + i * 0.12, tile, 1.08))
+    }
+    const pk = pyStr(g(c, 'pick', '选'))
+    o.push(`<line x1="${RX + 206}" y1="224" x2="${RX + 206}" y2="224" stroke="${LN}" stroke-width="3.5" stroke-linecap="round">${Fz('x2', [RX + 206, RX + 206, 844, 844], [0, 1.15, 1.45, TT])}</line>`)
+    o.push(fPop(884, 224, 1.38, `<circle cx="884" cy="224" r="38" fill="${LT}" stroke="${M}" stroke-width="3"/>`
+      + `<text x="884" y="235" font-size="${_fit(pk, 32, 56)}" font-weight="800" fill="${M}" text-anchor="middle">${esc(pk)}</text>`, 1.15))
+    o.push(`<line x1="924" y1="224" x2="924" y2="224" stroke="${LN}" stroke-width="3.5" stroke-linecap="round">${Fz('x2', [924, 924, 958, 958], [0, 1.65, 1.9, TT])}</line>`)
+    const ht = pyStr(g(c, 'hero_title', '')), hs = pyStr(g(c, 'hero_sub', ''))
+    const heroCard = `<g transform="rotate(4 1074 232)"><rect x="966" y="84" width="216" height="296" rx="16" fill="${M}"/>`
+      + `<circle cx="1074" cy="168" r="38" fill="#FFFFFF" fill-opacity="0.2"/>`
+      + `<path d="M1062 150L1094 168L1062 186Z" fill="#FFFFFF"/>`
+      + `<text x="1074" y="264" font-size="${_fit(ht, 30, 192)}" font-weight="800" fill="#FFFFFF" text-anchor="middle">${esc(ht)}</text>`
+      + `<text x="1074" y="310" font-size="${_fit(hs, 26, 192)}" font-weight="500" fill="#FFFFFF" opacity="0.9" text-anchor="middle">${esc(hs)}</text>`
+      + _shimmer(966, 84, 216, 296) + '</g>'
+    o.push(fPop(1074, 232, 1.85, `<g>${heroCard}<animateTransform attributeName="transform" type="translate" values="0 0;0 -8;0 0" keyTimes="0;0.5;1" dur="3.2s" begin="${fl(TT)}s" repeatCount="indefinite"/></g>`, 1.1))
+  } else if (mode === 'checklist') {
+    const items = head_(g(c, 'items', []), 4), n = items.length
+    const lt = pyStr(g(c, 'list_title', '')), done = pyStr(g(c, 'done', `${n}/${n} 完成`))
+    o.push(fPop(RX + RW / 2, 248, 0.6, `<rect x="${RX}" y="72" width="${RW}" height="352" rx="14" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.8"/>`
+      + `<text x="${RX + 28}" y="118" font-size="${_fit(lt, 28, 340)}" font-weight="800" fill="#18181B">${esc(lt)}</text>`
+      + `<rect x="${RX + 28}" y="384" width="508" height="12" rx="6" fill="${LT}"/>`, 1.03))
+    const step = 0.34
+    items.forEach((it, i) => {
+      const ry = 152 + i * 54, ti = 0.95 + i * step, s = pyStr(it)
+      o.push(`<g opacity="0">${fIn(ti - 0.12, 0.2)}<rect x="${RX + 28}" y="${ry}" width="28" height="28" rx="7" fill="#FFFFFF" stroke="${LN}" stroke-width="2.2"/>`
+        + `<text x="${RX + 72}" y="${ry + 22}" font-size="${_fit(s, 26, 444)}" font-weight="600" fill="#27272A">${esc(s)}</text></g>`)
+      o.push(fPop(RX + 42, ry + 14, ti + 0.1, `<rect x="${RX + 28}" y="${ry}" width="28" height="28" rx="7" fill="${M}"/>`
+        + `<path d="M${RX + 35} ${ry + 14}l5 5l10 -11" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>`, 1.25))
+    })
+    o.push(`<rect x="${RX + 28}" y="384" width="0" height="12" rx="6" fill="${M}">${Fz('width', [0, 0, 508, 508], [0, 0.95, 0.95 + n * step + 0.25, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+    o.push(`<g opacity="0">${fIn(0.95 + n * step, 0.2)}<text x="${RX + RW - 28}" y="118" font-size="${_fit(done, 26, 160)}" font-weight="800" fill="${M}" text-anchor="end">${esc(done)}</text></g>`)
+  } else {
+    const frames = head_(g(c, 'frames', []), 3), fw = 176, gap = 18
+    frames.forEach((fr, i) => {
+      const x = RX + i * (fw + gap), ti = 0.65 + i * 0.26
+      const title = pyStr(g(fr, 'title', '')), subTxt = pyStr(g(fr, 'sub', ''))
+      const card = `<rect x="${x}" y="84" width="${fw}" height="188" rx="12" fill="#FFFFFF" stroke="#D4D4D8" stroke-width="1.8"/>`
+        + `<rect x="${x + 14}" y="98" width="${fw - 28}" height="52" rx="6" fill="${LT}"/>`
+        + `<text x="${x + fw / 2}" y="134" font-size="26" font-weight="800" fill="${M}" text-anchor="middle" font-family="${ART_MONO}">0${i + 1}</text>`
+        + `<text x="${x + fw / 2}" y="200" font-size="${_fit(title, 28, 156)}" font-weight="800" fill="#18181B" text-anchor="middle">${esc(title)}</text>`
+        + `<text x="${x + fw / 2}" y="244" font-size="${_fit(subTxt, 26, 156)}" font-weight="500" fill="#71717A" text-anchor="middle">${esc(subTxt)}</text>`
+      o.push(fPop(x + fw / 2, 178, ti, card, 1.06))
+    })
+    const shift = fw + gap
+    o.push(`<g opacity="0">${fIn(1.55, 0.25)}<rect x="${RX - 3}" y="81" width="${fw + 6}" height="194" rx="14" fill="none" stroke="${M}" stroke-width="4">`
+      + `<animateTransform attributeName="transform" type="translate" values="0 0;0 0;${shift} 0;${shift} 0;${2 * shift} 0;${2 * shift} 0;0 0" keyTimes="0;0.24;0.33;0.57;0.66;0.9;1" dur="5.4s" begin="${fl(TT)}s" repeatCount="indefinite"/></rect></g>`)
+    const tl = pyStr(g(c, 'timeline_label', 'TIMELINE'))
+    o.push(fPop(RX + RW / 2, 361, 1.5, `<rect x="${RX}" y="308" width="${RW}" height="106" rx="12" fill="#18181B"/>`
+      + `<text x="${RX + 24}" y="342" font-size="${_fit(tl, 26, 516)}" font-weight="700" fill="#A1A1AA" font-family="${ART_MONO}">${esc(tl)}</text>`
+      + `<rect x="${RX + 24}" y="358" width="176" height="26" rx="6" fill="${M}"/>`
+      + `<rect x="${RX + 210}" y="358" width="184" height="26" rx="6" fill="${LN}"/>`
+      + `<rect x="${RX + 404}" y="358" width="136" height="26" rx="6" fill="${LT}"/>`
+      + `<rect x="${RX + 24}" y="350" width="4" height="42" rx="2" fill="#FFFFFF"><animateTransform attributeName="transform" type="translate" values="0 0;512 0;512 0" keyTimes="0;0.82;1" dur="4.2s" begin="${fl(TT)}s" repeatCount="indefinite"/></rect>`, 1.03))
+  }
+  o.push('</svg>')
+  return o.join('')
+}
+
+function buildBento(spec, themes) {
+  const c = mapping(g(spec, 'bento', {}))
+  const brand = mapping(g(spec, 'brand', {}))
+  const th = tget(themes, g(c, 'theme', 'blue'), themes.blue)
+  const M = th.main, LT = th.light, LN = th.line, mark = th.mark || '#FDE68A'
+  const H_ = 490, RX = 626, RW = 564
+  const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CW} ${H_}" width="100%" style="display:block;width:100%;height:auto;max-width:${CW}px;margin:0 auto;background:transparent;font-family:${ART_SANS}">`]
+  o.push(`<rect x="2" y="2" width="1242" height="486" rx="26" fill="#F3F4F6" stroke="#E5E7EB" stroke-width="2"/>`)
+  const t1 = pyStr(g(c, 'title1', '')), t2 = pyStr(g(c, 'title2', ''))
+  const fs = Math.min(_fit(t1, 78, 524), _fit(t2, 78, 524))
+  o.push(fRise(0.2, `<text x="60" y="160" font-size="${fs}" font-weight="900" fill="#111827">${esc(t1)}</text>`, 16))
+  o.push(fRise(0.38, `<text x="60" y="258" font-size="${fs}" font-weight="900" fill="${M}">${esc(t2)}</text>`, 16))
+  o.push(`<rect x="60" y="294" width="0" height="8" rx="4" fill="${M}">${Fz('width', [0, 0, 114, 114], [0, 0.55, 0.95, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
+  const sb = pyStr(g(c, 'sub', ''))
+  if (sb) o.push(fRise(0.68, `<text x="60" y="354" font-size="${_fit(sb, 30, 524)}" font-weight="500" fill="#6B7280">${esc(sb)}</text>`, 10))
+  const author = pyStr(g(brand, 'author', g(c, 'author', '林月半子的AI笔记')))
+  if (truthy(g(c, 'avatar', true))) {
+    o.push(fRise(0.86, _artAvatar(84, 424, 24, LT)
+      + `<text x="124" y="434" font-size="${_fit(author, 28, 430)}" font-weight="700" fill="#111827">${esc(author)}</text>`, 8))
+  } else {
+    o.push(fRise(0.86, `<text x="60" y="434" font-size="${_fit(author, 28, 500)}" font-weight="700" fill="#111827">${esc(author)}</text>`, 8))
+  }
+  const mode = g(c, 'mode', 'metrics')
+  if (mode === 'hub') {
+    const headTxt = pyStr(g(c, 'head', '')), res = pyStr(g(c, 'result', ''))
+    const items = head_(g(c, 'items', []), 3), cw = 176, gap = 18
+    const cxs = [RX + 88, RX + 88 + cw + gap, RX + 88 + 2 * (cw + gap)]
+    const mid = RX + RW / 2
+    o.push(fPop(mid, 92, 0.6, `<rect x="${RX}" y="52" width="${RW}" height="80" rx="40" fill="#111318"/>`
+      + `<text x="${mid}" y="103" font-size="${_fit(headTxt, 30, 480)}" font-weight="800" fill="#FFFFFF" text-anchor="middle">${esc(headTxt)}</text>`, 1.04))
+    o.push(_gline(mid, 132, mid, 174, LN, 0.95, 0.16, 3))
+    o.push(_gline(mid, 174, cxs[0], 174, LN, 1.1, 0.22, 3))
+    o.push(_gline(mid, 174, cxs[cxs.length - 1], 174, LN, 1.1, 0.22, 3))
+    for (const cx of cxs) o.push(_gline(cx, 174, cx, 212, LN, 1.32, 0.16, 3))
+    items.forEach((it, i) => {
+      const x = RX + i * (cw + gap), cx = x + cw / 2, ti = 1.42 + i * 0.22
+      const title = pyStr(g(it, 'title', '')), subTxt = pyStr(g(it, 'sub', ''))
+      const card = `<rect x="${x}" y="212" width="${cw}" height="148" rx="18" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.8"/>`
+        + `<circle cx="${cx}" cy="248" r="16" fill="${LT}"/><circle cx="${cx}" cy="248" r="6" fill="${M}"/>`
+        + `<text x="${cx}" y="298" font-size="${_fit(title, 28, 156)}" font-weight="800" fill="#111827" text-anchor="middle">${esc(title)}</text>`
+        + `<text x="${cx}" y="338" font-size="${_fit(subTxt, 26, 156)}" font-weight="500" fill="#6B7280" text-anchor="middle">${esc(subTxt)}</text>`
+      o.push(`<g>${_cycle(i, items.length, 1.6, 0.48)}${fPop(cx, 286, ti, card, 1.06)}</g>`)
+    })
+    o.push(fPop(mid, 412, 2.1, `<rect x="${RX}" y="380" width="${RW}" height="64" rx="16" fill="${M}"/>`
+      + `<text x="${mid}" y="422" font-size="${_fit(res, 28, 500)}" font-weight="800" fill="#FFFFFF" text-anchor="middle">${esc(res)}</text>`
+      + _shimmer(RX, 380, RW, 64), 1.04))
+  } else if (mode === 'toggle') {
+    const ol = pyStr(g(c, 'old_label', '')), nl = pyStr(g(c, 'new_label', ''))
+    const mid = RX + RW / 2
+    o.push(fPop(mid, 128, 0.6, `<rect x="${RX}" y="52" width="${RW}" height="152" rx="20" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.8"/>`
+      + `<text x="${RX + 34}" y="138" font-size="${_fit(ol, 28, 176)}" font-weight="700" fill="#9CA3AF">${esc(ol)}</text>`
+      + `<text x="${RX + RW - 34}" y="138" font-size="${_fit(nl, 28, 176)}" font-weight="800" fill="${M}" text-anchor="end">${esc(nl)}</text>`
+      + `<rect x="${mid - 64}" y="96" width="128" height="64" rx="32" fill="#D1D5DB">${Fz('fill', ['#D1D5DB', '#D1D5DB', M, M], [0, 1.05, 1.45, TT])}</rect>`
+      + `<circle cx="${mid - 34}" cy="128" r="24" fill="#FFFFFF">${Fz('cx', [mid - 34, mid - 34, mid + 34, mid + 34], [0, 1.05, 1.45, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</circle>`, 1.03))
+    const perks = head_(g(c, 'perks', []), 3), n = perks.length
+    perks.forEach((pk, i) => {
+      const y = 228 + i * 74, last = i === n - 1, ti = 1.45 + i * 0.26, s = pyStr(pk)
+      const card = `<rect x="${RX}" y="${y}" width="${RW}" height="62" rx="16" fill="${last ? M : '#FFFFFF'}" stroke="${last ? M : '#E5E7EB'}" stroke-width="1.8"/>`
+        + `<circle cx="${RX + 38}" cy="${y + 31}" r="14" fill="${last ? '#FFFFFF' : LT}"/>`
+        + `<path d="M${RX + 32} ${y + 31}l4 4l8 -9" fill="none" stroke="${M}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`
+        + `<text x="${RX + 70}" y="${y + 40}" font-size="${_fit(s, 26, 464)}" font-weight="700" fill="${last ? '#FFFFFF' : '#111827'}">${esc(s)}</text>`
+        + (last ? _shimmer(RX, y, RW, 62) : '')
+      o.push(fRise(ti, card, 14))
+    })
+  } else {
+    const ml = pyStr(g(c, 'metric_label', '')), mv = pyStr(g(c, 'metric_val', ''))
+    const cl = pyStr(g(c, 'chart_label', ''))
+    const barsRaw = head_(g(c, 'bars', [42, 68, 94]), 3)
+    const bars = [0, 1, 2].map(i => {
+      const v = Number(barsRaw[i] ?? [42, 68, 94][i])
+      return Number.isFinite(v) ? Math.max(1, Math.min(100, v)) : [42, 68, 94][i]
+    })
+    const pctRaw = Number(g(c, 'pct', 88)), pct = Number.isFinite(pctRaw) ? Math.max(0, Math.min(100, pctRaw)) : 88
+    const rv = pyStr(g(c, 'ring_val', `${pct}%`)), rl = pyStr(g(c, 'ring_label', ''))
+    const resL = pyStr(g(c, 'result_label', '')), r1 = pyStr(g(c, 'result1', '')), r2 = pyStr(g(c, 'result2', ''))
+    o.push(fPop(772, 140, 0.6, `<rect x="626" y="44" width="292" height="193" rx="20" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.6"/>`
+      + `<text x="650" y="88" font-size="${_fit(ml, 26, 244)}" font-weight="700" fill="#6B7280">${esc(ml)}</text>`
+      + `<text x="650" y="190" font-size="${_fit(mv, 70, 244)}" font-weight="900" fill="${M}">${esc(mv)}</text>`, 1.04))
+    const bCols = [LT, LN, M]
+    const barSvg = bars.map((v, i) => {
+      const bh = Math.max(12, Math.round(94 * v / 100)), bx = 970 + i * 64, base = 212
+      return `<rect x="${bx}" y="${base}" width="42" height="0" rx="8" fill="${bCols[i]}">`
+        + `${Fz('y', [base, base, base - bh, base - bh], [0, 1.0 + i * 0.16, 1.55 + i * 0.16, TT], ['0 0 1 1', EASE, '0 0 1 1'])}`
+        + `${Fz('height', [0, 0, bh, bh], [0, 1.0 + i * 0.16, 1.55 + i * 0.16, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`
+    }).join('')
+    o.push(fPop(1062, 140, 0.78, `<rect x="934" y="44" width="256" height="193" rx="20" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.6"/>`
+      + `<text x="958" y="88" font-size="${_fit(cl, 26, 212)}" font-weight="700" fill="#6B7280">${esc(cl)}</text>` + barSvg, 1.04))
+    const circ = 358, target = Math.round(circ * (1 - pct / 100))
+    o.push(fPop(754, 349, 0.96, `<rect x="626" y="253" width="256" height="193" rx="20" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.6"/>`
+      + `<circle cx="754" cy="326" r="57" fill="none" stroke="${LT}" stroke-width="10"/>`
+      + `<circle cx="754" cy="326" r="57" fill="none" stroke="${M}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 754 326)">${Fz('stroke-dashoffset', [circ, circ, target, target], [0, 1.15, 1.95, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</circle>`
+      + `<text x="754" y="336" font-size="${_fit(rv, 28, 104)}" font-weight="800" fill="#111827" text-anchor="middle">${esc(rv)}</text>`
+      + `<text x="754" y="426" font-size="${_fit(rl, 26, 220)}" font-weight="600" fill="#6B7280" text-anchor="middle">${esc(rl)}</text>`, 1.04))
+    o.push(fPop(1044, 349, 1.18, `<rect x="898" y="253" width="292" height="193" rx="20" fill="${M}"/>`
+      + `<text x="922" y="296" font-size="${_fit(resL, 26, 244)}" font-weight="700" fill="#FFFFFF" opacity="0.85">${esc(resL)}</text>`
+      + `<text x="922" y="354" font-size="${_fit(r1, 34, 244)}" font-weight="900" fill="#FFFFFF">${esc(r1)}</text>`
+      + `<text x="922" y="404" font-size="${_fit(r2, 34, 244)}" font-weight="900" fill="${mark}">${esc(r2)}</text>`
+      + _shimmer(898, 253, 292, 193), 1.05))
+  }
+  o.push('</svg>')
+  return o.join('')
+}
+
 export function build(spec, themes = THEMES) {
   const st = g(spec, 'style')
   if (st === 'poster' || st === 'neo') return buildPoster(spec, sub(spec, 'style') === 'neo', themes)
   if (st === 'card') return buildCard(spec, themes)
+  if (st === 'gallery') return buildGallery(spec, themes)
+  if (st === 'swiss') return buildSwiss(spec, themes)
+  if (st === 'scroll') return buildScroll(spec, themes)
+  if (st === 'noir') return buildNoir(spec, themes)
+  if (st === 'editorial') return buildEditorial(spec, themes)
+  if (st === 'studio') return buildStudio(spec, themes)
+  if (st === 'cinema') return buildCinema(spec, themes)
+  if (st === 'bento') return buildBento(spec, themes)
   const o = head(g(spec, 'brand'))
   const sc = sub(spec, 'scene')
   o.push(`<g opacity="0">${A('opacity', [0, 0, 1, 1, 0, 0], [0, 2.3, 2.4, 6.7, 6.9, D])}`)
@@ -1546,6 +2217,139 @@ export function checkSpec(spec, svgs) {
     for (const m of iter(or_(g(c, 'messages'), []))) lim(g(m, 'text'), 12, '聊天气泡')
     for (const l of iter(or_(g(c, 'lines'), []))) lim(g(l, 'text'), 17, '终端一行')
     if (r === 'checklist') for (const x of iter(or_(g(c, 'items'), []))) lim(x, 14, '清单一项')
+  } else if (st === 'gallery') {
+    const c = g(spec, 'gallery', {}), m = g(c, 'motif', 'arch')
+    lim(g(c, 'eyebrow'), 14, '眉标 eyebrow'); lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行')
+    lim(g(c, 'sub'), 18, '副标题 sub'); lim(g(c, 'issue'), 10, '期号 issue')
+    lim(g(c, 'plate_left'), 10, '图版左注 plate_left'); lim(g(c, 'plate_right'), 10, '图版右注 plate_right')
+    if (!['arch', 'orbit', 'steps', 'prism', 'quote', 'dial'].includes(m)) out.push(`没有「${pyStr(m)}」这个策展图版，可选：arch、orbit、steps、prism、quote、dial`)
+    if (m === 'arch') { lim(g(c, 'focal'), 4, '拱门关键词 focal'); lim(g(c, 'note'), 8, '拱门注脚 note') }
+    if (m === 'orbit') {
+      lim(g(c, 'core'), 6, '星轨核心 core')
+      cnt(or_(g(c, 'nodes'), []), 2, 3, '星轨节点 nodes')
+      for (const x of iter(or_(g(c, 'nodes'), []))) lim(x, 4, '星轨节点')
+    }
+    if (m === 'steps') {
+      cnt(or_(g(c, 'steps'), []), 2, 3, '阶梯步骤 steps')
+      for (const x of iter(or_(g(c, 'steps'), []))) lim(x, 9, '阶梯步骤')
+    }
+    if (m === 'prism') {
+      for (const k of ['before_label', 'after_label', 'before_text', 'after_text', 'before_val', 'after_val']) lim(g(c, k), 5, k)
+    }
+    if (m === 'quote') { lim(g(c, 'quote1'), 9, '金句第一行'); lim(g(c, 'quote2'), 9, '金句第二行'); lim(g(c, 'quote_by'), 12, '金句出处') }
+    if (m === 'dial') {
+      lim(g(c, 'value'), 5, '仪表大数字 value'); lim(g(c, 'label'), 6, '仪表标签 label'); lim(g(c, 'note'), 12, '仪表注脚 note')
+      if (Object.hasOwn(c, 'pct') && c.pct !== null && c.pct !== undefined) {
+        const pctNum = Number(c.pct)
+        if (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 100) out.push(`仪表进度 pct「${pyStr(c.pct)}」要在 0–100 之间`)
+      }
+    }
+  } else if (st === 'swiss') {
+    const c = g(spec, 'swiss', {})
+    lim(g(c, 'issue'), 16, '期号 issue'); lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行')
+    lim(g(c, 'kicker'), 18, '右上眉题 kicker'); lim(g(c, 'big'), 4, '巨型编号 big'); lim(g(c, 'big_label'), 14, '编号说明 big_label')
+    if (Object.hasOwn(c, 'tags')) {
+      cnt(or_(g(c, 'tags'), []), 2, 3, 'tags')
+      for (const x of iter(or_(g(c, 'tags'), []))) lim(x, 6, '关键词标签')
+    }
+  } else if (st === 'scroll') {
+    const c = g(spec, 'scroll', {})
+    lim(g(c, 'plaque'), 8, '牌匾 plaque'); lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行')
+    lim(g(c, 'sub'), 18, '副标题 sub'); lim(g(c, 'vert'), 10, '竖排金句 vert'); lim(g(c, 'colophon'), 7, '竖排落款 colophon')
+    const seal = g(c, 'seal')
+    if (seal !== null && seal !== undefined && pyLen(pyStr(seal)) !== 2) {
+      out.push(`朱文方印 seal「${pyStr(seal)}」要严格为 2 个字，当前有 ${pyLen(pyStr(seal))} 个字`)
+    }
+  } else if (st === 'noir') {
+    const c = g(spec, 'noir', {})
+    lim(g(c, 'eyebrow'), 18, '眉标 eyebrow'); lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行')
+    lim(g(c, 'sub'), 18, '副标题 sub'); lim(g(c, 'value'), 5, '光圈中心词 value'); lim(g(c, 'label'), 8, '光圈标签 label')
+  } else if (st === 'editorial') {
+    const c = g(spec, 'editorial', {}), m = g(c, 'mode', 'flip')
+    lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行'); lim(g(c, 'sub'), 18, '副标题 sub')
+    if (!['flip', 'steps', 'compare'].includes(m)) out.push(`没有「${pyStr(m)}」这个刊物图解模式，可选：flip、steps、compare`)
+    if (m === 'flip') {
+      lim(g(c, 'old_label'), 10, '旧方案标签 old_label'); lim(g(c, 'old_text'), 12, '旧方案文案 old_text')
+      lim(g(c, 'new_label'), 10, '新方案标签 new_label'); lim(g(c, 'new_text'), 11, '新方案文案 new_text'); lim(g(c, 'new_sub'), 14, '新方案补充 new_sub')
+    }
+    if (m === 'steps') {
+      cnt(or_(g(c, 'steps'), []), 2, 3, '步骤 steps')
+      for (const s of iter(or_(g(c, 'steps'), []))) { lim(g(s, 'title'), 11, '步骤标题'); lim(g(s, 'sub'), 14, '步骤说明') }
+    }
+    if (m === 'compare') {
+      lim(g(c, 'chart_title'), 15, '图表标题 chart_title'); lim(g(c, 'old_name'), 9, '旧项名 old_name'); lim(g(c, 'old_val'), 5, '旧项值 old_val')
+      lim(g(c, 'new_name'), 9, '新项名 new_name'); lim(g(c, 'new_val'), 5, '新项值 new_val'); lim(g(c, 'result'), 14, '结论 result')
+      for (const k of ['old_pct', 'new_pct']) {
+        if (Object.hasOwn(c, k) && c[k] !== null && c[k] !== undefined) {
+          const n = Number(c[k])
+          if (!Number.isFinite(n) || n < 0 || n > 100) out.push(`对比百分比 ${k}「${pyStr(c[k])}」要在 0–100 之间`)
+        }
+      }
+    }
+  } else if (st === 'studio') {
+    const c = g(spec, 'studio', {}), m = g(c, 'mode', 'terminal')
+    lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行'); lim(g(c, 'sub'), 18, '副标题 sub')
+    if (!['terminal', 'chat', 'pipeline'].includes(m)) out.push(`没有「${pyStr(m)}」这个终端台模式，可选：terminal、chat、pipeline`)
+    if (m === 'terminal') {
+      lim(g(c, 'label'), 13, '窗口标题 label'); lim(g(c, 'cmd'), 18, '命令 cmd'); lim(g(c, 'status'), 18, '状态 status')
+      lim(g(c, 'ok1'), 17, '结果一行 ok1'); lim(g(c, 'ok2'), 17, '结果二行 ok2')
+    }
+    if (m === 'chat') {
+      lim(g(c, 'ask'), 14, '提问 ask'); lim(g(c, 'reply'), 14, '回复 reply')
+      lim(g(c, 'result'), 13, '交付标题 result'); lim(g(c, 'result_sub'), 16, '交付说明 result_sub')
+    }
+    if (m === 'pipeline') {
+      cnt(or_(g(c, 'nodes'), []), 3, 3, '管线节点 nodes')
+      for (const nd of iter(or_(g(c, 'nodes'), []))) { lim(g(nd, 'title'), 5, '节点标题'); lim(g(nd, 'sub'), 5, '节点说明') }
+      lim(g(c, 'result'), 16, '汇总结论 result')
+    }
+  } else if (st === 'cinema') {
+    const c = g(spec, 'cinema', {}), m = g(c, 'mode', 'reel')
+    lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行'); lim(g(c, 'sub'), 18, '副标题 sub')
+    if (!['reel', 'pick', 'checklist'].includes(m)) out.push(`没有「${pyStr(m)}」这个胶片分镜模式，可选：reel、pick、checklist`)
+    if (m === 'reel') {
+      cnt(or_(g(c, 'frames'), []), 3, 3, '分镜 frames')
+      for (const fr of iter(or_(g(c, 'frames'), []))) { lim(g(fr, 'title'), 5, '分镜标题'); lim(g(fr, 'sub'), 5, '分镜说明') }
+      lim(g(c, 'timeline_label'), 18, '时间轴标签 timeline_label')
+    }
+    if (m === 'pick') {
+      lim(g(c, 'pick'), 2, '筛选字 pick'); lim(g(c, 'hero_title'), 6, '精选标题 hero_title'); lim(g(c, 'hero_sub'), 7, '精选说明 hero_sub')
+    }
+    if (m === 'checklist') {
+      lim(g(c, 'list_title'), 12, '清单标题 list_title'); lim(g(c, 'done'), 6, '完成标记 done')
+      cnt(or_(g(c, 'items'), []), 3, 4, '清单项 items')
+      for (const x of iter(or_(g(c, 'items'), []))) lim(x, 15, '清单项')
+    }
+  } else if (st === 'bento') {
+    const c = g(spec, 'bento', {}), m = g(c, 'mode', 'metrics')
+    lim(g(c, 'title1'), 8, '标题第一行'); lim(g(c, 'title2'), 8, '标题第二行'); lim(g(c, 'sub'), 18, '副标题 sub')
+    if (!['metrics', 'hub', 'toggle'].includes(m)) out.push(`没有「${pyStr(m)}」这个灵动方格模式，可选：metrics、hub、toggle`)
+    if (m === 'metrics') {
+      lim(g(c, 'metric_label'), 8, '主指标标签 metric_label'); lim(g(c, 'metric_val'), 6, '主指标值 metric_val')
+      lim(g(c, 'chart_label'), 7, '柱图标签 chart_label'); lim(g(c, 'ring_val'), 3, '圆环值 ring_val'); lim(g(c, 'ring_label'), 7, '圆环标签 ring_label')
+      lim(g(c, 'result_label'), 8, '结论标签 result_label'); lim(g(c, 'result1'), 8, '结论第一行 result1'); lim(g(c, 'result2'), 8, '结论第二行 result2')
+      if (Object.hasOwn(c, 'pct') && c.pct !== null && c.pct !== undefined) {
+        const n = Number(c.pct)
+        if (!Number.isFinite(n) || n < 0 || n > 100) out.push(`圆环进度 pct「${pyStr(c.pct)}」要在 0–100 之间`)
+      }
+      if (Object.hasOwn(c, 'bars')) {
+        cnt(or_(g(c, 'bars'), []), 3, 3, '柱状图 bars')
+        for (const b of iter(or_(g(c, 'bars'), []))) {
+          const n = Number(b)
+          if (!Number.isFinite(n) || n < 1 || n > 100) out.push(`柱状图数值「${pyStr(b)}」要在 1–100 之间`)
+        }
+      }
+    }
+    if (m === 'hub') {
+      lim(g(c, 'head'), 14, '顶部输入 head'); lim(g(c, 'result'), 15, '底部汇总 result')
+      cnt(or_(g(c, 'items'), []), 3, 3, '分叉项 items')
+      for (const it of iter(or_(g(c, 'items'), []))) { lim(g(it, 'title'), 5, '分叉标题'); lim(g(it, 'sub'), 5, '分叉说明') }
+    }
+    if (m === 'toggle') {
+      lim(g(c, 'old_label'), 7, '左侧旧态 old_label'); lim(g(c, 'new_label'), 7, '右侧新态 new_label')
+      cnt(or_(g(c, 'perks'), []), 2, 3, '优势项 perks')
+      for (const p of iter(or_(g(c, 'perks'), []))) lim(p, 16, '优势项')
+    }
   } else {
     const sc = g(spec, 'scene', {}), lay = g(sc, 'layout', '')
     if (!has(LAYOUTS, lay)) { out.push(`没有「${pyStr(lay)}」这个场景模板，可选：${Object.keys(LAYOUTS).join('、')}`); return out }

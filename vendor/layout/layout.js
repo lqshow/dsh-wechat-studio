@@ -11,6 +11,12 @@ import { normalizeImageFrame, renderTabImageHtml } from '../../src/image-frame.j
 
 const theme = (name, main, soft, tint, line, mark) => ({ name, main, soft, tint, line, mark })
 // 15 套配色：main 主色 / soft 浅底 / tint 色块 / line 线条 / mark 荧光笔
+const THEMED_BANNERS = ['card', 'poster', 'neo', 'gallery', 'swiss', 'scroll', 'noir', 'editorial', 'studio', 'cinema', 'bento']
+const NOIR_ACCENTS = {
+  orange: '#E29876', blue: '#8CB4F5', teal: '#6ED4B8', ink: '#C8B08A',
+  navy: '#D4B982', forest: '#CEB47C', rose: '#E691A3', cocoa: '#D4B499',
+}
+
 export const THEMES = {
   orange: theme('品牌橙', '#C9643E', '#FCF6F2', '#F7E3D5', '#DAB196', '#FCE7A6'),
   blue: theme('科技蓝', '#2952B6', '#F4F8FD', '#DDE8FB', '#A6BBE2', '#F9E8A7'),
@@ -2239,14 +2245,15 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
   if (bannerSpec) {
     const spec = jsonCopy(bannerSpec)
     if (Object.keys(brand).length) spec.brand = brand
-    const key = get(spec, 'style') === 'card' ? 'card' : 'poster'
+    const bst = get(spec, 'style')
+    const key = bst === 'neo' ? 'poster' : (THEMED_BANNERS.includes(bst) ? bst : 'poster')
     const body = get(spec, key, {})
-    if (['card', 'poster', 'neo'].includes(get(spec, 'style')) && (body === null || typeof body !== 'object' || Array.isArray(body))) {
+    if (THEMED_BANNERS.includes(bst) && (body === null || typeof body !== 'object' || Array.isArray(body))) {
       throw new PyError('AttributeError', `'${body === null ? 'NoneType' : Array.isArray(body) ? 'list' : typeof body}' object has no attribute 'get'`)
     }
-    if (['card', 'poster', 'neo'].includes(get(spec, 'style')) && get(body, 'theme', 'all') === 'all') {
-      const themes = { ...B.THEMES } // 标题卡 / 大字海报 / 潮酷横幅跟着配色换色
-      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
+    if (THEMED_BANNERS.includes(bst) && get(body, 'theme', 'all') === 'all') {
+      const themes = { ...B.THEMES } // 标题卡 / 大字海报 / 潮酷 / 艺术横幅跟着配色换色
+      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft, mark: T.mark, noir: NOIR_ACCENTS[k] ?? T.line }
       const perTheme = st => Object.fromEntries(Object.keys(themeTable).map(k => {
         const sp = jsonCopy(spec)
         sp.style = st
@@ -2337,11 +2344,12 @@ export function renderFragment(source, { banner: bannerSpec, customColor, style:
   if (bannerSpec) {
     const spec = jsonCopy(bannerSpec)
     if (Object.keys(brand).length) spec.brand = brand
-    const key = get(spec, 'style') === 'card' ? 'card' : 'poster'
+    const bst = get(spec, 'style')
+    const key = bst === 'neo' ? 'poster' : (THEMED_BANNERS.includes(bst) ? bst : 'poster')
     const bBody = get(spec, key, {})
-    if (['card', 'poster', 'neo'].includes(get(spec, 'style')) && get(bBody, 'theme', 'all') === 'all') {
+    if (THEMED_BANNERS.includes(bst) && get(bBody, 'theme', 'all') === 'all') {
       const themes = { ...B.THEMES }
-      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft }
+      for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft, mark: T.mark, noir: NOIR_ACCENTS[k] ?? T.line }
       const sp = jsonCopy(spec)
       if (style === 'neo' && sp.style === 'poster') sp.style = 'neo'
       sp[key].theme = theme

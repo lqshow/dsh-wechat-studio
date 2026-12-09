@@ -260,12 +260,32 @@ function ArtTooltip({ id, active, resolve }) {
 function ChoiceGrid({ label, cols, items, value, onPick, disabled, tooltip }) {
   const focusable = items.some(item => item.id === value) ? value : items[0]?.id
   const onKeyDown = event => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
+    const multiRow = cols > 1 && items.length > cols
+    const step = {
+      ArrowRight: 1,
+      ArrowLeft: -1,
+      ArrowDown: multiRow ? cols : 1,
+      ArrowUp: multiRow ? -cols : -1,
+    }[event.key]
     if (!step || disabled) return
     event.preventDefault()
     const buttons = [...event.currentTarget.querySelectorAll('[role="radio"]')]
     const at = buttons.indexOf(document.activeElement)
-    const next = (at + step + buttons.length) % buttons.length
+    if (at < 0) return
+    let next
+    if (multiRow && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      const candidate = at + step
+      if (candidate >= 0 && candidate < buttons.length) {
+        next = candidate
+      } else {
+        const col = at % cols
+        next = step > 0
+          ? (col < buttons.length ? col : 0)
+          : col + Math.floor((buttons.length - 1 - col) / cols) * cols
+      }
+    } else {
+      next = (at + step + buttons.length) % buttons.length
+    }
     buttons[next]?.focus()
     if (items[next] && items[next].id !== value) onPick(items[next].id)
   }
@@ -711,7 +731,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
             </span>
           ) : null}>
             <ChoiceGrid label="开头横幅" cols={4} value={banner.style} disabled={Boolean(job)} tooltip={tooltip}
-              items={banner.choices.map(choice => ({ id: choice.id, name: choice.id === 'none' ? '不要' : choice.name }))}
+              items={banner.choices.map(choice => ({ id: choice.id, name: choice.id === 'none' ? '不要' : choice.name, badge: choice.badge, title: choice.desc }))}
               onPick={id => act('banner/style', { style: id })} />
           </Section>
           <Section title="配图框">

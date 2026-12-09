@@ -3343,9 +3343,8 @@ button.ws-preflight-item:hover { background: var(--hover); }
 /* 排版选项：苹果式分段控件。凹槽托盘 + 一枚会滑动的白色滑块；相邻未选项之间是发丝竖线，挨着滑块或悬停时隐去 */
 .ws-lp-seg { --seg-pad: 2px; --seg-r: 9px; position: relative; display: grid; column-gap: 0; row-gap: var(--seg-pad); padding: var(--seg-pad); border-radius: var(--seg-r); background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 5%, transparent); isolation: isolate; transition: opacity var(--dur-fast) var(--ease-out); }
 .ws-lp-seg.is-c5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-/* 四段一行时按字数分宽（苹果的 apportionsSegmentWidthsByContent），长名不被省略号截断 */
-.ws-lp-seg.is-c4 { display: flex; }
-.ws-lp-seg.is-c4 > .ws-lp-seg-item { flex: 1 1 auto; padding: 0 8px; }
+/* 四列网格：支持单行 4 项或双行 8 项（如开头横幅 2×4） */
+.ws-lp-seg.is-c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ws-lp-seg.is-c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ws-lp-seg.is-c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* 忙时只把整组调淡、不给按钮加 disabled，避免键盘焦点在请求途中被浏览器丢掉 */
