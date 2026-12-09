@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PNG } from 'pngjs'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
+import { deflateSync as nodeDeflate, inflateSync as nodeInflate } from 'node:zlib'
+import { createHash as nodeHash } from 'node:crypto'
 import { createIdbBackend, createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import * as fsShim from '../chrome/shims/fs.js'
 import { createHash, randomBytes, randomUUID } from '../chrome/shims/crypto.js'
@@ -11,7 +13,7 @@ import * as posixPath from '../chrome/shims/path.js'
 
 const BACKENDS = {
   memory: () => createMemoryIdbBackend(),
-  indexeddb: () => createIdbBackend(new IDBFactory()), // exercises the real production IndexedDB code path
+  indexeddb: () => createIdbBackend(new IDBFactory(), IDBKeyRange), // exercises the real production IndexedDB code path
 }
 
 for (const [backendName, makeBackend] of Object.entries(BACKENDS)) test(`chrome VFS [${backendName}]: CRUD, atomic rename, fileSig changes, bundled readonly mount, and error codes`, async () => {
@@ -94,6 +96,14 @@ test('chrome shims: crypto hashes, zlib sync roundtrip, net.isIP, and POSIX path
   const png = new PNG({ width: 2, height: 2 })
   png.data.fill(255)
   assert.equal(PNG.sync.read(PNG.sync.write(png)).width, 2)
+  const big = Buffer.alloc(100000, 'abc')
+  assert.ok(nodeInflate(deflateSync(big)).equals(big))
+  assert.ok(inflateSync(nodeDeflate(big)).equals(big))
+  const long = 'x'.repeat(1000)
+  for (const alg of ['sha1', 'sha256']) {
+    assert.equal(createHash(alg).update(long).digest('hex'), nodeHash(alg).update(long).digest('hex'))
+    assert.equal(createHash(alg).update('a').update(Buffer.from('b')).digest('base64'), nodeHash(alg).update('ab').digest('base64'))
+  }
   assert.equal(isIP('127.0.0.1'), 4)
   assert.equal(isIP('::1'), 6)
   assert.equal(isIP('api.weixin.qq.com'), 0)
@@ -112,4 +122,79 @@ test('chrome fs shim: exports every name src/ statically imports from node:fs', 
   }
   for (const n of names) assert.ok(n in fsShim, `chrome/shims/fs.js missing export ${n}`)
   assert.throws(() => fsShim.readFileSync('/x'), err => err.code === 'ENOSYS')
+})
+
+const mk = (extra = {}) => createVfs({ backend: createMemoryIdbBackend(), bundledFiles: { '/bundled/skills/writer.md': '# w' }, channel: null, ...extra })
+const code = c => err => err.code === c
+
+for (const [name, makeBackend] of Object.entries(BACKENDS)) test(`chrome VFS [${name}]: directory rename is atomic, open wx is exclusive, parent/root semantics`, async () => {
+  const vfs = createVfs({ backend: makeBackend(), channel: null })
+  await vfs.mkdir('/workspace/a/b', { recursive: true })
+  await vfs.writeFile('/workspace/a/b/f.txt', 'hi')
+  await vfs.writeFile('/workspace/a/g.txt', 'g')
+  await vfs.rename('/workspace/a', '/workspace/z')
+  assert.equal(await vfs.readFile('/workspace/z/b/f.txt', 'utf8'), 'hi')
+  await assert.rejects(() => vfs.stat('/workspace/a'), code('ENOENT'))
+  assert.deepEqual(await vfs.listFiles('/workspace'), ['/workspace/z/b/f.txt', '/workspace/z/g.txt'])
+  await vfs.mkdir('/workspace/other')
+  await assert.rejects(() => vfs.rename('/workspace/z/g.txt', '/workspace/other/../z/b'), code('EISDIR'))
+  await assert.rejects(() => vfs.rename('/workspace/other', '/workspace/z'), code('ENOTEMPTY'))
+  await vfs.rm('/workspace/z/b/f.txt')
+  assert.equal((await vfs.stat('/workspace/z/b')).isDirectory(), true) // explicit ancestor survives
+
+  const results = await Promise.allSettled([vfs.open('/workspace/l.lock', 'wx'), vfs.open('/workspace/l.lock', 'wx')])
+  assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected'])
+  assert.equal(results.find(r => r.status === 'rejected').reason.code, 'EEXIST')
+  const h = await vfs.open('/workspace/w.json', 'w', 0o600)
+  await h.writeFile('{"a":1}'); await h.sync(); await h.close()
+  assert.equal(await vfs.readFile('/workspace/w.json', 'utf8'), '{"a":1}')
+
+  await assert.rejects(() => vfs.writeFile('/workspace/nope/x', 'x'), code('ENOENT'))
+  await assert.rejects(() => vfs.mkdir('/workspace/nope/x'), code('ENOENT'))
+  await assert.rejects(() => vfs.writeFile('/workspace/w.json/x', 'x'), code('ENOTDIR'))
+  await assert.rejects(() => vfs.mkdir('/workspace/w.json/x', { recursive: true }), code('ENOTDIR'))
+  await assert.rejects(() => vfs.mkdir('/workspace/z'), code('EEXIST'))
+  await assert.rejects(() => vfs.writeFile('/workspace/z', 'x'), code('EISDIR'))
+  await assert.rejects(() => vfs.unlink('/workspace/z'), code('EISDIR'))
+  await assert.rejects(() => vfs.writeFile('/etc/x', 'x'), code('EACCES'))
+  await assert.rejects(() => vfs.writeFile('/workspace/../etc/x', 'x'), code('EACCES'))
+})
+
+test('chrome VFS: rename uses a single backend batch and leaves source intact when it fails', async () => {
+  const inner = createMemoryIdbBackend()
+  let fail = false
+  const calls = []
+  const backend = { ...inner, async put(e) { calls.push('put'); return inner.put(e) }, async del(p) { calls.push('del'); return inner.del(p) }, async batch(b) { calls.push('batch'); if (fail) throw new Error('boom'); return inner.batch(b) } }
+  const vfs = createVfs({ backend, channel: null })
+  await vfs.writeFile('/workspace/a.json', 'A')
+  calls.length = 0
+  await vfs.rename('/workspace/a.json', '/workspace/b.json')
+  assert.deepEqual(calls, ['batch'])
+  fail = true
+  await assert.rejects(() => vfs.rename('/workspace/b.json', '/workspace/c.json'), /boom/)
+  assert.equal(await vfs.readFile('/workspace/b.json', 'utf8'), 'A')
+  await assert.rejects(() => vfs.stat('/workspace/c.json'), code('ENOENT'))
+})
+
+test('chrome VFS: bundled mount is fully read-only; /tmp, copyFile, mkdtemp, unlink', async () => {
+  const vfs = mk()
+  await assert.rejects(() => vfs.writeFile('/bundled/skills/new.md', 'x'), code('EACCES'))
+  await assert.rejects(() => vfs.mkdir('/bundled/skills/sub'), code('EACCES'))
+  await assert.rejects(() => vfs.unlink('/bundled/skills/writer.md'), code('EACCES'))
+  await assert.rejects(() => vfs.rename('/bundled/skills/writer.md', '/workspace/w.md'), code('EACCES'))
+  await vfs.mkdir('/bundled/skills', { recursive: true })
+  await vfs.mkdir('/bundled', { recursive: true })
+  assert.deepEqual(await vfs.readdir('/bundled/skills'), ['writer.md'])
+
+  const dir = await vfs.mkdtemp('/tmp/ws-')
+  assert.ok(dir.startsWith('/tmp/ws-'))
+  await vfs.writeFile(`${dir}/t.txt`, 'tmp')
+  assert.equal(await vfs.readFile(`${dir}/t.txt`, 'utf8'), 'tmp')
+  await vfs.copyFile(`${dir}/t.txt`, '/workspace/copy.txt')
+  await assert.rejects(() => vfs.copyFile(`${dir}/t.txt`, '/workspace/copy.txt', 1), code('EEXIST'))
+  assert.equal(await vfs.readFile('/workspace/copy.txt', 'utf8'), 'tmp')
+  await vfs.unlink('/workspace/copy.txt')
+  await assert.rejects(() => vfs.unlink('/workspace/copy.txt'), code('ENOENT'))
+  await vfs.resetWorkspace()
+  assert.deepEqual(await vfs.listFiles('/'), ['/bundled/skills/writer.md'])
 })

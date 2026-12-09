@@ -15,33 +15,55 @@ export function createMemoryIdbBackend() {
   return {
     async get(path) { return map.get(path) },
     async put(entry) { map.set(entry.path, entry) },
+    async add(entry) {
+      if (map.has(entry.path)) throw fsError('EEXIST', 'open', entry.path)
+      map.set(entry.path, entry)
+    },
     async del(path) { map.delete(path) },
+    async batch({ put = [], del = [] }) {
+      del.forEach(path => map.delete(path))
+      put.forEach(entry => map.set(entry.path, entry))
+    },
     async list(prefix) { return [...map.values()].filter(e => e.path.startsWith(prefix)) },
     async clear() { map.clear() },
   }
 }
 
-export function createIdbBackend(indexedDB = globalThis.indexedDB) {
+export function createIdbBackend(indexedDB = globalThis.indexedDB, KeyRange = globalThis.IDBKeyRange) {
   let dbPromise
   const db = () => dbPromise ??= new Promise((ok, fail) => {
     const req = indexedDB.open(DB_NAME, 1)
     req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'path' })
-    req.onsuccess = () => ok(req.result)
+    req.onsuccess = () => {
+      req.result.onversionchange = () => { req.result.close(); dbPromise = undefined }
+      ok(req.result)
+    }
     req.onerror = () => fail(req.error)
-  })
+  }).catch(err => { dbPromise = undefined; throw err })
+  // Resolve only once the transaction has committed, so abort/quota failures surface.
   const run = async (mode, fn) => {
-    const store = (await db()).transaction(STORE, mode).objectStore(STORE)
+    const tx = (await db()).transaction(STORE, mode)
     return new Promise((ok, fail) => {
-      const req = fn(store)
-      req.onsuccess = () => ok(req.result)
-      req.onerror = () => fail(req.error)
+      let req
+      let reqError
+      tx.oncomplete = () => ok(req?.result)
+      tx.onabort = () => fail(reqError ?? tx.error ?? new Error('IndexedDB transaction aborted'))
+      tx.onerror = ev => { reqError = ev.target?.error ?? tx.error }
+      req = fn(tx.objectStore(STORE))
     })
   }
   return {
     get: path => run('readonly', s => s.get(path)),
     put: entry => run('readwrite', s => s.put(entry)),
+    add: entry => run('readwrite', s => s.add(entry)).catch(err => {
+      throw err?.name === 'ConstraintError' ? fsError('EEXIST', 'open', entry.path) : err
+    }),
     del: path => run('readwrite', s => s.delete(path)),
-    list: async prefix => (await run('readonly', s => s.getAll())).filter(e => e.path.startsWith(prefix)),
+    batch: ({ put = [], del = [] }) => run('readwrite', s => {
+      del.forEach(path => s.delete(path))
+      put.forEach(entry => s.put(entry))
+    }),
+    list: prefix => run('readonly', s => s.getAll(KeyRange.bound(prefix, `${prefix}\uffff`))),
     clear: () => run('readwrite', s => s.clear()),
   }
 }
@@ -65,8 +87,11 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
   const bundledLayer = { get: async p => bundled.get(p), list: async prefix => [...bundled.values()].filter(e => e.path.startsWith(prefix)) }
   const layerOf = p => (isUnder(p, '/tmp') ? tmp : backend)
   const abs = p => resolve(rootDir, String(p))
-  const readOnly = p => bundled.has(p) || [...bundled.keys()].some(k => k.startsWith(`${p}/`))
-  const guard = (p, syscall) => { if (readOnly(p)) throw fsError('EACCES', syscall, p) }
+  const ROOTS = new Set(['/', '/workspace', '/tmp', '/bundled', '/bundled/skills'])
+  const guard = (p, syscall) => {
+    const writable = isUnder(p, '/workspace') || isUnder(p, '/tmp')
+    if (!writable || bundled.has(p) || [...bundled.keys()].some(k => k.startsWith(`${p}/`))) throw fsError('EACCES', syscall, p)
+  }
 
   let lastIno = 0
   const nextIno = () => (lastIno = Math.max(lastIno + 1, Date.now() * 1000))
@@ -81,14 +106,28 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
   async function statEntry(p, syscall) {
     const entry = await getEntry(p)
     if (entry) return entry
-    if (p === '/' || (await descendants(p)).length) return { kind: 'dir', ino: 0, mtimeMs: 0, size: 0 }
+    if (ROOTS.has(p) || (await descendants(p)).length) return { kind: 'dir', ino: 0, mtimeMs: 0, size: 0 }
     throw fsError('ENOENT', syscall, p)
   }
-  const put = async (p, entry) => {
-    await layerOf(p).put({ path: p, ino: nextIno(), mtimeMs: Date.now(), ...entry })
+  const requireParent = async (p, syscall) => {
+    const parent = dirname(p)
+    if (ROOTS.has(parent)) return
+    if ((await statEntry(parent, syscall)).kind !== 'dir') throw fsError('ENOTDIR', syscall, p)
+  }
+  const fresh = (path, entry) => ({ path, ino: nextIno(), mtimeMs: Date.now(), ...entry })
+  async function create(p, data, exclusive) {
+    guard(p, 'open')
+    await requireParent(p, 'open')
+    const existing = await getEntry(p)
+    if (existing?.kind === 'dir' || (!existing && (await descendants(p)).length)) throw fsError(exclusive ? 'EEXIST' : 'EISDIR', 'open', p)
+    const entry = fresh(p, { kind: 'file', data, size: data.length })
+    await layerOf(p)[exclusive ? 'add' : 'put'](entry)
     vfs.notifyChange({ path: p })
   }
-  const del = async p => { await layerOf(p).del(p); vfs.notifyChange({ path: p }) }
+  const toBytes = (data, options) => {
+    const enc = typeof options === 'string' ? options : options?.encoding
+    return typeof data === 'string' ? Uint8Array.from(Buffer.from(data, enc)) : Uint8Array.from(data)
+  }
 
   const vfs = {
     async init() {},
@@ -100,24 +139,29 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       const enc = typeof options === 'string' ? options : options?.encoding
       return enc ? buf.toString(enc) : buf
     },
-    async writeFile(path, data, options) {
-      const p = abs(path)
-      guard(p, 'open')
-      if ((await getEntry(p))?.kind === 'dir') throw fsError('EISDIR', 'open', p)
-      const enc = typeof options === 'string' ? options : options?.encoding
-      const bytes = typeof data === 'string' ? Uint8Array.from(Buffer.from(data, enc)) : Uint8Array.from(data)
-      await put(p, { kind: 'file', data: bytes, size: bytes.length })
-    },
+    writeFile: (path, data, options) => create(abs(path), toBytes(data, options), false),
     async mkdir(path, options) {
       const p = abs(path)
+      const recursive = options?.recursive
+      if (recursive && (p === '/' || p === '/bundled' || p === '/bundled/skills')) return undefined
       guard(p, 'mkdir')
-      const existing = await getEntry(p) ?? ((await descendants(p)).length ? { kind: 'dir' } : null)
-      if (existing) {
-        if (options?.recursive && existing.kind === 'dir') return undefined
-        throw fsError('EEXIST', 'mkdir', p)
+      if (!recursive) {
+        await requireParent(p, 'mkdir')
+        if (await getEntry(p) || (await descendants(p)).length) throw fsError('EEXIST', 'mkdir', p)
       }
-      await put(p, { kind: 'dir', size: 0 })
-      return options?.recursive ? p : undefined
+      const chain = []
+      for (let a = p; !ROOTS.has(a); a = dirname(a)) chain.unshift(a)
+      const put = []
+      for (const a of chain) {
+        const entry = await getEntry(a)
+        if (entry?.kind === 'file') throw fsError(a === p ? 'EEXIST' : 'ENOTDIR', 'mkdir', a)
+        if (!entry) put.push(fresh(a, { kind: 'dir', size: 0 }))
+      }
+      if (put.length) {
+        await layerOf(p).batch({ put })
+        vfs.notifyChange({ path: p })
+      }
+      return recursive ? put[0]?.path : undefined
     },
     async readdir(path, options) {
       const p = abs(path)
@@ -144,14 +188,24 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       const src = abs(from)
       const dst = abs(to)
       guard(src, 'rename'); guard(dst, 'rename')
+      if (src === dst) return
+      if (layerOf(src) !== layerOf(dst)) throw fsError('EXDEV', 'rename', dst)
       const entry = await getEntry(src)
-      const moved = entry ? [entry] : []
-      if (!entry || entry.kind === 'dir') moved.push(...await descendants(src))
-      if (!moved.length) throw fsError('ENOENT', 'rename', src)
-      for (const e of moved) {
-        await del(e.path)
-        await layerOf(dst).put({ ...e, path: dst + e.path.slice(src.length) })
-      }
+      const kids = entry?.kind === 'file' ? [] : await descendants(src)
+      if (!entry && !kids.length) throw fsError('ENOENT', 'rename', src)
+      const srcIsDir = !entry || entry.kind === 'dir'
+      if (srcIsDir && isUnder(dst, src)) throw fsError('EINVAL', 'rename', dst)
+      await requireParent(dst, 'rename')
+      const dstEntry = await getEntry(dst)
+      const dstKids = dstEntry?.kind === 'file' ? [] : await descendants(dst)
+      if (srcIsDir && dstEntry?.kind === 'file') throw fsError('ENOTDIR', 'rename', dst)
+      if (srcIsDir && dstKids.length) throw fsError('ENOTEMPTY', 'rename', dst)
+      if (!srcIsDir && (dstEntry?.kind === 'dir' || dstKids.length)) throw fsError('EISDIR', 'rename', dst)
+      const moved = [...(entry ? [entry] : []), ...kids]
+      await layerOf(dst).batch({
+        del: moved.map(e => e.path),
+        put: moved.map(e => ({ ...e, path: dst + e.path.slice(src.length) })),
+      })
       vfs.notifyChange({ path: dst })
     },
     async unlink(path) {
@@ -160,7 +214,8 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       const entry = await getEntry(p)
       if (!entry) throw fsError('ENOENT', 'unlink', p)
       if (entry.kind === 'dir') throw fsError('EISDIR', 'unlink', p)
-      await del(p)
+      await layerOf(p).del(p)
+      vfs.notifyChange({ path: p })
     },
     async rm(path, options) {
       const p = abs(path)
@@ -172,18 +227,19 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
         throw fsError('ENOENT', 'rm', p)
       }
       if ((entry?.kind === 'dir' || kids.length) && !options?.recursive) throw fsError('EISDIR', 'rm', p)
-      for (const e of [...kids, ...(entry ? [entry] : [])]) await del(e.path)
+      await layerOf(p).batch({ del: [...kids, ...(entry ? [entry] : [])].map(e => e.path) })
+      vfs.notifyChange({ path: p })
     },
     async copyFile(from, to, mode = 0) {
-      const dst = abs(to)
       const src = await statEntry(abs(from), 'copyfile')
-      if (mode & 1 && await getEntry(dst)) throw fsError('EEXIST', 'copyfile', dst)
-      await vfs.writeFile(dst, src.data)
+      if (src.kind === 'dir') throw fsError('EISDIR', 'copyfile', abs(from))
+      await create(abs(to), Uint8Array.from(src.data), Boolean(mode & 1))
     },
     async open(path, flags = 'r') {
       const p = abs(path)
-      if (flags.includes('x') && (await getEntry(p))) throw fsError('EEXIST', 'open', p)
-      if (/[wxa]/.test(flags)) await vfs.writeFile(p, flags.includes('a') && await getEntry(p) ? await vfs.readFile(p) : '')
+      if (flags.includes('x')) await create(p, new Uint8Array(), true)
+      else if (flags.includes('a')) await create(p, (await getEntry(p))?.data ?? new Uint8Array(), false)
+      else if (flags.includes('w')) await create(p, new Uint8Array(), false)
       else await statEntry(p, 'open')
       return {
         readFile: options => vfs.readFile(p, options),
