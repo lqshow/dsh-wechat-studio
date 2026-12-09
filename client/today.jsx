@@ -69,6 +69,8 @@ export function useMinuteNow() {
   return now
 }
 
+const pad2 = value => String(value).padStart(2, '0')
+
 function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
   const [folded, setFolded] = React.useState(() => isSlipFoldedToday(todayKey))
   const [offset, setOffset] = React.useState(0)
@@ -83,6 +85,7 @@ function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
   const baseIdx = pickDailySlipIndex(slips.length, now)
   const index = (baseIdx + offset) % slips.length
   const slip = slips[index]
+  const many = slips.length > 1
 
   const flip = () => {
     playPaperFlip()
@@ -98,44 +101,48 @@ function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
 
   if (folded) {
     return (
-      <div className="ws-archive-slip-folded">
-        <button type="button" className="ws-archive-slip-restore" onClick={() => toggleFold(false)}>
+      <div className="ws-slip-desk is-folded">
+        <button type="button" className="ws-slip-restore" onClick={() => toggleFold(false)}>
+          <span className="ws-slip-restore-stack" aria-hidden="true" />
           翻一张旧纸条
-          {slips.length > 1 ? <span>（{slips.length} 条可翻）</span> : null}
+          {many ? <em>{slips.length}</em> : null}
         </button>
       </div>
     )
   }
 
   return (
-    <section
-      key={`slip-${slip.id}-${flipTick}`}
-      className={`ws-archive-slip${flipTick > 0 ? ' is-flipped' : ''}`}
-      aria-label="旧纸条翻牌"
-    >
-      <div className="ws-archive-slip-copy">
-        <div className="ws-archive-slip-meta">
-          <span className={`ws-archive-slip-badge is-${slip.kind}`}>{slip.badge}</span>
-          {slip.date ? <span className="ws-archive-slip-date">{slip.date}</span> : null}
-          <span className="ws-archive-slip-source">{slip.sourceTitle}</span>
-        </div>
-        <p className="ws-archive-slip-text">「{slip.text}」</p>
-      </div>
-      <div className="ws-archive-slip-ops">
-        <button
-          type="button"
-          className="ws-archive-slip-primary"
-          disabled={Boolean(pending)}
-          onClick={() => onAction(slip.action)}
+    <section className="ws-slip-desk" aria-label="旧纸条翻牌">
+      <div className={`ws-slip-stack${many ? ' is-many' : ''}`}>
+        <article
+          key={`slip-${slip.id}-${flipTick}`}
+          className={`ws-slip-paper is-${slip.kind}${flipTick > 0 ? ' is-dealt' : ''}`}
         >
-          {slip.actionLabel}
-        </button>
-        {slips.length > 1 ? (
-          <button type="button" className="ws-archive-slip-btn" onClick={flip}>
-            翻一张
+          <header className="ws-slip-head">
+            <span className="ws-slip-kind">{slip.badge}</span>
+            {slip.date ? <time className="ws-slip-date">{slip.date}</time> : null}
+            {many ? (
+              <span className="ws-slip-folio" aria-label={`第 ${index + 1} 张，共 ${slips.length} 张`}>
+                {pad2(index + 1)}<i>/</i>{pad2(slips.length)}
+              </span>
+            ) : null}
+          </header>
+          <blockquote className="ws-slip-quote">
+            <p>「{slip.text}」</p>
+          </blockquote>
+          <footer className="ws-slip-source">{slip.sourceTitle}</footer>
+        </article>
+      </div>
+      <div className="ws-slip-ops">
+        {many ? (
+          <button type="button" className="ws-slip-op is-flip" onClick={flip}>
+            <span aria-hidden="true">↻</span>翻一张
           </button>
         ) : null}
-        <button type="button" className="ws-archive-slip-btn is-quiet" onClick={() => toggleFold(true)}>
+        <button type="button" className="ws-slip-op is-go" disabled={Boolean(pending)} onClick={() => onAction(slip.action)}>
+          {slip.actionLabel}
+        </button>
+        <button type="button" className="ws-slip-op is-quiet" onClick={() => toggleFold(true)}>
           今日收起
         </button>
       </div>
@@ -217,49 +224,54 @@ export function TodayStrip({ data, now }) {
   const rest = total > 0 ? (headline?.rest ?? '') : voice.headlineRest
 
   return (
-    <section className="ws-today-band" aria-label="今日台">
+    <section className={`ws-today-band${archiveSlips.length ? ' has-slip' : ''}`} aria-label="今日台">
       <div className="ws-today-hero">
         <div className="ws-today-voice">
+          <span className="ws-today-kicker">{voice.periodLabel}</span>
           <h2 className="ws-today-headline">
             {lead}
             {rest ? <span>{rest}</span> : null}
           </h2>
           {voice.line ? <p className="ws-today-whisper">{voice.line}</p> : null}
-        </div>
 
-        {total > 0 ? (
-          <div className="ws-today-proof-side">
-            <div className="ws-today-proof-buckets">
+          {total > 0 ? (
+            <div className="ws-today-ledger">
               {buckets.map(bucket => (
                 <button
                   key={bucket.id}
                   type="button"
-                  className={`ws-proof-count is-${bucket.tone}`}
+                  className={`ws-ledger-item is-${bucket.tone}`}
                   aria-controls={drawerId}
                   aria-expanded={open === bucket.id}
                   onClick={() => toggle(bucket.id)}
                 >
-                  <b>{bucket.count}</b> {bucket.text}
+                  <b>{bucket.count}</b>
+                  <span>{bucket.text}</span>
                 </button>
               ))}
+              <button
+                type="button"
+                className="ws-proof-all"
+                aria-controls={drawerId}
+                aria-expanded={open === 'all'}
+                onClick={() => toggle('all')}
+              >
+                <span>{open === 'all' ? '收起清单' : `逐条处理 ${total} 项`}</span>
+                <span className="ws-proof-all-arrow" aria-hidden="true">↓</span>
+              </button>
             </div>
-            <button
-              type="button"
-              className="ws-proof-all"
-              aria-controls={drawerId}
-              aria-expanded={open === 'all'}
-              onClick={() => toggle('all')}
-            >
-              <span>{open === 'all' ? '收起清单' : `逐条处理 ${total} 项`}</span>
-              <span className="ws-proof-all-arrow" aria-hidden="true">↓</span>
-            </button>
-          </div>
-        ) : (
-          <div className="ws-today-proof-side is-calm">
-            <span className="ws-today-calm-kicker">{voice.periodLabel}</span>
-            {voice.whisper ? <span className="ws-today-calm-whisper">{voice.whisper}</span> : null}
-          </div>
-        )}
+          ) : voice.whisper ? (
+            <p className="ws-today-tally">{voice.whisper}</p>
+          ) : null}
+        </div>
+
+        <ArchiveSlipCard
+          slips={archiveSlips}
+          todayKey={todayKey}
+          now={now}
+          pending={pending}
+          onAction={action => void run({ action })}
+        />
       </div>
 
       {expanded ? (
@@ -298,13 +310,6 @@ export function TodayStrip({ data, now }) {
         </div>
       ) : null}
 
-      <ArchiveSlipCard
-        slips={archiveSlips}
-        todayKey={todayKey}
-        now={now}
-        pending={pending}
-        onAction={action => void run({ action })}
-      />
     </section>
   )
 }
