@@ -63,6 +63,31 @@ const bundledFilesPlugin = {
   },
 }
 
+// pdf.js（unpdf 内）的 eval 路径在构建期剔除，并断言每处替换次数：上游改了代码形状就让构建失败，人工复核。
+const PDFJS_NO_EVAL = [
+  // FeatureTest.isEvalSupported / isEvalSupported 探针（两处）→ 恒为 false
+  ['new Function(""),!0', '!1', 2],
+  // PostScript 函数编译成 new Function → 直接走解释器分支
+  ['if(e.isEvalSupported&&FeatureTest.isEvalSupported){const e=(new PostScriptCompiler).compile(r,n,a);if(e)return new Function("src","srcOffset","dest","destOffset",e)}', '', 1],
+  // 跨域 worker 的 CDN 包装（Blob 脚本里 await import(远程 URL)）→ 抛错，由 pdf.js 的 catch 回退到 fake worker
+  ['this._createCDNWrapper=e=>{const t=`await import("${e}");`;return URL.createObjectURL(new Blob([t],{type:"text/javascript"}))}',
+    'this._createCDNWrapper=()=>{throw new Error("pdf.js remote worker is disabled in the Chrome extension")}', 1],
+]
+const pdfjsNoEvalPlugin = {
+  name: 'pdfjs-no-eval',
+  setup(b) {
+    b.onLoad({ filter: /[\\/]unpdf[\\/]dist[\\/]pdfjs\.mjs$/ }, args => {
+      let code = readFileSync(args.path, 'utf8')
+      for (const [from, to, count] of PDFJS_NO_EVAL) {
+        const found = code.split(from).length - 1
+        if (found !== count) return { errors: [{ text: `pdfjs no-eval patch expected ${count}x, found ${found}x: ${from.slice(0, 60)}` }] }
+        code = code.replaceAll(from, to)
+      }
+      return { contents: code, loader: 'js' }
+    })
+  },
+}
+
 const common = {
   bundle: true,
   platform: 'browser',
@@ -89,7 +114,7 @@ const engineBundle = {
     'process.env.DSH_HOME': 'undefined',
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
-  plugins: [aliasPlugin, bundledFilesPlugin],
+  plugins: [aliasPlugin, bundledFilesPlugin, pdfjsNoEvalPlugin],
 }
 
 async function bundle(options) {
@@ -182,6 +207,32 @@ export default () => {
   if (probe() !== '3,2,255,7') fail(`pngjs round-trip inside the bundle returned ${probe()}`)
 }
 
+// 打包后的 unpdf（经 chrome/shims/unpdf.js、剔除 eval 的 pdf.js）仍能从 PDF 读出文字。
+const TINY_PDF = `%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj
+4 0 obj<</Length 42>>stream
+BT /F1 12 Tf 20 50 Td (chrome pdf ok) Tj ET
+endstream endobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+trailer<</Root 1 0 R>>
+%%EOF
+`
+async function probePdfInBundle() {
+  const code = await bundle({
+    ...engineBundle,
+    stdin: {
+      contents: `import { extractText, getDocumentProxy } from './dist/unpdf.mjs'
+export default async bytes => (await extractText(await getDocumentProxy(bytes, { verbosity: 0 }), { mergePages: true })).text`,
+      resolveDir: ROOT,
+    },
+  })
+  const probe = (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
+  const text = await probe(new TextEncoder().encode(TINY_PDF))
+  if (!String(text).includes('chrome pdf ok')) fail(`bundled unpdf extracted ${JSON.stringify(text)}`)
+}
+
 function selfCheck(files) {
   const manifest = JSON.parse(files['manifest.json'])
   if (manifest.manifest_version !== 3) fail('manifest_version must be 3')
@@ -197,6 +248,9 @@ function selfCheck(files) {
     if (/(?:from\s*|import\s*\(\s*|require\(\s*)["']node:/.test(code)) fail(`${name} still imports node:*`)
     if (code.includes('import.meta.url')) fail(`${name} still contains import.meta.url`)
     if (/process\.(?:pid|env)\b/.test(code)) fail(`${name} still reads process.pid / process.env`)
+    if (/\bnew Function\b/.test(code)) fail(`${name} contains new Function`)
+    if (/\beval\s*\(/.test(code)) fail(`${name} contains eval(`)
+    if (/\bimport\(\s*["'`](?:https?:|\$\{)/.test(code)) fail(`${name} contains a remote/dynamic-URL import()`)
     if (files[name].length > budget) fail(`${name} ${files[name].length} bytes exceeds budget ${budget}`)
   }
   for (const name of ['studio.html', 'sidepanel.html']) {
@@ -215,6 +269,7 @@ const files = {
 for (const size of [16, 32, 48, 128]) files[`icons/icon-${size}.png`] = iconPng(size)
 selfCheck(files)
 await probePngInBundle()
+await probePdfInBundle()
 
 rmSync(OUT, { recursive: true, force: true })
 rmSync(ZIP, { force: true })

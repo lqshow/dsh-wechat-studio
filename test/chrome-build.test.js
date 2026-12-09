@@ -28,6 +28,10 @@ test('build:chrome produces a valid MV3 dist-chrome bundle with zero node: leaks
     assert.doesNotMatch(code, /from\s*["']node:/)
     assert.doesNotMatch(code, /require\(["']node:/)
     assert.doesNotMatch(code, /import\.meta\.url/)
+    // MV3 CSP: no eval paths and no remote-URL dynamic import (pdf.js inside unpdf is stripped at build time)
+    assert.doesNotMatch(code, /\bnew Function\b/, `${jsFile} contains new Function`)
+    assert.doesNotMatch(code, /\beval\s*\(/, `${jsFile} contains eval(`)
+    assert.doesNotMatch(code, /\bimport\(\s*["'`](?:https?:|\$\{)/, `${jsFile} contains a remote import()`)
   }
   // bundled skills path resolves to /bundled/skills after the import.meta.url define
   assert.match(readFileSync(join(outDir, 'studio.js'), 'utf8'), /file:\/\/\/bundled\/src\/index\.js/)

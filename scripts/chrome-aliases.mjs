@@ -28,7 +28,7 @@ export const CHROME_ALIASES = {
   [at('src/job-lease.js')]: shim('job-lease'),
   [at('src/chatgpt-sub.js')]: shim('chatgpt-sub'),
   [at('src/version.js')]: shim('version'),
-  [at('dist/unpdf.mjs')]: 'unpdf',
+  [at('dist/unpdf.mjs')]: shim('unpdf'),
   [at('dist/image-crop.mjs')]: at('src/image-crop.js'),
   [at('dist/image-ops.mjs')]: at('src/image-ops.js'),
   [at('dist/docx-text.mjs')]: shim('docx-text'),
