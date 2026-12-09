@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { checkEndpoint, DEFAULT_ENDPOINT } from './zhuque.js'
 
 // 公众号 API 凭证：名称/草稿作者/AppID/AppSecret 与独立缓存头像，用来推送草稿箱与信息流预览。AppSecret 只留在本机。
+const R2_FIELDS = ['accountId', 'accessKeyId', 'secretAccessKey', 'bucket', 'publicBaseUrl']
 const DEFAULT_MP = { name: '', author: '', appId: '', appSecret: '', headImg: '' }
 
 const SETTING_GROUPS = [
@@ -209,6 +210,8 @@ function normalizeSettings(raw) {
       apiKey: typeof saved.cloudinary?.apiKey === 'string' ? saved.cloudinary.apiKey : '',
       apiSecret: typeof saved.cloudinary?.apiSecret === 'string' ? saved.cloudinary.apiSecret : '',
     },
+    imageHost: saved.imageHost === 'r2' ? 'r2' : 'cloudinary',
+    r2: Object.fromEntries(R2_FIELDS.map(field => [field, typeof saved.r2?.[field] === 'string' ? saved.r2[field] : ''])),
     fixedLines: cleanFixedLines(saved.fixedLines) ?? DEFAULTS.fixedLines,
     preflightWords: cleanPreflightWords(saved.preflightWords) ?? DEFAULTS.preflightWords,
     zhuqueKey: typeof saved.zhuqueKey === 'string' ? saved.zhuqueKey : '',
@@ -398,6 +401,27 @@ export async function updateSettings(root, body) {
       throw Object.assign(new Error('Cloudinary Cloud Name 只能包含字母、数字、下划线和短横线。'), { status: 400 })
     }
   }
+  if (body.imageHost === 'r2' || body.imageHost === 'cloudinary') next.imageHost = body.imageHost
+  if (body.r2 && typeof body.r2 === 'object') {
+    next.r2 = { ...next.r2 }
+    for (const field of R2_FIELDS) {
+      if (typeof body.r2[field] === 'string') next.r2[field] = body.r2[field].trim().slice(0, 400)
+    }
+    if (next.r2.accountId && !/^[a-f0-9]{32}$/i.test(next.r2.accountId)) {
+      throw Object.assign(new Error('R2 Account ID 应为 32 位十六进制字符。'), { status: 400 })
+    }
+    if (next.r2.bucket && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(next.r2.bucket)) {
+      throw Object.assign(new Error('R2 Bucket 名称只能包含小写字母、数字和短横线。'), { status: 400 })
+    }
+    if (next.r2.publicBaseUrl) {
+      let url
+      try { url = new URL(next.r2.publicBaseUrl) } catch {}
+      if (url?.protocol !== 'https:' || url.search || url.hash || url.username) {
+        throw Object.assign(new Error('R2 公开访问地址需为 https:// 开头的域名，例如 https://img.example.com。'), { status: 400 })
+      }
+      next.r2.publicBaseUrl = url.href.replace(/\/+$/, '')
+    }
+  }
   if (body.model && typeof body.model === 'object') {
     const provider = typeof body.model.provider === 'string' ? body.model.provider.trim().slice(0, 200) : ''
     const model = typeof body.model.model === 'string' ? body.model.model.trim().slice(0, 200) : ''
@@ -511,6 +535,14 @@ export function publicSettings(settings, chatgptSub = null) {
       cloudName: settings.cloudinary?.cloudName ?? '',
       apiKey: settings.cloudinary?.apiKey ?? '',
       apiSecretSet: Boolean(settings.cloudinary?.apiSecret),
+    },
+    imageHost: settings.imageHost === 'r2' ? 'r2' : 'cloudinary',
+    r2: {
+      accountId: settings.r2?.accountId ?? '',
+      accessKeyId: settings.r2?.accessKeyId ?? '',
+      bucket: settings.r2?.bucket ?? '',
+      publicBaseUrl: settings.r2?.publicBaseUrl ?? '',
+      secretAccessKeySet: Boolean(settings.r2?.secretAccessKey),
     },
     mp: {
       name: settings.mp?.name ?? DEFAULT_MP.name,

@@ -127,6 +127,8 @@ export function SettingsDialog({ onOpenPlugin }) {
   const settingsPage = useStudio(s => s.settingsPage)
   const [page, setPage] = React.useState(settingsPage ?? 'brand')
   const [cloudinary, setCloudinary] = React.useState({})
+  const [imageHost, setImageHost] = React.useState(null)
+  const [r2, setR2] = React.useState({})
   const [brand, setBrand] = React.useState({})
   const [uiSkin, setUiSkin] = React.useState(null)
   const [coverProvider, setCoverProvider] = React.useState(null)
@@ -230,6 +232,8 @@ export function SettingsDialog({ onOpenPlugin }) {
     lastCoverByModeRef.current = {}
     setPortraitBusy(false)
     setCloudinary({})
+    setImageHost(null)
+    setR2({})
     setBrand({})
     setUiSkin(null)
     setCoverProvider(null)
@@ -269,12 +273,14 @@ export function SettingsDialog({ onOpenPlugin }) {
     portraitUrl,
     persona,
     cloudinary,
+    imageHost,
+    r2,
     key,
     endpoint,
     fixed,
     preflightWords,
     mp,
-  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, key, endpoint, fixed, preflightWords, mp])
+  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, imageHost, r2, key, endpoint, fixed, preflightWords, mp])
 
   const dirtyPages = React.useMemo(() => computeDirtyPages(settings, draft), [settings, draft])
   const dirtySet = React.useMemo(() => new Set(dirtyPages), [dirtyPages])
@@ -424,7 +430,7 @@ export function SettingsDialog({ onOpenPlugin }) {
       ready: readiness.byPage.cover,
       statusBadge: coverStatusBadge,
     },
-    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' },
+    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary 或 Cloudflare R2，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
@@ -449,6 +455,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const showPortraitPreview = /^https:\/\//.test(previewUrl) && !portraitPreviewFailed
   const updatePortraitPreview = value => { setPortraitPreview(value); setPortraitPreviewFailed(false) }
   const personaValue = { ...settings.persona, ...persona }
+  const hostValue = imageHost ?? settings.imageHost ?? 'cloudinary'
   const cloudReady = readiness.byPage.storage
 
   const pickPortraitFile = async file => {
@@ -892,8 +899,8 @@ export function SettingsDialog({ onOpenPlugin }) {
                     {portraitPreviewFailed
                       ? <span className="ws-st-text-bad">该图片地址无法打开，请检查是否公网可访问。</span>
                       : cloudReady
-                        ? '建议上传清晰正脸半身照（可看清上衣），上传后自动转存至 Cloudinary。'
-                        : '本地上传需先在「图片图床」配置 Cloudinary；也可以直接粘贴公网图片地址。'}
+                        ? '建议上传清晰正脸半身照（可看清上衣），上传后自动转存至图床。'
+                        : '本地上传需先在「图片图床」配置图床；也可以直接粘贴公网图片地址。'}
                   </p>
                 </div>
               </div>
@@ -1494,6 +1501,61 @@ export function SettingsDialog({ onOpenPlugin }) {
             {/* 4. 图片图床 */}
             <fieldset className="ws-st-pane" hidden={page !== 'storage'}>
               <div className="ws-st-section">
+                <div className="ws-st-field">
+                  <span className="ws-st-label"><span>使用的图床</span></span>
+                  <SlidingTabs activeKey={hostValue} className="ws-st-seg" role="radiogroup" aria-label="使用的图床">
+                    {[{ id: 'cloudinary', label: 'Cloudinary' }, { id: 'r2', label: 'Cloudflare R2' }].map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={hostValue === opt.id}
+                        className={hostValue === opt.id ? 'is-on' : ''}
+                        onClick={() => setImageHost(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </SlidingTabs>
+                </div>
+              </div>
+              {hostValue === 'r2' ? (
+                <div className="ws-st-section">
+                  <div className="ws-st-grid-2">
+                    {[
+                      ['accountId', 'Account ID', '32 位账户 ID'],
+                      ['bucket', 'Bucket', '例如 wechat-images'],
+                      ['accessKeyId', 'Access Key ID', '在 R2 API 令牌页创建'],
+                      ['publicBaseUrl', '公开访问地址', 'https://img.example.com'],
+                    ].map(([field, label, placeholder]) => (
+                      <label key={field} className="ws-st-field">
+                        <span className="ws-st-label"><span>{label}</span></span>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={placeholder}
+                          value={r2[field] ?? settings.r2?.[field] ?? ''}
+                          onChange={e => setR2({ ...r2, [field]: e.target.value })}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <label className="ws-st-field">
+                    <span className="ws-st-label">
+                      <span>Secret Access Key</span>
+                      {settings.r2?.secretAccessKeySet ? <span className="ws-st-saved-tag">已保存密钥</span> : null}
+                    </span>
+                    <SecretInput
+                      value={r2.secretAccessKey ?? ''}
+                      disabled={busy}
+                      placeholder={settings.r2?.secretAccessKeySet ? '已保存，留空保持不变' : '粘贴 R2 Secret Access Key'}
+                      onChange={e => setR2({ ...r2, secretAccessKey: e.target.value })}
+                    />
+                  </label>
+                </div>
+              ) : (
+              <div className="ws-st-section">
                 <div className="ws-st-grid-2">
                   <label className="ws-st-field">
                     <span className="ws-st-label"><span>Cloud Name</span></span>
@@ -1531,9 +1593,11 @@ export function SettingsDialog({ onOpenPlugin }) {
                   />
                 </label>
               </div>
+              )}
               <div className="ws-st-callout">
                 <strong>用途说明</strong>
-                <p>从飞书导入文章或上传本地插图 / 人物参考照时，插件会自动转存到你的 Cloudinary 空间并生成公网直链，便于公众号排版预览与推送。凭证仅存在本机。</p>
+                <p>从飞书导入文章或上传本地插图 / 人物参考照时，插件会自动转存到你选的图床并生成公网直链，便于公众号排版预览与推送。凭证仅存在本机。</p>
+                {hostValue === 'r2' ? <p>R2 需要先给 Bucket 开启 r2.dev 公开访问或绑定自定义域名，并把该地址填到「公开访问地址」。</p> : null}
               </div>
             </fieldset>
 

@@ -1,7 +1,7 @@
 // src/library-apply.js
 // 「用到文章」：把版本链上的某一版替换进链根所在的文章位置。替换前保证原图有 snapshot，版本链不断。
 import { snapshot, touch } from './article.js'
-import { uploadInlineImage, uploadLocalImage } from './cloudinary.js'
+import { imageHost, uploadInlineImage, uploadLocalImage } from './image-host.js'
 import { recordInlineDiagramVersion, removeInlineImages, saveInlineImage } from './inline-assets.js'
 import { addAssetRecord, addBinding, findAsset, libraryStoreFor, readLibraryFile, saveLibraryFile } from './image-library.js'
 import { bindCover } from './library-bind.js'
@@ -30,11 +30,9 @@ async function ensureSnapshot(deps, root) {
 }
 
 async function requireCloudinary(root) {
-  const { cloudinary } = await readSettings(root)
-  if (!cloudinary?.cloudName || !cloudinary?.apiKey || !cloudinary?.apiSecret) {
-    throw Object.assign(new Error('替换正文里的图片需要先在设置中配置 Cloudinary 图床。'), { status: 400 })
-  }
-  return cloudinary
+  const host = imageHost(await readSettings(root))
+  if (!host) throw Object.assign(new Error('替换正文里的图片需要先在设置中配置图床。'), { status: 400 })
+  return host
 }
 
 export async function applyAsset(deps, { assetId }, guards) {

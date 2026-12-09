@@ -4,7 +4,8 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { join, resolve, sep } from 'node:path'
 import { callModel, extractJson } from './ai.js'
 import { createArticle, newId, setSchedule, touch } from './article.js'
-import { detectImageFormat, MAX_LOCAL_IMAGE, transferFeishuImages, uploadLocalImage } from './cloudinary.js'
+import { detectImageFormat, MAX_LOCAL_IMAGE } from './cloudinary.js'
+import { imageHost, transferFeishuImages, uploadLocalImage } from './image-host.js'
 import { feishuImageUrls, markdownImageDestinations, replaceFeishuImages } from './markdown-images.js'
 import { atOn, parseDay, scheduleTime as parseScheduleTime } from './schedule-time.js'
 
@@ -1418,21 +1419,21 @@ export async function transferPromotedArticleImages({
     return { uploaded: 0, failed: 0, warnings: [] }
   }
 
-  const cloudinary = settings?.cloudinary
-  const hasCloudinary = Boolean(cloudinary?.cloudName && cloudinary?.apiKey && cloudinary?.apiSecret)
+  const cloudinary = imageHost(settings)
+  const hasCloudinary = Boolean(cloudinary)
   const warnings = []
 
   if (!hasCloudinary) {
     if (assetExtById.size > 0) {
-      warnings.push(`未配置 Cloudinary，保留了 ${assetExtById.size} 张本地备稿图片路径，发布前请配置图床或手动替换。`)
+      warnings.push(`未配置图床，保留了 ${assetExtById.size} 张本地备稿图片路径，发布前请配置图床或手动替换。`)
     }
     if (uniqueFeishu.length > 0) {
-      warnings.push(`未配置 Cloudinary，保留了 ${uniqueFeishu.length} 张飞书图片链接，配置图床后可重试转存。`)
+      warnings.push(`未配置图床，保留了 ${uniqueFeishu.length} 张飞书图片链接，配置图床后可重试转存。`)
       await store.update(state => {
         const current = state.articles.find(a => a.id === articleId)
         if (!current) return
         const remaining = feishuImageUrls(current.blocks).length
-        current.imageImport = remaining ? { error: '请先在设置中配置 Cloudinary，再重试图片转存。', remaining } : null
+        current.imageImport = remaining ? { error: '请先在设置中配置图床，再重试图片转存。', remaining } : null
       })
     }
     return { uploaded: 0, failed: 0, warnings }

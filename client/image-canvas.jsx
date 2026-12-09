@@ -1343,7 +1343,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
                     <button
                       type="button"
                       className="ws-lib-ulink ws-canvas-apply"
-                      title="替换正文或已插入插图需要先配置 Cloudinary 图床"
+                      title="替换正文或已插入插图需要先配置图床"
                       onClick={() => { onClose(); setState({ dialog: 'settings' }) }}
                     >
                       配图床

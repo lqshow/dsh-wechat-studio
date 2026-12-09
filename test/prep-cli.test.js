@@ -304,7 +304,7 @@ test('prep bag promote：执行对账、继承排期，并在 Cloudinary 配置/
       const promoteHumanIo = makeIo()
       assert.equal(await runCli(['prep', 'bag', 'promote', bagCId, '--markdown', mdCPath, '--data-dir', uncfgDir], promoteHumanIo), 0)
       const humanOut = promoteHumanIo.read().out
-      assert.match(humanOut, /未配置 Cloudinary/)
+      assert.match(humanOut, /未配置图床/)
       assert.match(humanOut, /2026-11-28/)
 
       // 验证保留本地路径且仅创建 1 篇文章

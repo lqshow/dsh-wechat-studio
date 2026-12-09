@@ -122,7 +122,9 @@ export function computeReadinessSummary(settings, { coverProvider = null, portra
   const pMeta = providerMeta(providerValue)
   const external = {
     cover: Boolean(settings[pMeta.keySetField]),
-    storage: Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet),
+    storage: settings.imageHost === 'r2'
+      ? Boolean(settings.r2?.accountId && settings.r2?.accessKeyId && settings.r2?.bucket && settings.r2?.publicBaseUrl && settings.r2?.secretAccessKeySet)
+      : Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet),
     quality: Boolean(settings.zhuqueKeySet),
     mp: Boolean(settings.mp?.appSecretSet),
   }
@@ -205,6 +207,8 @@ export function computeDirtyPages(settings, draft) {
   const storageChanged = (cloud.cloudName !== undefined && cloud.cloudName !== (settings.cloudinary?.cloudName ?? ''))
     || (cloud.apiKey !== undefined && cloud.apiKey !== (settings.cloudinary?.apiKey ?? ''))
     || Boolean((cloud.apiSecret ?? '').trim())
+    || (draft.imageHost != null && draft.imageHost !== (settings.imageHost ?? 'cloudinary'))
+    || Object.entries(draft.r2 ?? {}).some(([field, value]) => (field === 'secretAccessKey' ? Boolean(value.trim()) : value !== (settings.r2?.[field] ?? '')))
   if (storageChanged) dirty.push('storage')
 
   const savedEndpoint = settings.zhuqueEndpointDefault ? '' : (settings.zhuqueEndpoint ?? '')
@@ -266,6 +270,9 @@ export function buildSettingsPatch(settings, draft) {
   if ((draft.key ?? '').trim()) out.zhuqueKey = draft.key.trim()
   out.cloudinary = { ...(draft.cloudinary ?? {}) }
   if (out.cloudinary.apiSecret === '') delete out.cloudinary.apiSecret
+  if (draft.imageHost != null) out.imageHost = draft.imageHost
+  out.r2 = { ...(draft.r2 ?? {}) }
+  if (out.r2.secretAccessKey === '') delete out.r2.secretAccessKey
   out.mp = { ...(draft.mp ?? {}) }
   if (out.mp.appSecret === '') delete out.mp.appSecret
   return out
