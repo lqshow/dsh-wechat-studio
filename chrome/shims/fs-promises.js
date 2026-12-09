@@ -1,0 +1,17 @@
+import { getDefaultVfs } from '../vfs.js'
+
+const call = name => (...args) => getDefaultVfs()[name](...args)
+export const access = call('access')
+export const copyFile = call('copyFile')
+export const lstat = call('lstat')
+export const mkdir = call('mkdir')
+export const mkdtemp = call('mkdtemp')
+export const open = call('open')
+export const readdir = call('readdir')
+export const readFile = call('readFile')
+export const realpath = call('realpath')
+export const rename = call('rename')
+export const rm = call('rm')
+export const stat = call('stat')
+export const unlink = call('unlink')
+export const writeFile = call('writeFile')
