@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4",
-    "esbuild": "^0.25.10",
+    "esbuild": "^0.28.2",
     "gifenc": "^1.0.3",
     "jpeg-js": "^0.4.4",
     "pngjs": "^7.0.0",
