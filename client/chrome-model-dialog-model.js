@@ -15,3 +15,33 @@ export function parsePermissionError(err) {
   const origin = String(typeof err === 'string' ? err : err.message ?? '').match(MARKER_RE)?.[1]
   return origin ? { origin } : null
 }
+
+/**
+ * Remembers the latest request that failed for a missing host permission, keyed by its origin.
+ * retry(origin) replays it only for that same origin; a later successful write (non-GET) or clear() drops it.
+ * Background GET polling does not clear it, so a pending grant survives state refreshes.
+ */
+export function createPermissionRetry() {
+  let pending = null
+  return {
+    async call(fn, { method = 'GET', replay = fn } = {}) {
+      try {
+        const out = await fn()
+        if (String(method).toUpperCase() !== 'GET') pending = null
+        return out
+      } catch (err) {
+        const hit = parsePermissionError(err)
+        if (hit) pending = { origin: hit.origin, fn: replay }
+        throw err
+      }
+    },
+    async retry(origin) {
+      const hit = pending?.origin === origin ? pending : null
+      pending = null
+      if (!hit) return false
+      await hit.fn()
+      return true
+    },
+    clear() { pending = null },
+  }
+}

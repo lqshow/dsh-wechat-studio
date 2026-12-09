@@ -5335,7 +5335,7 @@ function ChromePermissionPrompt({ note }) {
       }
       setOrigin(null)
       setState({ toast: null })
-      await bridge.retryLastRequest()
+      await bridge.retryDeniedRequest(origin)
       await refresh()
       toast('已授权，已重试')
     } catch (err) {
@@ -5348,7 +5348,7 @@ function ChromePermissionPrompt({ note }) {
     <div className="ws-chrome-perm" role="alert">
       <span>需要授权访问 <code>{origin}</code> 才能继续。</span>
       <button type="button" className="ws-btn is-primary" disabled={busy} onClick={() => void grant()}>{busy ? '正在重试…' : '授权访问该域名并重试'}</button>
-      <button type="button" className="ws-icon-btn" aria-label="关闭提示" disabled={busy} onClick={() => setOrigin(null)}>×</button>
+      <button type="button" className="ws-icon-btn" aria-label="关闭提示" disabled={busy} onClick={() => { getHostBridge().clearDeniedRequest(); setOrigin(null) }}>×</button>
     </div>
   )
 }

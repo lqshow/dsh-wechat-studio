@@ -5,7 +5,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import bundledFiles from 'virtual:chrome-bundled-files'
 import { Studio } from '../client/app.jsx'
-import { parsePermissionError } from '../client/chrome-model-dialog-model.js'
+import { createPermissionRetry } from '../client/chrome-model-dialog-model.js'
 import { setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
 import { refresh, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
@@ -35,16 +35,12 @@ async function boot() {
     transformLayoutHtml: html => transformLayoutHtmlForChrome(html, { scriptSrc: chrome.runtime.getURL('layout-preview.js') }),
   })
 
-  // 记住最近一次因未授权域名失败的请求，授权后由「授权访问该域名并重试」重放
-  let lastDenied = null
-  const transport = async (path, options = {}) => {
-    try {
-      return await engine.transport(path, options)
-    } catch (err) {
-      if (parsePermissionError(err)) lastDenied = () => engine.transport(path, { ...options, signal: undefined })
-      throw err
-    }
-  }
+  // 记住最近一次因未授权域名失败的请求（按 origin），授权同一 origin 后由「授权访问该域名并重试」重放
+  const permissionRetry = createPermissionRetry()
+  const transport = (path, options = {}) => permissionRetry.call(() => engine.transport(path, options), {
+    method: options.method,
+    replay: () => engine.transport(path, { ...options, signal: undefined }),
+  })
 
   const { providers } = engine.hostBridge
   setHostKind('chrome')
@@ -71,11 +67,8 @@ async function boot() {
       const origins = [].concat(target).map(t => (/\/\*$/.test(t) ? t : originPatternFor(t))).filter(Boolean)
       return origins.length ? chrome.permissions.request({ origins }) : Promise.resolve(true)
     },
-    async retryLastRequest() {
-      const retry = lastDenied
-      lastDenied = null
-      if (retry) await retry()
-    },
+    retryDeniedRequest: origin => permissionRetry.retry(origin),
+    clearDeniedRequest: () => permissionRetry.clear(),
     exportBackup: ({ includeSecrets = false } = {}) => exportWorkspaceBackup({ vfs, providerStore, includeSecrets, version: APP_VERSION }),
     inspectBackup: async file => inspectWorkspaceBackup(await bytesOf(file)),
     async restoreBackup(file, { allowSecrets = false } = {}) {

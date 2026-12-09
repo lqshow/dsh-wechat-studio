@@ -115,12 +115,15 @@ function ProvidersDialog({ tabs, providers, reload }) {
   const remove = async () => {
     if (!saved || busy || !(await confirmAction(`删除服务商「${saved.name}」和它的 API Key？`, { danger: true, confirmText: '删除' }))) return
     setBusy('delete')
+    setNotice(null)
     try {
       await bridge.deleteProvider(saved.id)
       const list = await reload()
       if (list[0]) edit(list[0])
       else setForm(emptyForm())
       void refresh()
+    } catch (err) {
+      setNotice({ bad: true, text: err?.message || String(err) })
     } finally {
       setBusy(null)
     }

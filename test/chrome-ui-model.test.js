@@ -65,3 +65,34 @@ test('holdsActiveJobLease: true only while this page holds a lease (beforeunload
   release()
   assert.equal(holdsActiveJobLease(), false)
 })
+
+test('createPermissionRetry: replays only the denied request, only for its origin, and drops it when superseded or dismissed', async () => {
+  const { createPermissionRetry } = await import('../client/chrome-model-dialog-model.js')
+  const denied = origin => Object.assign(new Error(`需要授权访问 ${origin} 才能继续`), { code: 'HOST_PERMISSION_REQUIRED', origin })
+  const r = createPermissionRetry()
+  let replays = 0
+  const fail = () => r.call(async () => { throw denied('https://a.example.com/*') }, { method: 'POST', replay: async () => { replays++ } })
+
+  await assert.rejects(fail())
+  assert.equal(await r.retry('https://b.example.com/*'), false) // other origin: no replay, and pending is dropped
+  assert.equal(await r.retry('https://a.example.com/*'), false)
+  assert.equal(replays, 0)
+
+  await assert.rejects(fail())
+  await r.call(async () => 'state') // background GET poll does not clear it
+  assert.equal(await r.retry('https://a.example.com/*'), true)
+  assert.equal(await r.retry('https://a.example.com/*'), false) // replayed once only
+  assert.equal(replays, 1)
+
+  await assert.rejects(fail())
+  await r.call(async () => 'ok', { method: 'POST' }) // a later successful write supersedes it
+  assert.equal(await r.retry('https://a.example.com/*'), false)
+
+  await assert.rejects(fail())
+  r.clear() // banner dismissed
+  assert.equal(await r.retry('https://a.example.com/*'), false)
+
+  await assert.rejects(r.call(async () => { throw new Error('other') }, { method: 'POST' }))
+  assert.equal(await r.retry('https://a.example.com/*'), false)
+  assert.equal(replays, 1)
+})
