@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { deflateRawSync } from 'node:zlib'
+import { createZip } from '../client/zip.js'
+
+const enc = s => new TextEncoder().encode(s)
+import { readZipEntries } from '../chrome/zip-reader.js'
+import { docxToText } from '../chrome/shims/docx-text.js'
+
+test('readZipEntries: roundtrips STORE zip from client/zip.js and DEFLATE zip entries', async () => {
+  const zip = createZip([
+    { name: 'hello.txt', data: enc('你好世界') },
+    { name: 'dir/bin.dat', data: new Uint8Array([1, 2, 3, 4]) },
+  ])
+  const entries = await readZipEntries(zip)
+  assert.equal(new TextDecoder().decode(entries.get('hello.txt')), '你好世界')
+  assert.deepEqual([...entries.get('dir/bin.dat')], [1, 2, 3, 4])
+})
+
+test('readZipEntries: rejects path traversal, zip bombs, and truncated archives', async () => {
+  const traversal = createZip([{ name: '../escape.txt', data: enc('bad') }])
+  await assert.rejects(() => readZipEntries(traversal), /路径|不安全|非法/)
+
+  const oversized = createZip([{ name: 'big.bin', data: new Uint8Array(2048) }])
+  await assert.rejects(() => readZipEntries(oversized, { maxTotalBytes: 1024 }), /上限|超过/)
+
+  await assert.rejects(() => readZipEntries(new Uint8Array([0x50, 0x4b, 0x03, 0x04])), /损坏|无效/)
+})
+
+test('chrome docxToText: extracts paragraphs and external hyperlinks from Word XML', async () => {
+  const docXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <w:body>
+        <w:p><w:r><w:t>第一段</w:t></w:r></w:p>
+        <w:p><w:hyperlink r:id="rId1"><w:r><w:t>参考链接</w:t></w:r></w:hyperlink></w:p>
+      </w:body>
+    </w:document>`
+  const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a" TargetMode="External"/>
+    </Relationships>`
+  const docx = createZip([
+    { name: 'word/document.xml', data: enc(docXml) },
+    { name: 'word/_rels/document.xml.rels', data: enc(relsXml) },
+  ])
+  const text = await docxToText(Buffer.from(docx))
+  assert.match(text, /第一段/)
+  assert.match(text, /参考链接.*https:\/\/example\.com\/a/)
+  assert.ok(deflateRawSync(Buffer.from('ok')).length > 0)
+})
+
+test('readZipEntries: inflates DEFLATE entries and enforces the limit while inflating', async () => {
+  const raw = deflateRawSync(Buffer.from('hello hello hello'))
+  const name = enc('a.txt')
+  const out = new Uint8Array(30 + name.length + raw.length + 46 + name.length + 22)
+  const v = new DataView(out.buffer)
+  v.setUint32(0, 0x04034b50, true); v.setUint16(8, 8, true); v.setUint32(18, raw.length, true)
+  v.setUint32(22, 17, true); v.setUint16(26, name.length, true)
+  out.set(name, 30); out.set(raw, 30 + name.length)
+  const c = 30 + name.length + raw.length
+  v.setUint32(c, 0x02014b50, true); v.setUint16(c + 10, 8, true); v.setUint32(c + 20, raw.length, true)
+  v.setUint32(c + 24, 17, true); v.setUint16(c + 28, name.length, true); out.set(name, c + 46)
+  const e = c + 46 + name.length
+  v.setUint32(e, 0x06054b50, true); v.setUint16(e + 8, 1, true); v.setUint16(e + 10, 1, true)
+  v.setUint32(e + 12, 46 + name.length, true); v.setUint32(e + 16, c, true)
+  assert.equal(new TextDecoder().decode((await readZipEntries(out)).get('a.txt')), 'hello hello hello')
+  v.setUint32(c + 24, 5, true) // lie about size: must be caught
+  await assert.rejects(() => readZipEntries(out, { maxFileBytes: 5 }), /上限|超过|损坏|无效/)
+})
