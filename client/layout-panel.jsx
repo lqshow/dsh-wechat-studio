@@ -2,7 +2,9 @@
 import React from 'react'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
-import { act, copyRichText, copyText, setState, toast, useStudio } from './state.js'
+import { hasEverPushedDraft, markDraftPushed } from './colophon-model.js'
+import { primeCraftAudio } from './sound-craft.js'
+import { act, copyRichText, copyText, openColophonSlip, setState, toast, useStudio } from './state.js'
 import { applyCustomPlan, bannerStatus, customSwatch, nextPending, reviewSummary, sectionSubtitleStats, subtitleStatus } from './layout-panel-model.js'
 import { deriveCustomTheme, normalizeHex } from '../src/custom-theme.js'
 import { MoreMenu } from './style-row.jsx'
@@ -406,7 +408,7 @@ function parseReviewStats(raw) {
   return nonZero.length ? nonZero : items
 }
 
-function SendSection({ info, ready, legacy, summary, open, queued, flash, drafting, onRequest, onToggle, onConfirm, onLook, confirmRef, hasBanner }) {
+function SendSection({ info, ready, legacy, summary, open, queued, flash, drafting, onRequest, onToggle, onConfirm, onLook, confirmRef, hasBanner, canOpenColophon, onOpenColophon }) {
   const gated = Boolean(queued)
   const review = info?.review
   const beforeItems = review?.before ?? []
@@ -430,6 +432,11 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, drafti
           { label: '复制 Markdown', onSelect: () => onRequest('md') },
         ]} />
       </div>
+      {canOpenColophon ? (
+        <button type="button" className="ws-lp-colophon-link" onClick={onOpenColophon}>
+          查看出刊小票
+        </button>
+      ) : null}
       {legacy ? null : (
         <div className={`ws-lp-review${open ? ' is-open' : ''}${summary.dot ? ' has-alert' : ''}${allClear ? ' is-clear' : ''}`}>
           <button type="button" className={`ws-lp-review-row${summary.expandable ? '' : ' is-quiet'}`} aria-expanded={summary.expandable ? open : undefined}
@@ -594,6 +601,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
   const [queued, setQueued] = React.useState(null) // { kind, fallback }：等自查确认的复制 / 推送
   const [avatarBad, setAvatarBad] = React.useState(null) // 头像不合法时记下是哪个动作，好让「改用默认徽章」接着做
   const [flash, setFlash] = React.useState(false)
+  const [pushedEpoch, setPushedEpoch] = React.useState(0)
   const flashTimer = React.useRef(0)
   const confirmRef = React.useRef(null)
   React.useEffect(() => () => clearTimeout(flashTimer.current), [])
@@ -628,7 +636,22 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
     }
     setAvatarBad(null)
     if (kind === 'draft') {
-      void act('wechat/draft', { id: article.id, html: made.html }).then(ok => { if (ok) toast('已推送到公众号草稿箱，去后台「草稿箱」查看') })
+      primeCraftAudio()
+      const styleName = info?.styles.find(item => item.id === info.style)?.name ?? ''
+      void act('wechat/draft', { id: article.id, html: made.html }).then(ok => {
+        if (!ok) return
+        toast('已推送到公众号草稿箱，去后台「草稿箱」查看')
+        const isFirstPush = markDraftPushed(article.id)
+        setPushedEpoch(n => n + 1)
+        if (isFirstPush) {
+          openColophonSlip({
+            articleId: article.id,
+            mode: article.publishedAt ? 'published' : 'draft',
+            styleName,
+            paletteName: paletteName ?? '',
+          })
+        }
+      })
       return
     }
     void copyRichText(made.html, `已复制${WHAT[kind]}（${names()}），去公众号编辑器正文里粘贴`, { onFail: () => setState({ manualCopy: made.html }) }).then(ok => {
@@ -670,6 +693,16 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
     <aside className="ws-lp" aria-label="排版设置" onScroll={tooltip.hideNow}>
       <SendSection info={info} ready={ready} legacy={legacy} summary={summary} open={open} queued={queued} flash={flash}
         drafting={pending === 'wechat/draft'} hasBanner={Boolean(info?.hasBanner)} confirmRef={confirmRef}
+        canOpenColophon={Boolean(article.publishedAt) || pushedEpoch >= 0 && hasEverPushedDraft(article.id)}
+        onOpenColophon={() => {
+          primeCraftAudio()
+          openColophonSlip({
+            articleId: article.id,
+            mode: article.publishedAt ? 'published' : 'draft',
+            styleName: info?.styles.find(item => item.id === info.style)?.name ?? '',
+            paletteName: paletteName ?? '',
+          })
+        }}
         onRequest={request} onConfirm={confirm} onLook={onLook}
         onToggle={() => (open ? collapse() : setReviewOpen(true))} />
       {legacy ? null : (

@@ -118,7 +118,7 @@ export function createArticle({ id, topic = '', material = '', markdown = '', so
     topic: String(topic).trim().slice(0, 400), material: String(material).slice(0, 60000),
     front: parsed.front, title: parsed.title, titles: [], summary: '', hook: null,
     blocks: parsed.blocks.map(text => ({ id: newId(), text, check: null })),
-    chat: [], history: [], zhuque: { round: 0, lastAt: null }, inlineDiagrams: [],
+    chat: [], history: [], revisionCount: 0, zhuque: { round: 0, lastAt: null }, inlineDiagrams: [],
   }
   if (sourceBagId !== undefined && sourceBagId !== null && sourceBagId !== '') {
     article.sourceBagId = String(sourceBagId)
@@ -146,10 +146,36 @@ export function toMarkdown(article) {
   return `${parts.join('\n\n')}\n`
 }
 
-/** 改动前存一份快照，供撤销。 */
+const evictedBySnapshot = new WeakMap()
+
+/** 改动前存一份快照，供撤销，并累计真实修改次数（不受 HISTORY_MAX 裁剪上限影响）。 */
 export function snapshot(article, label) {
-  article.history.push({ label, at: new Date().toISOString(), title: article.title, hook: article.hook ?? null, titles: structuredClone(article.titles), blocks: structuredClone(article.blocks) })
-  if (article.history.length > HISTORY_MAX) article.history.splice(0, article.history.length - HISTORY_MAX)
+  const prevLen = Array.isArray(article.history) ? article.history.length : 0
+  article.revisionCount = Math.max(Number(article.revisionCount) || 0, prevLen) + 1
+  const entry = { label, at: new Date().toISOString(), title: article.title, hook: article.hook ?? null, titles: structuredClone(article.titles), blocks: structuredClone(article.blocks) }
+  article.history.push(entry)
+  const evicted = article.history.length > HISTORY_MAX
+    ? article.history.splice(0, article.history.length - HISTORY_MAX)
+    : []
+  if (evicted.length) evictedBySnapshot.set(entry, evicted)
+  return { entry, evicted }
+}
+
+/** 放弃刚存入的无改动快照（如 AI 未实际改稿时回退），同步回拨累计修改次数并恢复被挤掉的最旧历史。 */
+export function discardSnapshot(article, token = null) {
+  const removed = article.history.pop()
+  if (!removed) return null
+  const evicted = token?.evicted?.length ? token.evicted : (evictedBySnapshot.get(removed) ?? [])
+  if (evicted.length) {
+    article.history.unshift(...evicted)
+    if (article.history.length > HISTORY_MAX) {
+      article.history.splice(0, article.history.length - HISTORY_MAX)
+    }
+  }
+  const currentLen = article.history.length
+  const prevCount = Number.isFinite(article.revisionCount) ? article.revisionCount : currentLen + 1
+  article.revisionCount = Math.max(currentLen, prevCount - 1)
+  return removed
 }
 
 export function undo(article) {
@@ -335,8 +361,11 @@ export function articleExcerpt(article, maxLen = 96) {
 
 export function listMeta(article, { bannerReady = false } = {}) {
   const chars = article.blocks.reduce((sum, block) => sum + plainOf(block.text).length, 0)
+  const historyLen = Array.isArray(article.history) ? article.history.length : 0
+  const revisionCount = Math.max(Number.isFinite(article.revisionCount) ? article.revisionCount : 0, historyLen)
   return {
-    id: article.id, title: article.title || article.topic || '未命名文章', updatedAt: article.updatedAt, chars,
+    id: article.id, title: article.title || article.topic || '未命名文章', createdAt: article.createdAt ?? null, updatedAt: article.updatedAt, chars,
+    revisionCount,
     excerpt: articleExcerpt(article),
     hook: article.hook ?? null,
     lastView: article.lastView === 'layout' ? 'layout' : 'paper',

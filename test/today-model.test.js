@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildToday, summarizeTodayProof, todayHeadline, todayJump, todayTone, TODAY_LIMIT } from '../client/today-model.js'
+import { buildArchiveSlips, buildToday, buildTodayDeskVoice, formatDeskDateline, pickDailySlipIndex, summarizeTodayProof, todayHeadline, todayJump, todayTone, TODAY_LIMIT } from '../client/today-model.js'
 
 const now = new Date(2026, 11, 2, 10, 0).getTime() // 本地 2026-12-02 10:00
 const at = (d, h = 20) => new Date(2026, 11, d, h, 0).toISOString()
@@ -132,6 +132,8 @@ test('复盘视图缺字段时不抛错', () => {
 test('todayJump 把动作转成界面状态补丁', () => {
   assert.deepEqual(todayJump({ type: 'schedule', draftId: 'a1' }), { module: 'schedule', scheduleLocateId: 'a1' })
   assert.deepEqual(todayJump({ type: 'schedule' }), { module: 'schedule', scheduleLocateId: null })
+  assert.deepEqual(todayJump({ type: 'prep-note', noteId: 'n42' }), { module: 'prep', activeBagId: null, prepLocateNoteId: 'n42' })
+  assert.deepEqual(todayJump({ type: 'prep-note' }), { module: 'prep', activeBagId: null, prepLocateNoteId: null })
   assert.deepEqual(todayJump({ type: 'insights' }), { module: 'insights', insightsOpen: null })
   assert.deepEqual(todayJump({ type: 'insights-detail', key: 'src', experimentId: 'e1' }),
     { module: 'insights', insightsOpen: { key: 'src', section: 'score', experiment: 'e1' } })
@@ -181,4 +183,90 @@ test('校样保留真实篇数和每份副本的定位入口，同时按标题�
   assert.deepEqual(family.copies.map(copy => copy.action.draftId), ['copy1', 'copy2'])
   assert.equal(proof.groups.at(-1).items.length, 6)
   assert.deepEqual(summarizeTodayProof({}), { total: 0, buckets: [], groups: [] })
+})
+
+test('buildTodayDeskVoice 根据时段与刚发稿状态生成克制文案', () => {
+  const dawn = new Date(2026, 11, 9, 8, 15).getTime()
+  assert.equal(formatDeskDateline(dawn), '12 月 9 日 · 周三 · 清晨 08:15')
+  const voiceDawnBusy = buildTodayDeskVoice({ articles: [], total: 2, now: dawn })
+  assert.match(voiceDawnBusy.line, /^早安/)
+
+  const late = new Date(2026, 11, 2, 23, 15).getTime()
+  const voiceLateEmpty = buildTodayDeskVoice({ articles: [], total: 0, now: late })
+  assert.equal(voiceLateEmpty.periodLabel, '夜灯案头')
+  assert.equal(voiceLateEmpty.headlineLead, '夜深了，')
+  assert.match(voiceLateEmpty.line, /夜深了/)
+
+  const voiceLateBusy = buildTodayDeskVoice({ articles: [], total: 2, now: late })
+  assert.match(voiceLateBusy.line, /本机暂存/)
+
+  const afterPub = new Date(2026, 11, 3, 10, 0).getTime()
+  const voiceBreather = buildTodayDeskVoice({
+    articles: [draft('p1', { title: '把复杂工具做回一张纸', publishedAt: new Date(2026, 11, 2, 18, 0).toISOString() })],
+    prep: { notes: [{ id: 'n1', text: '一条自由纸条记录', bagId: null }] },
+    total: 0,
+    now: afterPub,
+  })
+  assert.match(voiceBreather.line, /把复杂工具做回一张纸/)
+  assert.match(voiceBreather.line, /歇两天/)
+  assert.match(voiceBreather.whisper, /今年已落印 1 篇/)
+  assert.match(voiceBreather.whisper, /1 张纸条/)
+
+  // 周三有一篇周五待发稿件：total === 0 时不得误报「本周排期已清空」
+  const wed = new Date(2026, 11, 2, 10, 0).getTime()
+  const fri = new Date(2026, 11, 4, 20, 0).toISOString()
+  const voiceUpcoming = buildTodayDeskVoice({
+    articles: [draft('f1', { scheduledFor: fri })],
+    total: 0,
+    now: wed,
+  })
+  assert.equal(voiceUpcoming.whisper, '今天没有待办 · 本周还有 1 篇排期')
+
+  const voiceClean = buildTodayDeskVoice({ articles: [], total: 0, now: wed })
+  assert.equal(voiceClean.whisper, '今天没有待办')
+
+  // 周六有周日排期：主标题不得说「周末没有排期。」与副文案矛盾
+  const sat = new Date(2026, 11, 5, 10, 0).getTime() // 2026-12-05 周六
+  const sun = new Date(2026, 11, 6, 20, 0).toISOString() // 2026-12-06 周日
+  const voiceSatWithSun = buildTodayDeskVoice({
+    articles: [draft('s1', { scheduledFor: sun })],
+    total: 0,
+    now: sat,
+  })
+  assert.equal(voiceSatWithSun.headlineLead, '今天没有要赶的事。')
+  assert.equal(voiceSatWithSun.whisper, '今天没有待办 · 本周还有 1 篇排期')
+
+  const voiceSatFree = buildTodayDeskVoice({ articles: [], total: 0, now: sat })
+  assert.equal(voiceSatFree.headlineLead, '周末没有排期。')
+})
+
+test('buildArchiveSlips 交错提取旧纸条与往期已发文章摘句', () => {
+  const ref = new Date(2026, 11, 9, 10, 0).getTime()
+  const prep = {
+    bags: [{ id: 'b1', title: '工具设计' }],
+    notes: [
+      { id: 'n-short', text: '太短', bagId: null, updatedAt: new Date(2026, 11, 1).toISOString() },
+      { id: 'n-old', text: '好的工具应该像一张宣纸，用完不留机器味。', bagId: null, updatedAt: new Date(2026, 11, 1).toISOString() },
+      { id: 'n-bag', text: '在备稿袋里记下的第二条灵感素材片段。', bagId: 'b1', updatedAt: new Date(2026, 11, 8).toISOString() },
+    ],
+  }
+  const articles = [
+    draft('p1', {
+      title: '把复杂工具做回一张纸',
+      publishedAt: new Date(2026, 11, 5, 20, 0).toISOString(),
+      excerpt: '独立创作者最需要的不是更多按钮，而是一张能让思绪落下来的桌面。',
+    }),
+  ]
+  const slips = buildArchiveSlips({ prep, articles, now: ref })
+  assert.equal(slips.length, 3)
+  assert.equal(slips[0].kind, 'note')
+  assert.equal(slips[0].id, 'note:n-old')
+  assert.equal(slips[0].actionLabel, '打开备稿 →')
+  assert.equal(slips[0].text.endsWith('。'), false)
+  assert.equal(slips[1].kind, 'article')
+  assert.equal(slips[1].badge, '往期一句')
+  assert.equal(slips[1].actionLabel, '重读这篇 →')
+  assert.equal(slips[1].text.endsWith('。'), false)
+  assert.equal(slips[2].action.type, 'bag')
+  assert.ok(pickDailySlipIndex(slips.length, ref) >= 0 && pickDailySlipIndex(slips.length, ref) < slips.length)
 })

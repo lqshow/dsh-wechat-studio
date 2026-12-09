@@ -14,7 +14,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
 const listeners = new Set()
 snap.uiSkin = readCachedUiSkin()
 let timer = null
@@ -2308,4 +2308,13 @@ export function setQuickCaptureOpen(open) {
   const next = Boolean(open)
   setState({ quickCaptureOpen: next })
   if (next) void loadPrep()
+}
+
+export function openColophonSlip(payload) {
+  if (!payload?.articleId) return
+  setState({ colophonModal: { ...payload, openedAt: Date.now() } })
+}
+
+export function closeColophonSlip() {
+  setState({ colophonModal: null })
 }

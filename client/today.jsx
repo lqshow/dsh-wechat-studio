@@ -1,9 +1,37 @@
-// 稿面首页内联的今日校样和跨模块待办入口。
+// 稿面首页内联的今日校样、时段人情味文案、旧纸条翻牌与跨模块待办入口。
 import React from 'react'
 import { cleanDisplayTitle } from '../src/article.js'
-import { ProofBar } from './editorial-chrome.jsx'
-import { act, getState, loadInsights, openPrepBag, setState, useStudio } from './state.js'
-import { summarizeTodayProof, todayJump } from './today-model.js'
+import { dayKey } from '../src/schedule-time.js'
+import { playPaperFlip } from './sound-craft.js'
+import { act, getState, loadInsights, loadPrep, openPrepBag, setState, useStudio } from './state.js'
+import {
+  buildArchiveSlips,
+  buildToday,
+  buildTodayDeskVoice,
+  pickDailySlipIndex,
+  summarizeTodayProof,
+  todayHeadline,
+  todayJump,
+} from './today-model.js'
+
+const ARCHIVE_FOLD_KEY = 'wechat-studio:archive-slip-fold:v1'
+
+function isSlipFoldedToday(todayKey) {
+  try {
+    return localStorage.getItem(ARCHIVE_FOLD_KEY) === todayKey
+  } catch {
+    return false
+  }
+}
+
+function setSlipFoldedToday(todayKey, folded) {
+  try {
+    if (folded) localStorage.setItem(ARCHIVE_FOLD_KEY, todayKey)
+    else localStorage.removeItem(ARCHIVE_FOLD_KEY)
+  } catch {
+    // 忽略存储受限
+  }
+}
 
 const GROUP_META = {
   overdue: { tone: 'warn', caption: '已过原定发出时间，待确认去留', unit: '篇' },
@@ -41,28 +69,137 @@ export function useMinuteNow() {
   return now
 }
 
+function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
+  const [folded, setFolded] = React.useState(() => isSlipFoldedToday(todayKey))
+  const [offset, setOffset] = React.useState(0)
+  const [flipTick, setFlipTick] = React.useState(0)
+
+  React.useEffect(() => {
+    setFolded(isSlipFoldedToday(todayKey))
+  }, [todayKey])
+
+  if (!slips.length) return null
+
+  const baseIdx = pickDailySlipIndex(slips.length, now)
+  const index = (baseIdx + offset) % slips.length
+  const slip = slips[index]
+
+  const flip = () => {
+    playPaperFlip()
+    setOffset(n => (n + 1) % slips.length)
+    setFlipTick(n => n + 1)
+  }
+
+  const toggleFold = nextFolded => {
+    setFolded(nextFolded)
+    setSlipFoldedToday(todayKey, nextFolded)
+    if (!nextFolded) playPaperFlip()
+  }
+
+  if (folded) {
+    return (
+      <div className="ws-archive-slip-folded">
+        <button type="button" className="ws-archive-slip-restore" onClick={() => toggleFold(false)}>
+          翻一张旧纸条
+          {slips.length > 1 ? <span>（{slips.length} 条可翻）</span> : null}
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <section
+      key={`slip-${slip.id}-${flipTick}`}
+      className={`ws-archive-slip${flipTick > 0 ? ' is-flipped' : ''}`}
+      aria-label="旧纸条翻牌"
+    >
+      <div className="ws-archive-slip-copy">
+        <div className="ws-archive-slip-meta">
+          <span className={`ws-archive-slip-badge is-${slip.kind}`}>{slip.badge}</span>
+          {slip.date ? <span className="ws-archive-slip-date">{slip.date}</span> : null}
+          <span className="ws-archive-slip-source">{slip.sourceTitle}</span>
+        </div>
+        <p className="ws-archive-slip-text">「{slip.text}」</p>
+      </div>
+      <div className="ws-archive-slip-ops">
+        <button
+          type="button"
+          className="ws-archive-slip-primary"
+          disabled={Boolean(pending)}
+          onClick={() => onAction(slip.action)}
+        >
+          {slip.actionLabel}
+        </button>
+        {slips.length > 1 ? (
+          <button type="button" className="ws-archive-slip-btn" onClick={flip}>
+            翻一张
+          </button>
+        ) : null}
+        <button type="button" className="ws-archive-slip-btn is-quiet" onClick={() => toggleFold(true)}>
+          今日收起
+        </button>
+      </div>
+    </section>
+  )
+}
+
 export function TodayStrip({ data, now }) {
   const insights = useStudio(s => s.insights)
+  const prep = useStudio(s => s.prep)
   const pending = useStudio(s => s.pending)
   const [open, setOpen] = React.useState(null)
   const drawerId = React.useId()
-  // 复盘数据只为多出两类条目；读不到就少两类，不提示加载或错误。
-  React.useEffect(() => { if (!getState().insights) void loadInsights() }, [])
+  const todayKey = dayKey(new Date(now))
+
+  // 复盘与备稿数据静默加载：读不到就少对应条目，不打扰稿面。
+  React.useEffect(() => {
+    if (!getState().insights) void loadInsights()
+    if (!getState().prep) void loadPrep()
+  }, [])
+
   const { buckets, groups, total } = React.useMemo(
     () => summarizeTodayProof({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }),
     [data.articles, data.prepPlaceholders, insights, now],
   )
+  const headline = React.useMemo(() => {
+    if (total === 0) return null
+    return todayHeadline(buildToday({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }))
+  }, [data.articles, data.prepPlaceholders, insights, now, total])
+  const voice = React.useMemo(
+    () => buildTodayDeskVoice({ articles: data.articles, prep, total, now }),
+    [data.articles, prep, total, now],
+  )
+  const archiveSlips = React.useMemo(
+    () => buildArchiveSlips({ prep, articles: data.articles, now }),
+    [prep, data.articles, now],
+  )
+
   const run = async ({ action }) => {
     if (pending) return
     const patch = todayJump(action)
     if (patch) return setState(patch)
     if (action.type === 'bag') return openPrepBag(action.bagId)
+    if (action.type === 'new-from-note') {
+      const seedText = String(action.text ?? '').trim()
+      const topicGuess = seedText.split(/[。！？\n]/)[0].slice(0, 32).trim()
+      setState({
+        dialog: 'new',
+        newDialogDraft: { tab: 'write', topic: topicGuess, material: seedText, markdown: '' },
+      })
+      return
+    }
+    if (action.type === 'open-article') {
+      const id = action.draftId
+      if (id !== data.current?.id && !await act('articles/select', { id })) return
+      setState({ module: 'paper', paperHome: false, view: 'paper', editing: null })
+      return
+    }
     if (action.type !== 'quality') return
     const id = action.draftId
     if (id !== data.current?.id && !await act('articles/select', { id })) return
     setState({ module: 'paper', paperHome: false, view: 'paper', editing: null, sideTabSeed: { articleId: id, tab: 'quality' } })
   }
-  if (!total) return null
+
   const visible = open === 'all' ? groups : groups.filter(group => group.id === open)
   const expanded = visible.length > 0
   const toggle = id => setOpen(value => value === id ? null : id)
@@ -75,56 +212,99 @@ export function TodayStrip({ data, now }) {
       </span>
     </button>
   )
+
+  const lead = total > 0 ? (headline?.lead ?? '') : voice.headlineLead
+  const rest = total > 0 ? (headline?.rest ?? '') : voice.headlineRest
+
   return (
-    <ProofBar
-      label="今日校样"
-      items={buckets.map(bucket => (
-        <button key={bucket.id} type="button" className={`ws-proof-count is-${bucket.tone}`}
-          aria-controls={drawerId} aria-expanded={open === bucket.id} onClick={() => toggle(bucket.id)}>
-          <b>{bucket.count}</b> {bucket.text}
-        </button>
-      ))}
-      action={(
-        <button type="button" className="ws-proof-all" aria-controls={drawerId} aria-expanded={open === 'all'} onClick={() => toggle('all')}>
-          <span>{open === 'all' ? '收起清单' : `逐条处理 ${total} 项`}</span>
-          <span className="ws-proof-all-arrow" aria-hidden="true">↓</span>
-        </button>
-      )}
-      expanded={expanded}
-    >
-      <div className="ws-proof-drawer ws-view-enter" id={drawerId}>
-        {visible.map(group => {
-          const meta = GROUP_META[group.id] || { tone: 'calm', caption: '', unit: '项' }
-          const count = group.items.reduce((sum, item) => sum + 1 + (item.copyCount || 0), 0)
-          return (
-            <section key={group.id} className={`ws-proof-group is-${meta.tone}`}>
-              <header className="ws-proof-group-head">
-                <div className="ws-proof-group-top">
-                  <h3>{group.label}</h3>
-                  <span className="ws-proof-group-count">
-                    <b>{count}</b>
-                    <span>{meta.unit}</span>
-                  </span>
-                </div>
-                {meta.caption ? <p className="ws-proof-group-caption">{meta.caption}</p> : null}
-              </header>
-              <ul className="ws-proof-list">
-                {group.items.map(item => (
-                  <li key={item.id}>
-                    {renderItem(item)}
-                    {item.copyCount > 0 ? (
-                      <details className="ws-proof-copies">
-                        <summary>另 {item.copyCount} 份副本</summary>
-                        <ul>{item.copies.map(copy => <li key={copy.id}>{renderItem(copy, { isCopy: true })}</li>)}</ul>
-                      </details>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )
-        })}
+    <section className="ws-today-band" aria-label="今日台">
+      <div className="ws-today-hero">
+        <div className="ws-today-voice">
+          <h2 className="ws-today-headline">
+            {lead}
+            {rest ? <span>{rest}</span> : null}
+          </h2>
+          {voice.line ? <p className="ws-today-whisper">{voice.line}</p> : null}
+        </div>
+
+        {total > 0 ? (
+          <div className="ws-today-proof-side">
+            <div className="ws-today-proof-buckets">
+              {buckets.map(bucket => (
+                <button
+                  key={bucket.id}
+                  type="button"
+                  className={`ws-proof-count is-${bucket.tone}`}
+                  aria-controls={drawerId}
+                  aria-expanded={open === bucket.id}
+                  onClick={() => toggle(bucket.id)}
+                >
+                  <b>{bucket.count}</b> {bucket.text}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="ws-proof-all"
+              aria-controls={drawerId}
+              aria-expanded={open === 'all'}
+              onClick={() => toggle('all')}
+            >
+              <span>{open === 'all' ? '收起清单' : `逐条处理 ${total} 项`}</span>
+              <span className="ws-proof-all-arrow" aria-hidden="true">↓</span>
+            </button>
+          </div>
+        ) : (
+          <div className="ws-today-proof-side is-calm">
+            <span className="ws-today-calm-kicker">{voice.periodLabel}</span>
+            {voice.whisper ? <span className="ws-today-calm-whisper">{voice.whisper}</span> : null}
+          </div>
+        )}
       </div>
-    </ProofBar>
+
+      {expanded ? (
+        <div className="ws-proof-drawer ws-view-enter" id={drawerId}>
+          {visible.map(group => {
+            const meta = GROUP_META[group.id] || { tone: 'calm', caption: '', unit: '项' }
+            const count = group.items.reduce((sum, item) => sum + 1 + (item.copyCount || 0), 0)
+            return (
+              <section key={group.id} className={`ws-proof-group is-${meta.tone}`}>
+                <header className="ws-proof-group-head">
+                  <div className="ws-proof-group-top">
+                    <h3>{group.label}</h3>
+                    <span className="ws-proof-group-count">
+                      <b>{count}</b>
+                      <span>{meta.unit}</span>
+                    </span>
+                  </div>
+                  {meta.caption ? <p className="ws-proof-group-caption">{meta.caption}</p> : null}
+                </header>
+                <ul className="ws-proof-list">
+                  {group.items.map(item => (
+                    <li key={item.id}>
+                      {renderItem(item)}
+                      {item.copyCount > 0 ? (
+                        <details className="ws-proof-copies">
+                          <summary>另 {item.copyCount} 份副本</summary>
+                          <ul>{item.copies.map(copy => <li key={copy.id}>{renderItem(copy, { isCopy: true })}</li>)}</ul>
+                        </details>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )
+          })}
+        </div>
+      ) : null}
+
+      <ArchiveSlipCard
+        slips={archiveSlips}
+        todayKey={todayKey}
+        now={now}
+        pending={pending}
+        onAction={action => void run({ action })}
+      />
+    </section>
   )
 }

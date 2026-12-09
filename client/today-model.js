@@ -8,6 +8,7 @@ export const TODAY_LIMIT = 6
 /** 把不需要先发请求的动作转成 setState 补丁；bag、quality 由组件另行处理，返回 null。 */
 export function todayJump(action) {
   if (action?.type === 'schedule') return { module: 'schedule', scheduleLocateId: action.draftId ?? null }
+  if (action?.type === 'prep-note') return { module: 'prep', activeBagId: null, prepLocateNoteId: action.noteId ?? null }
   if (action?.type === 'insights') return { module: 'insights', insightsOpen: null }
   if (action?.type === 'insights-detail') {
     return { module: 'insights', insightsOpen: { key: action.key, section: 'score', experiment: action.experimentId ?? null } }
@@ -174,4 +175,228 @@ export function todayTone(kind) {
   if (kind === 'overdue' || kind === 'today') return 'ink'
   if (kind === 'review' || kind === 'bag-due') return 'bad'
   return 'hollow'
+}
+
+const SLIP_LIMIT = 16
+
+function formatSlipDate(value) {
+  const d = new Date(value ?? '')
+  if (Number.isNaN(d.getTime())) return ''
+  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`
+}
+
+function cleanSlipText(raw, maxLen = 116) {
+  const text = String(raw ?? '')
+    .replace(/^#+\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/。+$/, '')
+  if (text.length <= maxLen) return text
+  return `${text.slice(0, maxLen - 1).trimEnd().replace(/[，、；：。]+$/, '')}…`
+}
+
+const WEEKDAY_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+function resolveDeskPeriod(date) {
+  const h = date.getHours()
+  if (h >= 5 && h < 9) return { id: 'dawn', label: '清晨案头', short: '清晨', greet: '早安。' }
+  if (h >= 9 && h < 12) return { id: 'morning', label: '上午案头', short: '上午', greet: '上午好。' }
+  if (h >= 12 && h < 18) return { id: 'afternoon', label: '午后案头', short: '午后', greet: '午后好。' }
+  if (h >= 18 && h < 22) return { id: 'evening', label: '晚间案头', short: '晚间', greet: '晚上好。' }
+  return { id: 'late', label: '夜灯案头', short: '深夜', greet: '夜深了。' }
+}
+
+/** 稿面刊头日期线：12 月 9 日 · 周三 · 清晨 08:15。 */
+export function formatDeskDateline(now = Date.now()) {
+  const d = new Date(now)
+  const period = resolveDeskPeriod(d)
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${WEEKDAY_SHORT[d.getDay()]} · ${period.short} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
+ * 今日台时段与空窗期人情味文案（纯本地计算，克制不煽情）。
+ */
+export function buildTodayDeskVoice({ articles = [], prep = null, total = 0, now = Date.now() } = {}) {
+  const date = new Date(now)
+  const period = resolveDeskPeriod(date)
+  const day = date.getDay()
+  const isWeekend = day === 0 || day === 6
+  const year = date.getFullYear()
+
+  const published = (Array.isArray(articles) ? articles : [])
+    .filter(item => item && !item.archivedAt && item.publishedAt && Number.isFinite(Date.parse(item.publishedAt)))
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
+
+  const publishedThisYear = published.filter(item => new Date(item.publishedAt).getFullYear() === year).length
+  const latestPub = published[0] ?? null
+  const latestPubAt = latestPub ? Date.parse(latestPub.publishedAt) : Number.NaN
+  const rawLatestTitle = latestPub?.title ? String(latestPub.title).trim() : ''
+  const latestTitle = rawLatestTitle.length > 32
+    ? `${rawLatestTitle.slice(0, 31).trimEnd().replace(/[，、；：。！？,.;:]+$/, '')}…`
+    : rawLatestTitle
+  const daysSinceLastPublish = Number.isFinite(latestPubAt) && now >= latestPubAt
+    ? Math.floor((now - latestPubAt) / DAY_MS)
+    : null
+
+  const notes = Array.isArray(prep?.notes) ? prep.notes : []
+  const freeNotesCount = notes.filter(note => note && !note.bagId && String(note.text ?? '').trim()).length
+
+  const endOfWeek = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate() + (day === 0 ? 0 : 7 - day),
+    23, 59, 59, 999,
+  ).getTime()
+  const upcomingThisWeek = (Array.isArray(articles) ? articles : [])
+    .filter(item => item && !item.archivedAt && !item.publishedAt && item.scheduledFor)
+    .map(item => Date.parse(item.scheduledFor))
+    .filter(at => Number.isFinite(at) && at > now && at <= endOfWeek)
+    .length
+
+  let headlineLead = '今天没有要赶的事。'
+  let headlineRest = ''
+  let line = ''
+
+  if (total === 0) {
+    if (period.id === 'late') {
+      headlineLead = '夜深了，'
+      headlineRest = '桌面上的稿子已经替你收好。'
+      line = '夜深了，未保存的段落都已本机暂存，卡住的那一段留给明早的自己看。'
+    } else if (daysSinceLastPublish !== null && daysSinceLastPublish <= 2) {
+      headlineLead = '今天没有要赶的事。'
+      line = latestTitle
+        ? `刚发完《${latestTitle}》，歇两天再动笔也没关系。`
+        : '刚发完上一篇，歇两天再动笔也没关系。'
+    } else if (isWeekend) {
+      headlineLead = upcomingThisWeek > 0 ? '今天没有要赶的事。' : '周末没有排期。'
+      line = freeNotesCount > 0
+        ? `备稿箱里还躺着 ${freeNotesCount} 张纸条，如果今天忽然手痒，随时翻一张出来写。`
+        : '周末稿面清净，只写自己想留下的那句就好。'
+    } else if (period.id === 'dawn') {
+      line = '早安。今日无须赶稿，适合泡杯茶读几段，或翻翻旧纸条。'
+    } else if (period.id === 'morning') {
+      line = '上午好。案头没有要赶的排期，按自己的节奏慢慢写就好。'
+    } else if (period.id === 'afternoon') {
+      line = '午后好。手头没有要赶的稿，翻两张旧纸条看看也不错。'
+    } else {
+      line = '今日校样已清，晚间没有要赶的事，安心歇着。'
+    }
+  } else if (period.id === 'late') {
+    line = '夜深了，未保存的段落都已本机暂存，不必赶着今晚全部收完。'
+  } else if (daysSinceLastPublish !== null && daysSinceLastPublish <= 2) {
+    line = latestTitle
+      ? `${period.greet}刚发完《${latestTitle}》，余下的按自己的节奏来就好。`
+      : `${period.greet}刚发完新稿，余下的按自己的节奏来就好。`
+  } else if (isWeekend) {
+    line = `${period.greet}周末案头不赶急，挑最顺手的一件先动笔就好。`
+  } else if (period.id === 'dawn') {
+    line = '早安。趁清晨头脑清醒，先把最要紧的一两件理顺。'
+  } else if (period.id === 'morning') {
+    line = '上午好。案头有几件待办，挑顺手的一篇先推进就好。'
+  } else if (period.id === 'afternoon') {
+    line = '午后好。不用一口气全清完，先处理最紧要的那一篇。'
+  } else {
+    line = '晚上好。收尾一件是一件事，余下的留给明天也来得及。'
+  }
+
+  let whisper = ''
+  if (total === 0) {
+    if (publishedThisYear > 0 && freeNotesCount > 0) {
+      whisper = `今年已落印 ${publishedThisYear} 篇 · 备稿箱攒着 ${freeNotesCount} 张纸条`
+    } else if (freeNotesCount > 0) {
+      whisper = `备稿箱里攒着 ${freeNotesCount} 张自由纸条`
+    } else if (publishedThisYear > 0) {
+      whisper = `今年已落印 ${publishedThisYear} 篇`
+    } else if (upcomingThisWeek > 0) {
+      whisper = `今天没有待办 · 本周还有 ${upcomingThisWeek} 篇排期`
+    } else {
+      whisper = '今天没有待办'
+    }
+  }
+
+  return {
+    periodId: period.id,
+    periodLabel: period.label,
+    periodShort: period.short,
+    isWeekend,
+    daysSinceLastPublish,
+    freeNotesCount,
+    publishedThisYear,
+    headlineLead,
+    headlineRest,
+    line,
+    whisper,
+  }
+}
+
+/**
+ * 收集「旧纸条翻牌 / 往期一句」候选卡片：交错混合备稿纸条与已发文章摘句。
+ */
+export function buildArchiveSlips({ prep = null, articles = [], now = Date.now() } = {}) {
+  const bagsById = new Map(
+    (Array.isArray(prep?.bags) ? prep.bags : [])
+      .filter(bag => bag?.id)
+      .map(bag => [bag.id, bag.title || '未命名选题袋']),
+  )
+  const rawNotes = (Array.isArray(prep?.notes) ? prep.notes : [])
+    .filter(note => note && String(note.text ?? '').trim().length >= 10)
+    .sort((a, b) => {
+      const aAt = Date.parse(a.updatedAt || a.createdAt || '') || 0
+      const bAt = Date.parse(b.updatedAt || b.createdAt || '') || 0
+      const aOld = !a.bagId && now - aAt >= DAY_MS ? 0 : 1
+      const bOld = !b.bagId && now - bAt >= DAY_MS ? 0 : 1
+      if (aOld !== bOld) return aOld - bOld
+      return bAt - aAt
+    })
+    .slice(0, SLIP_LIMIT)
+    .map(note => {
+      const bagTitle = note.bagId ? bagsById.get(note.bagId) : null
+      return {
+        id: `note:${note.id}`,
+        kind: 'note',
+        badge: '旧纸条',
+        date: formatSlipDate(note.updatedAt || note.createdAt),
+        text: cleanSlipText(note.text),
+        rawText: String(note.text ?? '').trim(),
+        sourceTitle: bagTitle ? `选自备稿袋 · ${bagTitle}` : '自由备稿纸条',
+        action: note.bagId
+          ? { type: 'bag', bagId: note.bagId }
+          : { type: 'prep-note', noteId: note.id },
+        actionLabel: note.bagId ? '打开备稿袋 →' : '打开备稿 →',
+      }
+    })
+
+  const rawArticles = (Array.isArray(articles) ? articles : [])
+    .filter(draft => draft && !draft.archivedAt && draft.publishedAt && String(draft.excerpt ?? '').trim().length >= 14)
+    .sort((a, b) => (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0))
+    .slice(0, SLIP_LIMIT)
+    .map(draft => ({
+      id: `article:${draft.id}`,
+      kind: 'article',
+      badge: '往期一句',
+      date: formatSlipDate(draft.publishedAt),
+      text: cleanSlipText(draft.excerpt),
+      sourceTitle: `《${String(draft.title || '未命名文章').trim()}》`,
+      action: { type: 'open-article', draftId: draft.id },
+      actionLabel: '重读这篇 →',
+    }))
+
+  const mixed = []
+  const max = Math.max(rawNotes.length, rawArticles.length)
+  for (let i = 0; i < max && mixed.length < SLIP_LIMIT; i += 1) {
+    if (i < rawNotes.length) mixed.push(rawNotes[i])
+    if (mixed.length < SLIP_LIMIT && i < rawArticles.length) mixed.push(rawArticles[i])
+  }
+  return mixed
+}
+
+/** 按自然日生成稳定的起始索引，每天打开看到不同的一张旧纸条。 */
+export function pickDailySlipIndex(count, now = Date.now()) {
+  if (!count || count <= 1) return 0
+  const key = dayKey(new Date(now))
+  let hash = 0
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0
+  }
+  return hash % count
 }

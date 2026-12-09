@@ -440,6 +440,7 @@ export function NotesSection({
 export function NoteRow({
   note,
   selected,
+  located = false,
   selectionMode,
   activeBags,
   onToggleSelect,
@@ -480,7 +481,9 @@ export function NoteRow({
 
   return (
     <li
-      className={`ws-prep-note${selected ? ' is-selected' : ''}${selectionMode ? ' is-selecting' : ''}${menuOpen ? ' is-menu-open' : ''}`}
+      id={`ws-prep-note-${note.id}`}
+      tabIndex={-1}
+      className={`ws-prep-note${selected ? ' is-selected' : ''}${located ? ' is-located' : ''}${selectionMode ? ' is-selecting' : ''}${menuOpen ? ' is-menu-open' : ''}`}
       draggable={!editing}
       onDragStart={e => {
         if (editing) { e.preventDefault(); return }

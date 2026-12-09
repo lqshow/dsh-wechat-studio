@@ -1,6 +1,7 @@
 // 排期页：左边周清单，右边待排坞，拖拽即排期。公众号发布是手动的，这里只管排哪天、够不够格发、发完标记。
 import React from 'react'
-import { act, openPrepBag, prepAct, setState, toast, useAllTimeReads, useStudio } from './state.js'
+import { act, openColophonSlip, openPrepBag, prepAct, setState, toast, useAllTimeReads, useStudio } from './state.js'
+import { primeCraftAudio } from './sound-craft.js'
 import { addDays, atOn, dayKey, mondayOf, parseDay } from '../src/schedule-time.js'
 import { cleanDisplayTitle } from '../src/article.js'
 import { AnimatedNumber, scrollBehavior, useDialogClose, useDirection, usePresence } from './motion.jsx'
@@ -228,6 +229,7 @@ function PublishDialog({ draft, now, onClose, onSave }) {
   const pending = useStudio(s => s.pending)
   const submit = async event => {
     event.preventDefault()
+    primeCraftAudio()
     const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(value)
     if (!match) return toast('请填写实际发表时间', true)
     let at
@@ -364,9 +366,11 @@ export function ScheduleView({ data }) {
     setState({ scheduleLocateId: null })
   }, [scheduleLocateId])
   const savePublication = (draft, at) => withCardLock(draft.id, async () => {
-    const path = draft.publishedAt ? 'articles/correct-publish' : 'articles/publish'
+    const isFirstPublish = !draft.publishedAt
+    const path = isFirstPublish ? 'articles/publish' : 'articles/correct-publish'
     if (!await act(path, { id: draft.id, at })) return false
     toast('已记录发表时间')
+    if (isFirstPublish) openColophonSlip({ articleId: draft.id, mode: 'published', stampedAt: at })
     return true
   })
   const dragStart = (e, draft) => {

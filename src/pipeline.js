@@ -1,7 +1,7 @@
 // 成稿流水线：写正文 → 出标题；对话改稿；按朱雀报告改标红段。
 // 任务在 Host 里跑，关掉页面不会中断；同一篇文章同时只跑一个任务。
 import { callModel, cleanMarkdown, extractJson, loadSkill } from './ai.js'
-import { applyOps, fixGroups, fixPlan, HOOK_IDS, numbered, setBody, snapshot, toMarkdown, touch } from './article.js'
+import { applyOps, discardSnapshot, fixGroups, fixPlan, HOOK_IDS, numbered, setBody, snapshot, toMarkdown, touch } from './article.js'
 import { BANNER_STYLES, bannerGuide, bannerRules, DEFAULT_BANNER, normalizeSpec } from './banner.js'
 import { checkBanner, detectionText } from './layout.js'
 import { removeInlineImages } from './inline-assets.js'
@@ -181,10 +181,10 @@ export class Pipeline {
       await this.store.update(state => {
         const target = state.articles.find(a => a.id === articleId)
         if (!target) return
-        snapshot(target, '生成小节英文副标题')
+        const snapToken = snapshot(target, '生成小节英文副标题')
         const { total, updated } = applyH2Subtitles(target, subtitleMap, sections)
         if (!updated) {
-          target.history.pop()
+          discardSnapshot(target, snapToken)
           target.notice = { text: '小节英文副标题已是最新，没有需要更新的标题。', at: new Date().toISOString() }
           return
         }
@@ -240,9 +240,9 @@ export class Pipeline {
           target.chat.push({ role: 'assistant', text: '这次没能读懂模型的回复，稿子没有改动。换个说法再试一次。', error: true })
           return
         }
-        snapshot(target, message.slice(0, 30))
+        const snapToken = snapshot(target, message.slice(0, 30))
         const { receipts } = applyOps(target, parsed.ops)
-        if (!receipts.length) target.history.pop()
+        if (!receipts.length) discardSnapshot(target, snapToken)
         target.chat.push({ role: 'assistant', text: reply || (receipts.length ? '改好了。' : '这次没有改动。'), receipts, undoable: receipts.length > 0 })
         if (target.chat.length > 60) target.chat.splice(0, target.chat.length - 60)
       })
@@ -287,9 +287,10 @@ export class Pipeline {
       const ids = groups.map(group => group.map(i => original.blocks[i].id))
       job.progress = { done: 0, total: picked.length }
       job.targets = new Set()
+      let snapToken = null
       await this.store.update(state => {
         const target = state.articles.find(a => a.id === articleId)
-        if (target) snapshot(target, `一键处理 ${picked.length} 段`)
+        if (target) snapToken = snapshot(target, `一键处理 ${picked.length} 段`)
       })
       const system = `${await loadSkill('humanizer', this.skillsDir)}\n\n---\n\n${await loadSkill('zhuque', this.skillsDir)}\n\n${BATCH_RULES}`
       let changed = 0
@@ -353,7 +354,7 @@ export class Pipeline {
         if (todo.length) notes.push(`第 ${todo.join('、')} 段留了 [可补]，要你补真实细节。`)
         notes.push('再检测一轮看效果。')
         target.notice = { error: !changed && failed > 0, text: notes.join(''), at: new Date().toISOString() }
-        if (!changed) target.history.pop()
+        if (!changed) discardSnapshot(target, snapToken)
       })
     })
   }

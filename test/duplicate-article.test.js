@@ -66,6 +66,7 @@ test('创建完整副本：内容、配置和资源独立，工作及发布状�
   source.blocks[0].check = { status: 'flag', score: 0.9 }
   source.blocks[0].prev = '旧第一段。'
   source.history = [{ label: '手动改稿', at: '2026-11-01T00:00:00.000Z', title: '旧标题', titles: [], blocks: structuredClone(source.blocks) }]
+  source.revisionCount = 25
   const { store, request } = await setup(source, root)
   const response = await request('articles/duplicate', { id: source.id })
   assert.equal(response.status, 200, response.body.error)
@@ -87,6 +88,8 @@ test('创建完整副本：内容、配置和资源独立，工作及发布状�
   assert.equal(copy.lastView, 'paper')
   assert.deepEqual(copy.chat, [])
   assert.deepEqual(copy.history, [])
+  assert.equal(copy.revisionCount, 0)
+  assert.equal(response.body.articles.find(item => item.id === copy.id)?.revisionCount, 0)
   assert.deepEqual(copy.zhuque, { round: 0, lastAt: null })
   assert.deepEqual(copy.derivatives, {})
   for (const key of ['archivedAt', 'scheduledFor', 'publishedAt', 'publishMarkedAt', 'imageImport', 'notice', 'inlineMessage', 'coverError', 'xhsRuns', 'xhsError']) assert.equal(copy[key], undefined)

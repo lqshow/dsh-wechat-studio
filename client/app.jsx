@@ -12,7 +12,8 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadRevisions, loadSettings, loadVersion, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { ColophonSlipModal } from './colophon-slip.jsx'
+import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadRevisions, loadSettings, loadVersion, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
 import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
 import { AgyModelDialog } from './agy-model-dialog.jsx'
@@ -41,6 +42,7 @@ import { SkillsView } from './skills-page.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
 import { TodayStrip, useMinuteNow } from './today.jsx'
+import { formatDeskDateline } from './today-model.js'
 import { InsightsContextCard } from './insights-context.jsx'
 import { sectionSubtitleStats } from './layout-panel-model.js'
 import { WritingStyleWizard } from './writing-style.jsx'
@@ -5095,6 +5097,7 @@ function DraftHome({ data }) {
     const title = cleanDisplayTitle(draft.title)
     const moveLabel = draft.archivedAt ? '恢复' : '归档'
     const actions = [
+      ...(draft.publishedAt && !draft.archivedAt ? [{ label: '出刊小票', onSelect: () => openColophonSlip({ articleId: draft.id, mode: 'published' }) }] : []),
       { label: '创建副本', onSelect: () => duplicate(draft) },
       { label: moveLabel, onSelect: () => move(draft) },
     ]
@@ -5130,7 +5133,7 @@ function DraftHome({ data }) {
   return (
     <main className="ws-draft-home">
       <div className="ws-home">
-        <EditorialMasthead title="稿面" meta={prepDateline(now)} drag actions={(
+        <EditorialMasthead title="稿面" meta={formatDeskDateline(now)} drag actions={(
           <div className="ws-home-tools">
             <label className="ws-dh-search">
               <Icon name="search" size={14} />
@@ -5304,6 +5307,7 @@ export function Studio({ onOpenPlugin }) {
   const dialog = useStudio(s => s.dialog)
   const confirmDialog = useStudio(s => s.confirmDialog)
   const manualCopy = useStudio(s => s.manualCopy)
+  const colophonModal = useStudio(s => s.colophonModal)
   const collabDialog = useStudio(s => s.collabDialog)
   const collabWatch = useStudio(s => s.collabWatch)
   const customCoverWizard = useStudio(s => s.customCoverWizard)
@@ -5369,6 +5373,7 @@ export function Studio({ onOpenPlugin }) {
       {collabWatch ? <CollabWatchBar watch={collabWatch} /> : null}
       {confirmDialog ? <ConfirmDialog req={confirmDialog} /> : null}
       {manualCopy != null ? <ManualCopyDialog text={manualCopy} /> : null}
+      {colophonModal && data ? <ColophonSlipModal req={colophonModal} data={data} /> : null}
       <QuickCaptureModal />
       {toastMounted && toastItem ? (
         <div key={toastItem.at} className={`ws-toast ${toastItem.error ? 'is-error' : ''}${toastClosing ? ' is-closing' : ''}`} role="status">

@@ -19,6 +19,7 @@ function deriveNoteTitle(notes) {
 export function PrepView({ data }) {
   const prep = useStudio(s => s.prep)
   const activeBagId = useStudio(s => s.activeBagId)
+  const prepLocateNoteId = useStudio(s => s.prepLocateNoteId)
   const quickCaptureOpen = useStudio(s => s.quickCaptureOpen)
   const pending = useStudio(s => s.pending)
 
@@ -32,6 +33,7 @@ export function PrepView({ data }) {
 
   const [historyOpen, setHistoryOpen] = React.useState(false)
   const [settledExpanded, setSettledExpanded] = React.useState(false)
+  const [locatedNoteId, setLocatedNoteId] = React.useState(null)
   const [selectedIds, setSelectedIds] = React.useState(() => new Set())
   const [draggingNoteId, setDraggingNoteId] = React.useState(null)
   const [dropBagId, setDropBagId] = React.useState(null)
@@ -86,6 +88,53 @@ export function PrepView({ data }) {
       setCaptureTargetBagId(null)
     }
   }, [captureTargetBagId, unfilteredActiveBags])
+
+  React.useEffect(() => {
+    if (!locatedNoteId) return undefined
+    const timer = setTimeout(() => setLocatedNoteId(null), 1800)
+    return () => clearTimeout(timer)
+  }, [locatedNoteId])
+
+  // 从今日台点击自由纸条跳转过来时：清除筛选/搜索、自动展开「更早的纸条」、滚动并高亮目标纸条
+  React.useEffect(() => {
+    if (!prepLocateNoteId || !prep || !fullSummary) return undefined
+    const target = (prep.notes ?? []).find(n => n?.id === prepLocateNoteId)
+    if (!target) {
+      setState({ prepLocateNoteId: null })
+      return undefined
+    }
+    if (target.bagId) {
+      setState({ activeBagId: target.bagId, prepLocateNoteId: null })
+      return undefined
+    }
+    if (query) {
+      setQuery('')
+      return undefined
+    }
+    if (noteFilter !== 'all') {
+      setNoteFilter('all')
+      return undefined
+    }
+    const inCollapsedSettled = fullSummary.collapseSettled
+      && !settledExpanded
+      && fullSummary.settledFreeNotes.some(n => n.id === prepLocateNoteId)
+    if (inCollapsedSettled) {
+      setSettledExpanded(true)
+      return undefined
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const el = document.getElementById(`ws-prep-note-${prepLocateNoteId}`)
+      if (el) {
+        const reduced = typeof window.matchMedia === 'function'
+          && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        el.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' })
+        el.focus({ preventScroll: true })
+        setLocatedNoteId(prepLocateNoteId)
+      }
+      setState({ prepLocateNoteId: null })
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [prepLocateNoteId, prep, fullSummary, query, noteFilter, settledExpanded])
 
   // Prune selected note IDs that are no longer free notes
   React.useEffect(() => {
@@ -613,6 +662,7 @@ export function PrepView({ data }) {
                   key={note.id}
                   note={note}
                   selected={selectedIds.has(note.id)}
+                  located={locatedNoteId === note.id}
                   selectionMode={selectedIds.size > 0}
                   activeBags={unfilteredActiveBags}
                   onToggleSelect={toggleSelect}

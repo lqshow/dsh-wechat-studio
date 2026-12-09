@@ -114,7 +114,7 @@ export async function duplicateArticle(root, source, options = {}) {
   Object.assign(article, {
     id: newId('a'), createdAt: now, updatedAt: now, title: copyTitle(source, options?.existingTitles), hook: null,
     blocks: source.blocks.map(block => ({ ...structuredClone(block), id: blockIds.get(block.id), check: null })),
-    chat: [], history: [], zhuque: { round: 0, lastAt: null }, lastView: 'paper',
+    chat: [], history: [], revisionCount: 0, zhuque: { round: 0, lastAt: null }, lastView: 'paper',
     coverRuns: runs.map(run => ({
       ...structuredClone(run),
       ...(run.id ? { id: randomUUID() } : {}),
