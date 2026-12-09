@@ -418,6 +418,10 @@ export function SettingsDialog({ onOpenPlugin }) {
     draftBaseUrl: coverBaseUrls[providerValue] ?? '',
   })
 
+  const hostValue = imageHost ?? settings.imageHost ?? 'cloudinary'
+  const hostLink = hostValue === 'r2'
+    ? { link: 'https://dash.cloudflare.com/?to=/:account/r2/overview', linkLabel: 'Cloudflare R2 控制台' }
+    : { link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' }
   const pages = [
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '定制文章开头横幅与文末关注卡呈现的品牌标识。' },
     { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设定封面出镜人物的参考照、性别、穿搭与外貌特征。', statusBadge: { tone: portraitConfigured ? 'ok' : 'muted', label: portraitConfigured ? '已设参考图' : '随机人物' } },
@@ -430,7 +434,7 @@ export function SettingsDialog({ onOpenPlugin }) {
       ready: readiness.byPage.cover,
       statusBadge: coverStatusBadge,
     },
-    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary 或 Cloudflare R2，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage },
+    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary 或 Cloudflare R2，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, ...hostLink },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
@@ -455,7 +459,6 @@ export function SettingsDialog({ onOpenPlugin }) {
   const showPortraitPreview = /^https:\/\//.test(previewUrl) && !portraitPreviewFailed
   const updatePortraitPreview = value => { setPortraitPreview(value); setPortraitPreviewFailed(false) }
   const personaValue = { ...settings.persona, ...persona }
-  const hostValue = imageHost ?? settings.imageHost ?? 'cloudinary'
   const cloudReady = readiness.byPage.storage
 
   const pickPortraitFile = async file => {
