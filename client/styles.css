@@ -406,6 +406,15 @@ body[data-ds-dark-theme] .ws-sheet.is-flag .ws-no { color: #b3312a; }
 .ws-drop { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 64px; padding: 10px; border: 1px dashed var(--line); border-radius: var(--r-md); background: var(--card); font-size: 13px; color: var(--ink2); text-align: center; }
 .ws-drop:hover:not(:disabled), .ws-drop.is-over { border-color: var(--accent); color: var(--accent); }
 .ws-overall { display: flex; gap: 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ws-qprog { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 4px; animation: ws-qprog-in 260ms var(--ease-out, ease) both; }
+.ws-qprog-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-qprog-row s { text-decoration: none; font-family: var(--dh-serif); font-size: 13px; color: var(--ink3); }
+.ws-qprog-row b { font-family: var(--dh-serif); font-size: 15px; font-weight: 400; color: var(--ink2); }
+.ws-qprog-row .is-rising b { font-weight: 600; color: var(--ink); }
+.ws-qprog-line { display: flex; align-items: center; gap: 8px; margin: 0; font-family: var(--dh-serif); font-size: 13px; letter-spacing: .02em; color: var(--ink2); }
+.ws-qprog-line::before { content: ''; width: 16px; height: 1px; flex: none; background: var(--dh-terracotta, var(--accent)); }
+@keyframes ws-qprog-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ws-qprog { animation: none; } }
 
 /* 排版预览 */
 .ws-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }

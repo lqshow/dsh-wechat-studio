@@ -44,6 +44,7 @@ import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.j
 import { TodayStrip, useMinuteNow } from './today.jsx'
 import { formatDeskDateline } from './today-model.js'
 import { InsightsContextCard } from './insights-context.jsx'
+import { qualityProgress } from './quality-progress-model.js'
 import { sectionSubtitleStats } from './layout-panel-model.js'
 import { WritingStyleWizard } from './writing-style.jsx'
 import { LibraryView } from './library.jsx'
@@ -3727,6 +3728,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   const retestCount = article.blocks.filter(block => block.check?.status === 'fixed').length
   const verdict = flagCount ? `${flagCount} 段待处理` : retestCount ? `${retestCount} 段待复测` : !zhuque.round ? '还没检测' : '这一轮都通过了'
   const hasFix = Boolean(article.fixPlan?.count)
+  const progress = qualityProgress(zhuque, { remaining: flagCount })
   const drop = event => {
     event.preventDefault()
     setOver(false)
@@ -3737,6 +3739,21 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
       <section className="ws-sec ws-quality-ai">
         <h2 className="ws-pane-title">AI 味检测 · 朱雀{zhuque.round ? `第 ${zhuque.round} 轮` : ''}</h2>
         <p className="ws-pp-verdict">{verdict}</p>
+        {progress ? (
+          <div className="ws-qprog" key={zhuque.lastAt}>
+            <p className="ws-qprog-row">
+              <span>第 {progress.fromRound} → {progress.toRound} 轮</span>
+              {progress.human ? (
+                <span className={progress.rising ? 'is-rising' : ''}>人工特征 <s>{progress.human.from}%</s> → <b>{progress.human.to}%</b></span>
+              ) : null}
+              <span>
+                {progress.recovered ? `修好 ${progress.recovered} 段 · ` : ''}
+                {progress.remaining ? `还剩 ${progress.remaining} 段` : '全部通过'}
+              </span>
+            </p>
+            {progress.line ? <p className="ws-qprog-line">{progress.line}</p> : null}
+          </div>
+        ) : null}
         <FixAll article={article} />
         {ready ? (
           <button type="button" className={`ws-btn is-wide${hasFix ? '' : ' is-primary'}`} disabled={busy || !article.blocks.length} onClick={() => act('zhuque/detect')}>
