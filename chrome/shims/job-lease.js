@@ -82,6 +82,9 @@ globalThis.addEventListener?.('pagehide', () => {
   for (const [key, entry] of ownedKeys) release(key, entry.ownerId, entry.jobId)
 })
 
+/** Whether this page currently holds a live job lease (drives the beforeunload prompt). Not part of src/job-lease.js. */
+export const holdsActiveJobLease = () => ownedKeys.size > 0
+
 export function readActiveJobLeaseSync(storeRoot, articleId, scope, excludeOwnerId = null) {
   if (!storeRoot || !articleId || !scope) return null
   const record = readOrReclaim(leaseKey(storeRoot, articleId, scope))

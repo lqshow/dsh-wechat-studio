@@ -53,7 +53,7 @@ export function getApiTransport() {
 }
 
 export function setHostKind(kind) {
-  hostKind = kind === 'antigravity' ? 'antigravity' : 'dsh'
+  hostKind = kind === 'antigravity' || kind === 'chrome' ? kind : 'dsh'
 }
 
 export function getHostKind() {

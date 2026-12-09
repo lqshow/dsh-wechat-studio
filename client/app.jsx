@@ -17,6 +17,8 @@ import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCur
 import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
 import { AgyModelDialog } from './agy-model-dialog.jsx'
+import { ChromeModelDialog } from './chrome-model-dialog.jsx'
+import { parsePermissionError } from './chrome-model-dialog-model.js'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { COVER_SQUARE_PRESETS, coverSquareFocusLabel, coverSquareFocusOf, coverSquareObjectPosition, deriveDigest, MAX_DIGEST, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
@@ -79,6 +81,7 @@ const ICONS = {
   info: 'M8 14a6 6 0 100-12 6 6 0 000 12zM8 7.5v3.5M8 5.2h.01',
   globe: 'M8 14a6 6 0 100-12 6 6 0 000 12zM2.2 8h11.6M8 2a9 9 0 010 12M8 2a9 9 0 000 12',
   model: 'M8 2L13.5 8 8 14 2.5 8zM8 5.2L10.8 8 8 10.8 5.2 8z',
+  openTab: 'M2.5 3.5h11v10h-11zM6.5 10.5l4-4M7.5 6.5h3v3',
 }
 
 export function Icon({ name, size = 16 }) {
@@ -2304,7 +2307,8 @@ function LayoutView({ article, brand, mp }) {
   const frame = React.useRef(null)
   React.useEffect(() => { setPreviewMode('article'); setInfo(null); setPicked(null) }, [article.id])
   const showFrame = Boolean(layout?.html) && !layout.loading && !layout.error
-  const legacy = showFrame && !layout.html.includes('window.studioLayout=')
+  // Chrome 的 CSP 转换把 window.studioLayout= 挪进了外置 layout-preview.js，不能据此判旧版
+  const legacy = showFrame && getHostKind() !== 'chrome' && !layout.html.includes('window.studioLayout=')
   const readInfo = () => {
     try {
       const bridge = frame.current?.contentWindow?.studioLayout
@@ -4264,7 +4268,9 @@ function ReimportDialog({ article }) {
 }
 
 function ModelDialog({ initialSlot = 'default' } = {}) {
-  return getHostKind() === 'antigravity' ? <AgyModelDialog /> : <DshModelDialog initialSlot={initialSlot} />
+  const kind = getHostKind()
+  if (kind === 'chrome') return <ChromeModelDialog initialSlot={initialSlot} />
+  return kind === 'antigravity' ? <AgyModelDialog /> : <DshModelDialog initialSlot={initialSlot} />
 }
 
 function AntigravityCollabDialog({ req }) {
@@ -4465,7 +4471,9 @@ function Empty({ model }) {
         <button type="button" className="ws-btn is-primary is-big" onClick={() => setState({ dialog: 'new' })}><Icon name="plus" />新建文章</button>
       </div>
       {model ? null : (
-        getHostKind() === 'antigravity'
+        getHostKind() === 'chrome'
+          ? <p className="ws-warn">还没有可用的文本模型。不填 Key 也能先体验排版与一键复制；写稿和改稿前，请在 <button type="button" className="ws-link" onClick={() => setState({ dialog: 'model' })}>AI 模型 → 服务商与密钥</button> 里添加一个服务商。</p>
+          : getHostKind() === 'antigravity'
           ? <p className="ws-muted ws-small">当前使用 Antigravity 对话协作模式（零额外 Key）；如需面板内直连流式生成，可在右上角「Antigravity 对话」中配置自有 API Key。</p>
           : <p className="ws-warn">还没有可用的模型。先在 DeepSeek Harness 里配置好模型，写稿和改稿才能用。</p>
       )}
@@ -4535,6 +4543,11 @@ function Rail({ module }) {
         <span>模型</span>
         {model?.warn ? <i className="ws-update-dot is-bad" aria-hidden="true" /> : null}
       </button>
+      {getHostKind() === 'chrome' && hostBridge?.surface === 'sidepanel' ? (
+        <button type="button" title="在新标签页全屏打开工作台" onClick={() => void hostBridge.openFullTab()}>
+          <Icon name="openTab" size={19} /><span>新标签页打开</span>
+        </button>
+      ) : null}
       <button type="button" title={update ? `发现新版本 v${update.latest}` : '设置'} onClick={() => setState({ dialog: 'settings' })}>
         <Icon name="gear" size={20} /><span>设置</span>{update ? <i className="ws-update-dot" aria-hidden="true" /> : null}
       </button>
@@ -5302,6 +5315,44 @@ function DraftHome({ data }) {
   )
 }
 
+// Chrome：异步返回后才出现的未授权域名（HOST_PERMISSION_REQUIRED），由用户新一次点击授权并重试。
+function ChromePermissionPrompt({ note }) {
+  const [origin, setOrigin] = React.useState(null)
+  const [busy, setBusy] = React.useState(false)
+  React.useEffect(() => {
+    const hit = note?.error ? parsePermissionError(note.text) : null
+    if (hit) setOrigin(hit.origin)
+  }, [note])
+  if (!origin) return null
+  const grant = async () => {
+    const bridge = getHostBridge()
+    const granted = bridge.requestHostPermission(origin) // 必须在点击手势内同步发起
+    setBusy(true)
+    try {
+      if (!(await granted)) {
+        toast(`未获得访问 ${origin} 的授权，相关图片或接口将无法使用。`, true)
+        return
+      }
+      setOrigin(null)
+      setState({ toast: null })
+      await bridge.retryLastRequest()
+      await refresh()
+      toast('已授权，已重试')
+    } catch (err) {
+      toast(err?.message || String(err), true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="ws-chrome-perm" role="alert">
+      <span>需要授权访问 <code>{origin}</code> 才能继续。</span>
+      <button type="button" className="ws-btn is-primary" disabled={busy} onClick={() => void grant()}>{busy ? '正在重试…' : '授权访问该域名并重试'}</button>
+      <button type="button" className="ws-icon-btn" aria-label="关闭提示" disabled={busy} onClick={() => setOrigin(null)}>×</button>
+    </div>
+  )
+}
+
 export function Studio({ onOpenPlugin }) {
   const data = useStudio(s => s.data)
   const error = useStudio(s => s.error)
@@ -5378,6 +5429,7 @@ export function Studio({ onOpenPlugin }) {
       {manualCopy != null ? <ManualCopyDialog text={manualCopy} /> : null}
       {colophonModal && data ? <ColophonSlipModal req={colophonModal} data={data} /> : null}
       <QuickCaptureModal />
+      {getHostKind() === 'chrome' ? <ChromePermissionPrompt note={note} /> : null}
       {toastMounted && toastItem ? (
         <div key={toastItem.at} className={`ws-toast ${toastItem.error ? 'is-error' : ''}${toastClosing ? ' is-closing' : ''}`} role="status">
           {toastItem.text}
