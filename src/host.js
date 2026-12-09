@@ -932,7 +932,7 @@ function startImageImport(deps, article, urls) {
       error = await transferFeishuImages(urls, imageHost(settings), (url, result) => {
         progress.done++
         if (result) replacements.set(url, result)
-      }, fetchImpl)
+      }, fetchImpl, { articleId: article.id })
     } catch (err) {
       error = err.message
     }
@@ -1430,7 +1430,7 @@ export async function route(deps, req, res) {
     if (article.archivedAt) return json(res, 409, { error: '归档稿件不能上传图片，请先恢复。' })
     const image = await readBuffer(req, MAX_LOCAL_IMAGE)
     const settings = await readSettings(store.root)
-    const publicUrl = await uploadLocalImage(image, imageHost(settings), deps.fetchImpl)
+    const publicUrl = await uploadLocalImage(image, imageHost(settings), deps.fetchImpl, { articleId: article.id })
     return json(res, 200, { url: publicUrl })
   }
 
@@ -2853,7 +2853,7 @@ export async function route(deps, req, res) {
             uploadedUrl = note.image.cloudinaryUrl
           } else {
             const { buffer } = await readPrepAsset(store.root, note.image.assetId, note.image.ext)
-            uploadedUrl = await uploadLocalImage(buffer, host, deps.fetchImpl)
+            uploadedUrl = await uploadLocalImage(buffer, host, deps.fetchImpl, { articleId: article.id })
             await prepStore.update(state => {
               const target = state.notes.find(n => n.id === note.id)
               if (target?.image) {

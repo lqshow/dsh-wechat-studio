@@ -111,7 +111,7 @@ async function applyBody(deps, asset, root) {
   if (!article) throw conflict('图片所属文章不存在或已归档。')
   const { block, src } = bodySource(article, root.blockId, root.index)
   const expectedText = block.text
-  const newUrl = await uploadLocalImage(await readLibraryFile(deps.store.root, asset.id, asset.format), cloudinary, deps.fetchImpl)
+  const newUrl = await uploadLocalImage(await readLibraryFile(deps.store.root, asset.id, asset.format), cloudinary, deps.fetchImpl, { articleId: article.id })
   await deps.store.update(next => {
     const current = next.articles.find(item => item.id === root.articleId)
     const live = current?.blocks.find(item => item.id === root.blockId)

@@ -12,6 +12,7 @@ import {
   countFixedLines,
   coverProviderMode,
   describeCoverSelectionStatus,
+  describeImageHostStatus,
   firstDisplayChar,
   groupCoverProviders,
   parsePreflightTerms,
@@ -434,7 +435,7 @@ export function SettingsDialog({ onOpenPlugin }) {
       ready: readiness.byPage.cover,
       statusBadge: coverStatusBadge,
     },
-    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary 或 Cloudflare R2，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, ...hostLink },
+    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary 或 Cloudflare R2，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, statusBadge: describeImageHostStatus(settings, imageHost), ...hostLink },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
@@ -1520,19 +1521,6 @@ export function SettingsDialog({ onOpenPlugin }) {
                       </button>
                     ))}
                   </SlidingTabs>
-                  {(() => {
-                    // 只按已保存的设置说明实际生效的图床；未保存的切换另起一句
-                    const names = { cloudinary: 'Cloudinary', r2: 'Cloudflare R2' }
-                    const saved = settings.imageHost === 'r2' ? 'r2' : 'cloudinary'
-                    const ready = Boolean(readiness.byPage.storage)
-                    return (
-                      <p className="ws-st-note">
-                        <i className={`ws-md-dot ${ready ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
-                        {ready ? `当前生效：${names[saved]}` : `当前未生效：${names[saved]} 配置不完整，上传会失败`}
-                        {hostValue !== saved ? `。保存后将切换为 ${names[hostValue]}` : null}
-                      </p>
-                    )
-                  })()}
                 </div>
               </div>
               {hostValue === 'r2' ? (

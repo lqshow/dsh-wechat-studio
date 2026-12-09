@@ -8,6 +8,7 @@ import {
   countFixedLines,
   coverProviderMode,
   describeCoverSelectionStatus,
+  describeImageHostStatus,
   firstDisplayChar,
   groupCoverProviders,
   highlightModelText,
@@ -390,4 +391,13 @@ test('describeCoverSelectionStatus: clearly distinguishes active saved model vs 
     describeCoverSelectionStatus({ ...minimaxSaved, coverProvider: 'chatgpt-sub' }, { providerId: 'chatgpt-sub' }),
     { tone: 'muted', label: '当前选中：ChatGPT 订阅 · GPT Image 2.6 Flare · 未登录' },
   )
+})
+
+test('describeImageHostStatus: 右上角显示当前生效的图床，切换未保存显示保存后生效', () => {
+  const cloud = { ...BASE_SETTINGS, imageHost: 'cloudinary', cloudinary: { cloudName: 'demo', apiKey: 'k', apiSecretSet: true } }
+  assert.deepEqual(describeImageHostStatus(cloud, null), { tone: 'ok', label: '当前生效：Cloudinary' })
+  assert.deepEqual(describeImageHostStatus(cloud, 'r2'), { tone: 'pending', label: '保存后生效：Cloudflare R2' })
+  const r2 = { ...cloud, imageHost: 'r2', r2: { accountId: 'a', accessKeyId: 'k', bucket: 'b', publicBaseUrl: 'https://x', secretAccessKeySet: true } }
+  assert.deepEqual(describeImageHostStatus(r2, 'r2'), { tone: 'ok', label: '当前生效：Cloudflare R2' })
+  assert.deepEqual(describeImageHostStatus({ ...r2, r2: { ...r2.r2, bucket: '' } }), { tone: 'muted', label: '当前选中：Cloudflare R2 · 待完善' })
 })

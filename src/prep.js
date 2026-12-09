@@ -1455,7 +1455,7 @@ export async function transferPromotedArticleImages({
         } else {
           failed += 1
         }
-      }, fetchImpl)
+      }, fetchImpl, { articleId })
     } catch (err) {
       feishuError = err.message
       failed += Math.max(0, uniqueFeishu.length - feishuHandled)
@@ -1495,7 +1495,7 @@ export async function transferPromotedArticleImages({
       }
       try {
         const { buffer } = await readPrepAsset(store.root, assetId, ext)
-        const publicUrl = await uploadLocalImage(buffer, cloudinary, fetchImpl)
+        const publicUrl = await uploadLocalImage(buffer, cloudinary, fetchImpl, { articleId })
         uploaded += 1
         prepUrlByAssetId.set(assetId, publicUrl)
         newlyUploadedByAssetId.set(assetId, publicUrl)

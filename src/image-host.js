@@ -15,5 +15,6 @@ export function imageHost(settings) {
 const mod = host => (host?.kind === 'r2' ? r2 : cloudinary)
 
 export const uploadInlineImage = (image, host, ids, fetchImpl) => mod(host).uploadInlineImage(image, host?.config, ids, fetchImpl)
-export const uploadLocalImage = (image, host, fetchImpl) => mod(host).uploadLocalImage(image, host?.config, fetchImpl)
-export const transferFeishuImages = (urls, host, progress, fetchImpl) => mod(host).transferFeishuImages(urls, host?.config, progress, fetchImpl)
+// scope.articleId 决定 R2 目录；Cloudinary 忽略它
+export const uploadLocalImage = (image, host, fetchImpl, scope) => mod(host).uploadLocalImage(image, host?.config, fetchImpl, scope)
+export const transferFeishuImages = (urls, host, progress, fetchImpl, scope) => mod(host).transferFeishuImages(urls, host?.config, progress, fetchImpl, scope)

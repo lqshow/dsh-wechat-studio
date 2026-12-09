@@ -27,13 +27,13 @@ function expectedAuth(url, init) {
   return `AWS4-HMAC-SHA256 Credential=r2-key/${scope}, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=${sig}`
 }
 
-test('本地图片按内容命名 PUT 到 R2，签名正确，返回公开域名地址', async () => {
+test('本地图片放进文章 ID 目录，按内容命名，签名正确，返回公开域名地址', async () => {
   let seen
   const url = await uploadLocalImage(PNG, CONFIG, async (target, init) => {
     seen = { target, init }
     return new Response(null, { status: 200 })
-  })
-  const key = `dsh-wechat-studio/local-${sha(PNG)}.png`
+  }, { articleId: 'a_mxg8m7aahau' })
+  const key = `dsh-wechat-studio/a_mxg8m7aahau/local-${sha(PNG)}.png`
   assert.equal(url, `https://img.example.com/${key}`)
   assert.equal(seen.target, `https://${CONFIG.accountId}.r2.cloudflarestorage.com/wechat-images/${key}`)
   assert.equal(seen.init.method, 'PUT')
@@ -49,7 +49,13 @@ test('插图按文章和素材 id 命名，重传覆盖同一对象', async () =
   await uploadInlineImage(PNG, CONFIG, { articleId: 'a', assetId: 'x' }, fetchImpl)
   await uploadInlineImage(PNG, CONFIG, { articleId: 'a', assetId: 'x' }, fetchImpl)
   assert.equal(targets[0], targets[1])
-  assert.ok(targets[0].endsWith(`/inline-${sha('a:x')}.png`))
+  assert.ok(targets[0].endsWith(`/dsh-wechat-studio/a/inline-${sha('a:x')}.png`))
+})
+
+test('不属于文章的图片放 shared/，非法文章 ID 拒绝', async () => {
+  const ok = async () => new Response(null, { status: 200 })
+  assert.ok((await uploadLocalImage(PNG, CONFIG, ok)).startsWith('https://img.example.com/dsh-wechat-studio/shared/local-'))
+  await assert.rejects(uploadLocalImage(PNG, CONFIG, ok, { articleId: '../x' }), /文章 ID 无效/)
 })
 
 test('R2 鉴权失败和未配置给出明确报错', async () => {
@@ -65,8 +71,8 @@ test('飞书图片先下载再上传，单张失败不影响其余', async () =>
     if (target === 'https://feishu/bad') return new Response('nope', { status: 404 })
     assert.equal(init.method, 'PUT')
     return new Response(null, { status: 200 })
-  })
-  assert.equal(done.get(urls[0]), `https://img.example.com/dsh-wechat-studio/feishu-${sha(urls[0])}.png`)
+  }, { articleId: 'a_1' })
+  assert.equal(done.get(urls[0]), `https://img.example.com/dsh-wechat-studio/a_1/feishu-${sha(urls[0])}.png`)
   assert.equal(done.get(urls[1]), undefined)
   assert.match(error, /第 2 张.*HTTP 404/)
 })

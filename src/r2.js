@@ -9,6 +9,12 @@ export function r2Ready(config) {
   return Boolean(config?.accountId && config.accessKeyId && config.secretAccessKey && config.bucket && config.publicBaseUrl)
 }
 
+// 一篇文章一个目录，目录名就是文章 ID；不属于文章的图片（如人物参考照）放 shared/
+function objectKey(articleId, name) {
+  if (articleId != null && !/^[A-Za-z0-9_-]{1,80}$/.test(articleId)) throw fail('文章 ID 无效，无法确定 R2 目录。', 400)
+  return `dsh-wechat-studio/${articleId ?? 'shared'}/${name}`
+}
+
 function requireConfig(config, action) {
   if (!r2Ready(config)) throw fail(`请先在设置中配置 R2，再${action}。`, 400)
 }
@@ -52,20 +58,20 @@ export async function uploadInlineImage(image, config, { articleId, assetId }, f
   if (!Buffer.isBuffer(image) || image.toString('hex', 0, 8) !== '89504e470d0a1a0a') {
     throw fail('本机插图文件无效，请重新生成后再试。', 400)
   }
-  const key = `dsh-wechat-studio/inline-${sha256(`${articleId}:${assetId}`)}.png`
+  const key = objectKey(articleId, `inline-${sha256(`${articleId}:${assetId}`)}.png`)
   return put(image, key, 'image/png', config, fetchImpl)
 }
 
-export async function uploadLocalImage(image, config, fetchImpl = fetch) {
+export async function uploadLocalImage(image, config, fetchImpl = fetch, { articleId } = {}) {
   requireConfig(config, '上传本地图片')
   if (!Buffer.isBuffer(image) || image.length > MAX_LOCAL_IMAGE) throw fail('本地图片不能超过 10 MB。', 400)
   const format = detectImageFormat(image)
   if (!format) throw fail('请选择 PNG、JPEG、GIF 或 WebP 图片。', 400)
-  return put(image, `dsh-wechat-studio/local-${sha256(image)}.${format.ext}`, format.mimeType, config, fetchImpl)
+  return put(image, objectKey(articleId, `local-${sha256(image)}.${format.ext}`), format.mimeType, config, fetchImpl)
 }
 
 // R2 不会替我们拉远程图，只能先下载飞书图片再上传。
-async function transferOne(url, config, fetchImpl) {
+async function transferOne(url, config, fetchImpl, articleId) {
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(20_000) })
   if (!res.ok) {
     await res.body?.cancel().catch(() => {})
@@ -80,10 +86,10 @@ async function transferOne(url, config, fetchImpl) {
   if (image.length > MAX_LOCAL_IMAGE) throw fail('飞书图片超过 10 MB，无法转存。')
   const format = detectImageFormat(image)
   if (!format) throw fail('飞书返回的不是可识别的图片，请重新复制 Markdown 后再试。')
-  return put(image, `dsh-wechat-studio/feishu-${sha256(url)}.${format.ext}`, format.mimeType, config, fetchImpl)
+  return put(image, objectKey(articleId, `feishu-${sha256(url)}.${format.ext}`), format.mimeType, config, fetchImpl)
 }
 
-export async function transferFeishuImages(urls, config, progress, fetchImpl = fetch) {
+export async function transferFeishuImages(urls, config, progress, fetchImpl = fetch, { articleId } = {}) {
   requireConfig(config, '重试图片转存')
   let next = 0
   const failures = []
@@ -92,7 +98,7 @@ export async function transferFeishuImages(urls, config, progress, fetchImpl = f
       const index = next++
       let result
       try {
-        result = await transferOne(urls[index], config, fetchImpl)
+        result = await transferOne(urls[index], config, fetchImpl, articleId)
       } catch (error) {
         failures.push({ index, detail: error.status === 502 ? error.message : '连接飞书或 R2 失败或超时，请重试。' })
       }

@@ -92,6 +92,23 @@ export function describeCoverSelectionStatus(settings, {
   return { tone: 'muted', label: `当前选中：${target} · ${missingLabel}` }
 }
 
+const IMAGE_HOST_NAMES = { cloudinary: 'Cloudinary', r2: 'Cloudflare R2' }
+
+/**
+ * 图床页右上角状态：已保存且配齐为「当前生效」，切换未保存为「保存后生效」，否则提示待完善。
+ * @param {object} settings - 公开设置。
+ * @param {'cloudinary'|'r2'|null} hostId - 页面上选中的图床，null 表示未改动。
+ */
+export function describeImageHostStatus(settings, hostId = null) {
+  if (!settings) return { tone: 'muted', label: '' }
+  const saved = settings.imageHost === 'r2' ? 'r2' : 'cloudinary'
+  const active = hostId ?? saved
+  const name = IMAGE_HOST_NAMES[active]
+  if (active !== saved) return { tone: 'pending', label: `保存后生效：${name}` }
+  if (computeReadinessSummary(settings).byPage.storage) return { tone: 'ok', label: `当前生效：${name}` }
+  return { tone: 'muted', label: `当前选中：${name} · 待完善` }
+}
+
 export function parsePreflightTerms(text) {
   return cleanPreflightWords(String(text || '').split('\n')) ?? []
 }
