@@ -3728,7 +3728,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
   const retestCount = article.blocks.filter(block => block.check?.status === 'fixed').length
   const verdict = flagCount ? `${flagCount} 段待处理` : retestCount ? `${retestCount} 段待复测` : !zhuque.round ? '还没检测' : '这一轮都通过了'
   const hasFix = Boolean(article.fixPlan?.count)
-  const progress = qualityProgress(zhuque, { remaining: flagCount })
+  const progress = qualityProgress(zhuque)
   const drop = event => {
     event.preventDefault()
     setOver(false)

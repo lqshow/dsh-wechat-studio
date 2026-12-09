@@ -176,6 +176,14 @@ test('朱雀第二轮留下上一轮摘要，数出修好的段', () => {
   assert.equal(article.zhuque.recovered, 2, '改过待复测的和仍是标红的，这轮通过都算修好')
 })
 
+test('手动改过的标红段（check 被清掉），这轮通过也算修好', () => {
+  const article = createArticle({ markdown: MD })
+  markBlocks(article, { segments: [{ block: 1, score: 0.93 }, { block: 4, score: 0.8 }] })
+  article.blocks[0].check = null
+  markBlocks(article, { segments: [] })
+  assert.equal(article.zhuque.recovered, 2)
+})
+
 test('没对上的段不算修好', () => {
   const article = createArticle({ markdown: MD })
   markBlocks(article, { segments: [{ block: 1, score: 0.93 }] }, 'api')
