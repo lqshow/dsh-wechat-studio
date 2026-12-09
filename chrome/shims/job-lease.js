@@ -1,6 +1,9 @@
 // Browser stand-in for src/job-lease.js: the same synchronous API, backed by localStorage so the
 // studio tab and the side panel (same extension origin) see and exclude each other's jobs.
 const HEARTBEAT_MS = 15_000
+// Another page's lease stays live this long after its last heartbeat (src/job-lease.js REMOTE_HOST_TTL_MS):
+// background tabs throttle timers, and pagehide already releases leases of closed pages.
+const REMOTE_TTL_MS = 90_000
 const PREFIX = 'ws-lease:'
 const ID_SAFE_RE = /^[A-Za-z0-9_.:-]{1,120}$/
 const PAGE_ID = globalThis.crypto.randomUUID()
@@ -40,13 +43,16 @@ function readRecord(key) {
 function isLeaseLive(record) {
   if (!record || typeof record !== 'object' || !record.ownerId) return false
   if (record.pageId === PAGE_ID) return liveOwners.has(record.ownerId)
-  return Date.now() - Number(record.heartbeatAt || 0) <= Number(record.staleMs || HEARTBEAT_MS)
+  return Date.now() - Number(record.heartbeatAt || 0) <= REMOTE_TTL_MS
 }
 
 function readOrReclaim(key) {
+  const raw = leaseStorage().getItem(key)
+  if (raw === null) return null
   const record = readRecord(key)
   if (isLeaseLive(record)) return record
-  if (leaseStorage().getItem(key) !== null) leaseStorage().removeItem(key)
+  // Re-check right before removing so a lease another page just wrote is never deleted.
+  if (leaseStorage().getItem(key) === raw) leaseStorage().removeItem(key)
   return null
 }
 
@@ -104,11 +110,11 @@ export function acquireJobLeaseSync(storeRoot, articleId, scope, {
   label = '后台任务',
   kind = scope,
   jobId = globalThis.crypto.randomUUID(),
-  heartbeatMs = HEARTBEAT_MS / 3,
+  heartbeatMs = HEARTBEAT_MS,
 } = {}) {
   const key = leaseKey(storeRoot, articleId, scope)
   const effectiveOwner = ownerId || createJobOwner()
-  const intervalMs = Math.max(50, Number(heartbeatMs) || HEARTBEAT_MS / 3)
+  const intervalMs = Math.max(50, Number(heartbeatMs) || HEARTBEAT_MS)
   const busy = active => Object.assign(new Error(busyLeaseMessage(active, label)), {
     status: 409, code: 'CROSS_HOST_JOB_BUSY', activeLease: active,
   })
@@ -118,7 +124,6 @@ export function acquireJobLeaseSync(storeRoot, articleId, scope, {
     articleId, scope, kind, jobId, label, host,
     ownerId: effectiveOwner, pageId: PAGE_ID,
     startedAt: new Date().toISOString(), heartbeatAt: Date.now(),
-    staleMs: Math.max(HEARTBEAT_MS, intervalMs * 3),
   }
   leaseStorage().setItem(key, JSON.stringify(record))
   // No cross-page CAS in localStorage: read back and treat a different writer as the winner.

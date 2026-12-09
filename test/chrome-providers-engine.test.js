@@ -1,11 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { register } from 'node:module'
+import { applyDefine, installChromeNodeLoader } from './helpers/chrome-node-loader.mjs'
 
-// src/ must resolve its Node builtins to chrome/shims (as the extension bundle does), so register the
+// src/ must resolve its Node builtins to chrome/shims (as the extension bundle does), so install the
 // alias loader first and import everything that touches src/ dynamically afterwards.
-register('./helpers/chrome-node-loader.mjs', import.meta.url)
+await installChromeNodeLoader()
+// Give the lease shim a window-like pagehide target, as in an extension page.
+const pageEvents = new EventTarget()
+globalThis.addEventListener = pageEvents.addEventListener.bind(pageEvents)
 const { createMemoryIdbBackend, createVfs, setDefaultVfs } = await import('../chrome/vfs.js')
 // src/host.js reads the bundled package.json while loading, like the extension build.
 setDefaultVfs(createVfs({
@@ -17,7 +20,10 @@ const { createChromeCtx } = await import('../chrome/llm-adapter.js')
 const { createChromeFetch } = await import('../chrome/fetch-adapter.js')
 const { createChromeEngine, seedOnboardingArticleOnce } = await import('../chrome/engine.js')
 const lease = await import('../chrome/shims/job-lease.js')
-const { listModels, modelInfo, setModelOverride, setModelSlotOverrides } = await import('../src/ai.js')
+const { COVER_SKILL_DIR, listModels, loadSkill, modelInfo, setModelOverride, setModelSlotOverrides } = await import('../src/ai.js')
+delete globalThis.addEventListener
+const { join, dirname } = await import('../chrome/shims/path.js')
+const { fileURLToPath } = await import('../chrome/shims/url.js')
 
 function makeMemoryStorage() {
   const map = new Map()
@@ -153,4 +159,77 @@ test('createChromeEngine: runs state, article creation, and layout transform in-
   assert.equal(created.articles.length, 1)
   const layout = await engine.transport(`layout?id=${encodeURIComponent(created.current.id)}`)
   assert.match(layout.html, /<!--csp-ok-->$/)
+  // articles/new started a background titles job; let it settle before later tests swap the default VFS.
+  while ((await engine.transport('state')).current?.job) await new Promise(resolve => setTimeout(resolve, 5))
+})
+
+function leaseStorage() {
+  const map = new Map()
+  return { map, getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k), key: i => [...map.keys()][i] ?? null, get length() { return map.size } }
+}
+
+test('chrome job-lease shim: reclaims another page\'s stale lease but keeps a recently heartbeating one', () => {
+  const storage = leaseStorage()
+  lease.setLeaseStorage(storage)
+  const forge = (articleId, ageMs) => storage.setItem(`ws-lease:/workspace:${articleId}:cover`, JSON.stringify({
+    articleId, scope: 'cover', jobId: `job-${articleId}`, label: '生成封面', host: 'chrome',
+    ownerId: 'other-owner', pageId: 'other-page', heartbeatAt: Date.now() - ageMs,
+  }))
+  forge('stale', 100_000)
+  assert.equal(lease.readActiveJobLeaseSync('/workspace', 'stale', 'cover'), null)
+  assert.equal(storage.getItem('ws-lease:/workspace:stale:cover'), null)
+
+  forge('fresh', 30_000) // a throttled background tab can miss several heartbeats
+  assert.equal(lease.readActiveJobLeaseSync('/workspace', 'fresh', 'cover')?.ownerId, 'other-owner')
+  const owner = lease.createJobOwner()
+  assert.throws(() => lease.acquireJobLeaseSync('/workspace', 'fresh', 'cover', { ownerId: owner, host: 'chrome', label: '生成封面' }), /另一个窗口/)
+  lease.disposeJobOwner(owner)
+})
+
+test('chrome job-lease shim: pagehide releases this page\'s leases', () => {
+  const storage = leaseStorage()
+  lease.setLeaseStorage(storage)
+  const owner = lease.createJobOwner()
+  lease.acquireJobLeaseSync('/workspace', 'a2', 'cover', { ownerId: owner, host: 'chrome', label: '生成封面' })
+  assert.equal(storage.length, 1)
+  pageEvents.dispatchEvent(new Event('pagehide'))
+  assert.equal(storage.length, 0)
+  lease.disposeJobOwner(owner)
+})
+
+test('CHROME_DEFINE: bundled skill dirs in src/ai.js, src/insights.js and src/writing-style.js resolve to /bundled/skills', async () => {
+  assert.equal(COVER_SKILL_DIR, '/bundled/skills/linyuebanzi-cover-banner')
+  setDefaultVfs(createVfs({ backend: createMemoryIdbBackend(), bundledFiles: { '/bundled/skills/writer.md': '---\nx: 1\n---\n# bundled writer' } }))
+  assert.equal(await loadSkill('writer'), '# bundled writer')
+  for (const [file, name] of [['insights.js', 'BUNDLED'], ['writing-style.js', 'BUNDLED_SKILLS']]) {
+    const source = applyDefine(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'))
+    const expr = source.match(new RegExp(`const ${name} = (.+)`))[1]
+    assert.equal(new Function('join', 'dirname', 'fileURLToPath', `return ${expr}`)(join, dirname, fileURLToPath), '/bundled/skills', file)
+  }
+})
+
+async function freshEngine() {
+  const vfs = createVfs({ backend: createMemoryIdbBackend() })
+  setDefaultVfs(vfs)
+  return createChromeEngine({ vfs, providerStore: createProviderStore(makeMemoryStorage()) })
+}
+
+test('createChromeEngine: transport rejects with AbortError like fetch', async () => {
+  const engine = await freshEngine()
+  await assert.rejects(() => engine.transport('state', { signal: AbortSignal.abort() }), { name: 'AbortError' })
+  const controller = new AbortController()
+  const pending = engine.transport('state', { signal: controller.signal })
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+})
+
+test('createChromeEngine: seedOnboarding creates the sample as the current article once', async () => {
+  const engine = await freshEngine()
+  const storage = makeMemoryStorage()
+  assert.equal(await engine.seedOnboarding(storage), true)
+  const state = await engine.transport('state')
+  assert.equal(state.articles.length, 1)
+  assert.equal(state.current.id, state.articles[0].id)
+  assert.equal(await engine.seedOnboarding(storage), false)
+  assert.equal((await engine.transport('state')).articles.length, 1)
 })

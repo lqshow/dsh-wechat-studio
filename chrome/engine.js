@@ -106,8 +106,15 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
       async *[Symbol.asyncIterator]() { yield* chunks },
     }
     const res = createResponse()
-    options.signal?.addEventListener('abort', () => res.close(), { once: true })
-    await handler(req, res)
+    // Like fetch: an aborted request rejects with AbortError at once; the handler may finish unseen.
+    const { signal } = options
+    const abortError = () => new DOMException('Aborted', 'AbortError')
+    if (signal?.aborted) throw abortError()
+    const aborted = new Promise((_, reject) => signal?.addEventListener('abort', () => {
+      res.close()
+      reject(abortError())
+    }, { once: true }))
+    await Promise.race([handler(req, res), aborted])
     let body = null
     try {
       body = JSON.parse(res.text())
@@ -135,7 +142,14 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
     fetchModels: idOrDraft => providerStore.fetchModels(idOrDraft, chromeFetch),
     testConnection: idOrDraft => providerStore.testConnection(idOrDraft, chromeFetch),
   }
-  return { transport, handler, ctx, store, prepStore, invalidateCaches, hostBridge: { providers } }
+  // Seeds through the real handler, so the sample article also becomes the current one.
+  const seedOnboarding = storageArea => seedOnboardingArticleOnce({
+    read: () => transport('state'),
+    create: input => transport('articles/new', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    }),
+  }, storageArea)
+  return { transport, handler, ctx, store, prepStore, invalidateCaches, seedOnboarding, hostBridge: { providers } }
 }
 
 let onboardingChain = Promise.resolve()
