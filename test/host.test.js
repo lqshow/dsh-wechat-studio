@@ -163,6 +163,28 @@ test('朱雀结果落到段落：标红、通过、噪声带和「越改越差�
   assert.equal(article.zhuque.round, 2)
 })
 
+test('朱雀第二轮留下上一轮摘要，数出修好的段', () => {
+  const article = createArticle({ markdown: MD })
+  const first = markBlocks(article, { overall: { human: 52, suspect: 40, ai: 8 }, segments: [{ block: 1, score: 0.93 }, { block: 4, score: 0.8 }] })
+  assert.equal(first.flagged, 2)
+  assert.equal(article.zhuque.previous, null)
+  assert.equal(article.zhuque.recovered, 0)
+
+  article.blocks[0].check = { ...article.blocks[0].check, status: 'fixed' }
+  markBlocks(article, { overall: { human: 68, suspect: 30, ai: 2 }, segments: [] })
+  assert.deepEqual(article.zhuque.previous, { round: 1, overall: { human: 52, suspect: 40, ai: 8 }, source: 'pdf', flagged: 2 })
+  assert.equal(article.zhuque.recovered, 2, '改过待复测的和仍是标红的，这轮通过都算修好')
+})
+
+test('没对上的段不算修好', () => {
+  const article = createArticle({ markdown: MD })
+  markBlocks(article, { segments: [{ block: 1, score: 0.93 }] }, 'api')
+  markBlocks(article, { segments: [], covered: new Set() }, 'api')
+  assert.equal(article.blocks[0].check, null)
+  assert.equal(article.zhuque.recovered, 0)
+  assert.equal(article.zhuque.previous.source, 'api')
+})
+
 test('排版脚本能跑，检测文本去掉了记号和固定句', async () => {
   const { html, report } = await renderLayout(MD, { style: 'neo', theme: 'navy' })
   assert.match(html, /<html/i)
