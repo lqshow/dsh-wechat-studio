@@ -553,7 +553,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
   const h2Stats = sectionSubtitleStats(article)
   const generatingSubtitles = job?.kind === 'subtitles' || pending === 'headings/subtitles'
   const sStatus = subtitleStatus({ total: h2Stats.total, withSubtitle: h2Stats.withSubtitle, generating: generatingSubtitles })
-  const imageFrame = article.imageFrame ?? 'tab'
+  const imageFrame = article.imageFrame ?? 'window'
   const endMark = article.endMark ?? 'horizon'
   const paletteName = info?.palettes.find(item => item.id === info.theme)?.name
   const savedColor = article.layoutPreferences?.color ?? null
@@ -735,7 +735,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
               onPick={id => act('banner/style', { style: id })} />
           </Section>
           <Section title="配图框">
-            <ChoiceGrid label="配图框" cols={2} value={imageFrame} disabled={pending === 'layout/image-frame'} tooltip={tooltip}
+            <ChoiceGrid label="配图框" cols={3} value={imageFrame} disabled={pending === 'layout/image-frame'} tooltip={tooltip}
               items={IMAGE_FRAME_STYLES.map(item => ({ id: item.id, name: item.id === 'default' ? '跟随风格' : item.name, title: item.desc }))}
               onPick={id => void act('layout/image-frame', { id: article.id, style: id })} />
           </Section>

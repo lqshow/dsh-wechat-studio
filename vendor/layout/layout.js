@@ -7,7 +7,7 @@ import { DEFAULT_GALLERY_LABEL, galleryColors, isGalleryOpening, parseGalleryBlo
 import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.js'
 import { deriveCustomTheme } from '../../src/custom-theme.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
-import { normalizeImageFrame, renderTabImageHtml } from '../../src/image-frame.js'
+import { normalizeImageFrame, renderImageFrameHtml } from '../../src/image-frame.js'
 
 const theme = (name, main, soft, tint, line, mark) => ({ name, main, soft, tint, line, mark })
 // 15 套配色：main 主色 / soft 浅底 / tint 色块 / line 线条 / mark 荧光笔
@@ -326,8 +326,8 @@ function callout(kind, textHtml, T) {
 const isPlainAlt = alt => ['image', 'img', '图片'].includes(alt.toLowerCase())
 
 function image(src, alt, T, imageFrame = 'default') {
-  if (imageFrame === 'tab') {
-    return renderTabImageHtml({ src, alt, theme: T, captionHtml: note => caption(esc(note), T, 10, 0) })
+  if (imageFrame !== 'default') {
+    return renderImageFrameHtml({ frame: imageFrame, src, alt, theme: T, captionHtml: note => caption(esc(note), T, 10, 0) })
   }
   const fr = {
     mag: 'border-radius:0;', min: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);',
@@ -1842,7 +1842,7 @@ function render(md, T, meta, stat = null) {
       } else {
         let altText = imageAlt(mi[1])
         let absorbedCaption = false
-        if (imageFrame === 'tab' && (!altText || isPlainAlt(altText))) {
+        if (imageFrame !== 'default' && (!altText || isPlainAlt(altText))) {
           let j = i + 1
           while (j < lines.length && !strip(lines[j])) j++
           if (j < lines.length) {

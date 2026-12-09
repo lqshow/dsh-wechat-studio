@@ -990,7 +990,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     banner: bannerView(article),
     followCard: article.followCard === true,
     endMark: normalizeEndMark(article.endMark, 'horizon'),
-    imageFrame: normalizeImageFrame(article.imageFrame, 'tab'),
+    imageFrame: normalizeImageFrame(article.imageFrame, 'window'),
     layoutPreferences: article.layoutPreferences ?? null,
     effectiveLayoutPreferences,
     derivatives: derivativesView(article),
@@ -1380,7 +1380,7 @@ export async function route(deps, req, res) {
       const studioOptions = {
         banner: bannerView(article), followCard: article.followCard === true,
         endMark: normalizeEndMark(article.endMark, 'horizon'),
-        imageFrame: normalizeImageFrame(article.imageFrame, 'tab'),
+        imageFrame: normalizeImageFrame(article.imageFrame, 'window'),
         layoutPreferences: article.layoutPreferences ?? null,
       }
       const { html, report } = await renderLayout(toMarkdown(article), {
@@ -1692,7 +1692,7 @@ export async function route(deps, req, res) {
       await store.update(state => {
         if (state.lastLayoutPreferences) article.layoutPreferences = { ...state.lastLayoutPreferences }
         if (state.lastEndMark) article.endMark = normalizeEndMark(state.lastEndMark, 'horizon')
-        if (state.lastImageFrame) article.imageFrame = normalizeImageFrame(state.lastImageFrame, 'tab')
+        if (state.lastImageFrame) article.imageFrame = normalizeImageFrame(state.lastImageFrame, 'window')
         state.articles.push(article)
         if (selection) {
           selection.set(article.id)

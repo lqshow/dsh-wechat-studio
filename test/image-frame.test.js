@@ -4,7 +4,9 @@ import {
   IMAGE_FRAME_STYLE_IDS,
   normalizeImageFrame,
   parseImageFrameAlt,
+  renderImageFrameHtml,
   renderTabImageHtml,
+  renderWindowImageHtml,
 } from '../src/image-frame.js'
 import { renderFragment, renderPage } from '../vendor/layout/layout.js'
 
@@ -34,8 +36,9 @@ test('parseImageFrameAlt 正确区分双层竖线、短标、长解读与无图�
 })
 
 test('renderTabImageHtml 在亮色、暗夜和无图注模式下输出合规内联 HTML', () => {
-  assert.deepEqual(IMAGE_FRAME_STYLE_IDS, ['default', 'tab'])
+  assert.deepEqual(IMAGE_FRAME_STYLE_IDS, ['default', 'tab', 'window'])
   assert.equal(normalizeImageFrame('TAB'), 'tab')
+  assert.equal(normalizeImageFrame('WINDOW'), 'window')
   assert.equal(normalizeImageFrame('invalid', 'default'), 'default')
 
   const dual = renderTabImageHtml({
@@ -98,4 +101,23 @@ test('renderPage / renderFragment 默认不改变既有图片黄金输出，显�
   assert.match(frag.html, /border-top:2\.5px solid #2952B6/)
   assert.match(frag.html, />libtv<\/span>/)
   assert.match(frag.html, /第一张实测图/)
+})
+
+test('renderWindowImageHtml 支持极简视窗风格、暖纸与暗夜配色及图注吸收', () => {
+  const html = renderWindowImageHtml({ src: 'a.png', alt: 'HappyWan | 内测', theme: { st: 'neo', main: '#C9643E' } })
+  assert.match(html, /data-image-frame="window"/)
+  assert.match(html, /viewBox="0 0 36 8"/)
+  assert.match(html, /HappyWan/)
+  assert.match(html, /内测/)
+  assert.match(renderWindowImageHtml({ src: 'b.png', alt: 'HappyWan', theme: { st: 'muse' } }), /#F4F1EA/)
+  assert.match(renderWindowImageHtml({ src: 'c.png', alt: 'HappyWan', theme: { st: 'dark' } }), /#161B23/)
+  assert.match(renderWindowImageHtml({ src: 'd.png', alt: 'HappyWan', theme: { st: 'noir' } }), /#C8B08A/)
+  assert.equal(renderImageFrameHtml({ frame: 'default', src: 'a.png' }), '')
+
+  const frag = renderFragment('# T\n\n![HappyWan | 内测](a.png)\n\n![image](b.png)\n\nHappyWan\n', { outro: 'false', style: 'neo', theme: 'orange', imageFrame: 'window' })
+  assert.equal((frag.html.match(/data-image-frame="window"/g) || []).length, 2)
+  assert.equal(frag.issues.filter(x => x.includes('SVG')).length, 0)
+
+  const page = renderPage('# T\n\n![HappyWan | 内测](a.png)\n', { outro: 'false', imageFrame: 'window' })
+  assert.match(page.html, /data-image-frame=\\"window\\"/)
 })
