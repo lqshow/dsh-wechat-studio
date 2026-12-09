@@ -22,7 +22,10 @@ function parseXml(xml, handlers) {
 }
 
 export async function docxToText(buffer) {
-  const parts = await readZipEntries(buffer, { maxFileBytes: 4 * 1024 * 1024, maxTotalBytes: 20 * 1024 * 1024 })
+  const parts = await readZipEntries(buffer, {
+    maxFileBytes: 4 * 1024 * 1024, maxTotalBytes: 20 * 1024 * 1024,
+    include: name => name === DOCUMENT || name === RELATIONSHIPS,
+  })
   if (!parts.has(DOCUMENT)) throw new Error('Missing Word document body')
 
   const links = new Map()

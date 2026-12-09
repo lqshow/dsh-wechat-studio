@@ -36,7 +36,7 @@ async function inflate(data, limit) {
 }
 
 export async function readZipEntries(bytes, {
-  maxEntries = 5000, maxFileBytes = MAX_FILE, maxTotalBytes = MAX_TOTAL,
+  maxEntries = 5000, maxFileBytes = MAX_FILE, maxTotalBytes = MAX_TOTAL, include,
 } = {}) {
   const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
@@ -66,7 +66,9 @@ export async function readZipEntries(bytes, {
     if (next > buf.length) throw corrupt()
     let name
     try { name = decoder.decode(buf.subarray(pos + 46, pos + 46 + nameLen)) } catch { throw corrupt() }
+    if (include && !include(name)) { pos = next; continue }
     safeName(name)
+    if (plan.some(p => p.name === name)) throw fail(`ZIP 条目重复: ${name}`)
     if (flags & 1) throw fail('不支持加密的 ZIP 条目')
     if (method !== 0 && method !== 8) throw fail('不支持的 ZIP 压缩方式')
     if (usize > maxFileBytes) throw fail('ZIP 条目超过单文件大小上限')

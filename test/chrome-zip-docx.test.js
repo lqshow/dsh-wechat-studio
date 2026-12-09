@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { deflateRawSync } from 'node:zlib'
 import { createZip } from '../client/zip.js'
-
-const enc = s => new TextEncoder().encode(s)
 import { readZipEntries } from '../chrome/zip-reader.js'
 import { docxToText } from '../chrome/shims/docx-text.js'
+
+const enc = s => new TextEncoder().encode(s)
 
 test('readZipEntries: roundtrips STORE zip from client/zip.js and DEFLATE zip entries', async () => {
   const zip = createZip([
@@ -47,7 +47,6 @@ test('chrome docxToText: extracts paragraphs and external hyperlinks from Word X
   const text = await docxToText(Buffer.from(docx))
   assert.match(text, /第一段/)
   assert.match(text, /参考链接.*https:\/\/example\.com\/a/)
-  assert.ok(deflateRawSync(Buffer.from('ok')).length > 0)
 })
 
 test('readZipEntries: inflates DEFLATE entries and enforces the limit while inflating', async () => {
@@ -67,4 +66,19 @@ test('readZipEntries: inflates DEFLATE entries and enforces the limit while infl
   assert.equal(new TextDecoder().decode((await readZipEntries(out)).get('a.txt')), 'hello hello hello')
   v.setUint32(c + 24, 5, true) // lie about size: must be caught
   await assert.rejects(() => readZipEntries(out, { maxFileBytes: 5 }), /上限|超过|损坏|无效/)
+})
+
+test('docxToText: ignores oversized or oddly named non-body entries', async () => {
+  const docXml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>'
+  const docx = createZip([
+    { name: 'word/media/big.bin', data: new Uint8Array(5 * 1024 * 1024) },
+    { name: '../odd.bin', data: new Uint8Array(1) },
+    { name: 'word/document.xml', data: enc(docXml) },
+  ])
+  assert.equal(await docxToText(Buffer.from(docx)), '正文')
+})
+
+test('readZipEntries: rejects duplicate entry names', async () => {
+  const zip = createZip([{ name: 'a.txt', data: enc('1') }, { name: 'a.txt', data: enc('2') }])
+  await assert.rejects(() => readZipEntries(zip), /重复/)
 })
