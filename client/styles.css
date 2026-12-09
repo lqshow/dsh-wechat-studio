@@ -10342,6 +10342,11 @@ body[data-ds-dark-theme] .ws-root .ws-am-cell:hover:not(:disabled):not(.is-on) {
   line-height: 18px;
   color: var(--ink2);
 }
+.ws-st-note > .ws-md-dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
 .ws-st-text-bad {
   margin: 0;
   font-size: 12px;

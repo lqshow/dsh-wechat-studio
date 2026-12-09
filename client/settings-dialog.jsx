@@ -1520,6 +1520,19 @@ export function SettingsDialog({ onOpenPlugin }) {
                       </button>
                     ))}
                   </SlidingTabs>
+                  {(() => {
+                    // 只按已保存的设置说明实际生效的图床；未保存的切换另起一句
+                    const names = { cloudinary: 'Cloudinary', r2: 'Cloudflare R2' }
+                    const saved = settings.imageHost === 'r2' ? 'r2' : 'cloudinary'
+                    const ready = Boolean(readiness.byPage.storage)
+                    return (
+                      <p className="ws-st-note">
+                        <i className={`ws-md-dot ${ready ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+                        {ready ? `当前生效：${names[saved]}` : `当前未生效：${names[saved]} 配置不完整，上传会失败`}
+                        {hostValue !== saved ? `。保存后将切换为 ${names[hostValue]}` : null}
+                      </p>
+                    )
+                  })()}
                 </div>
               </div>
               {hostValue === 'r2' ? (
