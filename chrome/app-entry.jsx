@@ -17,6 +17,7 @@ import { IMAGE_RESULT_ORIGINS } from './manifest.js'
 import { originPatternFor } from './permissions.js'
 import { CHROME_PROVIDER_PRESETS, createProviderStore } from './providers.js'
 import { holdsActiveJobLease } from './shims/job-lease.js'
+import { openStudioTab } from './studio-tab.js'
 import { waitForServiceWorkerReady } from './sw-ready.js'
 
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : ''
@@ -41,18 +42,13 @@ async function boot() {
   })
 
   const { providers } = engine.hostBridge
+  let restoring = 0 // drives the beforeunload prompt while a backup restore runs
   setHostKind('chrome')
   setApiBase('wechat-studio/')
   setApiTransport(transport)
   setHostBridge({
     surface,
-    async openFullTab() {
-      const url = chrome.runtime.getURL('studio.html')
-      const [tab] = await chrome.tabs.query({ url })
-      if (!tab) return void chrome.tabs.create({ url })
-      await chrome.tabs.update(tab.id, { active: true })
-      await chrome.windows.update(tab.windowId, { focused: true })
-    },
+    openFullTab: () => openStudioTab(),
     presets: CHROME_PROVIDER_PRESETS,
     imageResultOrigins: IMAGE_RESULT_ORIGINS,
     listProviders: providers.list,
@@ -70,10 +66,15 @@ async function boot() {
     exportBackup: ({ includeSecrets = false } = {}) => exportWorkspaceBackup({ vfs, providerStore, includeSecrets, version: APP_VERSION }),
     inspectBackup: async file => inspectWorkspaceBackup(await bytesOf(file)),
     async restoreBackup(file, { allowSecrets = false } = {}) {
-      const out = await restoreWorkspaceBackup(await bytesOf(file), { vfs, providerStore, allowSecrets }) // broadcasts to other windows
-      engine.invalidateCaches()
-      await engine.ctx.refresh()
-      return out
+      restoring += 1
+      try {
+        const out = await restoreWorkspaceBackup(await bytesOf(file), { vfs, providerStore, allowSecrets }) // broadcasts to other windows
+        engine.invalidateCaches()
+        await engine.ctx.refresh()
+        return out
+      } finally {
+        restoring -= 1
+      }
     },
     getStorageEstimate: () => navigator.storage.estimate(),
   })
@@ -89,9 +90,9 @@ async function boot() {
     if (area === 'local' && changes.ws_llm_providers_v1) void engine.ctx.refresh().then(syncSoon, () => {})
   })
   addEventListener('beforeunload', event => {
-    if (!holdsActiveJobLease()) return
+    if (!restoring && !holdsActiveJobLease()) return
     event.preventDefault()
-    event.returnValue = '有任务正在生成，关闭后会中断'
+    event.returnValue = restoring ? '正在恢复备份，关闭后本次恢复会中止' : '有任务正在生成，关闭后会中断'
   })
 
   await waitForServiceWorkerReady(navigator.serviceWorker, { timeoutMs: 1500 })

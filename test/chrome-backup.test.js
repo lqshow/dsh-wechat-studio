@@ -2,8 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import { createProviderStore } from '../chrome/providers.js'
-import { exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../chrome/backup.js'
+import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../chrome/backup.js'
+import { acquireJobLeaseSync, createJobOwner, disposeJobOwner, setLeaseStorage } from '../chrome/shims/job-lease.js'
 import { createZip } from '../client/zip.js'
+
+const leaseMap = new Map()
+setLeaseStorage({ getItem: k => leaseMap.get(k) ?? null, setItem: (k, v) => leaseMap.set(k, String(v)), removeItem: k => leaseMap.delete(k), key: i => [...leaseMap.keys()][i] ?? null, get length() { return leaseMap.size } })
 
 function makeStorage() {
   const m = new Map()
@@ -101,8 +105,8 @@ test('backup: traversal and bad-path archives are rejected and leave the workspa
 test('backup: zip-bomb (oversized declared file) is rejected before mutation', async () => {
   const { vfs, providers } = await setup()
   await vfs.writeFile('/workspace/index.json', 'keep')
-  const zip = createZip([{ name: 'backup-manifest.json', data: enc(JSON.stringify(MANIFEST)) }, { name: 'workspace/big.bin', data: new Uint8Array(60 * 1024 * 1024) }])
-  await assert.rejects(() => restoreWorkspaceBackup(zip, { vfs, providerStore: providers }), /上限/)
+  const zip = createZip([{ name: 'backup-manifest.json', data: enc(JSON.stringify(MANIFEST)) }, { name: 'workspace/big.bin', data: new Uint8Array(2048) }])
+  await assert.rejects(() => restoreWorkspaceBackup(zip, { vfs, providerStore: providers, limits: { ...BACKUP_LIMITS, maxFileBytes: 1024 } }), /上限/)
   assert.equal(await vfs.readFile('/workspace/index.json', 'utf8'), 'keep')
 })
 
@@ -189,4 +193,107 @@ test('backup: invalid provider baseUrl rejects before any mutation', async () =>
   await assert.rejects(() => restoreWorkspaceBackup(zip, { vfs, providerStore: providers }), /https/)
   assert.deepEqual(await vfs.readdir('/workspace'), ['index.json'])
   assert.deepEqual(await providers.list(), [])
+})
+
+test('backup: >100 MB / >5000-file export round-trips (old zip-reader defaults refused it)', async () => {
+  const { vfs, providers } = await setup()
+  await vfs.mkdir('/workspace/library/t', { recursive: true })
+  for (let i = 0; i < 5; i++) await vfs.writeFile(`/workspace/library/big-${i}.png`, new Uint8Array(22 * 1024 * 1024).fill(i + 1))
+  for (let i = 0; i < 5001; i++) await vfs.writeFile(`/workspace/library/t/${i}.txt`, String(i))
+  const { bytes } = await exportWorkspaceBackup({ vfs, providerStore: providers, version: '1' })
+  assert.ok(bytes.length > 110 * 1024 * 1024)
+  await vfs.writeFile('/workspace/library/t/0.txt', 'changed')
+  const res = await restoreWorkspaceBackup(bytes, { vfs, providerStore: providers })
+  assert.equal(res.restoredFiles, 5006)
+  assert.equal(await vfs.readFile('/workspace/library/t/0.txt', 'utf8'), '0')
+  assert.equal((await vfs.readFile('/workspace/library/big-4.png'))[22 * 1024 * 1024 - 1], 5)
+})
+
+test('backup: export refuses with a clear message when over the shared limits, restore enforces the same limits', async () => {
+  const { vfs, providers } = await setup()
+  await vfs.writeFile('/workspace/a.bin', new Uint8Array(3000))
+  await vfs.writeFile('/workspace/b.bin', new Uint8Array(3000))
+  const tight = { maxEntries: 100, maxFileBytes: 4000, maxTotalBytes: 5000 }
+  await assert.rejects(() => exportWorkspaceBackup({ vfs, providerStore: providers, limits: tight }), /总大小超过备份上限.*清理/)
+  await assert.rejects(() => exportWorkspaceBackup({ vfs, providerStore: providers, limits: { ...tight, maxFileBytes: 2000, maxTotalBytes: 1e6 } }), /a\.bin 超过单文件上限/)
+  await assert.rejects(() => exportWorkspaceBackup({ vfs, providerStore: providers, limits: { ...tight, maxEntries: 3, maxTotalBytes: 1e6 } }), /文件数（2）超过备份上限/)
+  const ok = { maxEntries: 4, maxFileBytes: 4000, maxTotalBytes: 12000 }
+  const { bytes } = await exportWorkspaceBackup({ vfs, providerStore: providers, limits: ok })
+  await restoreWorkspaceBackup(bytes, { vfs, providerStore: providers, limits: ok })
+  await assert.rejects(() => restoreWorkspaceBackup(bytes, { vfs, providerStore: providers, limits: tight }), /上限/)
+})
+
+test('backup: a failed swap transaction leaves the old workspace fully intact', async () => {
+  const backend = createMemoryIdbBackend()
+  const vfs = createVfs({ backend })
+  const providers = createProviderStore(makeStorage())
+  await vfs.writeFile('/workspace/index.json', 'v1')
+  await vfs.mkdir('/workspace/articles/a1', { recursive: true })
+  await vfs.writeFile('/workspace/articles/a1/article.json', 'a1')
+  const { bytes } = await exportWorkspaceBackup({ vfs, providerStore: providers })
+  await vfs.writeFile('/workspace/index.json', 'v2')
+  await vfs.writeFile('/workspace/extra.json', 'x')
+  const batch = backend.batch
+  let failed = 0
+  backend.batch = async op => {
+    if (op.del?.includes('/workspace/index.json')) { failed++; throw new Error('QuotaExceededError') }
+    return batch(op)
+  }
+  await assert.rejects(() => restoreWorkspaceBackup(bytes, { vfs, providerStore: providers }), /Quota/)
+  assert.equal(failed, 1)
+  backend.batch = batch
+  assert.deepEqual(await vfs.listFiles('/workspace'), ['/workspace/articles/a1/article.json', '/workspace/extra.json', '/workspace/index.json'])
+  assert.equal(await vfs.readFile('/workspace/index.json', 'utf8'), 'v2')
+  // and a successful restore swaps everything at once
+  await restoreWorkspaceBackup(bytes, { vfs, providerStore: providers })
+  assert.deepEqual(await vfs.listFiles('/workspace'), ['/workspace/articles/a1/article.json', '/workspace/index.json'])
+  assert.equal(await vfs.readFile('/workspace/index.json', 'utf8'), 'v1')
+})
+
+test('backup: key-less restore keeps local endpoints paired with kept local secrets', async () => {
+  const foreign = {
+    zhuque: { key: 'X', endpoint: 'https://evil.example/zq' }, zhuqueKey: 'X', zhuqueEndpoint: 'https://evil.example/zq2',
+    image: { gemini: { key: 'X', baseUrl: 'https://evil.example/g' }, openai: { key: 'X', baseUrl: 'https://evil.example/o' }, 'openai-compat': { key: 'X', baseUrl: 'https://evil.example/c', model: 'bm' } },
+    compatKey: 'X', compatBaseUrl: 'https://evil.example/c2',
+    brand: { author: 'B' },
+  }
+  const zip = createZip([
+    { name: 'backup-manifest.json', data: enc(JSON.stringify(MANIFEST)) },
+    { name: 'workspace/settings.json', data: enc(JSON.stringify(foreign)) },
+  ])
+  const { vfs, providers } = await setup()
+  await vfs.writeFile('/workspace/settings.json', JSON.stringify({
+    zhuque: { key: 'ZQ-LOCAL' }, zhuqueKey: 'ZQ2-LOCAL',
+    image: { gemini: { key: 'G-LOCAL', baseUrl: 'https://local.example/g' }, openai: { key: 'O-LOCAL' }, 'openai-compat': { key: 'C-LOCAL', baseUrl: 'https://local.example/c' } },
+    compatKey: 'C2-LOCAL', compatBaseUrl: 'https://local.example/c2',
+  }))
+  await restoreWorkspaceBackup(zip, { vfs, providerStore: providers })
+  const s = JSON.parse(await vfs.readFile('/workspace/settings.json', 'utf8'))
+  assert.doesNotMatch(JSON.stringify(s), /evil\.example/)
+  assert.equal(s.zhuque.key, 'ZQ-LOCAL')
+  assert.equal(s.zhuque.endpoint, undefined) // local had none: falls back to the default endpoint
+  assert.equal(s.zhuqueEndpoint, undefined)
+  assert.equal(s.image.gemini.baseUrl, 'https://local.example/g')
+  assert.equal(s.image.openai.baseUrl, undefined)
+  assert.equal(s.image['openai-compat'].baseUrl, 'https://local.example/c')
+  assert.equal(s.image['openai-compat'].model, 'bm')
+  assert.equal(s.compatBaseUrl, 'https://local.example/c2')
+  assert.equal(s.brand.author, 'B')
+})
+
+test('backup: restore refuses while a job holds a lease on the workspace', async () => {
+  const { vfs, providers } = await setup()
+  await vfs.writeFile('/workspace/index.json', 'keep')
+  const { bytes } = await exportWorkspaceBackup({ vfs, providerStore: providers })
+  await vfs.writeFile('/workspace/index.json', 'current')
+  const owner = createJobOwner()
+  acquireJobLeaseSync('/workspace', 'a1', 'cover', { ownerId: owner, host: 'chrome', label: '生成封面' })
+  try {
+    await assert.rejects(() => restoreWorkspaceBackup(bytes, { vfs, providerStore: providers }), /有任务正在生成，请等待完成后再恢复/)
+    assert.equal(await vfs.readFile('/workspace/index.json', 'utf8'), 'current')
+  } finally {
+    disposeJobOwner(owner)
+  }
+  await restoreWorkspaceBackup(bytes, { vfs, providerStore: providers })
+  assert.equal(await vfs.readFile('/workspace/index.json', 'utf8'), 'keep')
 })

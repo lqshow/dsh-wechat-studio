@@ -82,3 +82,16 @@ test('readZipEntries: rejects duplicate entry names', async () => {
   const zip = createZip([{ name: 'a.txt', data: enc('1') }, { name: 'a.txt', data: enc('2') }])
   await assert.rejects(() => readZipEntries(zip), /重复/)
 })
+
+test('pngjs sync-inflate shim: maxLength bounds the output allocation (decompression bomb)', async () => {
+  const { createRequire } = await import('node:module')
+  const { deflateSync } = await import('node:zlib')
+  const inflate = createRequire(import.meta.url)('../chrome/shims/pngjs-sync-inflate.cjs')
+  const bomb = deflateSync(new Uint8Array(64 * 1024 * 1024)) // ~64 KB in, 64 MB out
+  const out = inflate(bomb, { chunkSize: 16384, maxLength: 4096 })
+  assert.equal(out.length, 4096)
+  assert.equal(out.buffer.byteLength, 4096) // never inflated the whole 64 MB first
+  const small = deflateSync(enc('hello png'))
+  assert.equal(inflate(small, { maxLength: 4096 }).toString(), 'hello png')
+  assert.equal(inflate(small).toString(), 'hello png')
+})

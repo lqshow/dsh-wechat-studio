@@ -55,3 +55,14 @@ test('transformLayoutHtmlForChrome: throws when vendor shape changes', () => {
   assert.throws(() => transformLayoutHtmlForChrome('<html><body></body></html>'), /layout-csp/)
   assert.throws(() => transformLayoutHtmlForChrome(render().replace('copyMd(this)', 'copyMd2(this)')), /layout-csp/)
 })
+
+test('transformLayoutHtmlForChrome: article text that looks like a handler does not throw; real leftover handlers still do', () => {
+  const html = renderPage('# 标题 onload = x\n\n正文 onclick="alert(1)" 与 <img src=x onerror=alert(1)>', {
+    style: 'neo', theme: 'blue',
+    studioOptions: { banner: { style: 'none', choices: [{ id: 'none', name: '无' }], ready: false }, followCard: false },
+  }).html
+  const out = transformLayoutHtmlForChrome(html)
+  assert.match(out, /onload = x/)
+  assert.throws(() => transformLayoutHtmlForChrome(render().replace('<body', '<body onload=go()')), /on\* handler/)
+  assert.throws(() => transformLayoutHtmlForChrome(render().replace('<body', '<body data-x="a" onload="go()"')), /on\* handler/)
+})

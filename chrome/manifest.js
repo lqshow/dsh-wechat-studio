@@ -8,9 +8,10 @@ export const IMAGE_RESULT_ORIGINS = Object.freeze({
 export function buildChromeManifest({ version }) {
   return {
     manifest_version: 3,
-    name: 'DSH 公众号工作台',
+    name: '公众号成稿台',
     description: '公众号写作、封面与排版工作台（浏览器内本地运行）。',
     version,
+    minimum_chrome_version: '120',
     icons: { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' },
     action: { default_title: '打开工作台' },
     background: { service_worker: 'background.js', type: 'module' },

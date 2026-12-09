@@ -14,6 +14,7 @@ await vfs.init()
 setDefaultVfs(vfs)
 const { buildChromeManifest, IMAGE_RESULT_ORIGINS } = await import('../chrome/manifest.js')
 const { handleMediaRequest, isMediaRoutePath, MEDIA_ROUTE_PATHS } = await import('../chrome/media-proxy.js')
+const { openStudioTab } = await import('../chrome/studio-tab.js')
 const { Store } = await import('../src/store.js')
 const { libraryStoreFor } = await import('../src/image-library.js')
 
@@ -37,6 +38,31 @@ test('buildChromeManifest: MV3 compliant, exact permissions, exact hosts only, z
   assert.equal(manifest.background.service_worker, 'background.js')
   assert.equal(manifest.background.type, 'module')
   assert.deepEqual(IMAGE_RESULT_ORIGINS.ark, ['https://*.volces.com/*'])
+  assert.equal(manifest.name, '公众号成稿台')
+  assert.equal(manifest.minimum_chrome_version, '120') // runtime.getContexts (116+) finds the studio tab without `tabs`
+})
+
+test('openStudioTab: focuses the existing studio tab via runtime.getContexts, else opens one (no tabs.query)', async () => {
+  const calls = []
+  const api = contexts => ({
+    runtime: {
+      getURL: p => `chrome-extension://id/${p}`,
+      getContexts: async filter => { calls.push(['getContexts', filter]); return contexts },
+    },
+    tabs: {
+      create: async o => calls.push(['create', o]), update: async (id, o) => calls.push(['update', id, o]),
+      query: async () => { throw new Error('tabs.query needs the tabs permission') },
+    },
+    windows: { update: async (id, o) => calls.push(['windows', id, o]) },
+  })
+  await openStudioTab(api([{ tabId: 7, windowId: 3, documentUrl: 'chrome-extension://id/studio.html' }]))
+  assert.deepEqual(calls, [
+    ['getContexts', { contextTypes: ['TAB'], documentUrls: ['chrome-extension://id/studio.html'] }],
+    ['update', 7, { active: true }], ['windows', 3, { focused: true }],
+  ])
+  calls.length = 0
+  await openStudioTab(api([]))
+  assert.deepEqual(calls.at(-1), ['create', { url: 'chrome-extension://id/studio.html' }])
 })
 
 test('media-proxy: covers all 9 binary GET routes and ignores JSON routes', () => {

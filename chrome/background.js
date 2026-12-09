@@ -1,6 +1,7 @@
 // MV3 service worker: lifecycle, entry points and the read-only media proxy (spec 5.1/5.2).
 import { getDefaultVfs } from './vfs.js'
 import { handleMediaRequest, isMediaRoutePath } from './media-proxy.js'
+import { openStudioTab } from './studio-tab.js'
 
 const sw = globalThis
 const STORE_ROOT = '/workspace'
@@ -10,16 +11,7 @@ sw.addEventListener?.('install', () => sw.skipWaiting?.())
 sw.addEventListener?.('activate', event => event.waitUntil(sw.clients.claim()))
 
 if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-  chrome.action.onClicked.addListener(async () => {
-    const url = chrome.runtime.getURL('studio.html')
-    const [tab] = await chrome.tabs.query({ url })
-    if (tab) {
-      await chrome.tabs.update(tab.id, { active: true })
-      await chrome.windows.update(tab.windowId, { focused: true })
-    } else {
-      await chrome.tabs.create({ url })
-    }
-  })
+  chrome.action.onClicked.addListener(() => openStudioTab())
   chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({ id: MENU_ID, title: '在侧边栏打开工作台', contexts: ['action'] }, () => void chrome.runtime.lastError)
   })

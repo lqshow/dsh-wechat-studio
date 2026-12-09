@@ -233,3 +233,18 @@ test('createChromeEngine: seedOnboarding creates the sample as the current artic
   assert.equal(await engine.seedOnboarding(storage), false)
   assert.equal((await engine.transport('state')).articles.length, 1)
 })
+
+test('createChromeEngine: NO_MODEL errors point at the extension model dialog, never DeepSeek Harness', async () => {
+  const vfs = createVfs({ backend: createMemoryIdbBackend(), bundledFiles: { '/bundled/skills/writer.md': '# writer' } })
+  setDefaultVfs(vfs)
+  const engine = createChromeEngine({ vfs, providerStore: createProviderStore(makeMemoryStorage()) })
+  const post = (path, body) => engine.transport(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const created = await post('articles/new', { title: '无模型', markdown: '# 无模型\n\n正文。' })
+  while ((await engine.transport('state')).current?.job) await new Promise(resolve => setTimeout(resolve, 5))
+  await post('chat', { id: created.current.id, message: '帮我改一下' })
+  let state
+  while ((state = await engine.transport('state')).current?.job) await new Promise(resolve => setTimeout(resolve, 5))
+  const text = JSON.stringify(state)
+  assert.doesNotMatch(text, /DeepSeek Harness/)
+  assert.match(text, /请先在「AI 模型 → 服务商与密钥」里添加服务商和 API Key/)
+})

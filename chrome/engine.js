@@ -10,6 +10,8 @@ import { setDefaultVfs } from './vfs.js'
 
 const ROOT = '/workspace'
 const ONBOARDED_KEY = 'ws_onboarded_v1'
+const NO_MODEL_MESSAGE = '请先在「AI 模型 → 服务商与密钥」里添加服务商和 API Key'
+const SRC_NO_MODEL_MESSAGE = '当前没有可用模型，请先在 DeepSeek Harness 里配置好模型'
 const SAMPLE_ARTICLE = {
   title: '欢迎使用公众号成稿台（示例稿）',
   titles: false,
@@ -117,12 +119,15 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
     await Promise.race([handler(req, res), aborted])
     let body = null
     try {
-      body = JSON.parse(res.text())
+      // Background job errors (stored in state) carry the same src/ai.js copy without a code.
+      body = JSON.parse(res.text().split(SRC_NO_MODEL_MESSAGE).join(NO_MODEL_MESSAGE))
     } catch {
       // Not JSON: report by status like client/state.js
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      const error = new Error(body?.error || `请求失败（${res.statusCode}）`)
+      // src/ai.js NO_MODEL copy points at DeepSeek Harness; the extension has its own model dialog (spec 5.7.4).
+      const message = body?.code === 'NO_MODEL' ? NO_MODEL_MESSAGE : body?.error
+      const error = new Error(message || `请求失败（${res.statusCode}）`)
       error.status = res.statusCode
       if (body?.code) error.code = body.code
       if (body?.activeJobId) error.activeJobId = body.activeJobId

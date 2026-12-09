@@ -198,3 +198,25 @@ test('chrome VFS: bundled mount is fully read-only; /tmp, copyFile, mkdtemp, unl
   await vfs.resetWorkspace()
   assert.deepEqual(await vfs.listFiles('/'), ['/bundled/skills/writer.md'])
 })
+
+for (const [name, makeBackend] of Object.entries(BACKENDS)) test(`chrome VFS [${name}]: replaceTree swaps a nested staging subtree into its parent in one batch`, async () => {
+  const inner = makeBackend()
+  const calls = []
+  const backend = { ...inner, async batch(b) { calls.push(b); return inner.batch(b) } }
+  const vfs = createVfs({ backend, channel: null })
+  await vfs.mkdir('/workspace/old/d', { recursive: true })
+  await vfs.writeFile('/workspace/old/d/x.txt', 'old')
+  await vfs.writeFile('/workspace/keep.json', 'old')
+  await vfs.mkdir('/workspace/.stage/articles', { recursive: true })
+  await vfs.writeFile('/workspace/.stage/articles/a.json', 'new-a')
+  await vfs.writeFile('/workspace/.stage/keep.json', 'new')
+  calls.length = 0
+  await vfs.replaceTree('/workspace/.stage', '/workspace')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(await vfs.listFiles('/workspace'), ['/workspace/articles/a.json', '/workspace/keep.json'])
+  assert.deepEqual(await vfs.readdir('/workspace'), ['articles', 'keep.json'])
+  assert.equal(await vfs.readFile('/workspace/keep.json', 'utf8'), 'new')
+  await assert.rejects(() => vfs.replaceTree('/workspace', '/workspace/articles'), code('EINVAL'))
+  await assert.rejects(() => vfs.replaceTree('/workspace/keep.json', '/workspace/articles'), code('ENOTDIR'))
+  await assert.rejects(() => vfs.replaceTree('/tmp/x', '/workspace'), code('EXDEV'))
+})

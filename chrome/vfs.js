@@ -209,6 +209,22 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       })
       vfs.notifyChange({ path: dst })
     },
+    // Atomically make `to` hold exactly the subtree of `from` (which may live inside `to`, e.g. a staging dir):
+    // one backend.batch, i.e. one IndexedDB transaction. No change notification: the caller sends one when done.
+    async replaceTree(from, to) {
+      const src = abs(from)
+      const dst = abs(to)
+      guard(src, 'rename'); guard(dst, 'rename')
+      const layer = layerOf(dst)
+      if (layerOf(src) !== layer) throw fsError('EXDEV', 'rename', dst)
+      if (src === dst || isUnder(dst, src)) throw fsError('EINVAL', 'rename', dst)
+      if ((await getEntry(src))?.kind === 'file' || (await getEntry(dst))?.kind === 'file') throw fsError('ENOTDIR', 'rename', dst)
+      const kids = await layer.list(`${src}/`)
+      await layer.batch({
+        del: [...new Set([...(await layer.list(`${dst}/`)), ...kids].map(e => e.path).concat(src))],
+        put: kids.map(e => ({ ...e, path: dst + e.path.slice(src.length) })),
+      })
+    },
     async unlink(path) {
       const p = abs(path)
       guard(p, 'unlink')

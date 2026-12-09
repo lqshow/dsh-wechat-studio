@@ -15,6 +15,10 @@ const ONCLICK = [
   ['onclick="document.getElementById(\'manual\').style.display=\'none\'"', 'data-ws-action="close-manual"'],
 ]
 
+// on* attributes only: tag text with quoted values blanked, so escaped article text ("onload = x") never matches.
+const hasHandlerAttr = html => (html.match(/<[a-z][^>]*>/gi) ?? [])
+  .some(tag => /\son[a-z]+\s*=/i.test(tag.replace(/"[^"]*"|'[^']*'/g, '""')))
+
 export function transformLayoutHtmlForChrome(html, { scriptSrc = 'layout-preview.js' } = {}) {
   const start = html.indexOf(SCRIPT_OPEN)
   if (start < 0) throw new Error('layout-csp: inline script with "const D=" not found')
@@ -32,7 +36,7 @@ export function transformLayoutHtmlForChrome(html, { scriptSrc = 'layout-preview
     if (!out.includes(from)) throw new Error(`layout-csp: expected handler not found: ${from}`)
     out = out.split(from).join(to)
   }
-  if (/<script\b/i.test(out) || /\son[a-z]+\s*=/i.test(out)) throw new Error('layout-csp: unexpected inline script or on* handler remains')
+  if (/<script\b/i.test(out) || hasHandlerAttr(out)) throw new Error('layout-csp: unexpected inline script or on* handler remains')
   const tags = `<script id="ws-layout-data" type="application/json">${json}</script><script src="${scriptSrc}"></script>`
   const i = out.lastIndexOf('</body>')
   if (i < 0) throw new Error('layout-csp: </body> not found')

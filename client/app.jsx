@@ -18,7 +18,7 @@ import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
 import { AgyModelDialog } from './agy-model-dialog.jsx'
 import { ChromeModelDialog } from './chrome-model-dialog.jsx'
-import { parsePermissionError } from './chrome-model-dialog-model.js'
+import { parseJobPermissionError, parsePermissionError } from './chrome-model-dialog-model.js'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { COVER_SQUARE_PRESETS, coverSquareFocusLabel, coverSquareFocusOf, coverSquareObjectPosition, deriveDigest, MAX_DIGEST, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
@@ -5319,10 +5319,17 @@ function DraftHome({ data }) {
 function ChromePermissionPrompt({ note }) {
   const [origin, setOrigin] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
+  const coverError = useStudio(s => s.data?.current?.coverError)
+  const inlineMessage = useStudio(s => s.data?.current?.inlineDiagramMessage)
   React.useEffect(() => {
     const hit = note?.error ? parsePermissionError(note.text) : null
     if (hit) setOrigin(hit.origin)
   }, [note])
+  // 后台封面 / 插图任务的授权错误只写进稿件状态，不走 toast
+  React.useEffect(() => {
+    const hit = parseJobPermissionError({ coverError, inlineDiagramMessage: inlineMessage })
+    if (hit) setOrigin(hit.origin)
+  }, [coverError, inlineMessage?.error, inlineMessage?.text, inlineMessage?.at])
   if (!origin) return null
   const grant = async () => {
     const bridge = getHostBridge()
@@ -5335,9 +5342,9 @@ function ChromePermissionPrompt({ note }) {
       }
       setOrigin(null)
       setState({ toast: null })
-      await bridge.retryDeniedRequest(origin)
+      const retried = await bridge.retryDeniedRequest(origin)
       await refresh()
-      toast('已授权，已重试')
+      toast(retried ? '已授权，已重试' : '已授权，请重新点击生成封面或插图')
     } catch (err) {
       toast(err?.message || String(err), true)
     } finally {

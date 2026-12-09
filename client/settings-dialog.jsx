@@ -5,6 +5,7 @@ import { CompatModelPicker } from './compat-model-picker.jsx'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
 import { ChromeBackupCard } from './chrome-backup-card.jsx'
+import { settingsEndpointUrls } from './chrome-model-dialog-model.js'
 import { getHostBridge, getHostKind } from './runtime.js'
 import {
   buildSettingsPatch,
@@ -298,10 +299,12 @@ export function SettingsDialog({ onOpenPlugin }) {
     }
     // Chrome：火山 / 百炼 / OpenAI 生图结果图在通配子域名下，只能在保存的点击手势内申请可选权限
     const bridge = getHostKind() === 'chrome' ? getHostBridge() : null
-    const resultOrigins = bridge?.imageResultOrigins?.[draft.coverProvider ?? settings.coverProvider]
-    const granted = resultOrigins ? bridge.requestHostPermission(resultOrigins) : null
+    const resultOrigins = bridge?.imageResultOrigins?.[draft.coverProvider ?? settings.coverProvider] ?? []
+    // 同一手势里一并申请自定义朱雀 endpoint / 生图 baseUrl 的域名（后台封面、插图任务无法再弹授权）
+    const wanted = bridge ? [...resultOrigins, ...settingsEndpointUrls(settings, buildSettingsPatch(settings, draft))] : []
+    const granted = wanted.length ? bridge.requestHostPermission(wanted) : null
     setBusy(true)
-    if (granted && !(await granted.catch(() => false))) toast('没有获得生图结果图下载域名的授权，生成的图片可能无法保存；之后出现授权提示时可再次授权。', true)
+    if (granted && !(await granted.catch(() => false))) toast('没有获得生图 / 朱雀接口域名的授权，相关生成或检测可能失败；之后出现授权提示时可再次授权。', true)
     const ok = await saveSettings(buildSettingsPatch(settings, draft))
     if (!mountedRef.current) return
     setBusy(false)
@@ -1832,7 +1835,7 @@ export function SettingsDialog({ onOpenPlugin }) {
                 <div className="ws-st-colophon-top">
                   <div>
                     <h4 className="ws-st-colophon-title">公众号成稿台</h4>
-                    <p className="ws-st-colophon-sub">DeepSeek Harness 写作、改稿、质检、排版与一稿多发工作台</p>
+                    <p className="ws-st-colophon-sub">{getHostKind() === 'chrome' ? '浏览器内写作、改稿、质检、排版与一稿多发工作台' : 'DeepSeek Harness 写作、改稿、质检、排版与一稿多发工作台'}</p>
                   </div>
                   {settings.version ? <span className="ws-st-version-seal">v{settings.version}</span> : null}
                 </div>
