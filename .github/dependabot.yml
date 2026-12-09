@@ -19,6 +19,9 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
+      - dependency-name: "unpdf"
+      - dependency-name: "saxes"
+      - dependency-name: "yauzl"
 
   - package-ecosystem: "github-actions"
     directory: "/"
