@@ -1,9 +1,9 @@
 // Chrome 扩展页入口（studio.html / sidepanel.html 共用）：IndexedDB VFS + 页内引擎 + 完整 React 工作台。
-// bundledFiles 由 Task 8 的 scripts/build-chrome.mjs 以虚拟模块提供：default export { [absPath]: string | Uint8Array }，
+// bundledFiles（经 ./default-vfs.js 装进默认 VFS）由 Task 8 的 scripts/build-chrome.mjs 以虚拟模块提供：default export { [absPath]: string | Uint8Array }，
 // 键为 /bundled/skills/** 与 /bundled/package.json。
+import { vfs } from './default-vfs.js' // first: src/host.js needs the bundled files while it loads
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import bundledFiles from 'virtual:chrome-bundled-files'
 import { Studio } from '../client/app.jsx'
 import { createPermissionRetry } from '../client/chrome-model-dialog-model.js'
 import { setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
@@ -18,7 +18,6 @@ import { originPatternFor } from './permissions.js'
 import { CHROME_PROVIDER_PRESETS, createProviderStore } from './providers.js'
 import { holdsActiveJobLease } from './shims/job-lease.js'
 import { waitForServiceWorkerReady } from './sw-ready.js'
-import { createIdbBackend, createVfs } from './vfs.js'
 
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : ''
 const surface = /sidepanel\.html$/.test(location.pathname) || new URLSearchParams(location.search).get('surface') === 'sidepanel' ? 'sidepanel' : 'tab'
@@ -28,7 +27,6 @@ async function boot() {
   const nativeFetch = globalThis.fetch.bind(globalThis)
   globalThis.fetch = createChromeFetch(nativeFetch, chrome.permissions)
 
-  const vfs = createVfs({ backend: createIdbBackend(indexedDB, IDBKeyRange), bundledFiles })
   const providerStore = createProviderStore(chrome.storage.local)
   const engine = createChromeEngine({
     vfs, providerStore, fetchImpl: nativeFetch, permsApi: chrome.permissions,

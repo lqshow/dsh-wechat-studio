@@ -7,3 +7,5 @@ node_modules
 __pycache__/
 *.pyc
 /content/
+dist-chrome/
+dist-chrome.zip

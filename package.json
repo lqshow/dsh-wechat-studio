@@ -45,6 +45,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:antigravity": "node scripts/build-antigravity.mjs",
+    "build:chrome": "node scripts/build-chrome.mjs",
     "watch": "node scripts/build.mjs --watch",
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/test.mjs",

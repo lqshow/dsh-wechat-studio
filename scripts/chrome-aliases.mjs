@@ -20,6 +20,11 @@ export const CHROME_ALIASES = {
   'node:timers/promises': shim('timers-promises'),
   'node:url': shim('url'),
   'node:zlib': shim('zlib'),
+  // Bare builtins required by pngjs (node_modules): PNG.sync.* only.
+  util: shim('util'),
+  stream: at('chrome/shims/stream.cjs'),
+  zlib: shim('zlib'),
+  [at('node_modules/pngjs/lib/sync-inflate.js')]: at('chrome/shims/pngjs-sync-inflate.cjs'),
   [at('src/job-lease.js')]: shim('job-lease'),
   [at('src/chatgpt-sub.js')]: shim('chatgpt-sub'),
   [at('src/version.js')]: shim('version'),
