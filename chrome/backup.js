@@ -1,5 +1,6 @@
 // Workspace .zip backup & restore (spec 5.6). Browser runtime code: no node: imports.
 import { createZip } from '../client/zip.js'
+import { cleanBaseUrl } from './providers.js'
 import { readZipEntries } from './zip-reader.js'
 
 const FORMAT = 'wechat-studio-chrome-backup'
@@ -10,11 +11,15 @@ const WS = '/workspace'
 const STAGING = '.restore-staging'
 const SETTINGS = '/workspace/settings.json'
 
+// Real on-disk shape is grouped (zhuque.key, image.<id>.key; see src/settings.js groupedSettings); flat names are legacy.
 const SECRET_LABELS = {
+  'zhuque.key': '朱雀 Key',
   zhuqueKey: '朱雀 Key', arkKey: '火山方舟 Key', bailianKey: '百炼 Key', minimaxKey: 'MiniMax Key',
   geminiKey: 'Gemini Key', openaiKey: 'OpenAI Key', compatKey: '兼容生图 Key',
   'cloudinary.apiSecret': 'Cloudinary Secret', 'mp.appSecret': '公众号 AppSecret',
 }
+// Sidecars of atomic JSON writes (src/fs-json.js) and locks may hold old full settings: never export or restore them.
+const isSidecar = path => /(\.bak|\.tmp|\.lock)$|\.corrupt-/.test(path.slice(path.lastIndexOf('/') + 1))
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v)
 const bad = message => Object.assign(new Error(message), { status: 400 })
 const enc = new TextEncoder()
@@ -59,13 +64,14 @@ const stamp = d => {
 }
 
 export async function exportWorkspaceBackup({ vfs, providerStore, includeSecrets = false, version }) {
-  const files = (await vfs.listFiles(WS)).filter(p => !p.startsWith(`${WS}/${STAGING}/`))
+  const files = (await vfs.listFiles(WS)).filter(p => !p.startsWith(`${WS}/${STAGING}/`) && !isSidecar(p))
   const entries = []
   for (const path of files) {
     let data = Uint8Array.from(await vfs.readFile(path))
     if (path === SETTINGS && !includeSecrets) {
       const s = parseJson(data)
-      if (isObj(s)) data = enc.encode(JSON.stringify(stripSecrets(s)))
+      if (!isObj(s)) continue // unparseable: cannot be sanitized, drop rather than export raw
+      data = enc.encode(JSON.stringify(stripSecrets(s)))
     }
     entries.push({ name: `workspace/${path.slice(WS.length + 1)}`, data })
   }
@@ -92,7 +98,7 @@ async function readBackup(zipBytes) {
   if (manifest.schemaVersion !== SCHEMA_VERSION) throw bad(`不支持的备份版本：${manifest.schemaVersion}。`)
   const files = new Map()
   for (const [name, data] of entries) {
-    if (name === MANIFEST || name === PROVIDERS) continue
+    if (name === MANIFEST || name === PROVIDERS || isSidecar(name)) continue
     const rel = name.startsWith('workspace/') ? name.slice(10) : ''
     if (!rel || rel.split('/').some(s => !s || s === '.' || s === STAGING)) throw bad(`备份内含不允许的路径：${name}`)
     files.set(rel, data)
@@ -101,6 +107,10 @@ async function readBackup(zipBytes) {
   if (entries.has(PROVIDERS)) {
     providers = parseJson(entries.get(PROVIDERS))
     if (!Array.isArray(providers)) throw bad('备份内 providers.json 无效。')
+    for (const r of providers) {
+      if (!isObj(r) || typeof r.id !== 'string' || !r.id) throw bad('备份内 providers.json 含无效服务商记录。')
+      cleanBaseUrl(r.baseUrl) // same validation importProviders applies; throws 400
+    }
   }
   return { manifest, files, providers }
 }
@@ -133,9 +143,13 @@ export async function restoreWorkspaceBackup(zipBytes, { vfs, providerStore, all
   return vfs.withLock('workspace-write', async () => {
     const settingsBytes = files.get('settings.json')
     const incoming = settingsBytes && parseJson(settingsBytes)
-    if (isObj(incoming) && !withSecrets) {
-      const local = await vfs.readFile(SETTINGS).then(parseJson, () => undefined)
-      files.set('settings.json', enc.encode(JSON.stringify(isObj(local) ? keepLocalSecrets(incoming, local) : stripSecrets(incoming))))
+    if (!withSecrets) {
+      let local = await vfs.readFile(SETTINGS).then(parseJson, () => undefined)
+      if (!isObj(local)) local = await vfs.readFile(`${SETTINGS}.bak`).then(parseJson, () => undefined)
+      const base = isObj(incoming) ? incoming : {}
+      if (isObj(incoming) || isObj(local)) {
+        files.set('settings.json', enc.encode(JSON.stringify(isObj(local) ? keepLocalSecrets(base, local) : stripSecrets(base))))
+      }
     }
 
     const staging = `${WS}/${STAGING}`

@@ -128,3 +128,65 @@ test('backup: includesSecrets backup restored with allowSecrets=false keeps loca
   assert.equal((await b.providers.list())[0].apiKey, 'sk-local')
 })
 
+
+const realSettings = {
+  zhuque: { key: 'ZQ-SECRET', endpoint: 'https://x' },
+  image: { provider: 'ark', ark: { key: 'ARK-SECRET', model: 'm' }, 'openai-compat': { key: 'COMPAT-SECRET', model: 'c' } },
+  cloudinary: { cloudName: 'c', apiSecret: 'CLD-SECRET' },
+  mp: { appId: 'wx1', appSecret: 'MP-SECRET' },
+  brand: { author: 'A' },
+}
+const SECRETS = ['ZQ-SECRET', 'ARK-SECRET', 'COMPAT-SECRET', 'CLD-SECRET', 'MP-SECRET']
+const has = (bytes, str) => Buffer.from(bytes).includes(str)
+
+test('backup: real grouped settings + .bak/.tmp sidecars leak no secret bytes in default export', async () => {
+  const { vfs, providers } = await setup()
+  const json = JSON.stringify(realSettings)
+  await vfs.writeFile('/workspace/settings.json', json)
+  await vfs.writeFile('/workspace/settings.json.bak', json)
+  await vfs.writeFile('/workspace/settings.json.123.ab12.tmp', json)
+  await vfs.writeFile('/workspace/index.json.lock', 'x')
+  await vfs.writeFile('/workspace/index.json', '{}')
+  const { bytes, fileCount } = await exportWorkspaceBackup({ vfs, providerStore: providers, version: '1' })
+  for (const s of SECRETS) assert.equal(has(bytes, s), false, s)
+  assert.equal(fileCount, 2)
+  // unparseable settings dropped, not exported raw
+  await vfs.writeFile('/workspace/settings.json', 'ZQ-SECRET {broken')
+  const broken = await exportWorkspaceBackup({ vfs, providerStore: providers, version: '1' })
+  assert.equal(has(broken.bytes, 'ZQ-SECRET'), false)
+  assert.equal(broken.fileCount, 1)
+  // restore skips sidecars present in an archive
+  const zip = createZip([
+    { name: 'backup-manifest.json', data: enc(JSON.stringify(MANIFEST)) },
+    { name: 'workspace/settings.json.bak', data: enc(json) },
+    { name: 'workspace/a.json', data: enc('{}') },
+  ])
+  const r = await restoreWorkspaceBackup(zip, { vfs, providerStore: providers })
+  assert.equal(r.restoredFiles, 2) // a.json + settings.json carrying local secrets
+  assert.deepEqual(await vfs.readdir('/workspace'), ['a.json', 'settings.json'])
+})
+
+test('backup: key-less restore of backup without settings.json keeps local secrets', async () => {
+  const { vfs, providers } = await setup()
+  await vfs.writeFile('/workspace/settings.json', JSON.stringify(realSettings))
+  const zip = createZip([{ name: 'backup-manifest.json', data: enc(JSON.stringify(MANIFEST)) }, { name: 'workspace/a.json', data: enc('{}') }])
+  await restoreWorkspaceBackup(zip, { vfs, providerStore: providers })
+  const s = JSON.parse(await vfs.readFile('/workspace/settings.json', 'utf8'))
+  assert.equal(s.zhuque.key, 'ZQ-SECRET')
+  assert.equal(s.image.ark.key, 'ARK-SECRET')
+  assert.equal(s.cloudinary.apiSecret, 'CLD-SECRET')
+  assert.equal(s.mp.appSecret, 'MP-SECRET')
+})
+
+test('backup: invalid provider baseUrl rejects before any mutation', async () => {
+  const { vfs, providers } = await setup()
+  await vfs.writeFile('/workspace/index.json', 'keep')
+  const zip = createZip([
+    { name: 'backup-manifest.json', data: enc(JSON.stringify(MANIFEST)) },
+    { name: 'providers.json', data: enc(JSON.stringify([{ id: 'x', baseUrl: 'ftp://bad' }])) },
+    { name: 'workspace/new.json', data: enc('{}') },
+  ])
+  await assert.rejects(() => restoreWorkspaceBackup(zip, { vfs, providerStore: providers }), /https/)
+  assert.deepEqual(await vfs.readdir('/workspace'), ['index.json'])
+  assert.deepEqual(await providers.list(), [])
+})

@@ -18,7 +18,7 @@ export const CHROME_PROVIDER_PRESETS = [
 const VISION_RE = /vision|-vl|4o|4v|gemini|claude/i
 const badRequest = message => Object.assign(new Error(message), { status: 400 })
 
-function cleanBaseUrl(raw) {
+export function cleanBaseUrl(raw) {
   let url
   try {
     url = new URL(String(raw ?? '').trim())
