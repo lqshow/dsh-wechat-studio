@@ -51,6 +51,7 @@ const jsonCopy = value => JSON.parse(JSON.stringify(value))
  */
 export async function renderLayout(markdown, { style, theme, color, banner, followCard = false, endMark, imageFrame, brand, studioOptions } = {}) {
   const { html, report } = engine.renderPage(String(markdown), {
+    tapCards: true,
     outro: followCard ? 'true' : 'false',
     endMark: endMark !== undefined ? normalizeEndMark(endMark, 'none') : undefined,
     imageFrame: imageFrame !== undefined ? normalizeImageFrame(imageFrame, 'default') : undefined,
@@ -69,6 +70,7 @@ export async function renderLayout(markdown, { style, theme, color, banner, foll
  */
 export async function renderWechatHtml(markdown, { style, theme, color, banner, followCard = false, endMark, imageFrame, brand, avatarUrl, name = '' } = {}) {
   return engine.renderFragment(String(markdown), {
+    tapCards: true,
     outro: followCard ? 'true' : 'false',
     endMark: endMark !== undefined ? normalizeEndMark(endMark, 'none') : undefined,
     imageFrame: imageFrame !== undefined ? normalizeImageFrame(imageFrame, 'default') : undefined,
@@ -88,7 +90,7 @@ const SVG_ATTRIBUTES = new Set([
   'xmlns', 'viewBox', 'width', 'height', 'style', 'opacity', 'x', 'y', 'rx', 'ry', 'fill', 'stroke',
   'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'font-size',
   'font-weight', 'font-family', 'text-anchor', 'cx', 'cy', 'r', 'x1', 'x2', 'y1', 'y2', 'd', 'transform',
-  'attributeName', 'values', 'keyTimes', 'calcMode', 'keySplines', 'dur', 'repeatCount', 'begin', 'from', 'to', 'type', 'by',
+  'attributeName', 'values', 'keyTimes', 'calcMode', 'keySplines', 'dur', 'repeatCount', 'begin', 'from', 'to', 'type', 'by', 'restart',
 ])
 
 export function assertSvgCardFragment(html) {
@@ -119,7 +121,7 @@ export async function renderSvgCard(card, { style = 'std', theme = 'orange', col
   const safeStyle = STYLES.includes(style) ? style : 'std'
   const customColor = normalizeHex(color)
   const safeTheme = THEMES.includes(theme) || (theme === 'custom' && customColor) ? theme : 'orange'
-  const result = engine.renderSvgCard(card.kind, card.title, card.lines, { style: safeStyle, theme: safeTheme, ...(customColor ? { customColor } : {}) })
+  const result = engine.renderSvgCard(card.kind, card.title, card.lines, { style: safeStyle, theme: safeTheme, tapCards: true, ...(customColor ? { customColor } : {}) })
   if (!String(result.html).includes('<svg')) {
     throw Object.assign(new Error(`卡片格式无法渲染：${result.warnings.join('；') || '请检查条目和分隔符'}`), { status: 422 })
   }

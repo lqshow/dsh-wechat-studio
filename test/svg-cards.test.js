@@ -57,6 +57,17 @@ test('整篇排版：错误示例退回代码框并给出明确自查提示', as
   assert.match(articleBody(page), /background:#0B0B0C/)
 })
 
+test('轻点交互：六种卡靠 begin="click" 响应，会藏内容的三种到时间自己走完', async () => {
+  for (const [kind, title, body] of EXAMPLES) {
+    const { html } = await renderSvgCard({ kind, title, lines: body.split('\n') })
+    const interactive = !['svg-table', 'svg-breakdown'].includes(kind)
+    assert.equal(/begin="click/.test(html), interactive, kind)
+    // 手机、对比、时间线一开始只露出一部分：没人点也必须自动走完，且只走一次
+    const hidesContent = ['svg-phone', 'svg-compare', 'svg-timeline'].includes(kind)
+    assert.equal(/begin="click;[\d.]+s"[^>]*restart="never"/.test(html), hidesContent, kind)
+  }
+})
+
 test('整篇排版：自查报告允许长视频标题换行', async () => {
   const title = '动图：从导入 Markdown 到排版复制的完整流程 workflow.gif'
   const { html: page } = await renderLayout(`# 长标题\n\n[${title}]\n`)
