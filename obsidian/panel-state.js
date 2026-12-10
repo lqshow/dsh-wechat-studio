@@ -12,3 +12,8 @@ export async function snapshotAction(file, run) {
   if (!file) return undefined
   return run(file)
 }
+
+/** 只有 ready 的 Markdown 笔记能改版式（否则可能对 PDF 调 processFrontMatter）。 */
+export const prefsEditable = (state, file) => state?.mode === 'ready' && file?.extension === 'md'
+
+export const errorState = err => ({ mode: 'error', message: `预览出错：${err?.message ?? err}` })

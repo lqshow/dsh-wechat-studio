@@ -3,7 +3,7 @@ import { debounce, FileView, ItemView, MarkdownView, TFile } from 'obsidian'
 import { renderLayout, STYLE_NAMES, STYLES, THEME_NAMES, THEMES, themeColors } from '../src/layout.js'
 import { applyLayoutPrefs } from './meta.js'
 import { loadNote } from './note.js'
-import { panelState, snapshotAction } from './panel-state.js'
+import { errorState, panelState, prefsEditable, snapshotAction } from './panel-state.js'
 import { embedPreviewHtml, markLocalImages, previewMarkdown, withScrollMemory } from './preview-html.js'
 import { imageSummary } from './publish.js'
 import { hasCloudinary, hasMp } from './settings.js'
@@ -56,6 +56,7 @@ export class PreviewView extends ItemView {
     this.registerEvent(this.app.workspace.on('active-leaf-change', leaf => this.follow(leaf)))
     this.registerEvent(this.app.vault.on('modify', file => { if (file === this.file) this.refresh() }))
     this.registerEvent(this.app.metadataCache.on('changed', file => { if (file === this.file) this.refresh() }))
+    this.registerEvent(this.app.vault.on('delete', file => { if (file === this.file) this.setFile(null) }))
 
     const md = this.app.workspace.getActiveViewOfType(MarkdownView)
     this.setFile(md?.file ?? this.app.workspace.getActiveFile())
@@ -96,9 +97,12 @@ export class PreviewView extends ItemView {
     this.copyButton.disabled = this.busy || !ready
     this.pushButton.disabled = this.busy || !ready
     this.pushButton.toggle(hasMp(this.plugin.settings))
+    const editable = prefsEditable(this.state, this.file)
+    for (const el of [this.styleSelect, this.themeSelect, this.colorInput]) el.disabled = !editable
   }
 
   async savePrefs() {
+    if (!prefsEditable(this.state, this.file)) return
     const theme = this.themeSelect.value
     const prefs = { style: this.styleSelect.value, theme, color: theme === 'custom' ? this.colorInput.value.toUpperCase() : null }
     this.colorInput.toggle(theme === 'custom')
@@ -107,6 +111,20 @@ export class PreviewView extends ItemView {
 
   async render() {
     const seq = ++this.seq
+    try {
+      await this.renderNow(seq)
+    } catch (err) {
+      if (seq !== this.seq) return
+      this.state = errorState(err)
+      this.hintEl.setText(this.state.message)
+      this.hintEl.toggle(true)
+      this.frame.toggle(false)
+      this.statusEl.setText('')
+      this.updateButtons()
+    }
+  }
+
+  async renderNow(seq) {
     const file = this.file
     const source = file?.extension === 'md' ? await this.app.vault.cachedRead(file) : ''
     if (seq !== this.seq) return

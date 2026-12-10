@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { panelState, snapshotAction } from '../obsidian/panel-state.js'
+import { errorState, panelState, prefsEditable, snapshotAction } from '../obsidian/panel-state.js'
 
 test('panelState：非 Markdown 或无文件 → unsupported', () => {
   for (const file of [null, { path: 'a.pdf', extension: 'pdf' }, { path: 'x.canvas', extension: 'canvas' }]) {
@@ -40,4 +40,18 @@ test('snapshotAction：没有文件时不执行', async () => {
   let ran = false
   assert.equal(await snapshotAction(null, async () => { ran = true }), undefined)
   assert.equal(ran, false)
+})
+
+test('prefsEditable：只有 ready 的 Markdown 笔记能改版式', () => {
+  const md = { path: 'a.md', extension: 'md' }
+  assert.equal(prefsEditable({ mode: 'ready' }, md), true)
+  assert.equal(prefsEditable({ mode: 'ready' }, { path: 'a.pdf', extension: 'pdf' }), false)
+  assert.equal(prefsEditable({ mode: 'empty' }, md), false)
+  assert.equal(prefsEditable(undefined, md), false)
+  assert.equal(prefsEditable({ mode: 'ready' }, null), false)
+})
+
+test('errorState：渲染失败变成面板提示', () => {
+  assert.deepEqual(errorState(new Error('boom')), { mode: 'error', message: '预览出错：boom' })
+  assert.deepEqual(errorState('x'), { mode: 'error', message: '预览出错：x' })
 })
