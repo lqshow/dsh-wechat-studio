@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -48,7 +48,7 @@ test('built studio.js loads every module (host.js included) before rendering', (
     await import('fake-indexeddb/auto')
     globalThis.location = new URL('chrome-extension://x/studio.html')
     globalThis.document = { getElementById() { throw new Error('RENDER_REACHED') } }
-    try { await import(${JSON.stringify(join(ROOT, 'dist-chrome', 'studio.js'))}) } catch (err) { console.log(err.message) }`
+    try { await import(${JSON.stringify(pathToFileURL(join(ROOT, 'dist-chrome', 'studio.js')).href)}) } catch (err) { console.log(err.message) }`
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' })
   assert.match(out, /RENDER_REACHED/)
 })
