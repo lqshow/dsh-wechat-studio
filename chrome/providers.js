@@ -8,7 +8,7 @@ export const CHROME_PROVIDER_PRESETS = [
   { preset: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', models: [model('gemini-2.5-pro', true), model('gemini-2.5-flash', true)] },
   { preset: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', models: [] },
   { preset: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', models: [model('gpt-4o', true), model('gpt-4o-mini', true)] },
-  { preset: 'siliconflow', name: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', models: [model('deepseek-ai/DeepSeek-V3')] },
+  { preset: 'minimax', name: 'MiniMax', baseUrl: 'https://api.minimaxi.com/v1', models: [model('MiniMax-M4', true), model('MiniMax-M3.1-Flash', true), model('MiniMax-M3', true)] },
   { preset: 'moonshot', name: 'Kimi（Moonshot）', baseUrl: 'https://api.moonshot.cn/v1', models: [model('moonshot-v1-32k')] },
   { preset: 'zhipu', name: '智谱（GLM）', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: [model('glm-4-plus'), model('glm-4v-plus', true)] },
   { preset: 'dashscope', name: '通义千问（DashScope）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: [model('qwen-plus'), model('qwen-vl-plus', true)] },
