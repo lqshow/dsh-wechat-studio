@@ -50,7 +50,9 @@ export function qualityMilestone(zhuque) {
   }
   const progress = qualityProgress(zhuque)
   if (!progress?.rising && !progress?.recovered) return null
-  return { tier: 'rise', seal: null, celebrate: true, line: progress.line }
+  // 有对不上的段不庆祝；没有文案可写（只修好段、占比没涨）也不庆祝，免得什么都没播却记成庆祝过。
+  const celebrate = !(zhuque.unmatched > 0) && Boolean(progress.line)
+  return { tier: 'rise', seal: null, celebrate, line: progress.line }
 }
 
 /** 质检面板顶上那句结论。对不上的段没下结论，不能说都通过了。 */

@@ -123,3 +123,13 @@ test('只在人工占比上升时滚数字，下降不滚', () => {
   assert.equal(shouldCount(qualityProgress(z({ overall: { human: 40, suspect: 50, ai: 10 } }))), false)
   assert.equal(shouldCount(null), false)
 })
+
+test('有对不上的段：小档文案照给，但不庆祝', () => {
+  const m = qualityMilestone(z({ flagged: 0, unmatched: 2 }))
+  assert.deepEqual([m.tier, m.celebrate, m.line], ['rise', false, '这一轮，读起来更像你了。'])
+})
+
+test('只修好段、人工特征没涨：没有可播的东西，不庆祝（不白白消耗这次）', () => {
+  const m = qualityMilestone(z({ overall: { human: 50, suspect: 42, ai: 8 }, recovered: 2, flagged: 1 }))
+  assert.deepEqual([m.tier, m.celebrate, m.line], ['rise', false, ''])
+})
