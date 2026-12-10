@@ -1,5 +1,13 @@
 import React from 'react'
-import { filterPickerItems, formatBlockPreview, isCandidateSelectionChanged, nextPickerKeyAction, resolvePickerActiveId } from './svg-cards-model.js'
+import {
+  filterPickerItems,
+  formatBlockPreview,
+  formatSvgElapsed,
+  isCandidateSelectionChanged,
+  nextPickerKeyAction,
+  resolvePickerActiveId,
+  resolveSvgPreviewStatus,
+} from './svg-cards-model.js'
 import { act, copyRichText, dispatchAntigravityCollab, getState, postJson, setState, toast, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
 import { useDialogClose } from './motion.jsx'
@@ -36,9 +44,65 @@ export function isSvgCardText(text) {
   return /^```(?:svg-concept|svg-steps|svg-breakdown|svg-compare|svg-table|svg-bars|svg-timeline|svg-phone)(?:\s|$)/.test(String(text ?? '').trim())
 }
 
-
 function previewDocument(html) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;padding:0;background:transparent}section{margin:0!important}</style></head><body>${html}</body></html>`
+}
+
+function useDraftElapsed(active) {
+  const originRef = React.useRef(null)
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (!active) {
+      originRef.current = null
+      return
+    }
+    if (originRef.current == null) originRef.current = Date.now()
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [active])
+  if (!active) return '00:00'
+  return formatSvgElapsed(now - (originRef.current ?? now))
+}
+
+function SvgStepCheck() {
+  return (
+    <svg width="9" height="9" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+      <path d="M2 5.3L4.1 7.4L8.2 2.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function SvgDraftProgress({ phase, kindName, blockIndex }) {
+  const elapsed = useDraftElapsed(Boolean(phase))
+  if (!phase) return null
+  const isPreviewPhase = phase === 'preview'
+  const title = isPreviewPhase ? '正在排版并渲染动画' : '正在提炼文案与结构'
+  const sub = blockIndex >= 0 ? `第 ${blockIndex + 1} 段 · ${kindName}` : kindName
+  return (
+    <div className="ws-svg-gen-ledger" role="status" aria-live="polite">
+      <div className="ws-svg-gen-rail" aria-hidden="true">
+        <span className={`ws-svg-gen-rail-fill${isPreviewPhase ? ' is-preview' : ''}`} />
+      </div>
+      <div className="ws-svg-gen-head">
+        <span className="ws-svg-gen-live" aria-hidden="true" />
+        <strong className="ws-svg-gen-title">{title}</strong>
+        <span className="ws-svg-gen-timer" aria-hidden="true">{elapsed}</span>
+      </div>
+      <p className="ws-svg-gen-sub">{sub}</p>
+      <ol className="ws-svg-gen-steps" aria-hidden="true">
+        <li className={`ws-svg-gen-step ${isPreviewPhase ? 'is-done' : 'is-active'}`}>
+          <span className="ws-svg-gen-node">{isPreviewPhase ? <SvgStepCheck /> : <i />}</span>
+          <span>01 提炼结构</span>
+        </li>
+        <li className={`ws-svg-gen-connector${isPreviewPhase ? ' is-done' : ''}`} />
+        <li className={`ws-svg-gen-step ${isPreviewPhase ? 'is-active' : 'is-pending'}`}>
+          <span className="ws-svg-gen-node">{isPreviewPhase ? <i /> : '02'}</span>
+          <span>02 排版渲染</span>
+        </li>
+      </ol>
+    </div>
+  )
 }
 
 export function SvgCardFrame({ html, title = '动画卡片预览', replay = 0 }) {
@@ -271,6 +335,222 @@ function SvgCardTypeDialog({ value, onChange, onClose }) {
   </dialog>
 }
 
+function SvgCardWorkbenchDialog({
+  card,
+  candidateTarget,
+  candidateIndex,
+  candidatePreview,
+  currentIndex,
+  kind,
+  selectionChanged,
+  preview,
+  previewStatus,
+  replay,
+  busy,
+  pending,
+  error,
+  onUpdateCard,
+  onReplay,
+  onRefreshPreview,
+  onCopy,
+  onRegenerate,
+  onRestoreSelection,
+  onInsert,
+  onLocateTarget,
+  onClose,
+}) {
+  const modal = React.useRef(null)
+  const { closing, requestClose } = useDialogClose(onClose)
+
+  React.useEffect(() => {
+    const previous = document.activeElement
+    const dialog = modal.current
+    dialog.showModal()
+    return () => {
+      if (dialog.open) dialog.close()
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+
+  const kindName = SVG_CARD_NAMES[card.kind] || '动画卡片'
+  const isSyncing = previewStatus === 'rendering' || previewStatus === 'stale'
+  const isPreviewError = previewStatus === 'error'
+  const isDrafting = busy === 'draft'
+  const isEditingLocked = Boolean(busy)
+
+  return (
+    <dialog
+      ref={modal}
+      className={`ws-dialog ws-svg-wb-dialog${closing ? ' is-closing' : ''}`}
+      aria-label={`动画卡片工作台：${kindName}`}
+      onCancel={event => { event.preventDefault(); requestClose() }}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return
+        const bounds = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+          requestClose()
+        }
+      }}
+    >
+      <header className="ws-svg-wb-head">
+        <div className="ws-svg-wb-head-left">
+          <h2 className="ws-svg-wb-title">动画卡片工作台</h2>
+          <span className="ws-svg-wb-kicker" aria-hidden="true">SVG ATELIER</span>
+          <span className="ws-svg-wb-pill">
+            {kindName}
+            {candidateTarget ? ` · 第 ${candidateIndex + 1} 段后` : ''}
+          </span>
+        </div>
+        <button type="button" className="ws-icon-btn ws-svg-wb-close" aria-label="关闭工作台" onClick={requestClose}>×</button>
+      </header>
+
+      <div className="ws-svg-wb-body">
+        <section className="ws-svg-wb-stage" aria-label="实时排版画幅">
+          <div className={`ws-svg-wb-mat${isSyncing || isDrafting ? ' is-syncing' : ''}`}>
+            {isDrafting ? (
+              <div className="ws-svg-wb-developing">
+                <SvgDraftProgress phase="draft" kindName={SVG_CARD_NAMES[kind] || kindName} blockIndex={currentIndex} />
+              </div>
+            ) : preview?.html ? (
+              <>
+                <div className="ws-svg-wb-frame-wrap">
+                  <SvgCardFrame html={preview.html} title={`候选动画卡：${card.title}`} replay={replay} />
+                </div>
+                {isSyncing ? (
+                  <span className="ws-svg-wb-sync-pill" role="status">
+                    <i aria-hidden="true" />
+                    同步排版中…
+                  </span>
+                ) : isPreviewError ? (
+                  <span className="ws-svg-wb-sync-pill is-error" role="status">
+                    <i aria-hidden="true" />
+                    <span>预览同步失败</span>
+                    <button type="button" className="ws-svg-wb-pill-retry" disabled={isEditingLocked} onClick={onRefreshPreview}>重试</button>
+                  </span>
+                ) : null}
+              </>
+            ) : isPreviewError ? (
+              <div className="ws-svg-wb-error-plate" role="status">
+                <strong>预览渲染失败</strong>
+                <p>{error || '请检查条目格式或稍后重试。'}</p>
+                <button type="button" className="ws-btn" disabled={isEditingLocked} onClick={onRefreshPreview}>重试渲染</button>
+              </div>
+            ) : (
+              <div className="ws-svg-wb-developing">
+                <SvgDraftProgress phase="preview" kindName={kindName} blockIndex={candidateIndex} />
+              </div>
+            )}
+          </div>
+
+          <div className="ws-svg-wb-plaque">
+            <span className={`ws-svg-wb-sync-state is-${previewStatus}`}>
+              <i aria-hidden="true" />
+              {previewStatus === 'ready'
+                ? '实时排版已同步'
+                : previewStatus === 'drafting'
+                  ? '正在重新提炼文案…'
+                  : previewStatus === 'error'
+                    ? '预览同步失败'
+                    : '同步排版中…'}
+            </span>
+            <div className="ws-svg-wb-tools">
+              <button type="button" className="ws-svg-wb-tool" disabled={!preview?.html || isEditingLocked} onClick={onReplay}>重播动画</button>
+              <button type="button" className="ws-svg-wb-tool" disabled={isEditingLocked || !card} onClick={onRefreshPreview}>{isPreviewError ? '重试渲染' : '重刷排版'}</button>
+              <button type="button" className="ws-svg-wb-tool" disabled={isEditingLocked || !card} onClick={onCopy}>复制这张卡</button>
+              <button type="button" className="ws-svg-wb-tool" disabled={isEditingLocked || Boolean(pending)} onClick={onRegenerate}>重新生成</button>
+            </div>
+          </div>
+        </section>
+
+        <aside className="ws-svg-wb-inspector" aria-label="文案与条目精修">
+          <div className="ws-svg-wb-scroll">
+            <div className="ws-svg-wb-target">
+              <div className="ws-svg-wb-target-head">
+                <span className="ws-svg-wb-target-pos">
+                  {candidateTarget ? `将插入第 ${candidateIndex + 1} 段后` : '原目标段落已删除'}
+                  {candidatePreview.kindLabel ? <em>{candidatePreview.kindLabel}</em> : null}
+                </span>
+                {candidateTarget && onLocateTarget ? (
+                  <button
+                    type="button"
+                    className="ws-svg-locate"
+                    onClick={() => {
+                      requestClose()
+                      onLocateTarget()
+                    }}
+                  >
+                    定位 ↗
+                  </button>
+                ) : null}
+              </div>
+              {candidateTarget ? <p>{candidatePreview.text}</p> : null}
+            </div>
+
+            {selectionChanged || !candidateTarget ? (
+              <div className="ws-svg-candidate-mismatch" role="alert">
+                <p>{!candidateTarget ? '原目标段落已不存在，请重新选择段落并生成。' : `侧栏已切到第 ${currentIndex + 1} 段 · ${SVG_CARD_NAMES[kind]}，与当前候选绑定不同。`}</p>
+                <div>
+                  <button type="button" className="ws-btn" disabled={!candidateTarget || Boolean(busy)} onClick={onRestoreSelection}>恢复原选择</button>
+                  <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={onRegenerate}>按新选择重生成</button>
+                </div>
+              </div>
+            ) : null}
+
+            <label className="ws-svg-wb-field">
+              <span>卡片标题</span>
+              <input
+                aria-label="动画卡标题"
+                value={card.title}
+                disabled={isEditingLocked}
+                onChange={event => onUpdateCard({ title: event.target.value })}
+              />
+            </label>
+
+            <div className="ws-svg-wb-lines">
+              <div className="ws-svg-wb-lines-head">
+                <span>卡片条目</span>
+                <em>{card.lines.length} 项 · 修改后自动同步预览</em>
+              </div>
+              {card.lines.map((line, index) => (
+                <label key={index} className="ws-svg-wb-line-row">
+                  <span className="ws-svg-wb-line-num">{String(index + 1).padStart(2, '0')}</span>
+                  <textarea
+                    rows={2}
+                    aria-label={`动画卡条目 ${index + 1}`}
+                    value={line}
+                    disabled={isEditingLocked}
+                    onChange={event => onUpdateCard({
+                      lines: card.lines.map((item, itemIndex) => (itemIndex === index ? event.target.value : item)),
+                    })}
+                  />
+                </label>
+              ))}
+            </div>
+
+            {card.kind === 'svg-bars' ? (
+              <p className="ws-svg-numeric-note">第 2 列控制柱长，第 3 列为显示文案，请核对两者数值一致。</p>
+            ) : null}
+
+            {error ? <p className="ws-svg-notice is-warn" role="status">{error}</p> : null}
+          </div>
+
+          <footer className="ws-svg-wb-foot">
+            <button type="button" className="ws-btn" onClick={requestClose}>收起到侧栏</button>
+            <button
+              type="button"
+              className="ws-btn is-primary ws-svg-wb-insert"
+              disabled={Boolean(busy) || Boolean(pending) || selectionChanged || !candidateTarget}
+              onClick={onInsert}
+            >
+              {busy === 'insert' ? '正在插入…' : '插入正文'}
+            </button>
+          </footer>
+        </aside>
+      </div>
+    </dialog>
+  )
+}
+
 function targetSectionCardCount(article, blockId) {
   const index = article.blocks.findIndex(block => block.id === blockId)
   if (index < 0 || !article.blocks.some(block => block.kind === 'heading')) return 0
@@ -291,12 +571,18 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
   const [kind, setKind] = React.useState('svg-steps')
   const [pickerOpen, setPickerOpen] = React.useState(false)
   const [typeOpen, setTypeOpen] = React.useState(false)
+  const [workbenchOpen, setWorkbenchOpen] = React.useState(false)
   const [busy, setBusy] = React.useState(null)
+  const [previewing, setPreviewing] = React.useState(false)
   const [error, setError] = React.useState(null)
+  const [previewError, setPreviewError] = React.useState(null)
   const [insertedBlockId, setInsertedBlockId] = React.useState(null)
   const [preview, setPreview] = React.useState(null)
   const [replay, setReplay] = React.useState(0)
   const previewVersion = React.useRef(0)
+  const debounceTimerRef = React.useRef(null)
+  const inFlightPreviewRef = React.useRef(null)
+  const lastDraftIdRef = React.useRef(candidate?.draftId ?? null)
   const card = candidate?.card
   const cardCount = article.blocks.filter(block => isSvgCardText(block.text)).length
   const sectionCount = targetSectionCardCount(article, blockId)
@@ -308,16 +594,90 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
   const candidatePreview = formatBlockPreview(candidateTarget)
   const selectionChanged = isCandidateSelectionChanged(candidate, blockId, kind)
   const targetKey = targets.map(block => block.id).join('\u0001')
+
+  const clearPendingPreviewTimer = React.useCallback(() => {
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+  }, [])
+
   React.useEffect(() => {
     if (!targets.some(block => block.id === blockId)) setBlockId(targets[0]?.id ?? '')
   }, [targetKey, blockId])
+
   React.useEffect(() => {
-    if (!candidate?.draftId) return
+    if (!candidate?.draftId) {
+      clearPendingPreviewTimer()
+      inFlightPreviewRef.current = null
+      lastDraftIdRef.current = null
+      setWorkbenchOpen(false)
+      setPreview(null)
+      setPreviewError(null)
+      return
+    }
     if (targets.some(block => block.id === candidate.blockId)) setBlockId(candidate.blockId)
     if (SVG_CARD_KINDS.includes(candidate.card?.kind)) setKind(candidate.card.kind)
-  }, [candidate?.draftId])
+    if (lastDraftIdRef.current !== candidate.draftId) {
+      clearPendingPreviewTimer()
+      inFlightPreviewRef.current = null
+      lastDraftIdRef.current = candidate.draftId
+      setPreview(null)
+      setPreviewError(null)
+      setReplay(0)
+      setWorkbenchOpen(true)
+    }
+  }, [candidate?.draftId, clearPendingPreviewTimer])
+
   const previewKey = JSON.stringify([card, article.effectiveLayoutPreferences?.style, article.effectiveLayoutPreferences?.theme, article.effectiveLayoutPreferences?.color ?? ''])
-  React.useEffect(() => { previewVersion.current += 1; setPreview(null); setReplay(0) }, [previewKey])
+
+  const renderPreview = React.useCallback(async () => {
+    if (!candidate || !card) return null
+    clearPendingPreviewTimer()
+    const key = previewKey
+    if (inFlightPreviewRef.current?.key === key) {
+      return inFlightPreviewRef.current.promise
+    }
+    const version = ++previewVersion.current
+    setPreviewing(true)
+    setError(null)
+    setPreviewError(null)
+    const promise = (async () => {
+      try {
+        const result = await postJson('svg-cards/preview', { ...candidate, card })
+        if (previewVersion.current !== version) return null
+        setPreview({ html: result.html, key })
+        setPreviewError(null)
+        return result.html
+      } catch (reason) {
+        if (previewVersion.current === version) {
+          setError(reason.message)
+          setPreviewError(reason.message)
+        }
+        return null
+      } finally {
+        if (inFlightPreviewRef.current?.version === version) inFlightPreviewRef.current = null
+        if (previewVersion.current === version) setPreviewing(false)
+      }
+    })()
+    inFlightPreviewRef.current = { key, version, promise }
+    return promise
+  }, [candidate, card, previewKey, clearPendingPreviewTimer])
+
+  // 自动实时渲染预览：首次生成立刻渲染，编辑微调时 420ms 防抖静默刷新，保留上一帧不闪白
+  React.useEffect(() => {
+    if (!candidate || !card || busy === 'draft' || busy === 'insert') return
+    if (preview?.key === previewKey) return
+    if (inFlightPreviewRef.current?.key === previewKey) return
+    clearPendingPreviewTimer()
+    const delay = preview?.html ? 420 : 0
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null
+      void renderPreview()
+    }, delay)
+    return clearPendingPreviewTimer
+  }, [candidate?.draftId, previewKey, busy, clearPendingPreviewTimer])
+
   const generate = async () => {
     if (!blockId || busy) return
     if (getHostKind() === 'antigravity' && !getState().data?.model) {
@@ -331,8 +691,11 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
       })
       return
     }
+    clearPendingPreviewTimer()
+    inFlightPreviewRef.current = null
     setBusy('draft')
     setError(null)
+    setPreviewError(null)
     try {
       const result = await postJson('svg-cards/draft', { id: article.id, blockId, kind })
       setState({ svgCardCandidate: { ...result, operationId: crypto.randomUUID() } })
@@ -340,31 +703,24 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
     } catch (reason) { setError(reason.message) }
     finally { setBusy(null) }
   }
+
   const updateCard = patch => {
+    if (busy) return
     setError(null)
+    setPreviewError(null)
     setState(s => ({ svgCardCandidate: { ...s.svgCardCandidate, card: { ...s.svgCardCandidate.card, ...patch } } }))
   }
-  const renderPreview = async () => {
-    if (!card || busy) return null
-    setBusy('preview')
-    setError(null)
-    const version = ++previewVersion.current
-    const key = previewKey
-    try {
-      const result = await postJson('svg-cards/preview', { ...candidate, card })
-      if (previewVersion.current !== version || previewKey !== key) return null
-      setPreview({ html: result.html, key })
-      return result.html
-    } catch (reason) { setError(reason.message); return null }
-    finally { setBusy(null) }
-  }
+
   const copy = async () => {
+    if (busy) return
     if (preview?.key === previewKey) return copyRichText(preview.html)
     const html = await renderPreview()
     if (html) toast('预览已准备好，再点一次「复制这张卡」')
   }
+
   const insert = async () => {
     if (!candidate || !card || busy || selectionChanged || !candidateTarget) return
+    clearPendingPreviewTimer()
     setBusy('insert')
     setError(null)
     const targetId = candidate.blockId
@@ -374,13 +730,24 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
       const targetIndex = blocks.findIndex(block => block.id === targetId)
       const inserted = blocks[targetIndex + 1]
       setInsertedBlockId(inserted && isSvgCardText(inserted.text) ? inserted.id : null)
+      setWorkbenchOpen(false)
       setState({ svgCardCandidate: null })
       setPreview(null)
+      setPreviewError(null)
       toast('已插入动画卡片，可在正文播放预览')
     }
     setBusy(null)
   }
-  const previewReady = preview?.key === previewKey
+
+  const previewStatus = resolveSvgPreviewStatus({
+    hasCard: Boolean(card),
+    busy: busy === 'draft' ? 'draft' : previewing ? 'preview' : null,
+    previewKey,
+    renderedKey: preview?.key ?? null,
+    previewError,
+  })
+  const previewReady = previewStatus === 'ready'
+
   return <section className="ws-sec ws-svg-pane">
     <div className="ws-svg-head">
       <h2 className="ws-pane-title">动画卡片</h2>
@@ -447,7 +814,9 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
       {busy === 'draft' ? '正在提炼文案…' : card ? '重新生成候选' : '生成一张卡片'}
     </button>
 
-    {error ? <p className="ws-svg-notice is-warn" role="status">{error}</p> : null}
+    {busy === 'draft' ? <SvgDraftProgress phase="draft" kindName={SVG_CARD_NAMES[kind] || kind} blockIndex={currentIndex} /> : null}
+
+    {error && !workbenchOpen ? <p className="ws-svg-notice is-warn" role="status">{error}</p> : null}
 
     {insertedBlockId ? <div className="ws-svg-inserted" role="status">
       <span>动画卡已插入正文</span>
@@ -455,21 +824,20 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
       <button type="button" className="ws-icon-btn" aria-label="关闭插入提示" onClick={() => setInsertedBlockId(null)}>×</button>
     </div> : null}
 
-    {card ? <div className="ws-svg-candidate">
-      <div className="ws-svg-candidate-head">
+    {card && busy !== 'draft' ? <div className="ws-svg-ticket">
+      <div className="ws-svg-ticket-head">
         <strong>候选 · {SVG_CARD_NAMES[card.kind]}</strong>
-        <span className={`ws-svg-status${previewReady ? ' is-ready' : ''}`}>
+        <span className={`ws-svg-status${previewReady ? ' is-ready' : previewStatus === 'error' ? ' is-error' : ''}`}>
           <i aria-hidden="true" />
-          {previewReady ? '已预览' : '待预览'}
+          {previewReady ? '已就绪' : previewStatus === 'error' ? '渲染失败' : '排版中…'}
         </span>
       </div>
 
-      <div className="ws-svg-candidate-target">
-        <div className="ws-svg-candidate-target-row">
-          <span>{candidateTarget ? `将插入第 ${candidateIndex + 1} 段后` : '原目标段落已删除'}</span>
-          {candidatePreview.kindLabel ? <em>{candidatePreview.kindLabel}</em> : null}
-        </div>
-        {candidateTarget ? <p>{candidatePreview.text}</p> : null}
+      <div className="ws-svg-ticket-summary">
+        <p className="ws-svg-ticket-title" title={card.title}>{card.title || '未命名动画卡'}</p>
+        <span className="ws-svg-ticket-meta">
+          {candidateTarget ? `将插入第 ${candidateIndex + 1} 段后 · ${card.lines.length} 项条目` : '原目标段落已删除'}
+        </span>
       </div>
 
       {selectionChanged || !candidateTarget ? <div className="ws-svg-candidate-mismatch" role="alert">
@@ -480,36 +848,64 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
         </div>
       </div> : null}
 
-      <label className="ws-svg-field">
-        <span>卡片标题</span>
-        <input aria-label="动画卡标题" value={card.title} disabled={Boolean(busy)} onChange={event => updateCard({ title: event.target.value })} />
-      </label>
+      {previewStatus === 'error' && !preview?.html ? (
+        <div className="ws-svg-ticket-error" role="status">
+          <span>预览渲染失败</span>
+          <button type="button" className="ws-link" disabled={Boolean(busy)} onClick={() => { void renderPreview() }}>重试渲染</button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={`ws-svg-ticket-stage${preview?.html ? ' has-preview' : ''}`}
+          onClick={() => setWorkbenchOpen(true)}
+          aria-label="在工作台查看大图并精修文案"
+        >
+          {preview?.html ? (
+            <div className="ws-svg-ticket-frame-box" aria-hidden="true">
+              <SvgCardFrame html={preview.html} title={`候选缩略图：${card.title}`} replay={replay} />
+            </div>
+          ) : (
+            <span className="ws-svg-ticket-loading">正在渲染排版印样…</span>
+          )}
+          <span className="ws-svg-ticket-veil">
+            <span>打开工作台精修 ↗</span>
+          </span>
+        </button>
+      )}
 
-      <div className="ws-svg-line-editor">
-        <span className="ws-svg-field-label">卡片条目</span>
-        {card.lines.map((line, index) => <label key={index} className="ws-svg-line-row">
-          <span>{String(index + 1).padStart(2, '0')}</span>
-          <input aria-label={`动画卡条目 ${index + 1}`} value={line} disabled={Boolean(busy)} onChange={event => updateCard({ lines: card.lines.map((item, itemIndex) => itemIndex === index ? event.target.value : item) })} />
-        </label>)}
-      </div>
-
-      {card.kind === 'svg-bars' ? <p className="ws-svg-numeric-note">第 2 列控制柱长，第 3 列为显示文案，请核对两者数值一致。</p> : null}
-
-      <div className={`ws-svg-preview-stage${previewReady ? ' is-ready' : ''}`}>
-        {previewReady ? <>
-          <SvgCardFrame html={preview.html} title={`候选动画卡：${card.title}`} replay={replay} />
-          <div className="ws-svg-preview-bar">
-            <span>实际排版效果</span>
-            <button type="button" className="ws-link" onClick={() => setReplay(value => value + 1)}>重播动画</button>
-          </div>
-        </> : <p className="ws-svg-preview-empty">微调标题或条目后，点下方「预览更新」查看实际动画与配色</p>}
-      </div>
-
-      <div className="ws-svg-candidate-actions">
-        <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={renderPreview}>{busy === 'preview' ? '正在渲染…' : '预览更新'}</button>
-        <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={copy}>复制这张卡</button>
-        <button type="button" className="ws-btn is-primary ws-svg-insert-btn" disabled={Boolean(busy) || Boolean(pending) || selectionChanged || !candidateTarget} onClick={insert}>{busy === 'insert' ? '正在插入…' : '插入正文'}</button>
+      <div className="ws-svg-ticket-actions">
+        <button type="button" className="ws-btn" onClick={() => setWorkbenchOpen(true)}>工作台精修</button>
+        <button type="button" className="ws-btn is-primary" disabled={Boolean(busy) || Boolean(pending) || selectionChanged || !candidateTarget} onClick={insert}>
+          {busy === 'insert' ? '正在插入…' : '插入正文'}
+        </button>
       </div>
     </div> : null}
+
+    {card && workbenchOpen ? (
+      <SvgCardWorkbenchDialog
+        card={card}
+        candidateTarget={candidateTarget}
+        candidateIndex={candidateIndex}
+        candidatePreview={candidatePreview}
+        currentIndex={currentIndex}
+        kind={kind}
+        selectionChanged={selectionChanged}
+        preview={preview}
+        previewStatus={previewStatus}
+        replay={replay}
+        busy={busy}
+        pending={pending}
+        error={error}
+        onUpdateCard={updateCard}
+        onReplay={() => setReplay(value => value + 1)}
+        onRefreshPreview={() => { void renderPreview() }}
+        onCopy={copy}
+        onRegenerate={generate}
+        onRestoreSelection={() => { setBlockId(candidate.blockId); setKind(card.kind) }}
+        onInsert={insert}
+        onLocateTarget={candidateTarget && onReviewJump ? () => onReviewJump(candidate.blockId) : null}
+        onClose={() => setWorkbenchOpen(false)}
+      />
+    ) : null}
   </section>
 }

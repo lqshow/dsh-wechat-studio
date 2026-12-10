@@ -59,3 +59,19 @@ export function nextPickerKeyAction({ key, fromSearch = false, isComposing = fal
 export function isCandidateSelectionChanged(candidate, blockId, kind) {
   return Boolean(candidate && (candidate.blockId !== blockId || candidate.card?.kind !== kind))
 }
+
+export function resolveSvgPreviewStatus({ hasCard, busy, previewKey, renderedKey, previewError = null }) {
+  if (!hasCard) return 'idle'
+  if (busy === 'draft') return 'drafting'
+  if (busy === 'preview') return 'rendering'
+  if (renderedKey && renderedKey === previewKey) return 'ready'
+  if (previewError) return 'error'
+  return 'stale'
+}
+
+export function formatSvgElapsed(elapsedMs) {
+  const safe = Number.isFinite(elapsedMs) && elapsedMs > 0 ? Math.floor(elapsedMs / 1000) : 0
+  const mins = Math.floor(safe / 60)
+  const secs = safe % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}

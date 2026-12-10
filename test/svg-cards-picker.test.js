@@ -7,6 +7,8 @@ import {
   isCandidateSelectionChanged,
   nextPickerKeyAction,
   resolvePickerActiveId,
+  resolveSvgPreviewStatus,
+  formatSvgElapsed,
 } from '../client/svg-cards-model.js'
 
 const sampleBlocks = [
@@ -156,4 +158,25 @@ test('SvgBlockPickerDialog 合约：roving tabIndex、IME 组合态保护、Esc 
   assert.match(src, /onKeyDown=\{event => handleKeyDown\(event, false\)\}/)
   assert.match(src, /onCancel=\{event => \{ event\.preventDefault\(\); requestClose\(\) \}\}/)
   assert.match(src, /if \(previous\?\.isConnected\) previous\.focus\(\{ preventScroll: true \}\)/)
+})
+
+test('resolveSvgPreviewStatus 与 formatSvgElapsed: 准确区分草稿提炼、排版渲染、待同步、失败与就绪态', () => {
+  assert.equal(resolveSvgPreviewStatus({ hasCard: false, busy: null, previewKey: 'k1', renderedKey: null }), 'idle')
+  assert.equal(resolveSvgPreviewStatus({ hasCard: true, busy: 'draft', previewKey: 'k1', renderedKey: 'k1' }), 'drafting')
+  assert.equal(resolveSvgPreviewStatus({ hasCard: true, busy: 'preview', previewKey: 'k2', renderedKey: 'k1', previewError: 'old err' }), 'rendering')
+  assert.equal(resolveSvgPreviewStatus({ hasCard: true, busy: null, previewKey: 'k2', renderedKey: 'k1' }), 'stale')
+  assert.equal(resolveSvgPreviewStatus({ hasCard: true, busy: null, previewKey: 'k2', renderedKey: 'k1', previewError: '渲染失败' }), 'error')
+  assert.equal(resolveSvgPreviewStatus({ hasCard: true, busy: null, previewKey: 'k2', renderedKey: 'k2', previewError: 'ignored' }), 'ready')
+
+  assert.equal(formatSvgElapsed(-100), '00:00')
+  assert.equal(formatSvgElapsed(4500), '00:04')
+  assert.equal(formatSvgElapsed(73000), '01:13')
+})
+
+test('SvgCardWorkbenchDialog 边界合约：插入期锁定编辑、合并同 key 预览并取消防抖计时器', () => {
+  const src = fs.readFileSync(new URL('../client/svg-cards.jsx', import.meta.url), 'utf8')
+  assert.match(src, /const isEditingLocked = Boolean\(busy\)/)
+  assert.match(src, /if \(busy\) return/)
+  assert.match(src, /if \(inFlightPreviewRef\.current\?\.key === key\)/)
+  assert.match(src, /clearPendingPreviewTimer\(\)/)
 })
