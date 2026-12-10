@@ -7,13 +7,14 @@ import { createRoot } from 'react-dom/client'
 import { Studio } from '../client/app.jsx'
 import { createPermissionRetry } from '../client/chrome-model-dialog-model.js'
 import { setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
-import { refresh, useStudio } from '../client/state.js'
+import { downloadBlob, refresh, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from './backup.js'
 import { createChromeEngine } from './engine.js'
 import { createChromeFetch } from './fetch-adapter.js'
 import { transformLayoutHtmlForChrome } from './layout-csp.js'
 import { IMAGE_RESULT_ORIGINS } from './manifest.js'
+import { prepareMediaDownload, resolveMediaDownloadUrl } from './media-proxy.js'
 import { originPatternFor } from './permissions.js'
 import { CHROME_PROVIDER_PRESETS, createProviderStore } from './providers.js'
 import { holdsActiveJobLease } from './shims/job-lease.js'
@@ -94,6 +95,19 @@ async function boot() {
     event.preventDefault()
     event.returnValue = restoring ? '正在恢复备份，关闭后本次恢复会中止' : '有任务正在生成，关闭后会中断'
   })
+  // Chrome 扩展下 <a href="wechat-studio/..." download> 会绕过 Service Worker 导致下载失败，统一在捕获阶段拦截并转成页内 VFS + Blob 下载（避免被局部 stopPropagation 阻断）。
+  document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const anchor = event.target?.closest?.('a[download][href]')
+    if (!anchor) return
+    const targetUrl = resolveMediaDownloadUrl(anchor.href, location.href)
+    if (!targetUrl) return
+    event.preventDefault()
+    const explicitFilename = anchor.getAttribute('download') || ''
+    void prepareMediaDownload(targetUrl, { storeRoot: '/workspace', explicitFilename })
+      .then(({ bytes, contentType, filename }) => downloadBlob(new Blob([bytes], { type: contentType }), filename))
+      .catch(err => toast(err?.message || '下载失败', true))
+  }, true)
 
   await waitForServiceWorkerReady(navigator.serviceWorker, { timeoutMs: 1500 })
   await engine.seedOnboarding(chrome.storage.local).catch(err => console.warn('示例稿初始化失败', err))

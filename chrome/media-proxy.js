@@ -149,3 +149,45 @@ export async function handleMediaRequest(urlString, { storeRoot = '/workspace' }
   }
   return ok(image, headers)
 }
+
+export function parseContentDispositionFilename(header) {
+  const raw = String(header ?? '')
+  const star = /filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)/i.exec(raw)
+  if (star) {
+    try { return decodeURIComponent(star[1].trim().replace(/^"(.*)"$/, '$1')) } catch {}
+  }
+  const plain = /filename\s*=\s*"([^"\r\n]+)"|filename\s*=\s*([^;\r\n]+)/i.exec(raw)
+  return (plain?.[1] ?? plain?.[2] ?? '').trim()
+}
+
+export function resolveMediaDownloadUrl(href, pageOrigin) {
+  if (!href || !pageOrigin) return null
+  let url, base
+  try {
+    base = new URL(pageOrigin)
+    url = new URL(href, base)
+  } catch { return null }
+  if (url.protocol !== base.protocol || url.host !== base.host || !url.pathname.includes('/wechat-studio/')) return null
+  return isMediaRoutePath(routePath(url)) ? url.href : null
+}
+
+const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
+
+export async function prepareMediaDownload(urlString, { storeRoot = '/workspace', explicitFilename = '' } = {}) {
+  const res = await handleMediaRequest(urlString, { storeRoot })
+  if (!res) throw new Error('未找到可下载的文件。')
+  if (res.status !== 200) {
+    let message = `下载失败（HTTP ${res.status}）`
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(res.body))
+      if (parsed?.error) message = parsed.error
+    } catch {}
+    throw new Error(message)
+  }
+  const contentType = res.headers['content-type'] || 'application/octet-stream'
+  const ext = MIME_EXT[contentType.split(';')[0].trim().toLowerCase()]
+  const filename = String(explicitFilename ?? '').trim()
+    || parseContentDispositionFilename(res.headers['content-disposition'])
+    || (ext ? `download.${ext}` : 'download')
+  return { bytes: res.body, contentType, filename }
+}
