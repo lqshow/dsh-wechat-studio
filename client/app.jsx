@@ -40,6 +40,8 @@ import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { coverUrl } from './schedule-shared.jsx'
 import { EditorialColophon, EditorialMasthead, ReadinessSeals } from './editorial-chrome.jsx'
+import { CoverJobProgress, CoverProofPlate } from './cover-progress.jsx'
+import { resolveCoverProgress } from './cover-progress-model.js'
 import { SkillsView } from './skills-page.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
@@ -2948,12 +2950,6 @@ function CoverStyleDialog({ article }) {
 
 const coverRunStatus = { running: '进行中', succeeded: '完成', partial: '部分完成', failed: '失败', interrupted: '已中断' }
 
-function CoverJobProgress({ job }) {
-  if (!job) return null
-  const stage = { prompt: '正在分析文章…', generating: '正在生成封面…', saving: '正在裁切并保存…' }
-  return <p className="ws-shimmer" role="status">{stage[job.stage]}{job.stage !== 'prompt' ? `（${job.index}/${job.count}）` : ''}</p>
-}
-
 function CoverHistoryDialog({ article }) {
   const pending = useStudio(s => s.pending)
   const coverStyles = useStudio(s => s.coverStyles)
@@ -3171,9 +3167,9 @@ function CoverHistoryDialog({ article }) {
                 ) : null}
               </div>
 
-              {article.coverJob?.id === run.id ? (
+              {article.coverJob?.id === run.id || (!article.coverJob && pending === 'cover/generate' && run.status === 'running') ? (
                 <div className="ws-ch-progress">
-                  <CoverJobProgress job={article.coverJob} />
+                  <CoverJobProgress job={article.coverJob} runs={runs} coverStyles={coverStyles?.styles} pending={pending} variant="wide" />
                 </div>
               ) : null}
 
@@ -3419,6 +3415,7 @@ function CoverPromptDialog({ article }) {
 
 function CoverPane({ article }) {
   const pending = useStudio(s => s.pending)
+  const coverStyles = useStudio(s => s.coverStyles)
   const { cover, coverJob, coverError } = article
   const [promptOpen, setPromptOpen] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
@@ -3427,6 +3424,10 @@ function CoverPane({ article }) {
   React.useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current) }, [])
   const imageUrl = id => apiUrl(`cover/image?${new URLSearchParams({ id: article.id, asset: id })}`)
   const src = cover && imageUrl(cover.id)
+  const coverProgress = React.useMemo(
+    () => resolveCoverProgress(coverJob, { runs: article.coverRuns, coverStyles: coverStyles?.styles, pending }),
+    [coverJob, article.coverRuns, coverStyles?.styles, pending],
+  )
   const copyPrompt = async () => {
     if (!cover?.prompt) return
     const ok = await copyText(cover.prompt, '已复制提示词')
@@ -3436,22 +3437,20 @@ function CoverPane({ article }) {
     copyTimerRef.current = setTimeout(() => setCopied(false), 1600)
   }
   return (
-    <section className="ws-sec">
+    <section className="ws-sec ws-cover-pane">
       <div className="ws-sec-head">
         <h2 className="ws-pane-title">封面</h2>
         <div className="ws-cover-actions">
           <button type="button" className="ws-link" onClick={() => setState({ dialog: 'cover-history' })}>
             生成记录{Array.isArray(article.coverRuns) ? `（${article.coverRuns.length} 次）` : ''}
           </button>
-          <button type="button" className="ws-link" disabled={Boolean(coverJob) || pending === 'cover/generate' || !article.title || !article.blocks.length}
+          <button type="button" className="ws-link" disabled={Boolean(coverProgress) || !article.title || !article.blocks.length}
             onClick={() => setState({ dialog: 'cover' })}>{cover ? '重新生成' : '生成封面'}</button>
         </div>
       </div>
-      <div className="ws-cover-preview">
-        {cover ? <img src={src} alt={cover.title} /> : <span>封面图 · 2.35:1</span>}
-      </div>
-      <CoverJobProgress job={coverJob} />
-      {!coverJob && coverError ? <p className="ws-warn" role="status">{coverError}</p> : null}
+      <CoverProofPlate cover={cover} src={src} progress={coverProgress} />
+      <CoverJobProgress progress={coverProgress} variant="compact" />
+      {!coverProgress && coverError ? <p className="ws-warn" role="status">{coverError}</p> : null}
       {cover ? (
         <div className="ws-cover-bar">
           <a className="ws-link" href={src + '&download=1'} download>下载封面</a>
