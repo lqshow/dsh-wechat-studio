@@ -1,3 +1,52 @@
-import { Plugin } from 'obsidian'
+import { MarkdownView, Plugin, requestUrl } from 'obsidian'
+import { copyToWechat, pushToDraft } from './actions.js'
+import { PreviewView, VIEW_TYPE } from './preview-view.js'
+import { createRequestFetch } from './request-adapter.js'
+import { createSecretStore, hasMp, normalizeSettings, toPersisted } from './settings.js'
+import { WechatStudioSettingTab } from './settings-tab.js'
 
-export default class WechatStudioPlugin extends Plugin {}
+export default class WechatStudioPlugin extends Plugin {
+  async onload() {
+    this.settings = normalizeSettings(await this.loadData())
+    this.secrets = createSecretStore(this.app, this)
+    this.settings.cloudinary.apiSecret = await this.secrets.get('cloudinary.apiSecret')
+    this.settings.mp.appSecret = await this.secrets.get('mp.appSecret')
+    this.fetchImpl = createRequestFetch(requestUrl)
+
+    this.registerView(VIEW_TYPE, leaf => new PreviewView(leaf, this))
+    this.addRibbonIcon('newspaper', '打开公众号排版预览', () => this.openPreview())
+    this.addCommand({ id: 'open-preview', name: '打开公众号排版预览', callback: () => this.openPreview() })
+    this.addCommand({
+      id: 'copy',
+      name: '复制到公众号',
+      checkCallback: checking => this.withMarkdownFile(checking, file => copyToWechat(this, file)),
+    })
+    this.addCommand({
+      id: 'push-draft',
+      name: '推送到公众号草稿箱',
+      checkCallback: checking => hasMp(this.settings) && this.withMarkdownFile(checking, file => pushToDraft(this, file)),
+    })
+    this.addSettingTab(new WechatStudioSettingTab(this.app, this))
+  }
+
+  withMarkdownFile(checking, run) {
+    const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file
+    if (!file) return false
+    if (!checking) run(file)
+    return true
+  }
+
+  async openPreview() {
+    const { workspace } = this.app
+    let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0]
+    if (!leaf) {
+      leaf = workspace.getRightLeaf(false)
+      await leaf.setViewState({ type: VIEW_TYPE, active: true })
+    }
+    await workspace.revealLeaf(leaf)
+  }
+
+  saveSettings() {
+    return this.saveData(toPersisted(this.settings))
+  }
+}

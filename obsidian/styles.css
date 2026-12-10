@@ -1,0 +1,10 @@
+.wechat-studio-view { display: flex; flex-direction: column; gap: 8px; padding: 8px; height: 100%; }
+.wechat-studio-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.wechat-studio-bar input[type="color"] { width: 32px; height: 28px; padding: 0; border: none; background: none; }
+.wechat-studio-hint { font-size: var(--font-ui-small); color: var(--text-muted); }
+.wechat-studio-frame { flex: 1; min-height: 240px; width: 100%; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: #f4f4f2; }
+.wechat-studio-status { font-size: var(--font-ui-smaller); color: var(--text-muted); display: flex; flex-direction: column; gap: 2px; }
+.wechat-studio-actions { display: flex; gap: 8px; }
+.wechat-studio-actions button { flex: 1; }
+.wechat-studio-warning { padding: 8px 12px; margin-bottom: 12px; border-radius: var(--radius-m); background: rgba(var(--color-orange-rgb), 0.15); color: var(--text-normal); }
+.wechat-studio-missing { max-height: 40vh; overflow: auto; }
