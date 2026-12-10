@@ -32,7 +32,7 @@ test('rewriteContentImages 把正文里的图换成公众号地址，失败的�
   const fetchImpl = async url => {
     calls.push(String(url))
     if (String(url).includes('bad.com')) return new Response('nope', { status: 404 })
-    return new Response(Buffer.from('fake-image'), { headers: { 'content-type': 'image/png' } })
+    return new Response(placeholderPng(4, 4), { headers: { 'content-type': 'image/png' } })
   }
   const html = '<p><img src="https://good.com/a.png"></p><img src="https://bad.com/b.png">'
   const { content, warnings } = await rewriteContentImages(html, {
@@ -118,7 +118,7 @@ test('pushWechatDraft 用真封面和转存后的正文推草稿', async () => {
       assert.equal(payload.articles[0].title.length, 32) // draft/add 的 title 上限 32 字
       return Response.json({ media_id: 'DRAFT' })
     }
-    if (target.startsWith('https://good.com')) return new Response(Buffer.from('image-bytes'), { headers: { 'content-type': 'image/png' } })
+    if (target.startsWith('https://good.com')) return new Response(placeholderPng(4, 4), { headers: { 'content-type': 'image/png' } })
     throw new Error(`unexpected ${target}`)
   }
   const result = await pushWechatDraft({
@@ -136,33 +136,41 @@ test('pushWechatDraft 用真封面和转存后的正文推草稿', async () => {
   assert.ok(seen.some(u => u.includes('uploadimg')))
 })
 
-test('rewriteContentImages 拒绝 GIF、超大图和内网地址，并跟进重定向后仍校验', async () => {
-  const warnings = []
-  const upload = () => Response.json({ url: 'https://mmbiz.qpic.cn/uploaded.png' })
-  const wrap = fetchImpl => async (url, init) => {
-    if (String(url).startsWith('https://api.weixin.qq.com')) return upload()
-    return fetchImpl(url, init)
-  }
-  const push = async html => (await rewriteContentImages(html, { token: 'tok', fetchImpl: wrap(async url => {
-    if (String(url).includes('gif.com')) return new Response(Buffer.from('g'), { headers: { 'content-type': 'image/gif' } })
-    if (String(url).includes('big.com')) return new Response(Buffer.alloc(1_100_000), { headers: { 'content-type': 'image/png' } })
-    if (String(url).includes('jump.com')) return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret.png' } })
-    if (String(url).includes('192.168.1.5')) return new Response(Buffer.from('x'), { headers: { 'content-type': 'image/png' } })
-    if (String(url).includes('good.com')) return new Response(Buffer.from('ok'), { headers: { 'content-type': 'image/png' } })
-    throw new Error(`unexpected ${url}`)
-  })})).warnings
-  warnings.push(...await push('<img src="https://gif.com/a.gif">'))
-  assert.match(warnings.at(-1), /JPG\/PNG/)
-  warnings.push(...await push('<img src="https://big.com/a.png">'))
-  assert.match(warnings.at(-1), /1 MB/)
-  warnings.push(...await push('<img src="http://192.168.1.5/a.png">'))
-  assert.match(warnings.at(-1), /内网/)
-  // 302 重定向到内网地址也要被拦下
-  warnings.push(...await push('<img src="https://jump.com/a.png">'))
-  assert.match(warnings.at(-1), /内网/)
-  // 正常公网图不受影响
-  const ok = await rewriteContentImages('<img src="https://good.com/a.png">', { token: 'tok', fetchImpl: wrap(async () => new Response(Buffer.from('ok'), { headers: { 'content-type': 'image/png' } })) })
-  assert.equal(ok.warnings.length, 0)
+test('rewriteContentImages：GIF 走永久素材，超 1MB 的图压成 JPEG，WebP/内网地址拒绝，&amp; 还原后下载', async () => {
+  const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(10)])
+  // 2000×1200 的随机噪点 PNG，远超 1MB
+  const { PNG } = await import('pngjs')
+  const noise = new PNG({ width: 2000, height: 1200 })
+  for (let i = 0; i < noise.data.length; i++) noise.data[i] = (i * 2654435761) >>> 24
+  const big = PNG.sync.write(noise)
+  assert.ok(big.length > 1_000_000)
+  const uploads = []
+  const push = async (html, body) => rewriteContentImages(html, { token: 'tok', fetchImpl: async (url, init) => {
+    const target = String(url)
+    if (target.startsWith('https://api.weixin.qq.com')) {
+      const file = init.body.get('media')
+      uploads.push({ target, size: file.size, type: file.type })
+      return Response.json({ url: `https://mmbiz.qpic.cn/${target.includes('add_material') ? 'm.gif' : 'u.jpg'}` })
+    }
+    if (target.includes('jump.com')) return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret.png' } })
+    if (target.includes('amp.com')) assert.equal(target, 'https://amp.com/a.png?x=1&y=2')
+    return new Response(body)
+  } })
+  const g = await push('<img src="https://gif.com/a.gif">', gif)
+  assert.deepEqual(g.warnings, [])
+  assert.match(uploads.at(-1).target, /add_material\?access_token=tok&type=image/)
+  const b = await push('<img src="https://big.com/a.png">', big)
+  assert.deepEqual(b.warnings, [])
+  assert.match(uploads.at(-1).target, /uploadimg/)
+  assert.equal(uploads.at(-1).type, 'image/jpeg')
+  assert.ok(uploads.at(-1).size <= 1_000_000)
+  const w = await push('<img src="https://webp.com/a.webp">', Buffer.from('RIFF0000WEBPVP8 '))
+  assert.match(w.warnings[0], /WebP/)
+  assert.match((await push('<img src="http://192.168.1.5/a.png">', placeholderPng(4, 4))).warnings[0], /内网/)
+  assert.match((await push('<img src="https://jump.com/a.png">')).warnings[0], /内网/)
+  const amp = await push('<img src="https://amp.com/a.png?x=1&amp;y=2">', placeholderPng(4, 4))
+  assert.deepEqual(amp.warnings, [])
+  assert.equal(amp.content, '<img src="https://mmbiz.qpic.cn/u.jpg">')
 })
 
 test('pushWechatDraft 封面没有时用占位图并提醒', async () => {
