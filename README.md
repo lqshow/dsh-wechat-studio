@@ -43,6 +43,7 @@
 | **DeepSeek Harness 插件** | DSH 桌面版 / 网页版用户 | 复用 DSH 宿主模型（支持按场景分槽位） | `dsh plugin --profile desktop add dsh-wechat-studio` |
 | **Antigravity 原生 MCP App** | Antigravity 侧边栏 / 全屏画布 | **免额外文本 Key**，直用订阅模型；亦可直连自有 API | `agy plugin install https://github.com/lqshow/dsh-wechat-studio` |
 | **独立 CLI（`wechat-studio`）** | Claude Code / Cursor / Codex / 自动化脚本 | 零依赖直跑排版、体检、推草稿与小红书导出 | `npm install -g dsh-wechat-studio` |
+| **Obsidian 插件（v1 排版复制）** | 在 Obsidian 里写稿的作者 | 不需要文本模型：当前笔记直接排版、复制或推草稿 | 见 [obsidian/README.md](obsidian/README.md) |
 
 ### 方式一：DeepSeek Harness 插件
 
