@@ -675,7 +675,7 @@ function InsertDialog({ article, diagram, cloudinaryReady, onClose }) {
       <div className="ws-dialog-head"><h2 className="ws-dialog-title">确认插入正文</h2><CloseButton onClose={requestClose} /></div>
       <img className="ws-inline-confirm-image" src={imageUrl(article, diagram)} alt={diagram.title} />
       <div className="ws-inline-target"><strong>插入到第 {diagram.anchorNumber} 段后</strong><p>{diagram.anchorExcerpt}</p></div>
-      <p className="ws-muted ws-small">{diagram.publicUrl ? '这张图片已有可发表的 Cloudinary 地址，本次直接复用，不会重复上传。' : '图床去向：已配置的 Cloudinary。取得可发表的 HTTPS 地址后，才会在正文中插入普通 Markdown 图片。'}</p>
+      <p className="ws-muted ws-small">{diagram.publicUrl ? '这张图片已有可发表的图床地址，本次直接复用，不会重复上传。' : '图床去向：设置中选用的图床。取得可发表的 HTTPS 地址后，才会在正文中插入普通 Markdown 图片。'}</p>
       {diagram.stale ? <label className="ws-inline-stale"><input type="checkbox" checked={acceptStale} onChange={event => setAcceptStale(event.target.checked)} />段落已改动，我确认继续使用这张按原文生成的旧图</label> : null}
       {!canInsert ? <p className="ws-warn">尚未配置图床。图片已保留，配置后可以直接插入。<button type="button" className="ws-link" onClick={() => openSettings('storage')}>去设置</button></p> : null}
       <div className="ws-dialog-foot">

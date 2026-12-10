@@ -92,6 +92,23 @@ export function describeCoverSelectionStatus(settings, {
   return { tone: 'muted', label: `当前选中：${target} · ${missingLabel}` }
 }
 
+const IMAGE_HOST_NAMES = { cloudinary: 'Cloudinary', r2: 'Cloudflare R2' }
+
+/**
+ * 图床页右上角状态：已保存且配齐为「当前生效」，切换未保存为「保存后生效」，否则提示待完善。
+ * @param {object} settings - 公开设置。
+ * @param {'cloudinary'|'r2'|null} hostId - 页面上选中的图床，null 表示未改动。
+ */
+export function describeImageHostStatus(settings, hostId = null) {
+  if (!settings) return { tone: 'muted', label: '' }
+  const saved = settings.imageHost === 'r2' ? 'r2' : 'cloudinary'
+  const active = hostId ?? saved
+  const name = IMAGE_HOST_NAMES[active]
+  if (active !== saved) return { tone: 'pending', label: `保存后生效：${name}` }
+  if (computeReadinessSummary(settings).byPage.storage) return { tone: 'ok', label: `当前生效：${name}` }
+  return { tone: 'muted', label: `当前选中：${name} · 待完善` }
+}
+
 export function parsePreflightTerms(text) {
   return cleanPreflightWords(String(text || '').split('\n')) ?? []
 }
@@ -122,7 +139,9 @@ export function computeReadinessSummary(settings, { coverProvider = null, portra
   const pMeta = providerMeta(providerValue)
   const external = {
     cover: Boolean(settings[pMeta.keySetField]),
-    storage: Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet),
+    storage: settings.imageHost === 'r2'
+      ? Boolean(settings.r2?.accountId && settings.r2?.accessKeyId && settings.r2?.bucket && settings.r2?.publicBaseUrl && settings.r2?.secretAccessKeySet)
+      : Boolean(settings.cloudinary?.cloudName && settings.cloudinary?.apiKey && settings.cloudinary?.apiSecretSet),
     quality: Boolean(settings.zhuqueKeySet),
     mp: Boolean(settings.mp?.appSecretSet),
   }
@@ -205,6 +224,8 @@ export function computeDirtyPages(settings, draft) {
   const storageChanged = (cloud.cloudName !== undefined && cloud.cloudName !== (settings.cloudinary?.cloudName ?? ''))
     || (cloud.apiKey !== undefined && cloud.apiKey !== (settings.cloudinary?.apiKey ?? ''))
     || Boolean((cloud.apiSecret ?? '').trim())
+    || (draft.imageHost != null && draft.imageHost !== (settings.imageHost ?? 'cloudinary'))
+    || Object.entries(draft.r2 ?? {}).some(([field, value]) => (field === 'secretAccessKey' ? Boolean(value.trim()) : value !== (settings.r2?.[field] ?? '')))
   if (storageChanged) dirty.push('storage')
 
   const savedEndpoint = settings.zhuqueEndpointDefault ? '' : (settings.zhuqueEndpoint ?? '')
@@ -266,6 +287,9 @@ export function buildSettingsPatch(settings, draft) {
   if ((draft.key ?? '').trim()) out.zhuqueKey = draft.key.trim()
   out.cloudinary = { ...(draft.cloudinary ?? {}) }
   if (out.cloudinary.apiSecret === '') delete out.cloudinary.apiSecret
+  if (draft.imageHost != null) out.imageHost = draft.imageHost
+  out.r2 = { ...(draft.r2 ?? {}) }
+  if (out.r2.secretAccessKey === '') delete out.r2.secretAccessKey
   out.mp = { ...(draft.mp ?? {}) }
   if (out.mp.appSecret === '') delete out.mp.appSecret
   return out

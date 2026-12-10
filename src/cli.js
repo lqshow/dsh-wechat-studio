@@ -906,7 +906,7 @@ async function handleStyle(argv, io, secrets) {
 }
 
 function collectPatchSecrets(patch, secrets) {
-  for (const v of [patch.zhuqueKey, patch.arkKey, patch.bailianKey, patch.minimaxKey, patch.geminiKey, patch.openaiKey, patch.compatKey, patch.cloudinary?.apiSecret, patch.mp?.appSecret]) {
+  for (const v of [patch.zhuqueKey, patch.arkKey, patch.bailianKey, patch.minimaxKey, patch.geminiKey, patch.openaiKey, patch.compatKey, patch.cloudinary?.apiSecret, patch.r2?.secretAccessKey, patch.mp?.appSecret]) {
     if (typeof v === 'string' && v.trim()) secrets.push(v.trim())
   }
 }
@@ -2198,6 +2198,7 @@ async function handlePrep(argv, io, secrets) {
 
       const settings = await readSettings(dataDir)
       if (settings.cloudinary?.apiSecret) secrets.push(settings.cloudinary.apiSecret)
+      if (settings.r2?.secretAccessKey) secrets.push(settings.r2.secretAccessKey)
       const imageTransfer = await transferPromotedArticleImages({
         store,
         prepStore,

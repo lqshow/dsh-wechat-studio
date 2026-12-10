@@ -156,10 +156,15 @@ export function markBlocks(article, parsed, source = 'pdf') {
     if (!found.has(index) || heavier(hit, found.get(index))) found.set(index, hit)
   }
   const covered = parsed.covered instanceof Set ? parsed.covered : null
-  const round = (article.zhuque?.round ?? 0) + 1
+  const last = article.zhuque
+  const previous = last?.round > 0
+    ? { round: last.round, overall: last.overall ?? null, source: last.source ?? 'pdf', flagged: last.flagged ?? 0 }
+    : null
+  const round = (last?.round ?? 0) + 1
   let flagged = 0
   let passed = 0
   let unmatched = 0
+  let recovered = 0
   article.blocks.forEach((block, index) => {
     if (!isCheckable(block.text)) return
     const hit = found.get(index)
@@ -170,6 +175,7 @@ export function markBlocks(article, parsed, source = 'pdf') {
         unmatched += 1
         return
       }
+      if (before?.status === 'flag' || before?.status === 'fixed') recovered += 1
       block.check = { status: 'pass', round }
       passed += 1
       return
@@ -189,6 +195,9 @@ export function markBlocks(article, parsed, source = 'pdf') {
     flagged,
     passed,
     source,
+    previous,
+    // 手动改过的段 check 会被清空，逐段对不出来；段都对上时再按标红净减少兜底。
+    recovered: unmatched || !previous ? recovered : Math.max(recovered, previous.flagged - flagged),
   }
   article.updatedAt = article.zhuque.lastAt
   return { flagged, passed, unmatched, overall }

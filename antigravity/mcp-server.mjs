@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { clearXhsCollabJob } from '../src/derive.js'
 import { createHandler } from '../src/host.js'
 import { PREP_EMPTY } from '../src/prep.js'
+import { readSettings } from '../src/settings.js'
 import { dshHome, JsonStore, Store } from '../src/store.js'
 import {
   clearAntigravityLlmConfig,
@@ -630,16 +631,21 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
   const bridge = await startBridgeServer(getHandler, { downloadsDir: resolvedDownloadsDir })
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 
-  const studioResourceMeta = () => ({
-    ui: {
-      prefersBorder: false,
-      csp: {
-        resourceDomains: [bridge.origin, 'https://res.cloudinary.com'],
-        connectDomains: [bridge.origin],
-        frameDomains: [bridge.origin],
+  // R2 公开域名由用户配置，要放进 CSP 才能在面板里显示图片
+  const studioResourceMeta = async () => {
+    const r2Base = await readSettings(store.root).then(settings => settings.r2?.publicBaseUrl, () => '')
+    const r2Origin = r2Base && URL.canParse(r2Base) ? new URL(r2Base).origin : null
+    return {
+      ui: {
+        prefersBorder: false,
+        csp: {
+          resourceDomains: [bridge.origin, 'https://res.cloudinary.com', ...(r2Origin ? [r2Origin] : [])],
+          connectDomains: [bridge.origin],
+          frameDomains: [bridge.origin],
+        },
       },
-    },
-  })
+    }
+  }
 
   async function callTool(name, args = {}) {
     if (name === 'open_studio') {
@@ -979,7 +985,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
             title: '公众号成稿台',
             description: '公众号成稿台交互式工作台（MCP App）',
             mimeType: 'text/html;profile=mcp-app',
-            _meta: studioResourceMeta(),
+            _meta: await studioResourceMeta(),
           },
         ],
       }
@@ -994,7 +1000,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
             uri: STUDIO_URI,
             mimeType: 'text/html;profile=mcp-app',
             text: readStudioHtml(appHtmlPath),
-            _meta: studioResourceMeta(),
+            _meta: await studioResourceMeta(),
           },
         ],
       }
