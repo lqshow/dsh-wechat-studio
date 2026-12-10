@@ -112,3 +112,10 @@ test('convert ignores code：围栏和行内代码原样保留', () => {
     assert.equal(images.length, 0)
   }
 })
+
+test('convert comment wrapping a code fence：整段注释连同代码块一起去掉', () => {
+  assert.equal(convert('前\n%%\n```\n私密草稿\n```\n%%\n后').markdown, '前\n后')
+  assert.equal(convert('a %%开始\n~~~\n私密\n~~~\n结束%% b').markdown, 'a \n b')
+  assert.equal(convert('```\n%%\n```\n正文').markdown, '```\n%%\n```\n正文')
+  assert.equal(convert('用 `%%` 表示注释\n正文').markdown, '用 `%%` 表示注释\n正文')
+})

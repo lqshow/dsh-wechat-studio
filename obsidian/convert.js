@@ -47,7 +47,6 @@ export function convertNote(source, resolve) {
   const convertText = text => {
     const codes = []
     let s = text.replace(/(`+)[^\n]*?\1/g, m => `\u0000${codes.push(m) - 1}\u0000`)
-    s = s.replace(/^%%[ \t]*\n[\s\S]*?\n%%[ \t]*(?:\n|$)/gm, '').replace(/%%[\s\S]*?%%/g, '')
     s = s.replace(/!\[\[([^\]]+?)\]\]/g, (_, inner) => {
       const link = inner.split('|')[0].split('#')[0].trim()
       if (IMAGE_EXT.test(link)) return `![](${imageFor(link)})`
@@ -76,18 +75,44 @@ export function convertNote(source, resolve) {
   const out = []
   let text = []
   let fence = null
+  let comment = false
   const flush = () => { if (text.length) out.push(convertText(text.join('\n'))); text = [] }
+  // %%注释%% 去掉：注释里的一切（包括代码块标记）都丢弃；行内代码里的 %% 不算
+  const stripComments = line => {
+    let rest = line
+    let kept = ''
+    let touched = comment
+    while (rest) {
+      const masked = rest.replace(/(`+)[^\n]*?\1/g, m => '\u0001'.repeat(m.length))
+      if (comment) {
+        const end = masked.indexOf('%%')
+        if (end < 0) break
+        comment = false
+        rest = rest.slice(end + 2)
+        continue
+      }
+      const start = masked.indexOf('%%')
+      if (start < 0) { kept += rest; break }
+      touched = true
+      kept += rest.slice(0, start)
+      const end = masked.indexOf('%%', start + 2)
+      if (end < 0) { comment = true; break }
+      rest = rest.slice(end + 2)
+    }
+    return touched && !kept.trim() ? null : kept
+  }
   for (const line of lines) {
     const mark = line.match(FENCE)?.[1]
     if (fence) {
       out.push(line)
       if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null
-    } else if (mark) {
+    } else if (mark && !comment) {
       flush()
       out.push(line)
       fence = mark
     } else {
-      text.push(line)
+      const kept = stripComments(line)
+      if (kept !== null) text.push(kept)
     }
   }
   flush()
