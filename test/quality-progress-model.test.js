@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { qualityProgress } from '../client/quality-progress-model.js'
+import { hasCelebrated, markCelebrated, qualityMilestone, qualityProgress, qualityVerdict } from '../client/quality-progress-model.js'
 
 const prev = { round: 1, overall: { human: 52, suspect: 40, ai: 8 }, source: 'pdf', flagged: 6 }
-const z = extra => ({ round: 2, source: 'pdf', overall: { human: 68, suspect: 30, ai: 2 }, previous: prev, recovered: 4, flagged: 2, ...extra })
+const z = extra => ({ round: 2, source: 'pdf', overall: { human: 68, suspect: 30, ai: 2 }, previous: prev, recovered: 4, flagged: 2, unmatched: 0, ...extra })
 
 test('第一轮、没有 previous 的旧稿，不显示', () => {
   assert.equal(qualityProgress({ round: 1, previous: null, recovered: 0 }), null)
@@ -41,4 +41,55 @@ test('还剩几段按检测那一刻算，事后点保留或一键处理不会�
   assert.equal(p.remaining, 2)
   assert.equal(p.line, '这一轮，读起来更像你了。')
   assert.equal(qualityProgress(z({ flagged: 0 })).line, '这一篇，读起来是你自己了。')
+})
+
+test('第一轮就 0 标红：一稿过', () => {
+  assert.deepEqual(qualityMilestone({ round: 1, flagged: 0, unmatched: 0, previous: null }),
+    { tier: 'full', seal: '一稿过', celebrate: true, line: '这一篇，读起来是你自己了。' })
+})
+
+test('改到 0 标红：全文人工', () => {
+  assert.equal(qualityMilestone(z({ flagged: 0 })).seal, '全文人工')
+})
+
+test('上一轮已经全过，再测还全过：印章在，不再庆祝', () => {
+  const m = qualityMilestone(z({ flagged: 0, previous: { ...prev, flagged: 0 } }))
+  assert.deepEqual([m.tier, m.celebrate], ['full', false])
+})
+
+test('有对不上的段，或旧稿没记 unmatched：不给大档', () => {
+  assert.equal(qualityMilestone(z({ flagged: 0, unmatched: 2 }))?.tier, 'rise')
+  assert.equal(qualityMilestone({ round: 1, flagged: 0, previous: null }), null)
+})
+
+test('口径换成 API 也照给大档', () => {
+  assert.equal(qualityMilestone(z({ flagged: 0, source: 'api' })).tier, 'full')
+})
+
+test('进步了：小档，没印章', () => {
+  assert.deepEqual(qualityMilestone(z()), { tier: 'rise', seal: null, celebrate: true, line: '这一轮，读起来更像你了。' })
+})
+
+test('没进步：null', () => {
+  assert.equal(qualityMilestone(z({ overall: prev.overall, recovered: 0 })), null)
+})
+
+test('结论：有对不上的段时提示复测', () => {
+  assert.equal(qualityVerdict({ flagCount: 0, retestCount: 0, zhuque: { round: 2, unmatched: 3 } }), '还有 3 段没对上，复测一次')
+  assert.equal(qualityVerdict({ flagCount: 2, retestCount: 0, zhuque: { round: 2, unmatched: 3 } }), '2 段待处理')
+  assert.equal(qualityVerdict({ flagCount: 0, retestCount: 1, zhuque: { round: 2 } }), '1 段待复测')
+  assert.equal(qualityVerdict({ flagCount: 0, retestCount: 0, zhuque: { round: 0 } }), '还没检测')
+  assert.equal(qualityVerdict({ flagCount: 0, retestCount: 0, zhuque: { round: 2, unmatched: 0 } }), '这一轮都通过了')
+})
+
+test('庆祝记忆：同一次不重播，新一轮重播；存储坏了不抛错', () => {
+  const store = new Map()
+  const s = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+  assert.equal(hasCelebrated('a', 't1', s), false)
+  markCelebrated('a', 't1', s)
+  assert.equal(hasCelebrated('a', 't1', s), true)
+  assert.equal(hasCelebrated('a', 't2', s), false)
+  const broken = { getItem: () => { throw new Error('x') }, setItem: () => { throw new Error('x') } }
+  assert.equal(hasCelebrated('a', 't1', broken), false)
+  assert.doesNotThrow(() => markCelebrated('a', 't1', broken))
 })

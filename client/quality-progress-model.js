@@ -24,3 +24,65 @@ export function qualityProgress(zhuque) {
   const line = remaining === 0 && (rising || recovered > 0) ? LINE_ALL_PASS : rising ? LINE_RISING : ''
   return { fromRound: previous.round, toRound: zhuque.round, human, rising, recovered, remaining, line }
 }
+
+const SEAL_FIRST = '一稿过'
+const SEAL_FULL = '全文人工'
+const CELEBRATED_KEY = 'wechat-studio:qprog-celebrated:v1'
+
+/**
+ * 过关分两档。大档：0 段标红且段段都对上（旧稿没记 unmatched 时宁可不夸）；上一轮已经全过的只静态显示印章。
+ * 小档：人工特征涨了，或有段从标红修好。
+ * @returns {null | { tier: 'rise' | 'full', seal: string | null, celebrate: boolean, line: string }}
+ */
+export function qualityMilestone(zhuque) {
+  if (!(zhuque?.round >= 1)) return null
+  if (zhuque.flagged === 0 && zhuque.unmatched === 0) {
+    const previous = zhuque.previous
+    return {
+      tier: 'full',
+      seal: zhuque.round === 1 ? SEAL_FIRST : SEAL_FULL,
+      celebrate: !(previous && previous.flagged === 0),
+      line: LINE_ALL_PASS,
+    }
+  }
+  const progress = qualityProgress(zhuque)
+  if (!progress?.rising && !progress?.recovered) return null
+  return { tier: 'rise', seal: null, celebrate: true, line: progress.line }
+}
+
+/** 质检面板顶上那句结论。对不上的段没下结论，不能说都通过了。 */
+export function qualityVerdict({ flagCount, retestCount, zhuque }) {
+  if (flagCount) return `${flagCount} 段待处理`
+  if (retestCount) return `${retestCount} 段待复测`
+  if (!zhuque?.round) return '还没检测'
+  if (zhuque.unmatched > 0) return `还有 ${zhuque.unmatched} 段没对上，复测一次`
+  return '这一轮都通过了'
+}
+
+const storeOf = storage => storage ?? (typeof localStorage !== 'undefined' ? localStorage : null)
+
+function readCelebrated(storage) {
+  try {
+    const parsed = JSON.parse(storeOf(storage)?.getItem(CELEBRATED_KEY) ?? '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 这次检测结果（按 lastAt 认）是否已经庆祝过。 */
+export function hasCelebrated(articleId, lastAt, storage) {
+  return Boolean(articleId && lastAt) && readCelebrated(storage)[articleId] === lastAt
+}
+
+/** 记下这次检测已经庆祝过；每篇只留最新一次。存储不可用时静默跳过。 */
+export function markCelebrated(articleId, lastAt, storage) {
+  if (!articleId || !lastAt) return
+  const map = readCelebrated(storage)
+  map[articleId] = lastAt
+  try {
+    storeOf(storage)?.setItem(CELEBRATED_KEY, JSON.stringify(map))
+  } catch {
+    // 隐私模式或存储受限：最多下次重播一次
+  }
+}
