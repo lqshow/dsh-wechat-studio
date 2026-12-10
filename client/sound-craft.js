@@ -20,6 +20,16 @@ export function isCraftSoundEnabled() {
   }
 }
 
+/** 用户明确打开过拟物声（不算默认开启）。新加的声音只认这个。 */
+export function isCraftSoundOptedIn() {
+  if (prefersReducedMotion()) return false
+  try {
+    return localStorage.getItem(SOUND_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function setCraftSoundEnabled(enabled) {
   try {
     localStorage.setItem(SOUND_KEY, enabled ? '1' : '0')
