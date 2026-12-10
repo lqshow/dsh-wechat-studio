@@ -2,7 +2,7 @@
   "id": "wechat-studio",
   "name": "公众号成稿台",
   "version": "0.0.0",
-  "minAppVersion": "1.5.0",
+  "minAppVersion": "1.11.4",
   "description": "把当前笔记排成公众号版式，一键复制或推送草稿箱。",
   "author": "lqshow",
   "authorUrl": "https://github.com/lqshow/dsh-wechat-studio",
