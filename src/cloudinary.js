@@ -129,7 +129,7 @@ export async function transferFeishuImages(urls, config, progress, fetchImpl = f
       try {
         result = await upload(url, config, fetchImpl)
       } catch (error) {
-        const detail = error.status === 502 ? error.message : '连接 Cloudinary 失败或超时，请重试。'
+        const detail = error.status === 502 || error.code === 'HOST_PERMISSION_REQUIRED' ? error.message : '连接 Cloudinary 失败或超时，请重试。'
         failures.push({ index, detail })
       }
       progress(url, result)

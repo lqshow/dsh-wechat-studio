@@ -16,16 +16,23 @@ export function parsePermissionError(err) {
   return origin ? { origin } : null
 }
 
-/** 后台封面 / 插图任务把错误写进稿件状态而不是 toast：从这些文案里找授权标记。 */
+/** 后台封面 / 插图 / 飞书图片转存任务把错误写进稿件状态而不是 toast：从这些文案里找授权标记。 */
 export function parseJobPermissionError(article) {
   const inline = article?.inlineDiagramMessage
-  return parsePermissionError(article?.coverError ?? '') ?? (inline?.error ? parsePermissionError(inline.text ?? '') : null)
+  return parsePermissionError(article?.coverError ?? '')
+    ?? (inline?.error ? parsePermissionError(inline.text ?? '') : null)
+    ?? parsePermissionError(article?.imageImport?.error ?? '')
 }
 
 const SETTINGS_URL_FIELDS = ['zhuqueEndpoint', 'geminiBaseUrl', 'openaiBaseUrl', 'compatBaseUrl']
-/** 设置保存时要在点击手势里一并申请授权的自定义地址（朱雀 endpoint、生图 baseUrl），patch 优先，其次已保存值。 */
+/** 设置保存时要在点击手势里一并申请授权的自定义地址（朱雀 endpoint、生图 baseUrl、R2 上传与公开域名），patch 优先，其次已保存值。 */
 export function settingsEndpointUrls(settings, patch) {
   const urls = SETTINGS_URL_FIELDS.map(f => patch?.[f] ?? settings?.[f])
+  if ((patch?.imageHost ?? settings?.imageHost) === 'r2') {
+    const accountId = String(patch?.r2?.accountId ?? settings?.r2?.accountId ?? '').trim()
+    if (/^[a-z0-9-]+$/i.test(accountId)) urls.push(`https://${accountId}.r2.cloudflarestorage.com/`)
+    urls.push(patch?.r2?.publicBaseUrl ?? settings?.r2?.publicBaseUrl)
+  }
   return [...new Set(urls.filter(u => typeof u === 'string' && /^https?:\/\//i.test(u.trim())).map(u => u.trim()))]
 }
 

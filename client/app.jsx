@@ -4919,7 +4919,14 @@ function PaperModule({ data }) {
       {article.imageImport?.error ? (
         <div className="ws-banner is-error" role="status">
           <span>飞书图片转存未完成。{article.imageImport.error}</span>
-          <button type="button" className="ws-btn" onClick={() => act('images/retry')}>重试转存</button>
+          <button type="button" className="ws-btn" onClick={async () => {
+            const perm = getHostKind() === 'chrome' ? parsePermissionError(article.imageImport?.error) : null
+            if (perm && !(await getHostBridge()?.requestHostPermission(perm.origin))) {
+              toast(`未获得访问 ${perm.origin} 的授权，无法继续转存图片。`, true)
+              return
+            }
+            await act('images/retry')
+          }}>重试转存</button>
         </div>
       ) : article.imageImport?.total ? (
         <div className="ws-transfer-banner">
@@ -5321,15 +5328,20 @@ function ChromePermissionPrompt({ note }) {
   const [busy, setBusy] = React.useState(false)
   const coverError = useStudio(s => s.data?.current?.coverError)
   const inlineMessage = useStudio(s => s.data?.current?.inlineDiagramMessage)
+  const imageImportError = useStudio(s => s.data?.current?.imageImport?.error)
   React.useEffect(() => {
     const hit = note?.error ? parsePermissionError(note.text) : null
     if (hit) setOrigin(hit.origin)
   }, [note])
-  // 后台封面 / 插图任务的授权错误只写进稿件状态，不走 toast
+  // 后台封面 / 插图 / 飞书图片转存任务的授权错误只写进稿件状态，不走 toast
   React.useEffect(() => {
-    const hit = parseJobPermissionError({ coverError, inlineDiagramMessage: inlineMessage })
+    const hit = parseJobPermissionError({
+      coverError,
+      inlineDiagramMessage: inlineMessage,
+      imageImport: imageImportError ? { error: imageImportError } : null,
+    })
     if (hit) setOrigin(hit.origin)
-  }, [coverError, inlineMessage?.error, inlineMessage?.text, inlineMessage?.at])
+  }, [coverError, inlineMessage?.error, inlineMessage?.text, inlineMessage?.at, imageImportError])
   if (!origin) return null
   const grant = async () => {
     const bridge = getHostBridge()
@@ -5343,8 +5355,13 @@ function ChromePermissionPrompt({ note }) {
       setOrigin(null)
       setState({ toast: null })
       const retried = await bridge.retryDeniedRequest(origin)
-      await refresh()
-      toast(retried ? '已授权，已重试' : '已授权，请重新点击生成封面或插图')
+      if (!retried && parsePermissionError(imageImportError)?.origin === origin) {
+        await act('images/retry')
+        toast('已授权，已重新开始转存飞书图片')
+      } else {
+        await refresh()
+        toast(retried ? '已授权，已重试' : '已授权，请重新点击生成封面或插图')
+      }
     } catch (err) {
       toast(err?.message || String(err), true)
     } finally {

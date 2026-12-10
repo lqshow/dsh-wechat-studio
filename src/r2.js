@@ -100,7 +100,8 @@ export async function transferFeishuImages(urls, config, progress, fetchImpl = f
       try {
         result = await transferOne(urls[index], config, fetchImpl, articleId)
       } catch (error) {
-        failures.push({ index, detail: error.status === 502 ? error.message : '连接飞书或 R2 失败或超时，请重试。' })
+        const detail = error.status === 502 || error.code === 'HOST_PERMISSION_REQUIRED' ? error.message : '连接飞书或 R2 失败或超时，请重试。'
+        failures.push({ index, detail })
       }
       progress(urls[index], result)
     }

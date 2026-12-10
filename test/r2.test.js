@@ -77,6 +77,20 @@ test('飞书图片先下载再上传，单张失败不影响其余', async () =>
   assert.match(error, /第 2 张.*HTTP 404/)
 })
 
+test('飞书图片转存保留 Chrome 未授权域名错误，不吞成超时提示', async () => {
+  const origin = `https://${CONFIG.accountId}.r2.cloudflarestorage.com/*`
+  const err = Object.assign(new Error(`需要授权访问 ${origin} 才能继续，请点击「授权访问该域名并重试」。`), {
+    code: 'HOST_PERMISSION_REQUIRED',
+    origin,
+    status: 403,
+  })
+  const error = await transferFeishuImages(['https://feishu/a'], CONFIG, () => {}, async target => {
+    if (target === 'https://feishu/a') return new Response(PNG)
+    throw err
+  }, { articleId: 'a_1' })
+  assert.match(error, /第 1 张飞书图片转存失败：需要授权访问 https:\/\/.*\.r2\.cloudflarestorage\.com\/\*/)
+})
+
 test('imageHost 按设置选择图床，未配置完整时为 null', async () => {
   const cloudinary = { cloudName: 'demo', apiKey: 'k', apiSecret: 's' }
   assert.equal(imageHost({ cloudinary }).kind, 'cloudinary')

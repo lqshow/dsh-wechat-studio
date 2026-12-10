@@ -97,17 +97,22 @@ test('createPermissionRetry: replays only the denied request, only for its origi
   assert.equal(replays, 1)
 })
 
-test('parseJobPermissionError: finds the grant marker in background cover / inline-diagram errors', () => {
+test('parseJobPermissionError: finds the grant marker in background cover / inline-diagram / imageImport errors', () => {
   const marker = '需要授权访问 https://img.example.com/* 才能继续，请点击「授权访问该域名并重试」。'
   assert.equal(parseJobPermissionError({ coverError: `第 1 张：${marker}` })?.origin, 'https://img.example.com/*')
   assert.equal(parseJobPermissionError({ inlineDiagramMessage: { error: true, text: marker } })?.origin, 'https://img.example.com/*')
+  assert.equal(parseJobPermissionError({ imageImport: { error: `第 1 张飞书图片转存失败：${marker}` } })?.origin, 'https://img.example.com/*')
   assert.equal(parseJobPermissionError({ inlineDiagramMessage: { error: false, text: marker } }), null)
   assert.equal(parseJobPermissionError({ coverError: '封面生成超时，请重试。' }), null)
   assert.equal(parseJobPermissionError(null), null)
 })
 
-test('settingsEndpointUrls: collects custom zhuque endpoint and image baseUrls for the save-click permission request', () => {
+test('settingsEndpointUrls: collects custom zhuque endpoint, image baseUrls, and R2 origins for the save-click permission request', () => {
   const settings = { zhuqueEndpoint: 'https://zq.default.example/api', geminiBaseUrl: 'https://g.saved.example/v1beta', openaiBaseUrl: '', compatBaseUrl: 'https://c.saved.example/v1' }
   assert.deepEqual(settingsEndpointUrls(settings, { zhuqueEndpoint: '', compatBaseUrl: 'https://c.new.example/v1' }), ['https://g.saved.example/v1beta', 'https://c.new.example/v1'])
   assert.deepEqual(settingsEndpointUrls(settings, { zhuqueEndpoint: 'https://zq.mine.example/x', geminiBaseUrl: '' , compatBaseUrl: '' }), ['https://zq.mine.example/x'])
+  assert.deepEqual(
+    settingsEndpointUrls({ imageHost: 'r2', r2: { accountId: 'acc123', publicBaseUrl: 'https://cdn.example.com' } }, {}),
+    ['https://acc123.r2.cloudflarestorage.com/', 'https://cdn.example.com'],
+  )
 })
