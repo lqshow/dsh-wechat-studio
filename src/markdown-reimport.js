@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { newId, snapshot, splitMarkdown, touch } from './article.js'
+import { cleanImportedMarkdown, newId, snapshot, splitMarkdown, touch } from './article.js'
 import { feishuImageUrls, markdownImageDestinations } from './markdown-images.js'
 import { parseSvgCardBlock } from './svg-cards.js'
 
@@ -32,7 +32,7 @@ function mediaAt(text, number, blockId) {
 
 export function planMarkdownReimport(article, markdown, { updateTitle = false } = {}) {
   if (typeof markdown !== 'string') throw fail('Markdown 必须是文本。')
-  const parsed = splitMarkdown(markdown.replace(/^\uFEFF/, ''))
+  const parsed = splitMarkdown(cleanImportedMarkdown(markdown))
   if (!parsed.blocks.length) throw fail('导入文件必须包含正文，只有标题或元信息不能覆盖。')
   if (updateTitle && !parsed.title) throw fail('选择更新标题时，文件必须包含一级标题。')
   if (updateTitle && parsed.title.length > 80) {

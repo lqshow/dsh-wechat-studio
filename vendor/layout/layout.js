@@ -36,9 +36,9 @@ export const THEMES = {
 }
 // 15 套风格：不只换颜色，标题、强调、引用、列表、分隔线、图片的结构都不同。r 是卡片圆角
 export const STYLES = {
+  min: { name: '极简', r: 0, desc: '黑白为主、无底色、不加额外编号、左对齐', themes: ['ink', 'mist'] },
   std: { name: '标准', r: 14, desc: 'PART 大标题 + 荧光笔 + 圆角卡片', themes: ['orange', 'blue'] },
   mag: { name: '杂志', r: 2, desc: '宋体标题居中、细线、留白多', themes: ['ink', 'morandi'] },
-  min: { name: '极简', r: 0, desc: '黑白为主、无底色、不加额外编号、左对齐', themes: ['ink', 'mist'] },
   geek: { name: '极客', r: 6, desc: '等宽字标签、虚线框、终端感', themes: ['blue', 'ink'] },
   bold: { name: '醒目', r: 16, desc: '大色块标题、粗圆角、强对比', themes: ['orange', 'rose'] },
   neo: { name: '质感', r: 16, desc: '巨型数字和大引号做底纹、细线描边、柔和阴影、浅色金句卡', themes: ['orange', 'navy'] },
@@ -78,7 +78,6 @@ function strongCss(T) {
   if (NEW_ST.includes(st)) return xStrong(T)
   if (st === 'neo') return `font-weight:800;color:${INK};background:linear-gradient(100deg,${T.mark},${T.tint});padding:2px 6px;border-radius:4px;`
   if (st === 'mag') return `font-weight:700;color:${T.main};`
-  if (st === 'min') return 'font-weight:700;color:#000000;'
   if (st === 'geek') return `font-weight:700;color:${T.main};background:${T.soft};padding:1px 5px;border-radius:3px;`
   if (st === 'bold') return `font-weight:700;color:${INK};background:${T.mark};padding:2px 4px;border-radius:3px;`
   return `font-weight:700;color:${INK};background:linear-gradient(transparent 58%,${T.mark} 58%);padding:0 2px;`
@@ -106,8 +105,7 @@ function inline(s, T, notes) {
   s = re(String.raw`\[([^\]]+)\]\(<?([^)\s>]+)>?\)`).sub(link, s)
   s = esc(s)
   s = re(String.raw`\*\*(?=\S)(.+?)(?<=\S)\*\*`).sub(m => `<strong style="${strongCss(T)}">${m[1]}</strong>`, s)
-  const chip = T.st === 'min' ? INK : T.main
-  const chipCss = ART_ST.includes(T.st) ? artChip(T) : NEW_ST.includes(T.st) ? xChip(T) : `background:${chip};color:#FFFFFF;font-weight:700;padding:2px 6px;border-radius:3px;`
+  const chipCss = ART_ST.includes(T.st) ? artChip(T) : NEW_ST.includes(T.st) ? xChip(T) : `background:${T.main};color:#FFFFFF;font-weight:700;padding:2px 6px;border-radius:3px;`
   s = re(String.raw`==(?=\S)(.+?)(?<=\S)==`).sub(m => `<span style="${chipCss}">${m[1]}</span>`, s)
   s = re(String.raw`\+\+(?=\S)(.+?)(?<=\S)\+\+|&lt;u&gt;(.+?)&lt;/u&gt;`).sub(m => `<span style="${underlineCss(T)}">${m[1] || m[2]}</span>`, s)
   s = re(String.raw`~~(?=\S)(.+?)(?<=\S)~~`).sub(m => `<span style="text-decoration:line-through;color:#9CA3AF;">${m[1]}</span>`, s)
@@ -143,8 +141,8 @@ function h2Part(n, title, sub, T) {
       + subp(MUTE) + `<span style="display:inline-block;width:32px;height:1px;background:${M};margin-top:14px;"></span></section>`
   }
   if (st === 'min') {
-    return `<section style="margin:48px 0 24px;padding-bottom:10px;border-bottom:2px solid ${INK};">`
-      + `<p style="margin:0;font-size:20px;font-weight:800;color:${INK};line-height:1.45;">${title}</p>` + subp(MUTE) + '</section>'
+    return `<section style="margin:48px 0 24px;">`
+      + `<p style="margin:0;font-size:20px;font-weight:800;color:${INK};line-height:1.25;"><span style="display:inline-block;padding-bottom:2px;border-bottom:2px solid ${INK};">${title}</span></p>` + subp(MUTE) + '</section>'
   }
   if (st === 'geek') {
     return `<section style="margin:46px 0 24px;padding-bottom:12px;border-bottom:1.5px dashed ${T.line};">`
@@ -220,8 +218,31 @@ function promptBox(lines, title, T) {
   return `<section style="margin:26px 0;border:1px solid ${BORDER};border-radius:${T.r}px;background:#F8FAFC;overflow:hidden;">`
     + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${BORDER};background:#FFFFFF;">`
     + `<span style="display:inline-block;background:${INK};color:#FFFFFF;font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;border-radius:20px;font-family:${MONO};">PROMPT</span>`
-    + `<span style="font-size:12px;color:${MUTE};">${esc(title || '提示词')} · 上下滑动查看 ↕</span></section>`
-    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${body.join('')}</section></section>`
+    + `<span style="font-size:12px;color:${MUTE};">${esc(title || '提示词')} · ↑↓ 上下滚动</span></section>`
+    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${T.line} transparent;">${body.join('')}</section></section>`
+}
+
+/** 极简虚线提示词：标题和滚动提示在框外，虚线框颜色随当前配色变化 */
+function promptMinBox(lines, title, T) {
+  const isDark = T.st === 'dark'
+  const isNoir = T.st === 'noir'
+  const titleCol = isNoir ? '#FAF7F2' : isDark ? '#F3F4F6' : INK
+  const hintCol = isNoir ? NOIR_MUTE : isDark ? '#6B7685' : MUTE
+  const borderCol = isNoir ? NOIR_GOLD_SOFT : T.line
+  const bgCol = isNoir ? NOIR_PANEL : isDark ? DK_PANEL : 'transparent'
+  const textCol = isNoir ? NOIR_BODY : isDark ? '#C5CCD6' : '#2B2B2B'
+  const tagCol = isNoir ? NOIR_GOLD : isDark ? T.line : T.main
+  const mark = t => re('(【[^】]+】)').sub(m => `<strong style="color:${tagCol};">${m[1]}</strong>`, t)
+  const body = lines.map(l => {
+    const raw = esc(l)
+    if (!raw.trim()) return '<p style="margin:0;height:10px;line-height:10px;">&nbsp;</p>'
+    return `<p style="margin:0;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.85;color:${textCol};">${mark(raw)}</p>`
+  })
+  return `<section style="margin:26px 0;">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;">`
+    + `<span style="font-size:15px;font-weight:700;color:${titleCol};">${esc(title || '提示词')}</span>`
+    + `<span style="font-size:12px;color:${hintCol};">↑↓ 上下滚动</span></section>`
+    + `<section style="border:1.5px dashed ${borderCol};border-radius:10px;background:${bgCol};max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${borderCol} transparent;">${body.join('')}</section></section>`
 }
 
 /** 虚线滑动卡：长提示词 / 长图 */
@@ -235,7 +256,7 @@ function dashedBox(title, icon, inner, T, height = 320) {
     + `<span style="flex-shrink:0;display:inline-block;width:30px;height:30px;border:1px solid ${T.tint};background:#FFFFFF;border-radius:8px;padding-top:6px;box-sizing:border-box;margin-right:10px;">${ic}</span>`
     + `<span style="flex:1;font-size:15px;font-weight:700;color:#374151;">${esc(title)}</span>`
     + `<span style="font-size:12px;color:${T.main};">↕ 滑动</span></section>`
-    + `<section style="max-height:${height}px;overflow-y:auto;padding:16px 18px;">${inner}</section></section>`
+    + `<section style="max-height:${height}px;overflow-y:auto;padding:16px 18px;scrollbar-width:thin;scrollbar-color:${T.line} transparent;">${inner}</section></section>`
 }
 
 function quote(textHtml, T) {
@@ -330,14 +351,14 @@ function image(src, alt, T, imageFrame = 'default') {
     return renderImageFrameHtml({ frame: imageFrame, src, alt, theme: T, captionHtml: note => caption(esc(note), T, 10, 0) })
   }
   const fr = {
-    mag: 'border-radius:0;', min: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);',
+    mag: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);',
     muse: 'border-radius:0;padding:8px;background:#FFFFFF;border:1px solid #E6E3DC;box-sizing:border-box;',
     swiss: 'border-radius:0;border:1px solid #111111;box-sizing:border-box;',
     press: 'border-radius:0;padding:5px;background:#FFFFFF;border:1px solid #D6D0C4;box-sizing:border-box;',
     song: 'border-radius:0;padding:7px;background:#FFFFFF;border:1px solid #DDD5C1;box-sizing:border-box;',
     noir: 'border-radius:4px;padding:5px;background:#1A1816;border:1px solid #2E2B26;box-sizing:border-box;',
   }[T.st] ?? 'border-radius:8px;'
-  if (T.st === 'neo') {
+  if (T.st === 'neo' || T.st === 'min') {
     const cap = alt && !isPlainAlt(alt) ? caption(esc(alt), T, 14, 0) : ''
     return `<section style="margin:26px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:100%;max-width:100%;vertical-align:top;border-radius:14px;box-shadow:0 12px 32px rgba(17,24,39,0.10);"/>${cap}</section>`
   }
@@ -349,7 +370,7 @@ function image(src, alt, T, imageFrame = 'default') {
 function gallery({ label, items }, T) {
   const total = items.length
   const slideW = total === 1 ? '100%' : '86%'
-  const imgR = { mag: '0', min: '0', neo: '8px', bold: '10px', muse: '0', swiss: '0', press: '0', song: '0', noir: '4px' }[T.st] ?? '4px'
+  const imgR = { mag: '0', min: '8px', neo: '8px', bold: '10px', muse: '0', swiss: '0', press: '0', song: '0', noir: '4px' }[T.st] ?? '4px'
   const { badgeBg, badgeText, countColor, dotActive, dotIdle } = galleryColors(T.st, T)
   const badgeFont = ['zen', 'muse', 'press', 'song', 'noir'].includes(T.st) ? `font-family:${SERIF_CN};` : ''
   const head = `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;">`
@@ -587,7 +608,7 @@ function xChip(T) {
 function underlineCss(T) {
   const st = T.st, M = T.main
   return {
-    mag: `border-bottom:1px solid ${M};padding-bottom:3px;`, min: `border-bottom:2px solid ${INK};padding-bottom:1px;`,
+    mag: `border-bottom:1px solid ${M};padding-bottom:3px;`,
     geek: `border-bottom:2px dashed ${M};padding-bottom:2px;`, bold: `border-bottom:3px solid ${M};padding-bottom:1px;`,
     neo: `border-bottom:2px solid ${T.line};padding-bottom:2px;`, note: `border-bottom:2px dashed ${M};padding-bottom:2px;`,
     zen: `border-bottom:1px solid ${M};padding-bottom:3px;`, bento: `border-bottom:2px solid ${M};padding-bottom:1px;`,
@@ -704,30 +725,30 @@ function xCallout(kind, textHtml, T) {
 }
 
 function xPrompt(body, title, T) {
-  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · 上下滑动查看 ↕`
+  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · ↑↓ 上下滚动`
   const p = (col, lh) => body.map(b => `<p style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:${lh};color:${col};font-family:${MONO};">${b}</p>`).join('')
   if (st === 'note') {
     return `<section style="margin:28px 0;border:1.5px solid ${L};border-radius:6px;background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1.5px dashed ${L};">`
       + `<span style="display:inline-block;background:${T.mark};color:#1F1F1F;font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;transform:rotate(-2deg);font-family:${MONO};">PROMPT</span>`
-      + `<span style="font-size:12px;color:#A8A29E;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#5B5A57', '1.9')}</section></section>`
+      + `<span style="font-size:12px;color:#A8A29E;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#5B5A57', '1.9')}</section></section>`
   }
   if (st === 'zen') {
     return `<section style="margin:30px 0;border:1px solid ${L};padding:4px;"><section style="border:1px solid ${T.tint};background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${T.tint};">`
       + `<span style="font-size:13px;font-weight:700;letter-spacing:4px;color:${T.main};font-family:${SERIF_CN};">PROMPT</span><span style="font-size:12px;color:#A8A29E;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:16px 18px;">${p('#5B5A57', '2')}</section></section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:16px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#5B5A57', '2')}</section></section></section>`
   }
   if (st === 'bento') {
     return `<section style="margin:26px 0;border-radius:20px;background:#F5F5F7;overflow:hidden;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px 0;">`
       + `<span style="display:inline-block;background:#1D1D1F;color:#FFFFFF;font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;border-radius:20px;font-family:${MONO};">PROMPT</span>`
-      + `<span style="font-size:12px;color:#86868B;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px 18px;">${p('#515154', '1.85')}</section></section>`
+      + `<span style="font-size:12px;color:#86868B;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#515154', '1.85')}</section></section>`
   }
   return `<section style="margin:26px 0;border:1px solid ${DK_BORDER};border-radius:14px;background:${DK_PANEL};overflow:hidden;">`
     + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${DK_BORDER};background:#1A2029;">`
     + `<span style="display:inline-block;background:${L};color:${DK_BG};font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;border-radius:20px;font-family:${MONO};">PROMPT</span>`
-    + `<span style="font-size:12px;color:#6B7685;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#9FB0C3', '1.85')}</section></section>`
+    + `<span style="font-size:12px;color:#6B7685;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#9FB0C3', '1.85')}</section></section>`
 }
 
 function xHr(T) {
@@ -1038,28 +1059,28 @@ function artCallout(kind, textHtml, T) {
 }
 
 function artPrompt(body, title, T) {
-  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · 上下滑动查看 ↕`
+  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · ↑↓ 上下滚动`
   const p = (col, lh) => body.map(b => `<p style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:${lh};color:${col};font-family:${MONO};">${b}</p>`).join('')
   if (st === 'muse') {
     return `<section style="margin:28px 0;border:1px solid #DCD8CE;background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid #ECEAE4;background:#F8F6F1;">`
       + `<span style="font-family:${SERIF};font-size:11.5px;font-weight:700;letter-spacing:3px;color:${T.main};">PROMPT</span>`
       + `<span style="font-size:12px;color:#66625B;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3A3835', '1.9')}</section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#3A3835', '1.9')}</section></section>`
   }
   if (st === 'swiss') {
     return `<section style="margin:28px 0;border:1.5px solid #111111;background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:#111111;color:#FFFFFF;">`
       + `<span style="font-family:${MONO};font-size:11.5px;font-weight:800;letter-spacing:2px;">PROMPT</span>`
       + `<span style="font-size:11.5px;color:#A1A1AA;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#27272A', '1.85')}</section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#27272A', '1.85')}</section></section>`
   }
   if (st === 'press') {
     return `<section style="margin:28px 0;border-top:2px solid #1C1917;border-bottom:2px solid #1C1917;background:#F4EFE4;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid #D6D0C4;">`
       + `<span style="font-family:${SERIF};font-size:12px;font-weight:700;letter-spacing:2.5px;color:${T.main};">PROMPT</span>`
       + `<span style="font-size:12px;color:#67605A;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3C3834', '1.9')}</section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#3C3834', '1.9')}</section></section>`
   }
   if (st === 'song') {
     return `<section style="margin:30px 0;padding:4px;border:1px solid ${L};background:#FAF7F0;">`
@@ -1067,13 +1088,13 @@ function artPrompt(body, title, T) {
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid #E5DEC9;">`
       + `<span style="font-family:${SERIF_CN};font-size:12.5px;font-weight:700;letter-spacing:2.5px;color:${T.main};">提示词</span>`
       + `<span style="font-size:12px;color:#5C5449;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3C3731', '1.95')}</section></section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#3C3731', '1.95')}</section></section></section>`
   }
   return `<section style="margin:28px 0;border:1px solid ${NOIR_BORDER};border-radius:4px;background:${NOIR_PANEL};overflow:hidden;">`
     + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid ${NOIR_BORDER};background:#1F1C19;">`
     + `<span style="font-family:${MONO};font-size:11.5px;font-weight:700;letter-spacing:2px;color:${NOIR_GOLD};">PROMPT</span>`
     + `<span style="font-size:12px;color:${NOIR_MUTE};">${lab}</span></section>`
-    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#C4BDB3', '1.85')}</section></section>`
+    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${NOIR_GOLD_SOFT} transparent;">${p('#C4BDB3', '1.85')}</section></section>`
 }
 
 function artCaption(textHtml, T, top, bottom) {
@@ -1253,7 +1274,7 @@ export function plainMd(md) {
     if (m && !fence) { fence = true; lang = m[2].toLowerCase(); buf = []; continue }
     if (fence && (s.startsWith('```') || s.startsWith('~~~'))) {
       fence = false
-      if (['prompt', 'promptbox', 'text', ''].includes(lang)) out.push(...buf.filter(x => strip(x)).map(x => '> ' + x))
+      if (['prompt', 'promptbox', 'promptmin', 'text', ''].includes(lang)) out.push(...buf.filter(x => strip(x)).map(x => '> ' + x))
       continue
     }
     if (fence) { buf.push(ln); continue }
@@ -2031,6 +2052,7 @@ function render(md, T, meta, stat = null) {
       if (Object.hasOwn(SVG_KINDS, lang)) { bump(stat, '动画卡'); emit(svgCardHtml(lang, arg, body, T)) }
       else if (lang === 'video') { bump(stat, '视频占位'); emit(renderVideoCardHtml(parseVideoCardLines(body, arg), T), true) }
       else if (lang === 'prompt') { bump(stat, '滑动卡'); emit(promptBox(body, arg, T)) }
+      else if (lang === 'promptmin') { bump(stat, '滑动卡'); emit(promptMinBox(body, arg, T)) }
       else if (lang === 'promptbox') {
         const inner = body.map(b => `<p style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:1.85;color:${PROMPT_INK};font-family:${MONO};">${esc(b) || ' '}</p>`).join('')
         bump(stat, '滑动卡'); emit(dashedBox(arg || '滑动查看完整提示词', 'list', inner, T))

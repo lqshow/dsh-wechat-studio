@@ -13,7 +13,7 @@ export const insertFormats = [
   ] },
   { label: '代码与提示词', items: [
     ['bash', '终端 · bash'], ['text', '终端 · text'],
-    ['prompt', '长提示词 · 黑标签'], ['promptbox', '长提示词 · 虚线框'],
+    ['prompt', '长提示词 · 黑标签'], ['promptbox', '长提示词 · 虚线框'], ['promptmin', '长提示词 · 极简虚线'],
   ] },
   { label: '媒体与分隔', items: [['image', '图片与图注'], ['long', '长图卡'], ['gallery', '横滑图集'], ['video', '视频装裱卡'], ['rule', '分隔线']] },
 ]
@@ -96,8 +96,8 @@ export function formatSelection(text, start, end, id, card) {
     body = '---'
     from = to = body.length
     if (selection) return formatSelection(text, end, end, id)
-  } else if (['bash', 'text', 'prompt', 'promptbox'].includes(id)) {
-    const header = '```' + id + ({ prompt: ' 提示词.txt', promptbox: ' 标题' }[id] || '') + '\n'
+  } else if (['bash', 'text', 'prompt', 'promptbox', 'promptmin'].includes(id)) {
+    const header = '```' + id + ({ prompt: ' 提示词.txt', promptbox: ' 标题', promptmin: ' 提示词' }[id] || '') + '\n'
     const content = selection || (id.startsWith('prompt') ? '在这里填写提示词' : '在这里填写命令或输出')
     body = header + content + '\n```'
     from = header.length

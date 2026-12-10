@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { defaultSelection, listModels, modelInfo, modelOverride, modelSlotOverrides, modelStatus, modelVisionSupport, setModelOverride, setModelSlotOverrides, skillSources } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
-import { blockKind, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
+import { blockKind, cleanImportedMarkdown, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
 import { MAX_LOCAL_IMAGE } from './cloudinary.js'
 import { imageHost, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './image-host.js'
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
@@ -1687,7 +1687,8 @@ export async function route(deps, req, res) {
     case 'articles/new': {
       const hasBody = typeof body.markdown === 'string' && body.markdown.trim()
       if (!hasBody && !String(body.topic ?? '').trim() && !String(body.material ?? '').trim()) throw Object.assign(new Error('写一句选题，或者贴入已有的文章。'), { status: 400 })
-      const article = createArticle({ topic: body.topic, material: body.material, markdown: body.markdown })
+      const markdown = hasBody ? cleanImportedMarkdown(body.markdown) : body.markdown
+      const article = createArticle({ topic: body.topic, material: body.material, markdown })
       const urls = hasBody ? feishuImageUrls(article.blocks) : []
       if (urls.length) article.imageImport = { error: '图片转存中断，可以重试。', remaining: urls.length }
       await store.update(state => {

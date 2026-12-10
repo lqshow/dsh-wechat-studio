@@ -64,8 +64,106 @@ export function parseMarkdownGallery(text) {
   return parseGalleryBlock(text)?.items ?? null
 }
 
-const UNESCAPE_MD_RE = /\\([\\`*_{}[\]()#+\-.!])/g
-const unescapeMarkdown = text => String(text ?? '').replace(UNESCAPE_MD_RE, '$1')
+const UNESCAPE_MD_RE = /\\([\\`*_{}[\]()#+\-.!>~=|])/g
+// 仅清理飞书/Notion 等工具导出的安全冗余转义，不激活 * = + ~ ` | \ 等行内语法符号
+const SAFE_IMPORT_UNESCAPE_RE = /\\([#._\-(){}])|\\!(?!\\?\[)|\\>(?=\S)/g
+export const unescapeMarkdown = text => String(text ?? '').replace(UNESCAPE_MD_RE, '$1')
+
+/** 把一行按 CommonMark 反引号代码跨度拆开（支持单反引号与多反引号，如 ``a\_b``），代码段原样保留。 */
+function mapOutsideInlineCode(line, transform) {
+  let out = ''
+  let i = 0
+  let plainStart = 0
+  while (i < line.length) {
+    if (line[i] === '`') {
+      let tickEnd = i
+      while (tickEnd < line.length && line[tickEnd] === '`') tickEnd += 1
+      const ticks = line.slice(i, tickEnd)
+      // 寻找等长且不被更多反引号紧挨着的闭合反引号
+      let searchFrom = tickEnd
+      let closeAt = -1
+      while (searchFrom < line.length) {
+        const idx = line.indexOf(ticks, searchFrom)
+        if (idx === -1) break
+        const beforeOk = idx === tickEnd || line[idx - 1] !== '`'
+        const afterOk = idx + ticks.length >= line.length || line[idx + ticks.length] !== '`'
+        if (beforeOk && afterOk) { closeAt = idx; break }
+        searchFrom = idx + 1
+      }
+      if (closeAt !== -1) {
+        if (i > plainStart) out += transform(line.slice(plainStart, i))
+        const codeEnd = closeAt + ticks.length
+        out += line.slice(i, codeEnd)
+        i = codeEnd
+        plainStart = codeEnd
+        continue
+      }
+      i = tickEnd
+      continue
+    }
+    i += 1
+  }
+  if (plainStart < line.length) out += transform(line.slice(plainStart))
+  return out
+}
+
+function cleanPlainSegment(seg) {
+  // 1. 清理非链接/非图片位置的 \[...\]（例如飞书导出的 \[demo\.mp4\]），但保留 \[不是链接\](url) 与 \!\[...\]
+  let out = seg.replace(/(^|[^!\\])\\\[((?:[^\\[\]\n]|\\.)*?)\\\](?!\s*\\?\()/g, (_, pre, inner) => `${pre}[${inner}]`)
+  // 2. 清理其余不会激活 Markdown 语法的冗余转义（\#、\.、\_、\-、\(、\)、\{、\}、非图片 \!）
+  out = out.replace(SAFE_IMPORT_UNESCAPE_RE, (m, ch) => {
+    if (ch !== undefined) return ch
+    return m.slice(1)
+  })
+  return out
+}
+
+/** 清理飞书/Notion 等工具导出的冗余 Markdown 转义反斜杠；代码块、多反引号行内代码、图集、行首块级语法和字面排版转义不动。 */
+export function cleanImportedMarkdown(markdown) {
+  const text = String(markdown ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const out = []
+  let fence = null
+  let inGallery = false
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim()
+    const mark = /^\s*(```+|~~~+)/.exec(line)
+    if (mark && !inGallery) {
+      if (!fence) fence = mark[1][0]
+      else if (mark[1][0] === fence) fence = null
+      out.push(line)
+      continue
+    }
+    if (fence) {
+      out.push(line)
+      continue
+    }
+    if (!inGallery && /^<(?:\[[^\]]*\])?\s*$/.test(trimmed)) {
+      inGallery = true
+      out.push(line)
+      continue
+    }
+    if (inGallery) {
+      out.push(line)
+      if (trimmed.endsWith('>')) inGallery = false
+      continue
+    }
+    // 整行是转义分隔线（如 \---、\-\-\-、\***、\___），整行保持原样不激活为 <hr>
+    if (/^\s*\\/.test(line) && /^(-{3,}|\*{3,}|_{3,})\s*$/.test(trimmed.replace(/\\([-*_])/g, '$1'))) {
+      out.push(line)
+      continue
+    }
+    // 保护行首会被 blockKind / 排版引擎当成标题、引用、无序/有序列表的转义（\# 标题、\> 引用、\- 条目、1\. / 1\) 序号）
+    let prefix = ''
+    let rest = line
+    const lead = /^(\s*(?:\\#{1,6}(?:\s|$)|\\>(?:\s|$)|\\[-*+](?:\s|$)|\d+\\[.)](?:\s|$)))/.exec(line)
+    if (lead) {
+      prefix = lead[1]
+      rest = line.slice(prefix.length)
+    }
+    out.push(prefix + mapOutsideInlineCode(rest, cleanPlainSegment))
+  }
+  return out.join('\n')
+}
 
 export function cleanDisplayTitle(title) {
   return unescapeMarkdown(title)

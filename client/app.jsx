@@ -1,4 +1,4 @@
-import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown } from '../src/article.js'
+import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown, unescapeMarkdown } from '../src/article.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, parseGalleryBlock } from '../src/gallery.js'
 import magentaPreview from './assets/cover-styles/magenta.webp'
 import { acceptsReferenceImage, COVER_PROVIDERS, providerFormats, providerMeta, COVER_RESOLUTIONS, MAX_COVER_COUNT } from '../src/cover-options.js'
@@ -97,17 +97,17 @@ function inline(text) {
   let last = 0
   let match
   while ((match = pattern.exec(text))) {
-    if (match.index > last) parts.push(text.slice(last, match.index))
+    if (match.index > last) parts.push(unescapeMarkdown(text.slice(last, match.index)))
     const token = match[0]
     const key = parts.length
-    if (token.startsWith('**')) parts.push(<strong key={key}>{token.slice(2, -2)}</strong>)
-    else if (token.startsWith('==')) parts.push(<mark key={key}>{token.slice(2, -2)}</mark>)
-    else if (token.startsWith('++')) parts.push(<u key={key}>{token.slice(2, -2)}</u>)
+    if (token.startsWith('**')) parts.push(<strong key={key}>{unescapeMarkdown(token.slice(2, -2))}</strong>)
+    else if (token.startsWith('==')) parts.push(<mark key={key}>{unescapeMarkdown(token.slice(2, -2))}</mark>)
+    else if (token.startsWith('++')) parts.push(<u key={key}>{unescapeMarkdown(token.slice(2, -2))}</u>)
     else if (token.startsWith('`')) parts.push(<code key={key}>{token.slice(1, -1)}</code>)
-    else parts.push(<span key={key} className="ws-todo">{token}</span>)
+    else parts.push(<span key={key} className="ws-todo">{unescapeMarkdown(token)}</span>)
     last = match.index + token.length
   }
-  if (last < text.length) parts.push(text.slice(last))
+  if (last < text.length) parts.push(unescapeMarkdown(text.slice(last)))
   return parts
 }
 
@@ -188,11 +188,11 @@ function BlockBody({ block, articleId, layoutPreferences, palette, onEdit }) {
   }
   if (kind === 'code') {
     const lines = text.split('\n')
-    const info = /^\s*(?:`{3,}|~{3,})\s*(bash|text|promptbox|prompt)(?:\s+(.*))?\s*$/.exec(lines[0])
+    const info = /^\s*(?:`{3,}|~{3,})\s*(bash|text|promptbox|promptmin|prompt)(?:\s+(.*))?\s*$/.exec(lines[0])
     if (info && lines.length > 1 && /^\s*(?:`{3,}|~{3,})\s*$/.test(lines.at(-1))) {
       const [, lang, title] = info
       return <div className={`ws-code-card is-${lang}`}>
-        <span className="ws-tag">{lang === 'prompt' ? 'PROMPT' : lang === 'promptbox' ? '长提示词' : '终端'}</span>
+        <span className="ws-tag">{lang === 'prompt' ? 'PROMPT' : lang === 'promptbox' ? '长提示词' : lang === 'promptmin' ? '极简提示词' : '终端'}</span>
         {title ? <span> {title}</span> : null}
         <pre className="ws-pre">{lines.slice(1, -1).join('\n')}</pre>
       </div>
@@ -215,7 +215,7 @@ function BlockBody({ block, articleId, layoutPreferences, palette, onEdit }) {
     if (gallery) return <PaperGallery gallery={gallery} layoutStyle={layoutPreferences?.style} palette={palette} />
     const image = parseMarkdownImage(text)
     if (image) return <PaperImage key={image.src} src={image.src} caption={image.caption} long={image.title.toLowerCase() === 'long'} />
-    return <div className="ws-media">{text}</div>
+    return <div className="ws-media">{unescapeMarkdown(text)}</div>
   }
   if (kind === 'rule') return <hr className="ws-rule" />
   return <p className="ws-p">{text.split('\n').map((line, i) => <React.Fragment key={i}>{i ? <br /> : null}{inline(line)}</React.Fragment>)}</p>
@@ -374,7 +374,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
   const selectedUrl = image && /^https?:\/\/\S+$/i.test(card.selection)
   const [title, setTitle] = React.useState(image && !selectedUrl ? card.selection.replace(/\s+/g, ' ') : '')
   const [value, setValue] = React.useState(!image || selectedUrl ? card.selection : '')
-  const [promptStyle, setPromptStyle] = React.useState(() => (card.id === 'promptbox' ? 'promptbox' : 'prompt'))
+  const [promptStyle, setPromptStyle] = React.useState(() => (card.id === 'promptbox' || card.id === 'promptmin' ? card.id : 'prompt'))
   const [file, setFile] = React.useState(card.file ?? null)
   const [preview, setPreview] = React.useState('')
   const [sourceMode, setSourceMode] = React.useState(() => (selectedUrl && !card.file ? 'url' : 'local'))
@@ -471,6 +471,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
 
   if (!image) {
     const isBlackTag = promptStyle === 'prompt'
+    const isMinDashed = promptStyle === 'promptmin'
     const promptContent = value.trim()
     const promptLines = promptContent ? value.replace(/\r\n/g, '\n').split('\n') : []
     const lineCount = promptLines.length
@@ -478,7 +479,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
     const displayHeader = title.trim() || (isBlackTag ? '提示词.txt' : '提示词')
     const renderHighlightedLine = line => {
       if (!line) return '\u00A0'
-      if (!isBlackTag) return line
+      if (!isBlackTag && !isMinDashed) return line
       const parts = line.split(/(【[^】]+】)/g)
       return parts.map((part, i) => (/^【[^】]+】$/.test(part) ? <strong key={i} className="ws-prm-tag">{part}</strong> : part))
     }
@@ -498,7 +499,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
           <header className="ws-ccw-head">
             <div className="ws-ccw-head-main">
               <h2 id={heading} className="ws-ccw-title">
-                {isBlackTag ? '插入长提示词 · 黑标签' : '插入长提示词 · 虚线框'}
+                {isBlackTag ? '插入长提示词 · 黑标签' : isMinDashed ? '插入长提示词 · 极简虚线' : '插入长提示词 · 虚线框'}
               </h2>
               <span className={`ws-gal-status-pill${promptContent ? ' is-ready' : ''}`}>
                 <i aria-hidden="true" />
@@ -514,7 +515,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
             <section className="ws-gal-stage" aria-label="长提示词实时预览">
               <div className="ws-ccw-stage-bar">
                 <span className="ws-ccw-kicker">
-                  {isBlackTag ? 'LIVE PROOF · 黑标签提示词卡' : 'LIVE PROOF · 虚线框提示词卡'}
+                  {isBlackTag ? 'LIVE PROOF · 黑标签提示词卡' : isMinDashed ? 'LIVE PROOF · 极简虚线提示词卡' : 'LIVE PROOF · 虚线框提示词卡'}
                 </span>
                 <div className="ws-video-seg" role="group" aria-label="预览底色">
                   <button type="button" className={!previewDark ? 'is-on' : ''} onClick={() => setPreviewDark(false)}>浅色</button>
@@ -531,7 +532,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
                     <div className="ws-prm-black-card">
                       <div className="ws-prm-black-head">
                         <span className="ws-prm-pill">PROMPT</span>
-                        <span className="ws-prm-black-meta">{displayHeader} · 上下滑动查看 ↕</span>
+                        <span className="ws-prm-black-meta">{displayHeader} · ↑↓ 上下滚动</span>
                       </div>
                       <div className="ws-prm-body">
                         {promptLines.length ? (
@@ -542,6 +543,24 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
                             <p><strong className="ws-prm-tag">【任务】</strong> 把右侧输入的提示词渲染为可滑动卡片…</p>
                           </div>
                         )}
+                      </div>
+                    </div>
+                  ) : isMinDashed ? (
+                    <div className="ws-prm-min-card">
+                      <div className="ws-prm-min-head">
+                        <span className="ws-prm-min-title">{displayHeader}</span>
+                        <span className="ws-prm-min-hint">↑↓ 上下滚动</span>
+                      </div>
+                      <div className="ws-prm-min-box">
+                        <div className="ws-prm-body is-min">
+                          {promptLines.length ? (
+                            promptLines.map((line, idx) => <p key={idx}>{renderHighlightedLine(line)}</p>)
+                          ) : (
+                            <div className="ws-prm-empty">
+                              <p>标题与滚动提示外置，虚线边框自动跟随当前风格配色变化…</p>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -570,7 +589,9 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
               <p className="ws-ccw-stage-note">
                 {isBlackTag
                   ? '正文限高可上下滑动；黑标签样式会自动用主题色高亮【中括号】小节标题。'
-                  : '正文限高可上下滑动，适合在长文中收拢完整指令、清单或模板。'}
+                  : isMinDashed
+                    ? '标题与滚动提示外置，虚线边框随当前风格配色自动变化，清爽克制。'
+                    : '正文限高可上下滑动，适合在长文中收拢完整指令、清单或模板。'}
               </p>
             </section>
 
@@ -591,11 +612,20 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={!isBlackTag}
-                      className={!isBlackTag ? 'is-on' : ''}
+                      aria-selected={promptStyle === 'promptbox'}
+                      className={promptStyle === 'promptbox' ? 'is-on' : ''}
                       onClick={() => setPromptStyle('promptbox')}
                     >
                       虚线框
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isMinDashed}
+                      className={isMinDashed ? 'is-on' : ''}
+                      onClick={() => setPromptStyle('promptmin')}
+                    >
+                      极简虚线
                     </button>
                   </div>
                 </div>
@@ -1589,6 +1619,8 @@ function InsertItemGlyph({ id }) {
       return <span className="ws-fp-pill-glyph">P</span>
     case 'promptbox':
       return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.2 1.8"><rect x="2.5" y="3" width="11" height="10" rx="2" /></svg>
+    case 'promptmin':
+      return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><path d="M2.5 3.2h4.2" /><rect x="2.5" y="5.6" width="11" height="7.6" rx="1.8" strokeDasharray="2 1.8" /></svg>
     case 'image':
       return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="3.2" width="11" height="9.6" rx="1.8" /><circle cx="6" cy="6.5" r="1" fill="currentColor" stroke="none" /><path d="M3.5 11.5 6.6 8.4l2.2 2.1 1.6-1.5 2.1 2.5" /></svg>
     case 'long':
@@ -1659,7 +1691,7 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
     const el = ref.current
     if (!el) return
     const { selectionStart: start, selectionEnd: end } = el
-    if (['image', 'long', 'gallery', 'video', 'prompt', 'promptbox'].includes(id)) {
+    if (['image', 'long', 'gallery', 'video', 'prompt', 'promptbox', 'promptmin'].includes(id)) {
       if (menu.current) menu.current.open = false
       if (id === 'video') {
         const nextCard = start === end && isVideoCardText(draft.text)
@@ -1790,7 +1822,7 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
                       </div>
                       <div className="ws-fp-grid">
                         {group.items.map(([id, label]) => {
-                          const opensModal = ['prompt', 'promptbox', 'image', 'long', 'gallery', 'video'].includes(id)
+                          const opensModal = ['prompt', 'promptbox', 'promptmin', 'image', 'long', 'gallery', 'video'].includes(id)
                           return (
                             <button
                               type="button"

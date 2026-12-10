@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createArticle, revisionChanges } from '../src/article.js'
+import { cleanImportedMarkdown, createArticle, revisionChanges } from '../src/article.js'
 import { applyMarkdownReimport, planMarkdownReimport } from '../src/markdown-reimport.js'
 
 const CARD = '```svg-steps 审稿流程\n第一步 | 导入\n第二步 | 检查\n第三步 | 完成\n```'
@@ -155,4 +155,62 @@ test('重排可同时包含新增、删除和标题改动', () => {
   const counts = revision.rows.reduce((result, row) => ({ ...result, [row.kind]: (result[row.kind] ?? 0) + 1 }), {})
   assert.deepEqual(counts, { title: 1, move: 2, insert: 1, delete: 1 })
   assert.deepEqual(revision.rows.filter(row => row.kind === 'move').map(row => [row.before.number, row.after.number]), [[3, 1], [1, 3]])
+})
+
+test('cleanImportedMarkdown 清理飞书冗余转义反斜杠，同时不激活字面排版语法与行首块级语法', () => {
+  const raw = [
+    '\uFEFF# CLAUDE\\.md 实测',
+    '',
+    '\\#纳米 Work \\#安全可靠 AI办公平台 \\#AI视频',
+    '',
+    '\\[公众号成稿台宣传片\\.mp4\\]',
+    '',
+    '行内代码 `\\[keep\\.mp4\\]` 与双反引号 ``a\\_b`` 保持不动，正文 A\\_B 正常清理。',
+    '',
+    '\\*\\*不要加粗\\*\\*、\\[不是链接\\](https://example.com)、\\!\\[不是图片\\](https://example.com/a.png)',
+    '',
+    '\\# 不是标题',
+    '',
+    '1\\. 不是列表',
+    '',
+    '1\\) 不是列表',
+    '',
+    '\\---',
+    '',
+    '\\***',
+    '',
+    '```bash',
+    'echo "\\#keep \\[a\\.mp4\\]"',
+    '```',
+  ].join('\n')
+  const cleaned = cleanImportedMarkdown(raw)
+  assert.equal(cleaned, [
+    '# CLAUDE.md 实测',
+    '',
+    '#纳米 Work #安全可靠 AI办公平台 #AI视频',
+    '',
+    '[公众号成稿台宣传片.mp4]',
+    '',
+    '行内代码 `\\[keep\\.mp4\\]` 与双反引号 ``a\\_b`` 保持不动，正文 A_B 正常清理。',
+    '',
+    '\\*\\*不要加粗\\*\\*、\\[不是链接\\](https://example.com)、\\!\\[不是图片\\](https://example.com/a.png)',
+    '',
+    '\\# 不是标题',
+    '',
+    '1\\. 不是列表',
+    '',
+    '1\\) 不是列表',
+    '',
+    '\\---',
+    '',
+    '\\***',
+    '',
+    '```bash',
+    'echo "\\#keep \\[a\\.mp4\\]"',
+    '```',
+  ].join('\n'))
+
+  const article = createArticle({ markdown: '# 旧标题\n\n旧段落' })
+  const plan = planMarkdownReimport(article, '# 标题\n\n\\#纳米 Work\n\n\\[demo\\.mp4\\]')
+  assert.deepEqual(plan.entries.map(e => e.text), ['#纳米 Work', '[demo.mp4]'])
 })
