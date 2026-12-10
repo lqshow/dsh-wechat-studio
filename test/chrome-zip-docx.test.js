@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { deflateRawSync } from 'node:zlib'
-import { createZip } from '../client/zip.js'
+import { crc32, createZip } from '../client/zip.js'
 import { readZipEntries } from '../chrome/zip-reader.js'
 import { docxToText } from '../chrome/shims/docx-text.js'
 
@@ -60,6 +60,7 @@ test('readZipEntries: inflates DEFLATE entries and enforces the limit while infl
   const c = 30 + name.length + raw.length
   v.setUint32(c, 0x02014b50, true); v.setUint16(c + 10, 8, true); v.setUint32(c + 20, raw.length, true)
   v.setUint32(c + 24, 17, true); v.setUint16(c + 28, name.length, true); out.set(name, c + 46)
+  v.setUint32(c + 16, crc32(enc('hello hello hello')), true)
   const e = c + 46 + name.length
   v.setUint32(e, 0x06054b50, true); v.setUint16(e + 8, 1, true); v.setUint16(e + 10, 1, true)
   v.setUint32(e + 12, 46 + name.length, true); v.setUint32(e + 16, c, true)
@@ -94,4 +95,11 @@ test('pngjs sync-inflate shim: maxLength bounds the output allocation (decompres
   const small = deflateSync(enc('hello png'))
   assert.equal(inflate(small, { maxLength: 4096 }).toString(), 'hello png')
   assert.equal(inflate(small).toString(), 'hello png')
+})
+
+test('readZipEntries: rejects entries whose content does not match the CRC-32', async () => {
+  const zip = createZip([{ name: 'a.txt', data: enc('original-content') }])
+  const i = Buffer.from(zip).indexOf('original-content')
+  zip[i] = 'X'.charCodeAt(0)
+  await assert.rejects(() => readZipEntries(zip), /损坏|无效/)
 })

@@ -22,7 +22,7 @@ const SECRET_LABELS = {
   'zhuque.key': '朱雀 Key',
   zhuqueKey: '朱雀 Key', arkKey: '火山方舟 Key', bailianKey: '百炼 Key', minimaxKey: 'MiniMax Key',
   geminiKey: 'Gemini Key', openaiKey: 'OpenAI Key', compatKey: '兼容生图 Key',
-  'cloudinary.apiSecret': 'Cloudinary Secret', 'mp.appSecret': '公众号 AppSecret',
+  'cloudinary.apiSecret': 'Cloudinary Secret', 'mp.appSecret': '公众号 AppSecret', 'r2.secretAccessKey': 'R2 Secret Access Key',
 }
 // Sidecars of atomic JSON writes (src/fs-json.js) and locks may hold old full settings: never export or restore them.
 const isSidecar = path => /(\.bak|\.tmp|\.lock)$|\.corrupt-/.test(path.slice(path.lastIndexOf('/') + 1))
@@ -48,8 +48,12 @@ function setAt(obj, path, value) {
   o[path.at(-1)] = value
 }
 // A kept local secret must keep travelling to the local endpoint, never to one taken from the backup.
-const ENDPOINT_OF = { 'zhuque.key': ['zhuque', 'endpoint'], zhuqueKey: ['zhuqueEndpoint'], geminiKey: ['geminiBaseUrl'], openaiKey: ['openaiBaseUrl'], compatKey: ['compatBaseUrl'] }
-const endpointOf = path => ENDPOINT_OF[path.join('.')] ?? (path[0] === 'image' && path.length === 3 ? ['image', path[1], 'baseUrl'] : null)
+// R2: the secret signs for its own account + key id, so those travel with it.
+const ENDPOINT_OF = {
+  'zhuque.key': [['zhuque', 'endpoint']], zhuqueKey: [['zhuqueEndpoint']], geminiKey: [['geminiBaseUrl']],
+  openaiKey: [['openaiBaseUrl']], compatKey: [['compatBaseUrl']], 'r2.secretAccessKey': [['r2', 'accountId'], ['r2', 'accessKeyId']],
+}
+const endpointsOf = path => ENDPOINT_OF[path.join('.')] ?? (path[0] === 'image' && path.length === 3 ? [['image', path[1], 'baseUrl']] : [])
 const labelOf = path => SECRET_LABELS[path.join('.')] ?? `生图 Key（${path[1]}）`
 
 function stripSecrets(settings) {
@@ -64,11 +68,11 @@ function keepLocalSecrets(incoming, local) {
     const v = getAt(local, p)
     if (v === undefined) continue
     setAt(out, p, v)
-    const ep = endpointOf(p)
-    if (!ep) continue
-    const localEp = getAt(local, ep)
-    if (localEp === undefined) deleteAt(out, ep)
-    else setAt(out, ep, localEp)
+    for (const ep of endpointsOf(p)) {
+      const localEp = getAt(local, ep)
+      if (localEp === undefined) deleteAt(out, ep)
+      else setAt(out, ep, localEp)
+    }
   }
   return out
 }

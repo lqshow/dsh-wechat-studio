@@ -57,7 +57,7 @@ function merge(prev, patch) {
   return next
 }
 
-export function createProviderStore(storageArea = globalThis.chrome?.storage?.local) {
+export function createProviderStore(storageArea = globalThis.chrome?.storage?.local, locks = globalThis.navigator?.locks) {
   let queue = Promise.resolve()
   const load = async () => (await storageArea.get(STORAGE_KEY))[STORAGE_KEY]?.providers ?? []
   const mutate = fn => {
@@ -67,7 +67,9 @@ export function createProviderStore(storageArea = globalThis.chrome?.storage?.lo
       await storageArea.set({ [STORAGE_KEY]: { version: 1, providers } })
       return result
     }
-    const next = queue.then(run, run)
+    // Tab and side panel each have their own store: the read-modify-write must hold a cross-window lock.
+    const locked = locks ? () => locks.request('wechat-studio:providers', run) : run
+    const next = queue.then(locked, locked)
     queue = next.catch(() => {})
     return next
   }

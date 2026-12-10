@@ -1,6 +1,6 @@
 // Global fetch adapter for extension pages: permission-aware external requests, and redirect: 'manual'
 // emulated as 'follow' plus a public-host check on the final URL (browsers hide manual redirect hops).
-import { createPermissionAwareFetch, externalUrl } from './permissions.js'
+import { createPermissionAwareFetch, externalUrl, hasOriginPermission } from './permissions.js'
 import { isIP } from './shims/net.js'
 
 // Same rules as src/wechat.js assertPublicHttpUrl.
@@ -45,7 +45,19 @@ export function createChromeFetch(nativeFetch, permsApi, { responseUrl = res => 
   return async (input, init) => {
     if (!externalUrl(input)) return nativeFetch(input, init)
     if (init?.redirect !== 'manual') return guarded(input, init)
-    const res = await guarded(input, { ...init, redirect: 'follow' })
+    let res
+    try {
+      res = await guarded(input, { ...init, redirect: 'follow' })
+    } catch (err) {
+      // Start origin is granted but the request still failed: if it redirects, the hop target (which the browser
+      // hides) lacks permission, so asking for the start origin again would loop. Ask for all https hosts instead.
+      if (!(err instanceof TypeError) || !await hasOriginPermission(externalUrl(input), permsApi)) throw err
+      const probe = await nativeFetch(input, { ...init, redirect: 'manual' }).catch(() => null)
+      if (probe?.type !== 'opaqueredirect') throw err
+      throw Object.assign(new Error('图片地址跳转到了其他域名，需要授权访问 https://*/* 才能继续，请点击「授权访问该域名并重试」。'), {
+        code: 'HOST_PERMISSION_REQUIRED', origin: 'https://*/*', status: 403,
+      })
+    }
     if (redirected(res)) assertPublicHttpUrl(responseUrl(res))
     return res
   }

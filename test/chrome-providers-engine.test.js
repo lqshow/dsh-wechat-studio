@@ -248,3 +248,32 @@ test('createChromeEngine: NO_MODEL errors point at the extension model dialog, n
   assert.doesNotMatch(text, /DeepSeek Harness/)
   assert.match(text, /请先在「AI 模型 → 服务商与密钥」里添加服务商和 API Key/)
 })
+
+test('providerStore: two windows (separate stores) adding providers at once keep both', async () => {
+  const storage = makeMemoryStorage()
+  const tails = new Map()
+  const locks = { request: (name, fn) => { const run = (tails.get(name) ?? Promise.resolve()).then(fn); tails.set(name, run.catch(() => {})); return run } }
+  const slowGet = { get: async k => { const r = await storage.get(k); await new Promise(res => setTimeout(res, 5)); return r }, set: storage.set }
+  const tab = createProviderStore(slowGet, locks)
+  const panel = createProviderStore(slowGet, locks)
+  await Promise.all([
+    tab.upsert({ id: 'A', name: 'A', baseUrl: 'https://a.example/v1', models: [] }),
+    panel.upsert({ id: 'B', name: 'B', baseUrl: 'https://b.example/v1', models: [] }),
+  ])
+  assert.deepEqual((await tab.list()).map(p => p.id).sort(), ['A', 'B'])
+})
+
+test('createChromeFetch: granted start origin that redirects to an ungranted host asks for https://*/*, not the start origin', async () => {
+  const permsApi = { contains: async ({ origins }) => origins[0] === 'https://short.example.com/*' }
+  const native = async (url, init) => {
+    if (init.redirect === 'manual') return { type: 'opaqueredirect' }
+    throw new TypeError('Failed to fetch')
+  }
+  await assert.rejects(
+    () => createChromeFetch(native, permsApi)('https://short.example.com/a', { redirect: 'manual' }),
+    err => err.code === 'HOST_PERMISSION_REQUIRED' && err.origin === 'https://*/*',
+  )
+  // A plain network failure on a granted origin is not a permission problem.
+  const down = async (url, init) => { if (init.redirect === 'manual') return { type: 'basic', status: 502 }; throw new TypeError('Failed to fetch') }
+  await assert.rejects(() => createChromeFetch(down, permsApi)('https://short.example.com/a', { redirect: 'manual' }), TypeError)
+})

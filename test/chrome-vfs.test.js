@@ -54,11 +54,12 @@ test('chrome VFS: navigator.locks serialization and BroadcastChannel invalidatio
     removeEventListener: (_e, fn) => listeners.delete(fn),
   })
   const order = []
-  let chain = Promise.resolve()
-  const locks = {
-    request: (_name, fn) => {
-      const next = chain.then(() => fn())
-      chain = next.catch(() => {})
+  const chains = new Map()
+  const locks = { // per-name FIFO, (name, [options], fn) like navigator.locks; every mode treated as exclusive
+    request: (name, opts, cb) => {
+      const fn = cb ?? opts
+      const next = (chains.get(name) ?? Promise.resolve()).then(() => fn())
+      chains.set(name, next.catch(() => {}))
       return next
     },
   }

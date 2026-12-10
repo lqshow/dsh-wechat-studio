@@ -1,3 +1,5 @@
+import { crc32 } from '../client/zip.js'
+
 const MAX_FILE = 50 * 1024 * 1024
 const MAX_TOTAL = 100 * 1024 * 1024
 
@@ -58,6 +60,7 @@ export async function readZipEntries(bytes, {
     if (pos + 46 > buf.length || view.getUint32(pos, true) !== 0x02014b50) throw corrupt()
     const flags = view.getUint16(pos + 8, true)
     const method = view.getUint16(pos + 10, true)
+    const crc = view.getUint32(pos + 16, true)
     const csize = view.getUint32(pos + 20, true)
     const usize = view.getUint32(pos + 24, true)
     const nameLen = view.getUint16(pos + 28, true)
@@ -74,20 +77,20 @@ export async function readZipEntries(bytes, {
     if (usize > maxFileBytes) throw fail('ZIP 条目超过单文件大小上限')
     declaredTotal += usize
     if (declaredTotal > maxTotalBytes) throw fail('ZIP 解压总大小超过上限')
-    plan.push({ name, method, csize, usize, local })
+    plan.push({ name, method, crc, csize, usize, local })
     pos = next
   }
 
   const entries = new Map()
   let total = 0
-  for (const { name, method, csize, usize, local } of plan) {
+  for (const { name, method, crc, csize, usize, local } of plan) {
     if (local + 30 > buf.length || view.getUint32(local, true) !== 0x04034b50) throw corrupt()
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true)
     if (start + csize > buf.length) throw corrupt()
     if (name.endsWith('/')) continue
     const raw = buf.subarray(start, start + csize)
     const data = method === 0 ? raw.slice() : await inflate(raw, Math.min(maxFileBytes, maxTotalBytes - total))
-    if (data.length !== usize) throw corrupt()
+    if (data.length !== usize || crc32(data) !== crc) throw corrupt()
     total += data.length
     entries.set(name, data)
   }

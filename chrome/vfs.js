@@ -94,6 +94,23 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
     if (!writable || bundled.has(p) || [...bundled.keys()].some(k => k.startsWith(`${p}/`))) throw fsError('EACCES', syscall, p)
   }
 
+  // Workspace writes hold the 'workspace-write' lock shared; backup restore holds it exclusive (vfs.withLock), so an edit
+  // from another window waits for the restore instead of being overwritten by it. Restore's own staging writes skip it.
+  const STAGING = '/workspace/.restore-staging'
+  const lockRequest = (name, mode, fn) => {
+    const l = locks ?? globalThis.navigator?.locks
+    if (l) return l.request(name, { mode }, fn)
+    // In-process fallback (tests, no Web Locks): exclusive waits for all before it, shared only for exclusives.
+    const q = queues.get(name) ?? { all: Promise.resolve(), excl: Promise.resolve() }
+    const run = (mode === 'shared' ? q.excl : q.all).then(fn)
+    const settled = run.catch(() => {})
+    queues.set(name, mode === 'shared' ? { all: Promise.all([q.all, settled]), excl: q.excl } : { all: settled, excl: settled })
+    return run
+  }
+  const gated = (paths, fn) => paths.some(p => isUnder(p, '/workspace') && !isUnder(p, STAGING))
+    ? lockRequest('wechat-studio:workspace-write', 'shared', fn)
+    : fn()
+
   let lastIno = 0
   const nextIno = () => (lastIno = Math.max(lastIno + 1, Date.now() * 1000))
   const queues = new Map()
@@ -116,7 +133,8 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
     if ((await statEntry(parent, syscall)).kind !== 'dir') throw fsError('ENOTDIR', syscall, p)
   }
   const fresh = (path, entry) => ({ path, ino: nextIno(), mtimeMs: Date.now(), ...entry })
-  async function create(p, data, exclusive) {
+  const create = (p, data, exclusive) => gated([p], () => createNow(p, data, exclusive))
+  async function createNow(p, data, exclusive) {
     guard(p, 'open')
     await requireParent(p, 'open')
     const existing = await getEntry(p)
@@ -274,20 +292,17 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       const entries = (await descendants(abs(prefix))).filter(e => e.kind === 'file')
       return entries.map(e => e.path).sort()
     },
-    withLock(key, fn) {
-      const name = `wechat-studio:${key}`
-      const l = locks ?? globalThis.navigator?.locks
-      if (l) return l.request(name, fn)
-      const next = (queues.get(name) ?? Promise.resolve()).then(fn)
-      queues.set(name, next.catch(() => {}))
-      return next
-    },
+    withLock: (key, fn) => lockRequest(`wechat-studio:${key}`, 'exclusive', fn),
     notifyChange(detail) { ch?.postMessage(detail ?? {}) },
     subscribeChanges(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     async resetWorkspace() {
       await Promise.all([backend.clear(), tmp.clear()])
       vfs.notifyChange({ reset: true })
     },
+  }
+  for (const [name, arity] of [['mkdir', 1], ['rename', 2], ['unlink', 1], ['rm', 1]]) {
+    const fn = vfs[name]
+    vfs[name] = (...args) => gated(args.slice(0, arity).map(abs), () => fn(...args))
   }
   return vfs
 }

@@ -297,3 +297,31 @@ test('backup: restore refuses while a job holds a lease on the workspace', async
   await restoreWorkspaceBackup(bytes, { vfs, providerStore: providers })
   assert.equal(await vfs.readFile('/workspace/index.json', 'utf8'), 'keep')
 })
+
+test('backup: R2 secretAccessKey is stripped from key-less export and never overwrites the local R2 key on restore', async () => {
+  const a = await setup()
+  const r2 = { accountId: 'a'.repeat(32), accessKeyId: 'AK-BACKUP', secretAccessKey: 'R2-SECRET-BACKUP', bucket: 'bk' }
+  await a.vfs.writeFile('/workspace/settings.json', JSON.stringify({ imageHost: 'r2', r2 }))
+  const plain = await exportWorkspaceBackup({ vfs: a.vfs, providerStore: a.providers })
+  assert.equal(plain.includesSecrets, false)
+  assert.ok(!has(plain.bytes, 'R2-SECRET-BACKUP'))
+  const full = await exportWorkspaceBackup({ vfs: a.vfs, providerStore: a.providers, includeSecrets: true })
+  assert.ok((await inspectWorkspaceBackup(full.bytes)).secretLabels.includes('R2 Secret Access Key'))
+
+  const b = await setup()
+  await b.vfs.writeFile('/workspace/settings.json', JSON.stringify({ r2: { accountId: 'b'.repeat(32), accessKeyId: 'AK-LOCAL', secretAccessKey: 'R2-SECRET-LOCAL' } }))
+  await restoreWorkspaceBackup(full.bytes, { vfs: b.vfs, providerStore: b.providers, allowSecrets: false })
+  const s = JSON.parse(await b.vfs.readFile('/workspace/settings.json', 'utf8'))
+  assert.deepEqual(s.r2, { accountId: 'b'.repeat(32), accessKeyId: 'AK-LOCAL', secretAccessKey: 'R2-SECRET-LOCAL', bucket: 'bk' })
+})
+
+test('backup: a draft saved by another window during restore lands after the restore instead of being overwritten', async () => {
+  const { vfs, providers } = await setup()
+  await vfs.writeFile('/workspace/draft.json', 'backup-version')
+  const { bytes } = await exportWorkspaceBackup({ vfs, providerStore: providers })
+  let concurrent
+  const spy = { ...vfs, writeFile: (p, d) => { concurrent ??= vfs.writeFile('/workspace/draft.json', 'concurrent-edit'); return vfs.writeFile(p, d) } }
+  await restoreWorkspaceBackup(bytes, { vfs: spy, providerStore: providers })
+  await concurrent
+  assert.equal(await vfs.readFile('/workspace/draft.json', 'utf8'), 'concurrent-edit')
+})

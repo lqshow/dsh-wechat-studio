@@ -129,7 +129,9 @@ export function acquireJobLeaseSync(storeRoot, articleId, scope, {
     startedAt: new Date().toISOString(), heartbeatAt: Date.now(),
   }
   leaseStorage().setItem(key, JSON.stringify(record))
-  // No cross-page CAS in localStorage: read back and treat a different writer as the winner.
+  // Check-then-set is atomic here: Chrome runs every page of one extension (tab, side panel) in one renderer process
+  // (process-per-site), so this synchronous block cannot interleave with another page's. The read-back only guards
+  // against that assumption breaking; the sync API (src/job-lease.js) rules out Web Locks without an async rewrite.
   const written = readRecord(key)
   if (written?.ownerId !== effectiveOwner || written.jobId !== jobId) throw busy(written)
 
