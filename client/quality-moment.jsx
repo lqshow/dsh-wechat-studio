@@ -1,7 +1,7 @@
 // 朱雀过关时刻：进步了数字滚动、墨线写出；全文人工再落一枚小朱印。每次检测只庆祝一次。
 import React from 'react'
 import { AnimatedNumber, prefersReducedMotion } from './motion.jsx'
-import { hasCelebrated, markCelebrated, qualityMilestone, qualityProgress } from './quality-progress-model.js'
+import { initialPhase, markCelebrated, qualityMilestone, qualityProgress, shouldCount } from './quality-progress-model.js'
 import { isCraftSoundOptedIn, playStampThud } from './sound-craft.js'
 
 const COUNT_MS = 600
@@ -11,19 +11,21 @@ export function QualityMoment({ articleId, zhuque }) {
   const progress = qualityProgress(zhuque)
   const milestone = qualityMilestone(zhuque)
   // 质检面板切走只是隐藏（display:none），再显示时 CSS 动画会重播；所以等真正看得见才开播，播完摘掉 class。
-  const [phase, setPhase] = React.useState(() => {
-    const play = Boolean(milestone?.celebrate) && !hasCelebrated(articleId, zhuque.lastAt) && !prefersReducedMotion()
-    if (milestone?.celebrate) markCelebrated(articleId, zhuque.lastAt)
-    return play ? 'pending' : 'done'
-  })
+  const [phase, setPhase] = React.useState(() => initialPhase({
+    articleId,
+    lastAt: zhuque.lastAt,
+    milestone,
+    reducedMotion: prefersReducedMotion(),
+    canObserve: typeof IntersectionObserver !== 'undefined',
+  }))
   const human = progress?.human
-  const counting = phase !== 'done' && Boolean(human) && human.from !== human.to
+  const counting = phase !== 'done' && shouldCount(progress)
   const [shown, setShown] = React.useState(counting ? human.from : human?.to)
   const sealAt = (counting ? COUNT_MS : 0) + INK_MS
   const rootRef = React.useRef(null)
 
   React.useEffect(() => {
-    if (phase !== 'pending' || !rootRef.current || typeof IntersectionObserver === 'undefined') return undefined
+    if (phase !== 'pending' || !rootRef.current) return undefined
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) setPhase('active')
     })
@@ -33,6 +35,7 @@ export function QualityMoment({ articleId, zhuque }) {
 
   React.useEffect(() => {
     if (phase !== 'active') return undefined
+    markCelebrated(articleId, zhuque.lastAt)
     if (counting) setShown(human.to)
     const timers = [setTimeout(() => setPhase('done'), sealAt + 400)]
     if (milestone?.tier === 'full' && isCraftSoundOptedIn()) timers.push(setTimeout(playStampThud, sealAt + 120))

@@ -172,7 +172,7 @@ test('朱雀第二轮留下上一轮摘要，数出修好的段', () => {
 
   article.blocks[0].check = { ...article.blocks[0].check, status: 'fixed' }
   markBlocks(article, { overall: { human: 68, suspect: 30, ai: 2 }, segments: [] })
-  assert.deepEqual(article.zhuque.previous, { round: 1, overall: { human: 52, suspect: 40, ai: 8 }, source: 'pdf', flagged: 2 })
+  assert.deepEqual(article.zhuque.previous, { round: 1, overall: { human: 52, suspect: 40, ai: 8 }, source: 'pdf', flagged: 2, unmatched: 0 })
   assert.equal(article.zhuque.recovered, 2, '改过待复测的和仍是标红的，这轮通过都算修好')
 })
 

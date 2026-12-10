@@ -44,7 +44,7 @@ export function qualityMilestone(zhuque) {
     return {
       tier: 'full',
       seal: zhuque.round === 1 ? SEAL_FIRST : SEAL_FULL,
-      celebrate: !(previous && previous.flagged === 0),
+      celebrate: !(previous && previous.flagged === 0 && previous.unmatched === 0),
       line: LINE_ALL_PASS,
     }
   }
@@ -88,4 +88,19 @@ export function markCelebrated(articleId, lastAt, storage) {
   } catch {
     // 隐私模式或存储受限：最多下次重播一次
   }
+}
+
+/**
+ * 开播前的阶段：能播就先 pending，等真正看得见再播；不在这里记成庆祝过（看见了才算）。
+ * 没有 IntersectionObserver、减少动态、不该庆祝或已经庆祝过：直接终态。
+ * @returns {'pending' | 'done'}
+ */
+export function initialPhase({ articleId, lastAt, milestone, reducedMotion, canObserve, storage }) {
+  const play = Boolean(milestone?.celebrate) && canObserve && !reducedMotion && !hasCelebrated(articleId, lastAt, storage)
+  return play ? 'pending' : 'done'
+}
+
+/** 数字只在人工占比上升时滚；靠修好段数进的小档，占比可能是降的，不能庆祝着往下滚。 */
+export function shouldCount(progress) {
+  return Boolean(progress?.rising)
 }

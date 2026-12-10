@@ -158,7 +158,7 @@ export function markBlocks(article, parsed, source = 'pdf') {
   const covered = parsed.covered instanceof Set ? parsed.covered : null
   const last = article.zhuque
   const previous = last?.round > 0
-    ? { round: last.round, overall: last.overall ?? null, source: last.source ?? 'pdf', flagged: last.flagged ?? 0 }
+    ? { round: last.round, overall: last.overall ?? null, source: last.source ?? 'pdf', flagged: last.flagged ?? 0, unmatched: last.unmatched ?? 0 }
     : null
   const round = (last?.round ?? 0) + 1
   let flagged = 0

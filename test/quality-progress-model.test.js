@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { hasCelebrated, markCelebrated, qualityMilestone, qualityProgress, qualityVerdict } from '../client/quality-progress-model.js'
+import { hasCelebrated, initialPhase, markCelebrated, qualityMilestone, qualityProgress, qualityVerdict, shouldCount } from '../client/quality-progress-model.js'
 
 const prev = { round: 1, overall: { human: 52, suspect: 40, ai: 8 }, source: 'pdf', flagged: 6 }
 const z = extra => ({ round: 2, source: 'pdf', overall: { human: 68, suspect: 30, ai: 2 }, previous: prev, recovered: 4, flagged: 2, unmatched: 0, ...extra })
@@ -53,7 +53,7 @@ test('改到 0 标红：全文人工', () => {
 })
 
 test('上一轮已经全过，再测还全过：印章在，不再庆祝', () => {
-  const m = qualityMilestone(z({ flagged: 0, previous: { ...prev, flagged: 0 } }))
+  const m = qualityMilestone(z({ flagged: 0, previous: { ...prev, flagged: 0, unmatched: 0 } }))
   assert.deepEqual([m.tier, m.celebrate], ['full', false])
 })
 
@@ -98,4 +98,28 @@ test('0 标红但有对不上的段：不说全部通过，只说更像你了', 
   const p = qualityProgress(z({ flagged: 0, unmatched: 1 }))
   assert.deepEqual([p.remaining, p.unmatched, p.line], [0, 1, '这一轮，读起来更像你了。'])
   assert.equal(qualityMilestone(z({ flagged: 0, unmatched: 1 })).line, '这一轮，读起来更像你了。')
+})
+
+test('上一轮 0 标红但有对不上的段，这一轮第一次真全过：要庆祝', () => {
+  const m = qualityMilestone(z({ flagged: 0, previous: { ...prev, flagged: 0, unmatched: 3 } }))
+  assert.deepEqual([m.tier, m.celebrate], ['full', true])
+})
+
+test('开播前的初始阶段：看不见就等，不提前记成已庆祝；没有 IO 或减少动态直接终态', () => {
+  const store = new Map()
+  const s = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+  const base = { articleId: 'a', lastAt: 't1', milestone: { celebrate: true }, reducedMotion: false, canObserve: true, storage: s }
+  assert.equal(initialPhase(base), 'pending')
+  assert.equal(hasCelebrated('a', 't1', s), false, '还没看见，不能记成庆祝过')
+  assert.equal(initialPhase({ ...base, canObserve: false }), 'done')
+  assert.equal(initialPhase({ ...base, reducedMotion: true }), 'done')
+  assert.equal(initialPhase({ ...base, milestone: { celebrate: false } }), 'done')
+  markCelebrated('a', 't1', s)
+  assert.equal(initialPhase(base), 'done')
+})
+
+test('只在人工占比上升时滚数字，下降不滚', () => {
+  assert.equal(shouldCount(qualityProgress(z())), true)
+  assert.equal(shouldCount(qualityProgress(z({ overall: { human: 40, suspect: 50, ai: 10 } }))), false)
+  assert.equal(shouldCount(null), false)
 })
