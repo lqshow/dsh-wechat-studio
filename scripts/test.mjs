@@ -7,6 +7,16 @@ const files = readdirSync(new URL('../test/', import.meta.url))
   .sort()
   .map(name => new URL(`../test/${name}`, import.meta.url))
 const { fileURLToPath } = await import('node:url')
-const result = spawnSync(process.execPath, ['--test', ...files.map(fileURLToPath), ...process.argv.slice(2)], { stdio: 'inherit' })
-if (result.error) throw result.error
-process.exitCode = result.status ?? 1
+// Run the Chrome extension build test last and alone: it bundles the whole
+// extension, and running it alongside the headless-Chrome UI tests starves
+// them of CPU on small CI runners.
+const SERIAL_LAST = new Set(['chrome-build.test.js'])
+const isLast = url => SERIAL_LAST.has(url.pathname.split('/').pop())
+let status = 0
+for (const batch of [files.filter(f => !isLast(f)), files.filter(isLast)]) {
+  if (!batch.length) continue
+  const result = spawnSync(process.execPath, ['--test', ...batch.map(fileURLToPath), ...process.argv.slice(2)], { stdio: 'inherit' })
+  if (result.error) throw result.error
+  status ||= result.status ?? 1
+}
+process.exitCode = status

@@ -55,6 +55,21 @@ jobs:
           path: artifacts/*.tgz
           if-no-files-found: error
           retention-days: 7
+      # Chrome 扩展上架前，用户从 Release 下载 zip，解压后在 chrome://extensions「加载已解压的扩展程序」。
+      - name: Build the Chrome extension zip
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: |
+          npm run build:chrome -- --zip
+          mkdir -p chrome-artifacts
+          mv dist-chrome.zip "chrome-artifacts/wechat-studio-chrome-${GITHUB_REF_NAME}.zip"
+      - name: Keep the Chrome extension zip
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        uses: actions/upload-artifact@v7
+        with:
+          name: chrome-extension
+          path: chrome-artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: verify
@@ -77,6 +92,10 @@ jobs:
         with:
           name: npm-package
           path: artifacts
+      - uses: actions/download-artifact@v8
+        with:
+          name: chrome-extension
+          path: chrome-artifacts
       # npm authenticates through GitHub OIDC; no npm token secret is needed.
       - name: Publish the verified tarball
         shell: bash
@@ -109,18 +128,28 @@ jobs:
         run: |
           packages=(./artifacts/*.tgz)
           node scripts/release-notes.mjs --tag "$RELEASE_TAG" --tarball "${packages[0]}" --out release-notes.md
-      - name: Create GitHub Release and attach the same tarball
+          cat >> release-notes.md <<EOF
+
+          ### Chrome 扩展（未上架，手动安装）
+
+          1. 下载附件 \`wechat-studio-chrome-${RELEASE_TAG}.zip\` 并解压到一个固定目录（之后不要删除或移动）。
+          2. 打开 \`chrome://extensions\`，开启右上角「开发者模式」。
+          3. 点「加载已解压的扩展程序」，选择解压出来的目录。升级时解压新版本覆盖同一目录，再点扩展卡片上的刷新按钮，数据会保留。
+          EOF
+      - name: Create GitHub Release and attach the tarball and Chrome zip
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         shell: bash
         run: |
           packages=(./artifacts/*.tgz)
+          chrome=(./chrome-artifacts/*.zip)
+          [[ ${#chrome[@]} -eq 1 && -f "${chrome[0]}" ]]
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             # 保留已有 Release 说明（避免覆盖人工润色），只补传/刷新附件
-            gh release upload "$RELEASE_TAG" "${packages[0]}" --clobber
+            gh release upload "$RELEASE_TAG" "${packages[0]}" "${chrome[0]}" --clobber
           else
             args=()
             [[ "$RELEASE_TAG" != *-* ]] || args+=(--prerelease)
-            gh release create "$RELEASE_TAG" "${packages[0]}" --verify-tag --title "$RELEASE_TAG" --notes-file release-notes.md "${args[@]}"
+            gh release create "$RELEASE_TAG" "${packages[0]}" "${chrome[0]}" --verify-tag --title "$RELEASE_TAG" --notes-file release-notes.md "${args[@]}"
           fi

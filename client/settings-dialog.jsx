@@ -4,7 +4,9 @@ import { UI_SKINS } from '../src/ui-skin-shared.js'
 import { CompatModelPicker } from './compat-model-picker.jsx'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
-import { getHostBridge } from './runtime.js'
+import { ChromeBackupCard } from './chrome-backup-card.jsx'
+import { settingsEndpointUrls } from './chrome-model-dialog-model.js'
+import { getHostBridge, getHostKind } from './runtime.js'
 import {
   buildSettingsPatch,
   computeDirtyPages,
@@ -295,7 +297,14 @@ export function SettingsDialog({ onOpenPlugin }) {
       toast(extraError, true)
       return
     }
+    // Chrome：火山 / 百炼 / OpenAI 生图结果图在通配子域名下，只能在保存的点击手势内申请可选权限
+    const bridge = getHostKind() === 'chrome' ? getHostBridge() : null
+    const resultOrigins = bridge?.imageResultOrigins?.[draft.coverProvider ?? settings.coverProvider] ?? []
+    // 同一手势里一并申请自定义朱雀 endpoint / 生图 baseUrl 的域名（后台封面、插图任务无法再弹授权）
+    const wanted = bridge ? [...resultOrigins, ...settingsEndpointUrls(settings, buildSettingsPatch(settings, draft))] : []
+    const granted = wanted.length ? bridge.requestHostPermission(wanted) : null
     setBusy(true)
+    if (granted && !(await granted.catch(() => false))) toast('没有获得生图 / 朱雀接口域名的授权，相关生成或检测可能失败；之后出现授权提示时可再次授权。', true)
     const ok = await saveSettings(buildSettingsPatch(settings, draft))
     if (!mountedRef.current) return
     setBusy(false)
@@ -439,6 +448,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
+    ...(getHostKind() === 'chrome' ? [{ id: 'backup', group: '其他', title: '工作区备份与恢复', icon: 'upload', description: '把稿件、图库、风格与设置导出为 .zip，换机或重装后一键恢复；查看本机存储占用。' }] : []),
     { id: 'about', group: '其他', title: '关于', icon: 'info', description: '公众号成稿台的版本信息、作者与反馈渠道。' },
   ]
 
@@ -996,6 +1006,8 @@ export function SettingsDialog({ onOpenPlugin }) {
             <fieldset className="ws-st-pane ws-st-cover-pane" hidden={page !== 'cover'}>
               {(() => {
                 const groups = groupCoverProviders()
+                // Chrome 扩展没有本地 OAuth 回调，不提供 ChatGPT 订阅生图
+                if (getHostKind() === 'chrome') groups.subscription = groups.subscription.filter(item => item.id !== 'chatgpt-sub')
                 const activeMode = coverProviderMode(providerValue)
                 const readyApiCount = groups.api.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
                 const readySubCount = groups.subscription.filter(item => Boolean(settings[providerMeta(item.id).keySetField])).length
@@ -1811,17 +1823,23 @@ export function SettingsDialog({ onOpenPlugin }) {
               </div>
             </fieldset>
 
+            {getHostKind() === 'chrome' ? (
+              <div className="ws-st-pane" hidden={page !== 'backup'}>
+                <ChromeBackupCard />
+              </div>
+            ) : null}
+
             {/* 8. 关于（版本志） */}
             <div className="ws-st-pane" hidden={page !== 'about'}>
               <div className="ws-st-colophon">
                 <div className="ws-st-colophon-top">
                   <div>
                     <h4 className="ws-st-colophon-title">公众号成稿台</h4>
-                    <p className="ws-st-colophon-sub">DeepSeek Harness 写作、改稿、质检、排版与一稿多发工作台</p>
+                    <p className="ws-st-colophon-sub">{getHostKind() === 'chrome' ? '浏览器内写作、改稿、质检、排版与一稿多发工作台' : 'DeepSeek Harness 写作、改稿、质检、排版与一稿多发工作台'}</p>
                   </div>
                   {settings.version ? <span className="ws-st-version-seal">v{settings.version}</span> : null}
                 </div>
-                {update ? (
+                {update && getHostKind() !== 'chrome' ? (
                   <div className="ws-st-update-bar">
                     <span>发现新版本 <strong>v{update.latest}</strong> 可用</span>
                     <a

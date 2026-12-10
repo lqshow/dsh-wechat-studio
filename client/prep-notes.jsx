@@ -427,7 +427,9 @@ export function NotesSection({
             ? '从当前自由纸条中按需提炼 1～3 组可写选题角度'
             : getHostKind() === 'antigravity'
               ? '当前为 Antigravity 对话协作模式，如需面板内 AI 提炼请在右上角「Antigravity 对话」中配置自有 API Key'
-              : '未配置可用模型，请先在 DeepSeek Harness 配置模型'}
+              : getHostKind() === 'chrome'
+                ? '请先在「AI 模型 → 服务商与密钥」里添加服务商和 API Key'
+                : '未配置可用模型，请先在 DeepSeek Harness 配置模型'}
           onClick={onCluster}
         >
           <PrepIcon name="spark" size={14} />从纸条里理出可写角度

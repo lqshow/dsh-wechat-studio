@@ -484,7 +484,9 @@ function BagDrawerContent({ bag, hasModel, extractOpen, onOpenExtract, onClose, 
                   ? '粘贴微信聊天记录或 Brief 原文，自动提炼结构化字段'
                   : getHostKind() === 'antigravity'
                     ? '当前为 Antigravity 对话协作模式，如需面板内 AI 提炼请在右上角「Antigravity 对话」中配置自有 API Key'
-                    : '未配置可用模型，请先在 DeepSeek Harness 配置模型后再使用 AI 提炼'}
+                    : getHostKind() === 'chrome'
+                      ? '请先在「AI 模型 → 服务商与密钥」里添加服务商和 API Key 后再使用 AI 提炼'
+                      : '未配置可用模型，请先在 DeepSeek Harness 配置模型后再使用 AI 提炼'}
                 onClick={onOpenExtract}
               >
                 <PrepIcon name="spark" size={13} />贴原文提炼

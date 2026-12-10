@@ -56,6 +56,14 @@ export function modelLabel(data, host) {
           : '当前使用 Antigravity 对话协作模式（零额外 Key，点击可配置面板直连 API）'
     return { label, title, warn, warnText: warn ? '模型不可用' : '' }
   }
+  if (host.kind === 'chrome') {
+    return {
+      label: data.model || '添加模型',
+      title: data.modelError ? `上次调用失败：${data.modelError}` : data.model ? '点击切换模型或管理服务商' : '还没有配置文本模型，点击在「服务商与密钥」里添加',
+      warn: !data.model || warn,
+      warnText: warn ? '模型不可用' : !data.model ? '未配置文本模型' : '',
+    }
+  }
   const title = data.modelError ? `上次调用失败：${data.modelError}` : data.modelPinned ? '插件指定的模型，点击切换' : '跟随 DeepSeek Harness 默认模型，点击切换'
   return {
     label: data.model || '选择模型',

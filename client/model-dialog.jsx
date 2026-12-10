@@ -1,6 +1,7 @@
 import React from 'react'
 import { applyModelSelectionToList, buildModelCatalog, stepActiveKey } from './model-dialog-model.js'
 import { scrollBehavior, useDialogClose, useSlidingIndicator } from './motion.jsx'
+import { getHostKind } from './runtime.js'
 import { loadModels, saveSettings, setState, useStudio } from './state.js'
 
 export function DialogIcon({ name, size = 15 }) {
@@ -46,7 +47,8 @@ export function RadioMark({ selected, saving }) {
   )
 }
 
-export function DshModelDialog({ initialSlot = 'default' } = {}) {
+export function DshModelDialog({ initialSlot = 'default', headerExtra = null } = {}) {
+  const isChrome = getHostKind() === 'chrome'
   const studioData = useStudio(s => s.data)
   const [list, setList] = React.useState(null)
   const [slot, setSlot] = React.useState(initialSlot)
@@ -155,7 +157,7 @@ export function DshModelDialog({ initialSlot = 'default' } = {}) {
       if (!provider || !model) {
         showReceipt(
           targetSlot === 'default'
-            ? '全局默认已恢复跟随 DeepSeek Harness'
+            ? (isChrome ? '全局默认已恢复自动选择' : '全局默认已恢复跟随 DeepSeek Harness')
             : `「${slotLabel}」已恢复继承全局默认`,
         )
       } else {
@@ -166,7 +168,7 @@ export function DshModelDialog({ initialSlot = 'default' } = {}) {
         )
       }
     }
-  }, [busy, catalog.activeSlot, catalog.activeSlotMeta.label, showReceipt])
+  }, [busy, catalog.activeSlot, catalog.activeSlotMeta.label, isChrome, showReceipt])
 
   const scrollRowIntoView = React.useCallback((key, block = 'nearest') => {
     const root = ledgerRef.current
@@ -305,7 +307,10 @@ export function DshModelDialog({ initialSlot = 'default' } = {}) {
     selector: '[aria-current="true"]',
   })
 
-  const { activeSummary, defaultOption, activeSlot, activeSlotMeta, customSlotCount } = catalog
+  const { activeSummary, activeSlot, activeSlotMeta, customSlotCount } = catalog
+  const defaultOption = isChrome && catalog.defaultOption.key === '__default__'
+    ? { ...catalog.defaultOption, title: '自动选择', note: '未单独指定的场景均使用此模型；默认取第一个已配置 Key 的服务商的首个模型' }
+    : catalog.defaultOption
   const isRichLayout = !list || catalog.totalModels >= 8 || Boolean(list?.error)
   const hasProviders = Boolean(list && !list.error && catalog.totalProviders > 0)
   const isSlotOverridden = activeSummary.mode === 'pinned' || activeSummary.mode === 'missing'
@@ -396,6 +401,8 @@ export function DshModelDialog({ initialSlot = 'default' } = {}) {
               </button>
             </div>
           </div>
+
+          {headerExtra}
 
           {/* 5 槽位场景托盘：全局默认 + 写稿改稿 / 备稿轻任务 / 一稿多发 / 风格配图 */}
           <div
@@ -510,7 +517,7 @@ export function DshModelDialog({ initialSlot = 'default' } = {}) {
           <div className="ws-md-empty">
             <span className="ws-md-empty-seal" aria-hidden="true"><DialogIcon name="grid" size={17} /></span>
             <h3>尚未接入模型提供方</h3>
-            <p>先在 DeepSeek Harness 设置里配置至少一个模型提供方，再回到成稿台切换。</p>
+            <p>{isChrome ? '先到「服务商与密钥」添加至少一个服务商并填好 API Key，再回来分配场景模型。' : '先在 DeepSeek Harness 设置里配置至少一个模型提供方，再回到成稿台切换。'}</p>
             <button type="button" className="ws-md-empty-btn" onClick={() => fetchList()}>
               <DialogIcon name="refresh" size={13} />
               <span>重新检测</span>

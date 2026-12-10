@@ -45,6 +45,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:antigravity": "node scripts/build-antigravity.mjs",
+    "build:chrome": "node scripts/build-chrome.mjs",
     "watch": "node scripts/build.mjs --watch",
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/test.mjs",
@@ -55,7 +56,10 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "buffer": "^6.0.3",
     "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.9",
+    "fflate": "^0.8.4",
     "gifenc": "^1.0.3",
     "jpeg-js": "^0.4.4",
     "pngjs": "^7.0.0",

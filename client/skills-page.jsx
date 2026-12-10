@@ -2,6 +2,7 @@ import React from 'react'
 import { CustomCoverStyleCard } from './custom-cover-style.jsx'
 import { CustomInlineStyleCard } from './custom-inline-style.jsx'
 import { EditorialColophon, EditorialMasthead } from './editorial-chrome.jsx'
+import { getHostKind } from './runtime.js'
 import { builtinSummary, SKILL_INFO } from './skills-model.js'
 import { copyText, loadSkills, loadStyleProfile, useStudio } from './state.js'
 import { WritingStyleCard } from './writing-style.jsx'
@@ -88,11 +89,17 @@ function BuiltinSkills({ skills }) {
               )
             })}
           </ul>
-          <p className="ws-sk-foot">
-            <span>想换成你自己的版本：把同名文件放进</span>
-            <code>{skills.dir}</code>
-            <button type="button" className="ws-sk-text-btn" onClick={() => void copyText(skills.dir, '已复制路径')}>复制路径</button>
-          </p>
+          {getHostKind() === 'chrome' ? (
+            <p className="ws-sk-foot">
+              <span>想定制成你自己的版本：用上方的写作风格、封面与插图风格向导，或在「复盘」里把数据规则写回技能。</span>
+            </p>
+          ) : (
+            <p className="ws-sk-foot">
+              <span>想换成你自己的版本：把同名文件放进</span>
+              <code>{skills.dir}</code>
+              <button type="button" className="ws-sk-text-btn" onClick={() => void copyText(skills.dir, '已复制路径')}>复制路径</button>
+            </p>
+          )}
         </div>
       ) : null}
     </section>
