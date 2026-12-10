@@ -107,9 +107,29 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
     queues.set(name, mode === 'shared' ? { all: Promise.all([q.all, settled]), excl: q.excl } : { all: settled, excl: settled })
     return run
   }
-  const gated = (paths, fn) => paths.some(p => isUnder(p, '/workspace') && !isUnder(p, STAGING))
-    ? lockRequest('wechat-studio:workspace-write', 'shared', fn)
-    : fn()
+  const WS_LOCK = 'wechat-studio:workspace-write'
+  const inWorkspace = p => isUnder(p, '/workspace') && !isUnder(p, STAGING)
+  // A src/ update transaction (withFileLock: create *.lock 'wx' → read → modify → write → unlink) must not have a
+  // restore land in the middle, so this window holds the lock shared from lock-file creation to its unlink.
+  // One refcounted hold per window: while it is held, this window's writes skip re-requesting (a fresh shared
+  // request queued behind a waiting restore would deadlock the transaction holding it).
+  let holders = 0
+  let holdP = null
+  let dropHold = null
+  const acquireHold = async () => {
+    holders += 1
+    holdP ??= new Promise(granted => {
+      lockRequest(WS_LOCK, 'shared', () => new Promise(release => { dropHold = release; granted() }))
+    })
+    await holdP
+  }
+  const releaseHold = () => {
+    holders -= 1
+    if (holders === 0) { dropHold(); dropHold = null; holdP = null }
+  }
+  const txLocks = new Set()
+  const isTxLock = p => inWorkspace(p) && p.endsWith('.lock')
+  const gated = (paths, fn) => (dropHold || !paths.some(inWorkspace) ? fn() : lockRequest(WS_LOCK, 'shared', fn))
 
   let lastIno = 0
   const nextIno = () => (lastIno = Math.max(lastIno + 1, Date.now() * 1000))
@@ -245,12 +265,16 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
     },
     async unlink(path) {
       const p = abs(path)
-      guard(p, 'unlink')
-      const entry = await getEntry(p)
-      if (!entry) throw fsError('ENOENT', 'unlink', p)
-      if (entry.kind === 'dir') throw fsError('EISDIR', 'unlink', p)
-      await layerOf(p).del(p)
-      vfs.notifyChange({ path: p })
+      try {
+        guard(p, 'unlink')
+        const entry = await getEntry(p)
+        if (!entry) throw fsError('ENOENT', 'unlink', p)
+        if (entry.kind === 'dir') throw fsError('EISDIR', 'unlink', p)
+        await layerOf(p).del(p)
+        vfs.notifyChange({ path: p })
+      } finally {
+        if (txLocks.delete(p)) releaseHold()
+      }
     },
     async rm(path, options) {
       const p = abs(path)
@@ -272,7 +296,11 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
     },
     async open(path, flags = 'r') {
       const p = abs(path)
-      if (flags.includes('x')) await create(p, new Uint8Array(), true)
+      if (flags.includes('x') && isTxLock(p) && !txLocks.has(p)) {
+        await acquireHold()
+        try { await create(p, new Uint8Array(), true) } catch (err) { releaseHold(); throw err }
+        txLocks.add(p)
+      } else if (flags.includes('x')) await create(p, new Uint8Array(), true)
       else if (flags.includes('a')) await create(p, (await getEntry(p))?.data ?? new Uint8Array(), false)
       else if (flags.includes('w')) await create(p, new Uint8Array(), false)
       else await statEntry(p, 'open')

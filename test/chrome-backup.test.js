@@ -325,3 +325,22 @@ test('backup: a draft saved by another window during restore lands after the res
   await concurrent
   assert.equal(await vfs.readFile('/workspace/draft.json', 'utf8'), 'concurrent-edit')
 })
+
+test('backup: restore waits for an update transaction that started before it (lock file held → read → write → unlink)', async () => {
+  const { vfs, providers } = await setup()
+  await vfs.writeFile('/workspace/draft.json', 'backup')
+  const { bytes } = await exportWorkspaceBackup({ vfs, providerStore: providers })
+  await vfs.writeFile('/workspace/draft.json', 'current')
+
+  const lock = await vfs.open('/workspace/draft.json.lock', 'wx') // what src/store.js withFileLock does
+  await lock.writeFile('{}')
+  assert.equal(await vfs.readFile('/workspace/draft.json', 'utf8'), 'current')
+  let restored = false
+  const restoring = restoreWorkspaceBackup(bytes, { vfs, providerStore: providers }).then(r => { restored = true; return r })
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal(restored, false, 'restore must not land inside the transaction')
+  await vfs.writeFile('/workspace/draft.json', 'edit-based-on-current')
+  await vfs.unlink('/workspace/draft.json.lock')
+  await restoring
+  assert.equal(await vfs.readFile('/workspace/draft.json', 'utf8'), 'backup')
+})
