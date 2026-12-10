@@ -13,7 +13,7 @@ test('第一轮、没有 previous 的旧稿，不显示', () => {
 
 test('人工占比上升：给数字和那句话', () => {
   const p = qualityProgress(z())
-  assert.deepEqual(p, { fromRound: 1, toRound: 2, human: { from: 52, to: 68 }, rising: true, recovered: 4, remaining: 2, line: '这一轮，读起来更像你了。' })
+  assert.deepEqual(p, { fromRound: 1, toRound: 2, human: { from: 52, to: 68 }, rising: true, recovered: 4, remaining: 2, unmatched: 0, line: '这一轮，读起来更像你了。' })
 })
 
 test('全部通过：换成通过那句', () => {
@@ -92,4 +92,10 @@ test('庆祝记忆：同一次不重播，新一轮重播；存储坏了不抛�
   const broken = { getItem: () => { throw new Error('x') }, setItem: () => { throw new Error('x') } }
   assert.equal(hasCelebrated('a', 't1', broken), false)
   assert.doesNotThrow(() => markCelebrated('a', 't1', broken))
+})
+
+test('0 标红但有对不上的段：不说全部通过，只说更像你了', () => {
+  const p = qualityProgress(z({ flagged: 0, unmatched: 1 }))
+  assert.deepEqual([p.remaining, p.unmatched, p.line], [0, 1, '这一轮，读起来更像你了。'])
+  assert.equal(qualityMilestone(z({ flagged: 0, unmatched: 1 })).line, '这一轮，读起来更像你了。')
 })

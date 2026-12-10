@@ -9,7 +9,7 @@ const humanOf = overall => (Number.isFinite(overall?.human) ? overall.human : nu
 /**
  * 还剩几段取检测那一刻的 zhuque.flagged：事后点保留或一键处理不算重测，不能因此说「全部通过」。
  * @param {object | undefined} zhuque - article.zhuque
- * @returns {null | { fromRound: number, toRound: number, human: { from: number, to: number } | null, rising: boolean, recovered: number, remaining: number, line: string }}
+ * @returns {null | { fromRound: number, toRound: number, human: { from: number, to: number } | null, rising: boolean, recovered: number, remaining: number, unmatched: number, line: string }}
  */
 export function qualityProgress(zhuque) {
   const previous = zhuque?.previous
@@ -21,8 +21,11 @@ export function qualityProgress(zhuque) {
   const remaining = zhuque.flagged ?? 0
   if (!human && !recovered) return null
   const rising = Boolean(human) && human.to - human.from >= RISE_MIN
-  const line = remaining === 0 && (rising || recovered > 0) ? LINE_ALL_PASS : rising ? LINE_RISING : ''
-  return { fromRound: previous.round, toRound: zhuque.round, human, rising, recovered, remaining, line }
+  // 对不上的段没下结论，不能说全部通过。
+  const unmatched = zhuque.unmatched ?? 0
+  const allPass = remaining === 0 && unmatched === 0
+  const line = allPass && (rising || recovered > 0) ? LINE_ALL_PASS : rising ? LINE_RISING : ''
+  return { fromRound: previous.round, toRound: zhuque.round, human, rising, recovered, remaining, unmatched, line }
 }
 
 const SEAL_FIRST = '一稿过'
