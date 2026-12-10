@@ -85,3 +85,15 @@ export function createHash(algorithm) {
     },
   }
 }
+
+export function createHmac(algorithm, key) {
+  if (!ALGOS[algorithm]) throw new Error(`Digest method not supported: ${algorithm}`)
+  let k = typeof key === 'string' ? Buffer.from(key) : Buffer.from(key)
+  if (k.length > 64) k = createHash(algorithm).update(k).digest()
+  const pad = byte => Buffer.from(Uint8Array.from({ length: 64 }, (_, i) => (k[i] || 0) ^ byte))
+  const inner = createHash(algorithm).update(pad(0x36))
+  return {
+    update(data, enc) { inner.update(data, enc); return this },
+    digest(enc) { return createHash(algorithm).update(pad(0x5c)).update(inner.digest()).digest(enc) },
+  }
+}

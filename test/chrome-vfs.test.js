@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { PNG } from 'pngjs'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { deflateSync as nodeDeflate, inflateSync as nodeInflate } from 'node:zlib'
-import { createHash as nodeHash } from 'node:crypto'
+import { createHash as nodeHash, createHmac as nodeHmac } from 'node:crypto'
 import { createIdbBackend, createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import * as fsShim from '../chrome/shims/fs.js'
-import { createHash, randomBytes, randomUUID } from '../chrome/shims/crypto.js'
+import { createHash, createHmac, randomBytes, randomUUID } from '../chrome/shims/crypto.js'
 import { deflateSync, inflateSync } from '../chrome/shims/zlib.js'
 import { isIP } from '../chrome/shims/net.js'
 import * as posixPath from '../chrome/shims/path.js'
@@ -219,4 +219,15 @@ for (const [name, makeBackend] of Object.entries(BACKENDS)) test(`chrome VFS [${
   await assert.rejects(() => vfs.replaceTree('/workspace', '/workspace/articles'), code('EINVAL'))
   await assert.rejects(() => vfs.replaceTree('/workspace/keep.json', '/workspace/articles'), code('ENOTDIR'))
   await assert.rejects(() => vfs.replaceTree('/tmp/x', '/workspace'), code('EXDEV'))
+})
+
+test('chrome shims: createHmac matches node (RFC 4231 + long key + chained update)', () => {
+  const key = Buffer.alloc(20, 0x0b)
+  assert.equal(createHmac('sha256', key).update('Hi There').digest('hex'), 'b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7')
+  const longKey = Buffer.alloc(131, 0xaa)
+  for (const [k, parts] of [[longKey, ['Test Using Larger Than Block-Size Key - ', 'Hash Key First']], ['AWS4secret', ['20261210']], [Buffer.from('x'), [Buffer.from([1, 2, 3])]]]) {
+    const ours = createHmac('sha256', k); const theirs = nodeHmac('sha256', k)
+    for (const part of parts) { ours.update(part); theirs.update(part) }
+    assert.deepEqual(ours.digest(), theirs.digest())
+  }
 })
