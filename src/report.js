@@ -196,6 +196,7 @@ export function markBlocks(article, parsed, source = 'pdf') {
     passed,
     source,
     previous,
+    unmatched,
     // 手动改过的段 check 会被清空，逐段对不出来；段都对上时再按标红净减少兜底。
     recovered: unmatched || !previous ? recovered : Math.max(recovered, previous.flagged - flagged),
   }

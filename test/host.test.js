@@ -184,6 +184,14 @@ test('手动改过的标红段（check 被清掉），这轮通过也算修好',
   assert.equal(article.zhuque.recovered, 2)
 })
 
+test('朱雀这一轮记下对不上的段数', () => {
+  const article = createArticle({ markdown: MD })
+  markBlocks(article, { segments: [], covered: new Set([0]) }, 'api')
+  assert.ok(article.zhuque.unmatched > 0)
+  markBlocks(article, { segments: [] })
+  assert.equal(article.zhuque.unmatched, 0)
+})
+
 test('没对上的段不算修好', () => {
   const article = createArticle({ markdown: MD })
   markBlocks(article, { segments: [{ block: 1, score: 0.93 }] }, 'api')
