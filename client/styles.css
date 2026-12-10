@@ -413,8 +413,21 @@ body[data-ds-dark-theme] .ws-sheet.is-flag .ws-no { color: #b3312a; }
 .ws-qprog-row .is-rising b { font-weight: 600; color: var(--ink); }
 .ws-qprog-line { display: flex; align-items: center; gap: 8px; margin: 0; font-family: var(--dh-serif); font-size: 13px; letter-spacing: .02em; color: var(--ink2); }
 .ws-qprog-line::before { content: ''; width: 16px; height: 1px; flex: none; background: var(--dh-terracotta, var(--accent)); }
+/* 过关时刻：墨线写出，落一枚小朱印。只在 is-celebrating 时播放，其余时候直接是终态。 */
+.ws-qseal { display: inline-flex; align-items: center; margin-left: 4px; padding: 2px 5px 1px; border: 1.5px solid var(--dh-terracotta, var(--accent)); border-radius: 3px; font-family: var(--dh-serif); font-size: 12px; font-weight: 700; letter-spacing: .12em; line-height: 1.3; color: var(--dh-terracotta, var(--accent)); transform: rotate(-5deg); mix-blend-mode: multiply; }
+body[data-ds-dark-theme] .ws-qseal { mix-blend-mode: normal; }
+.ws-qprog.is-pending .ws-qprog-line::before { transform: scaleX(0); }
+.ws-qprog.is-pending .ws-qseal { opacity: 0; }
+.ws-qprog.is-celebrating .ws-qprog-line::before { transform-origin: left; animation: ws-qprog-ink 400ms cubic-bezier(.4, 0, .2, 1) var(--qprog-ink-delay, 0ms) both; }
+.ws-qprog.is-celebrating .ws-qseal { animation: ws-qseal-drop 320ms cubic-bezier(.22, .9, .3, 1) var(--qprog-seal-delay, 0ms) both; }
 @keyframes ws-qprog-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .ws-qprog { animation: none; } }
+@keyframes ws-qprog-ink { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes ws-qseal-drop {
+  0% { opacity: 0; transform: translateY(-10px) scale(1.3) rotate(-9deg); filter: blur(.8px); }
+  60% { opacity: 1; transform: translateY(.5px) scale(.97) rotate(-5deg); filter: blur(0); }
+  100% { opacity: 1; transform: rotate(-5deg); }
+}
+@media (prefers-reduced-motion: reduce) { .ws-qprog, .ws-qprog.is-celebrating .ws-qprog-line::before, .ws-qprog.is-celebrating .ws-qseal { animation: none; } }
 
 /* 排版预览 */
 .ws-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }

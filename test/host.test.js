@@ -172,7 +172,7 @@ test('朱雀第二轮留下上一轮摘要，数出修好的段', () => {
 
   article.blocks[0].check = { ...article.blocks[0].check, status: 'fixed' }
   markBlocks(article, { overall: { human: 68, suspect: 30, ai: 2 }, segments: [] })
-  assert.deepEqual(article.zhuque.previous, { round: 1, overall: { human: 52, suspect: 40, ai: 8 }, source: 'pdf', flagged: 2 })
+  assert.deepEqual(article.zhuque.previous, { round: 1, overall: { human: 52, suspect: 40, ai: 8 }, source: 'pdf', flagged: 2, unmatched: 0 })
   assert.equal(article.zhuque.recovered, 2, '改过待复测的和仍是标红的，这轮通过都算修好')
 })
 
@@ -182,6 +182,14 @@ test('手动改过的标红段（check 被清掉），这轮通过也算修好',
   article.blocks[0].check = null
   markBlocks(article, { segments: [] })
   assert.equal(article.zhuque.recovered, 2)
+})
+
+test('朱雀这一轮记下对不上的段数', () => {
+  const article = createArticle({ markdown: MD })
+  markBlocks(article, { segments: [], covered: new Set([0]) }, 'api')
+  assert.ok(article.zhuque.unmatched > 0)
+  markBlocks(article, { segments: [] })
+  assert.equal(article.zhuque.unmatched, 0)
 })
 
 test('没对上的段不算修好', () => {
