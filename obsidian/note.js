@@ -15,7 +15,7 @@ export async function loadNote(plugin, file) {
   })
   const prefs = readLayoutPrefs(frontmatter, { style: settings.style, theme: settings.theme, color: settings.color })
   const readLocal = async index => {
-    const image = converted.images.find(i => i.kind === 'local' && i.url.endsWith(`/${index}`))
+    const image = converted.images.find(i => i.kind === 'local' && i.url.endsWith(`/${index}.img`))
     const target = image && app.vault.getAbstractFileByPath(image.path)
     if (!(target instanceof TFile)) return null
     return { bytes: new Uint8Array(await app.vault.readBinary(target)), mime: MIME[target.extension.toLowerCase()] ?? 'application/octet-stream' }

@@ -11,7 +11,7 @@ import { createVaultFetch } from './request-adapter.js'
 const REASON_LOCAL = '本机图片，需要在公众号后台手动补传'
 const REASON_MISSING = '在 vault 里找不到这张图'
 
-const indexOf = image => Number(image.url.split('/').pop())
+const indexOf = image => Number.parseInt(image.url.split('/').pop(), 10)
 const hasCloudinary = c => Boolean(c?.cloudName?.trim() && c.apiKey?.trim() && c.apiSecret?.trim())
 // 占位地址按带引号的完整属性值替换：/1 不会误改 /10
 const replaceSrc = (html, from, to) => html.split(`"${from}"`).join(`"${to}"`)

@@ -1,5 +1,5 @@
 // Obsidian 写法 → 排版引擎认识的标准 Markdown（spec 5.3）。纯函数，不碰 Obsidian API。
-// 本机图换成占位地址 https://ws-local.invalid/<n>：不含空格，引擎图片正则吃得下；
+// 本机图换成占位地址 https://ws-local.invalid/<n>.img：不含空格、互不为前缀（src/wechat.js 按前缀替换），引擎图片正则吃得下；
 // 推草稿时 request-adapter 的 createVaultFetch 认这个主机名，从 vault 读字节。
 
 export const LOCAL_HOST = 'ws-local.invalid'
@@ -31,7 +31,7 @@ export function convertNote(source, resolve) {
 
   const localUrl = (key, entry) => {
     if (!byKey.has(key)) {
-      const url = `https://${LOCAL_HOST}/${byKey.size}`
+      const url = `https://${LOCAL_HOST}/${byKey.size}.img`
       byKey.set(key, url)
       images.push({ ...entry, url })
     }

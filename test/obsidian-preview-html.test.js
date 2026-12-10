@@ -14,7 +14,7 @@ test('embedPreviewHtml：开启引擎自带的嵌入模式（隐藏工具栏和�
 test('previewMarkdown：占位地址换成资源地址，括号转义，找不到的保持占位', async () => {
   const n = convertNote('![[图(1).png]]\n\n![[nope.png]]', link => (link === 'nope.png' ? null : { path: link }))
   const md = previewMarkdown(n.markdown, n.images, image => `app://abc/vault/${encodeURI(image.path)}?123`)
-  assert.equal(md, '![](app://abc/vault/%E5%9B%BE%281%29.png?123)\n\n![](https://ws-local.invalid/1)')
+  assert.equal(md, '![](app://abc/vault/%E5%9B%BE%281%29.png?123)\n\n![](https://ws-local.invalid/1.img)')
   const { html } = await renderLayout(md, {})
   assert.ok(html.includes('%E5%9B%BE%281%29.png?123'))
 })

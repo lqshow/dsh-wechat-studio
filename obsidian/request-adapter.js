@@ -43,12 +43,12 @@ export function createRequestFetch(requestUrl) {
   }
 }
 
-/** 占位主机 ws-local.invalid/<n> 的请求从 vault 读字节，其余交给 baseFetch。 */
+/** 占位主机 ws-local.invalid/<n>.img 的请求从 vault 读字节，其余交给 baseFetch。 */
 export function createVaultFetch(baseFetch, readLocal) {
   return async (url, init) => {
     const parsed = new URL(String(url))
     if (parsed.hostname !== LOCAL_HOST) return baseFetch(url, init)
-    const file = await readLocal(Number(parsed.pathname.slice(1)))
+    const file = await readLocal(Number.parseInt(parsed.pathname.slice(1), 10))
     if (!file) return new Response(null, { status: 404 })
     return new Response(file.bytes, { status: 200, headers: { 'content-type': file.mime } })
   }

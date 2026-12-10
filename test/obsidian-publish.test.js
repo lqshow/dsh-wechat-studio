@@ -28,7 +28,7 @@ function fakeNet({ failCloudinaryAt = -1 } = {}) {
     }
     if (u.pathname === '/cgi-bin/token') return Response.json({ access_token: 'T', expires_in: 7200 })
     if (u.pathname === '/cgi-bin/material/add_material') return Response.json({ media_id: 'THUMB' })
-    if (u.pathname === '/cgi-bin/media/uploadimg') return Response.json({ url: `http://mmbiz.qpic.cn/img${calls.length}` })
+    if (u.pathname === '/cgi-bin/media/uploadimg') return Response.json({ url: `http://mmbiz.qpic.cn/img${calls.length}x` })
     if (u.pathname === '/cgi-bin/draft/add') return Response.json({ media_id: 'DRAFT' })
     throw new Error(`unexpected request ${url}`)
   }
@@ -148,4 +148,22 @@ test('coverFrom：PNG/JPG 可用，其他格式给警告', () => {
   const gif = coverFrom(new TextEncoder().encode('GIF89a0000'))
   assert.equal(gif.cover, null)
   assert.deepEqual(gif.warnings, ['封面只支持 PNG/JPG，已用占位图'])
+})
+
+test('push 11 张本机图：每张都换成各自的公众号地址（占位地址互不为前缀）', async () => {
+  const net = fakeNet()
+  const n = note(Array.from({ length: 11 }, (_, i) => `![[p${i}.png]]`).join('\n\n'))
+  await pushDraft({
+    markdown: n.markdown, images: n.images, prefs: PREFS, brand: {}, settings: { mp: MP },
+    title: 'T', frontmatter: {}, cover: null, readLocal, fetchImpl: net.fetchImpl,
+  })
+  const returned = []
+  for (const c of net.calls) if (c.url.includes('uploadimg')) returned.push(c)
+  const draft = net.calls.find(c => c.url.includes('draft/add'))
+  const content = JSON.parse(draft.init.body).articles[0].content
+  const srcs = [...content.matchAll(/src="([^"]+)"/g)].map(m => m[1])
+  assert.equal(returned.length, 11)
+  assert.equal(srcs.length, 11)
+  assert.ok(srcs.every(s => /^http:\/\/mmbiz\.qpic\.cn\/img\d+x$/.test(s)), srcs.join(' '))
+  assert.equal(new Set(srcs).size, 11)
 })

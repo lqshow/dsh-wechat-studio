@@ -69,12 +69,12 @@ test('vault fetch：占位主机从 vault 读，其余交给 baseFetch', async (
   const readLocal = async index => (index === 2 ? { bytes: new Uint8Array([9, 9]), mime: 'image/png' } : null)
   const fetchImpl = createVaultFetch(base, readLocal)
 
-  const hit = await fetchImpl('https://ws-local.invalid/2', { redirect: 'manual' })
+  const hit = await fetchImpl('https://ws-local.invalid/2.img', { redirect: 'manual' })
   assert.equal(hit.status, 200)
   assert.equal(hit.headers.get('content-type'), 'image/png')
   assert.deepEqual([...new Uint8Array(await hit.arrayBuffer())], [9, 9])
 
-  assert.equal((await fetchImpl('https://ws-local.invalid/5')).status, 404)
+  assert.equal((await fetchImpl('https://ws-local.invalid/5.img')).status, 404)
   assert.equal(await (await fetchImpl('https://x.com/a.png')).text(), 'remote')
   assert.deepEqual(seen, ['https://x.com/a.png'])
 })

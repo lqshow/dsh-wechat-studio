@@ -10,7 +10,7 @@ const FILES = {
 }
 const resolve = link => FILES[link] ?? null
 const convert = source => convertNote(source, resolve)
-const LOCAL = /^https:\/\/ws-local\.invalid\/\d+$/
+const LOCAL = /^https:\/\/ws-local\.invalid\/\d+\.img$/
 
 test('LOCAL_HOST 是占位主机名', () => {
   assert.equal(LOCAL_HOST, 'ws-local.invalid')
@@ -23,14 +23,14 @@ test('convert frontmatter：去掉', () => {
 test('convert wikilink image：含宽度参数也换成占位地址', () => {
   for (const src of ['![[a.png]]', '![[a.png|300]]']) {
     const { markdown, images } = convert(src)
-    assert.equal(markdown, '![](https://ws-local.invalid/0)')
-    assert.deepEqual(images, [{ kind: 'local', path: 'img/a.png', url: 'https://ws-local.invalid/0', link: 'a.png' }])
+    assert.equal(markdown, '![](https://ws-local.invalid/0.img)')
+    assert.deepEqual(images, [{ kind: 'local', path: 'img/a.png', url: 'https://ws-local.invalid/0.img', link: 'a.png' }])
   }
 })
 
 test('convert relative markdown image：保留说明文字', () => {
   const { markdown, images } = convert('![说明](a.png)')
-  assert.equal(markdown, '![说明](https://ws-local.invalid/0)')
+  assert.equal(markdown, '![说明](https://ws-local.invalid/0.img)')
   assert.equal(images[0].kind, 'local')
 })
 
@@ -47,13 +47,13 @@ test('convert remote image untouched', () => {
 
 test('convert missing image：照样生成占位地址', () => {
   const { markdown, images } = convert('![[nope.png]]')
-  assert.equal(markdown, '![](https://ws-local.invalid/0)')
-  assert.deepEqual(images, [{ kind: 'missing', url: 'https://ws-local.invalid/0', link: 'nope.png' }])
+  assert.equal(markdown, '![](https://ws-local.invalid/0.img)')
+  assert.deepEqual(images, [{ kind: 'missing', url: 'https://ws-local.invalid/0.img', link: 'nope.png' }])
 })
 
 test('convert same image twice reuses index', () => {
   const { markdown, images } = convert('![[a.png]]\n\n![](a.png)\n\n![[b.jpg]]')
-  assert.equal(markdown, '![](https://ws-local.invalid/0)\n\n![](https://ws-local.invalid/0)\n\n![](https://ws-local.invalid/1)')
+  assert.equal(markdown, '![](https://ws-local.invalid/0.img)\n\n![](https://ws-local.invalid/0.img)\n\n![](https://ws-local.invalid/1.img)')
   assert.equal(images.length, 2)
 })
 
