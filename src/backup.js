@@ -26,19 +26,19 @@ const SECRET_LABELS = {
   'cloudinary.apiSecret': 'Cloudinary Secret', 'mp.appSecret': '公众号 AppSecret', 'r2.secretAccessKey': 'R2 Secret Access Key',
 }
 // Sidecars of atomic JSON writes (src/fs-json.js) and locks may hold old full settings: never export or restore them.
-const isSidecar = path => /(\.bak|\.tmp|\.lock)$|\.corrupt-/.test(path.slice(path.lastIndexOf('/') + 1))
+export const isSidecar = path => /(\.bak|\.tmp|\.lock)$|\.corrupt-/.test(path.slice(path.lastIndexOf('/') + 1))
 // Per-machine state that must neither travel nor be wiped by a restore: job leases, restore scratch dirs,
-// Antigravity's own model config (.antigravity-llm.json holds an API key) and selection.
-const isHostLocal = rel => /^(?:\.jobs|\.restore-[^/]*|\.antigravity-[^/]*|\.DS_Store)(?:\/|$)/.test(rel) || rel.endsWith('/.DS_Store')
+// Antigravity's own model config (.antigravity-llm.json holds an API key) and selection, and cloud sync state.
+export const isHostLocal = rel => /^\.(?:jobs|restore-[^/]*|antigravity-[^/]*|sync-[^/]*|DS_Store)(?:\/|$)/.test(rel) || rel.endsWith('/.DS_Store')
 // Whole files that are secrets (DSH ChatGPT subscription OAuth tokens): exported only with secrets.
-const SECRET_FILES = { 'chatgpt-sub-auth.json': 'ChatGPT 订阅登录' }
+export const SECRET_FILES = { 'chatgpt-sub-auth.json': 'ChatGPT 订阅登录' }
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v)
 const bad = message => Object.assign(new Error(message), { status: 400 })
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
 // Secret paths present in `obj` (fixed list + image.*.key).
-function secretPaths(obj) {
+export function secretPaths(obj) {
   const paths = Object.keys(SECRET_LABELS).map(p => p.split('.'))
   if (isObj(obj?.image)) for (const k of Object.keys(obj.image)) paths.push(['image', k, 'key'])
   return paths
@@ -55,20 +55,20 @@ function setAt(obj, path, value) {
 }
 // A kept local secret must keep travelling to the local endpoint, never to one taken from the backup.
 // R2: the secret signs for its own account + key id, so those travel with it.
-const ENDPOINT_OF = {
+export const ENDPOINT_OF = {
   'zhuque.key': [['zhuque', 'endpoint']], zhuqueKey: [['zhuqueEndpoint']], geminiKey: [['geminiBaseUrl']],
   openaiKey: [['openaiBaseUrl']], compatKey: [['compatBaseUrl']], 'r2.secretAccessKey': [['r2', 'accountId'], ['r2', 'accessKeyId']],
 }
 const endpointsOf = path => ENDPOINT_OF[path.join('.')] ?? (path[0] === 'image' && path.length === 3 ? [['image', path[1], 'baseUrl']] : [])
 const labelOf = path => SECRET_LABELS[path.join('.')] ?? `生图 Key（${path[1]}）`
 
-function stripSecrets(settings) {
+export function stripSecrets(settings) {
   const out = structuredClone(settings)
   for (const p of secretPaths(out)) deleteAt(out, p)
   return out
 }
 // Backup settings with every secret replaced by the local value (or removed if local has none).
-function keepLocalSecrets(incoming, local) {
+export function keepLocalSecrets(incoming, local) {
   const out = stripSecrets(incoming)
   for (const p of secretPaths(local)) {
     const v = getAt(local, p)
@@ -186,7 +186,7 @@ export async function restoreWorkspaceBackup(zipBytes, { vfs, providerStore, all
   }
   refuseIfBusy()
 
-  return vfs.withLock('workspace-write', async () => {
+  return vfs.withLock('workspace-write', async (txVfs = vfs) => {
     const settingsBytes = files.get('settings.json')
     const incoming = settingsBytes && parseJson(settingsBytes)
     if (!withSecrets) {
@@ -220,7 +220,8 @@ export async function restoreWorkspaceBackup(zipBytes, { vfs, providerStore, all
     }
     try {
       refuseIfBusy() // a job may have started in another window while staging
-      await vfs.replaceTree(staging, WS)
+      // Staging writes stay on vfs (outside inWorkspace, preserving vfs.writeFile spy hooks); replaceTree targets WS so it uses txVfs.
+      await txVfs.replaceTree(staging, WS, { keep: isHostLocal })
     } catch (err) {
       await vfs.rm(staging, { recursive: true, force: true }).catch(() => {})
       throw err

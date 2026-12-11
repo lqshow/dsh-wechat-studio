@@ -10,12 +10,20 @@ import { setApiBase, setApiTransport, setHostBridge, setHostKind } from '../clie
 import { downloadBlob, refresh, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../src/backup.js'
+import { createCloudApi } from '../src/cloud-api.js'
+import { readSettings } from '../src/settings.js'
 import { createChromeEngine } from './engine.js'
 import { createChromeFetch } from './fetch-adapter.js'
+import {
+  connectChromeGDrive,
+  createChromeGDriveTokenPersister,
+  disconnectChromeGDrive,
+  getChromeGDriveAccessToken,
+} from './gdrive-auth.js'
 import { transformLayoutHtmlForChrome } from './layout-csp.js'
 import { IMAGE_RESULT_ORIGINS } from './manifest.js'
 import { prepareMediaDownload, resolveMediaDownloadUrl } from './media-proxy.js'
-import { originPatternFor } from './permissions.js'
+import { hasOriginPermission, originPatternFor, requestOriginPermission } from './permissions.js'
 import { CHROME_PROVIDER_PRESETS, createProviderStore } from './providers.js'
 import { hasAnyActiveJobLeaseSync, holdsActiveJobLease } from './shims/job-lease.js'
 import { openStudioTab } from './studio-tab.js'
@@ -44,6 +52,68 @@ async function boot() {
 
   const { providers } = engine.hostBridge
   let restoring = 0 // drives the beforeunload prompt while a backup restore runs
+  const ensureR2Permission = async (accountId, { interactive = false } = {}) => {
+    const clean = String(accountId ?? '').trim()
+    if (!clean) return true
+    const url = `https://${clean}.r2.cloudflarestorage.com/`
+    const origin = originPatternFor(url)
+    if (!origin) return true
+    if (await hasOriginPermission(url, chrome.permissions)) return true
+    if (interactive) {
+      let granted = false
+      try {
+        granted = await requestOriginPermission(url, chrome.permissions)
+      } catch {
+        granted = false
+      }
+      if (granted) return true
+    }
+    throw Object.assign(new Error(`需要授权访问 ${origin} 才能继续，请点击「授权访问该域名并重试」。`), {
+      code: 'HOST_PERMISSION_REQUIRED',
+      origin,
+      status: 403,
+    })
+  }
+  const gdrivePersister = createChromeGDriveTokenPersister({ vfs })
+  const cloudApi = createCloudApi({
+    vfs: gdrivePersister.wrappedVfs,
+    readSettings: () => readSettings('/workspace'),
+    host: 'chrome',
+    version: APP_VERSION,
+    deviceName: 'Chrome 扩展',
+    providerStore,
+    isBusy: () => hasAnyActiveJobLeaseSync('/workspace'),
+    fetchImpl: globalThis.fetch,
+    ensurePermission: ensureR2Permission,
+    getGDriveAccessToken: (config, opts) => getChromeGDriveAccessToken({
+      config,
+      forceRefresh: Boolean(opts?.forceRefresh),
+      interactive: Boolean(opts?.interactive),
+      fetchImpl: opts?.fetchImpl || globalThis.fetch,
+      onTokenRefreshed: tokens => gdrivePersister.onTokenRefreshed(config, tokens),
+    }),
+    onConnectGDrive: (payload, { existing, fetchImpl }) => {
+      const prevGd = existing?.gdrive ?? {}
+      const wantCustom = payload?.mode === 'custom' || (typeof payload?.customClientId === 'string' && payload.customClientId.trim())
+      const customClientId = wantCustom ? String(payload?.customClientId ?? prevGd.customClientId ?? '').trim() : ''
+      const typedSecret = typeof payload?.customClientSecret === 'string' ? payload.customClientSecret.trim() : ''
+      const customClientSecret = customClientId
+        ? (typedSecret || (prevGd.customClientId === customClientId ? String(prevGd.customClientSecret ?? '').trim() : ''))
+        : ''
+      return connectChromeGDrive({
+        mode: wantCustom ? 'custom' : 'official',
+        customClientId,
+        customClientSecret,
+        rootFolderName: payload?.rootFolderName || prevGd.rootFolderName || 'WeChat Studio Sync',
+        fetchImpl,
+      })
+    },
+    onDisconnectGDrive: config => disconnectChromeGDrive({ config }),
+    onRestored: async () => {
+      engine.invalidateCaches()
+      await engine.ctx.refresh()
+    },
+  })
   setHostKind('chrome')
   setApiBase('wechat-studio/')
   setApiTransport(transport)
@@ -62,6 +132,11 @@ async function boot() {
       const origins = [].concat(target).map(t => (/\/\*$/.test(t) ? t : originPatternFor(t))).filter(Boolean)
       return origins.length ? chrome.permissions.request({ origins }) : Promise.resolve(true)
     },
+    requestIdentityPermission() {
+      return chrome.permissions?.request
+        ? chrome.permissions.request({ permissions: ['identity'] })
+        : Promise.resolve(Boolean(chrome.identity))
+    },
     retryDeniedRequest: origin => permissionRetry.retry(origin),
     clearDeniedRequest: () => permissionRetry.clear(),
     exportBackup: ({ includeSecrets = false } = {}) => exportWorkspaceBackup({ vfs, providerStore, includeSecrets, version: APP_VERSION, host: 'chrome' }),
@@ -78,6 +153,32 @@ async function boot() {
       }
     },
     getStorageEstimate: () => navigator.storage.estimate(),
+    cloud: {
+      getConfig: () => cloudApi.getConfig(),
+      saveConfig: payload => cloudApi.saveConfig(payload),
+      connectGDrive: payload => cloudApi.connectGDrive(payload),
+      disconnectGDrive: () => cloudApi.disconnectGDrive(),
+      testConnection: (payload, opts) => cloudApi.testConnection(payload, opts),
+      check: opts => cloudApi.checkUpdates(opts),
+      sync: (payload, opts) => cloudApi.sync(payload, opts),
+      recover: (payload, opts) => cloudApi.recover(payload, opts),
+      gc: (payload, opts) => cloudApi.gc(payload, opts),
+      repair: (payload, opts) => cloudApi.repair(payload, opts),
+      syncSecrets: (payload, opts) => cloudApi.syncSecrets(payload, opts),
+      resetSecrets: (payload, opts) => cloudApi.resetSecrets(payload, opts),
+      listSnapshots: () => cloudApi.listSnapshots(),
+      createSnapshot: opts => cloudApi.createSnapshot(opts),
+      inspectSnapshot: (payload, opts) => cloudApi.inspectSnapshot(payload, opts),
+      async restoreSnapshot(payload, opts) {
+        restoring += 1
+        try {
+          return await cloudApi.restoreSnapshot(payload, opts)
+        } finally {
+          restoring -= 1
+        }
+      },
+      deleteSnapshot: (payload, opts) => cloudApi.deleteSnapshot(payload, opts),
+    },
   })
 
   // 另一个窗口（标签页 / 侧边栏）改了工作区或服务商：丢掉本页缓存并刷新

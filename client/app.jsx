@@ -13,7 +13,8 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
 import { ColophonSlipModal } from './colophon-slip.jsx'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadRevisions, loadSettings, loadVersion, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { act, checkCloudBannerOnStartup, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dismissCloudBanner, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadRevisions, loadSettings, loadVersion, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, runCloudBannerAction, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { describeCloudBanner } from './cloud-sync-model.js'
 import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
 import { AgyModelDialog } from './agy-model-dialog.jsx'
@@ -4947,6 +4948,7 @@ function PaperModule({ data }) {
         {model.warn ? <button type="button" className="ws-pp-warn" title={model.title} onClick={() => setState({ dialog: 'model' })}>{model.warnText}</button> : null}
         {moreItems.length ? <MoreMenu label="稿面更多操作" items={moreItems} /> : null}
       </header>
+      <CloudUpdateBanner />
       {article.imageImport?.error ? (
         <div className="ws-banner is-error" role="status">
           <span>飞书图片转存未完成。{article.imageImport.error}</span>
@@ -5408,6 +5410,37 @@ function ChromePermissionPrompt({ note }) {
   )
 }
 
+function CloudUpdateBanner() {
+  const cloudBanner = useStudio(s => s.cloudBanner)
+  const dismissed = useStudio(s => s.cloudBannerDismissed)
+  const busy = useStudio(s => s.cloudBannerBusy)
+  const info = !dismissed ? describeCloudBanner(cloudBanner) : null
+  if (!info) return null
+  return (
+    <div className={`ws-banner ws-cloud-banner${info.kind === 'journal' ? ' is-warn' : ''}`} role="status">
+      <span className="ws-cloud-banner-text">{info.text}</span>
+      <div className="ws-cloud-banner-acts">
+        <button
+          type="button"
+          className="ws-btn is-primary"
+          disabled={busy}
+          onClick={() => void runCloudBannerAction()}
+        >
+          {busy ? (info.kind === 'journal' ? '正在恢复…' : '正在同步…') : info.actionLabel}
+        </button>
+        <button
+          type="button"
+          className="ws-btn"
+          disabled={busy}
+          onClick={() => dismissCloudBanner()}
+        >
+          忽略
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function Studio({ onOpenPlugin }) {
   const data = useStudio(s => s.data)
   const error = useStudio(s => s.error)
@@ -5428,7 +5461,13 @@ export function Studio({ onOpenPlugin }) {
   const note = useStudio(s => s.toast)
   const { mounted: toastMounted, closing: toastClosing, value: toastItem } = usePresenceValue(note)
   const item = MODULES.find(m => m.id === module) ?? MODULES.find(m => m.id === 'paper') ?? MODULES[0]
+  const cloudCheckedRef = React.useRef(false)
   React.useEffect(() => { loadVersion() }, [])
+  React.useEffect(() => {
+    if (!data || cloudCheckedRef.current) return
+    cloudCheckedRef.current = true
+    void checkCloudBannerOnStartup()
+  }, [Boolean(data)])
   React.useEffect(() => {
     const onKeyDown = event => {
       if (!isQuickCaptureShortcut(event)) return
@@ -5462,6 +5501,7 @@ export function Studio({ onOpenPlugin }) {
       <Rail module={item.id} />
       <div className="ws-col ws-view-enter" key={surfaceKey}>
         {!hasTopBar ? <div className="ws-drag-strip" data-window-drag="" aria-hidden="true" /> : null}
+        {!hasTopBar && data ? <CloudUpdateBanner /> : null}
         {content}
       </div>
       {dialog === 'revisions' && data?.current ? <RevisionDialog key={data.current.id} article={data.current} /> : null}

@@ -7,6 +7,7 @@ import { homeInsightsSource, readsByDraft } from './draft-home-model.js'
 import { deriveDraftKey, mergeRedesignedXhsCardDraft, xhsCardDraftSignature } from './derive-draft-model.js'
 import { applyTestJobToDraft } from './custom-cover-style-model.js'
 import { applyInlineTestJobToDraft } from './custom-inline-style-model.js'
+import { checkStartupCloudStatus, executeCloudBannerAction, getActiveCloudApi } from './cloud-sync-model.js'
 import { apiUrl, getApiTransport, getHostBridge, getHostKind } from './runtime.js'
 import { readCachedUiSkin, writeCachedUiSkin } from './ui-skin.js'
 
@@ -14,7 +15,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
 const listeners = new Set()
 snap.uiSkin = readCachedUiSkin()
 let timer = null
@@ -1171,6 +1172,48 @@ export async function loadVersion() {
   } catch {
     // An offline update check should never interrupt the writing surface.
   }
+}
+
+export async function checkCloudBannerOnStartup() {
+  const cloudApi = getActiveCloudApi()
+  if (!cloudApi) return null
+  const result = await checkStartupCloudStatus(cloudApi)
+  if (result) {
+    setState({ cloudStatus: result, cloudBanner: result, cloudBannerDismissed: false })
+  }
+  return result
+}
+
+export function dismissCloudBanner() {
+  setState({ cloudBannerDismissed: true })
+}
+
+export async function runCloudBannerAction() {
+  const banner = snap.cloudBanner
+  const cloudApi = getActiveCloudApi()
+  if (!banner || !cloudApi || snap.cloudBannerBusy) return null
+  return executeCloudBannerAction({
+    banner,
+    cloudApi,
+    refreshWorkspace: refresh,
+    onSyncResult: res => setState({ cloudSyncResult: res }),
+    onNeedsSettings: opts => {
+      setState({
+        dialog: 'settings',
+        settingsPage: 'backup',
+        cloudPendingAction: opts?.needsFirstSync
+          ? { type: 'first-sync', data: opts.needsFirstSync }
+          : opts?.focusSecrets
+            ? { type: 'secrets' }
+            : opts?.error
+              ? { type: 'error', error: opts.error, actionKind: opts.actionKind || 'update' }
+              : null,
+      })
+    },
+    setBannerState: next => setState({ cloudBanner: next }),
+    setBannerBusy: busy => setState({ cloudBannerBusy: Boolean(busy) }),
+    toast,
+  })
 }
 
 /** 保存设置。成功返回 true；朱雀密钥有没有设置会影响稿面，所以顺手刷新一次状态。 */

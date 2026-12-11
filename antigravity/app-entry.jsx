@@ -8,7 +8,7 @@ import { apiUrl, setApiBase, setApiTransport, setHostBridge, setHostKind } from 
 import { act, copyText, refresh, setState, syncArticleChanges, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { createAntigravityDownloader } from './download.mjs'
-import { rewritePreviewFields } from './rewrite.mjs'
+import { buildTransportError, rewritePreviewFields } from './rewrite.mjs'
 
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 const VALID_MODULES = new Set(['paper', 'prep', 'schedule', 'insights', 'skills'])
@@ -56,14 +56,6 @@ function parseToolPayload(result) {
   }
 }
 
-function buildError(body, status) {
-  const error = new Error(body?.error || `请求失败（${status}）`)
-  error.status = status
-  if (body?.code) error.code = body.code
-  if (body?.activeJobId) error.activeJobId = body.activeJobId
-  return error
-}
-
 function createAntigravityTransport(app, getAssetBase) {
   return async function transport(path, options = {}) {
     const method = String(options.method || 'GET').toUpperCase()
@@ -78,7 +70,7 @@ function createAntigravityTransport(app, getAssetBase) {
       } catch {
         // 非 JSON 响应按状态码报错
       }
-      if (!res.ok) throw buildError(body, res.status)
+      if (!res.ok) throw buildTransportError(body, res.status)
       return rewritePreviewFields(path, body, basePrefix)
     }
 
@@ -111,7 +103,7 @@ function createAntigravityTransport(app, getAssetBase) {
     if (!payload || typeof payload !== 'object') {
       throw new Error('后端返回格式异常')
     }
-    if (!payload.ok) throw buildError(payload.body, payload.status || 500)
+    if (!payload.ok) throw buildTransportError(payload.body, payload.status || 500)
     return rewritePreviewFields(path, payload.body, basePrefix)
   }
 }
