@@ -33,7 +33,7 @@ export class WechatStudioSettingTab extends PluginSettingTab {
 
     const secret = (setting, group, field, key) => setting.addText(t => {
       t.inputEl.type = 'password'
-      t.setValue(s[group][field]).onChange(async v => { s[group][field] = v; await plugin.secrets.set(key, v) })
+      t.setValue(s[group][field]).onChange(async v => { const trimmed = v.trim(); s[group][field] = trimmed; await plugin.secrets.set(key, trimmed) })
     })
 
     new Setting(containerEl).setName('Cloudinary 图床').setDesc('配置后，复制时自动把本机图片上传成公网地址。').setHeading()

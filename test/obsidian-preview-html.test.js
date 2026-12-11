@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { renderLayout } from '../src/layout.js'
 import { convertNote } from '../obsidian/convert.js'
-import { embedPreviewHtml, markLocalImages, previewMarkdown, withScrollMemory } from '../obsidian/preview-html.js'
+import { embedPreviewHtml, markLocalImages, previewMarkdown, withLocalImages, withScrollMemory } from '../obsidian/preview-html.js'
 
 test('embedPreviewHtml：开启引擎自带的嵌入模式（隐藏工具栏和设置面板）', async () => {
   const { html } = await renderLayout('# T\n\n正文', {})
@@ -28,9 +28,20 @@ test('withScrollMemory：注入恢复滚动位置并回报滚动的脚本', asyn
   assert.match(withScrollMemory(html, 'x</script>'), /c\.scrollTop=0;/)
 })
 
+test('withLocalImages：单份注入 data URL 并在 </body> 前替换占位图', async () => {
+  const { html } = await renderLayout('![](https://ws-local.invalid/0.img)', {})
+  const dataUrl = 'data:image/png;base64,AAAA'
+  const out = withLocalImages(embedPreviewHtml(html), { 'https://ws-local.invalid/0.img': dataUrl })
+  assert.equal(out.split(dataUrl).length - 1, 1)
+  assert.match(out, /data-ws-local/)
+  assert.ok(out.indexOf(dataUrl) < out.lastIndexOf('</body>'))
+  assert.equal(withLocalImages(html, {}), html)
+  assert.ok(!withLocalImages(html, { 'https://ws-local.invalid/0.img': '</script>' }).includes('</script>"'))
+})
+
 test('markLocalImages：给本机资源图加「需补传」虚线框', async () => {
-  const { html } = await renderLayout('![](app://abc/vault/a.png?1)', {})
+  const { html } = await renderLayout('![](https://ws-local.invalid/0.img)', {})
   const out = markLocalImages(html)
-  assert.match(out, /img\[src\^="app:"\]\{outline:/)
-  assert.ok(out.indexOf('img[src^="app:"]') < out.indexOf('</head>'))
+  assert.match(out, /img\[data-ws-local="1"\],img\[src\^="app:"\]\{outline:/)
+  assert.ok(out.indexOf('img[data-ws-local="1"]') < out.indexOf('</head>'))
 })

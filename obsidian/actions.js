@@ -5,6 +5,7 @@ import { resolveTitle } from './meta.js'
 import { loadNote, readCover } from './note.js'
 import { snapshotAction } from './panel-state.js'
 import { writeClipboard } from './clipboard.js'
+import { hasCloudinary } from './settings.js'
 
 class MissingImagesModal extends Modal {
   constructor(app, unresolved, onChoose) {
@@ -43,9 +44,13 @@ export function openSettings(plugin) {
 
 export function copyToWechat(plugin, file) {
   return snapshotAction(file, async f => {
+    let progress = null
     try {
       const note = await loadNote(plugin, f)
+      const willUpload = hasCloudinary(plugin.settings) && note.images.some(i => i.kind === 'local')
+      if (willUpload) progress = new Notice('正在上传本机图片到图床…', 0)
       const out = await prepareCopy({ ...note, settings: plugin.settings, fetchImpl: plugin.fetchImpl, cache: plugin.settings.uploadCache })
+      progress?.hide()
       await plugin.saveSettings()
       if (out.unresolved.length) {
         const choice = await ask(plugin.app, out.unresolved)
@@ -53,8 +58,9 @@ export function copyToWechat(plugin, file) {
         if (choice !== 'copy') return
       }
       await writeClipboard(out.html, out.text)
-      new Notice('已复制，去公众号后台粘贴')
+      new Notice(willUpload && !out.unresolved.length ? '图片已上传并复制，去公众号后台粘贴' : '已复制，去公众号后台粘贴')
     } catch (err) {
+      progress?.hide()
       new Notice(`复制失败：${err.message}`, 8000)
     }
   })

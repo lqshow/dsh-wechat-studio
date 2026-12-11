@@ -4,7 +4,7 @@ import { renderLayout, STYLE_NAMES, STYLES, THEME_NAMES, THEMES, themeColors } f
 import { applyLayoutPrefs } from './meta.js'
 import { loadNote } from './note.js'
 import { errorState, panelState, prefsEditable, snapshotAction } from './panel-state.js'
-import { embedPreviewHtml, markLocalImages, previewMarkdown, withScrollMemory } from './preview-html.js'
+import { embedPreviewHtml, markLocalImages, withLocalImages, withScrollMemory } from './preview-html.js'
 import { imageSummary } from './publish.js'
 import { hasCloudinary, hasMp } from './settings.js'
 import { copyToWechat, openSettings, pushToDraft } from './actions.js'
@@ -145,14 +145,16 @@ export class PreviewView extends ItemView {
     this.colorInput.value = (prefs.color ?? themeColors(prefs).main).toLowerCase()
     this.colorInput.toggle(prefs.theme === 'custom')
 
-    const markdown = previewMarkdown(note.markdown, note.images, image => {
-      const target = this.app.vault.getAbstractFileByPath(image.path)
-      return target instanceof TFile ? this.app.vault.getResourcePath(target) : image.url
-    })
-    const { html } = await renderLayout(markdown, { style: prefs.style, theme: prefs.theme, color: prefs.color ?? undefined, brand: note.brand })
+    const { html } = await renderLayout(note.markdown, { style: prefs.style, theme: prefs.theme, color: prefs.color ?? undefined, brand: note.brand })
+    const localUrls = {}
+    await Promise.all(note.images.filter(i => i.kind === 'local').map(async image => {
+      const index = Number.parseInt(image.url.split('/').pop(), 10)
+      const asset = await note.readLocal(index)
+      if (asset) localUrls[image.url] = `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString('base64')}`
+    }))
     if (seq !== this.seq) return
     this.frame.toggle(true)
-    const page = embedPreviewHtml(html)
+    const page = withLocalImages(embedPreviewHtml(html), localUrls)
     this.frame.srcdoc = withScrollMemory(hasCloudinary(this.plugin.settings) ? page : markLocalImages(page), this.scrollTop)
     this.renderStatus(note)
   }
