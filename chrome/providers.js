@@ -113,6 +113,7 @@ export function createProviderStore(storageArea = globalThis.chrome?.storage?.lo
   }
 
   return {
+    checkRecord: r => { cleanBaseUrl(r?.baseUrl) },
     list: load,
     listPublic: async () => (await load()).map(toPublic),
     upsert: patch => mutate(providers => toPublic(upsertInto(providers, patch ?? {}))),

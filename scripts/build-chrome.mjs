@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 import pngjs from 'pngjs'
 import { CHROME_ALIASES, CHROME_DEFINE, REPO_ROOT as ROOT } from './chrome-aliases.mjs'
 import { buildChromeManifest } from '../chrome/manifest.js'
-import { createZip } from '../client/zip.js'
+import { createZip } from '../src/zip.js'
 
 const OUT = join(ROOT, 'dist-chrome')
 const ZIP = join(ROOT, 'dist-chrome.zip')

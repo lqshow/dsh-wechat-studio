@@ -1,5 +1,5 @@
 import { SaxesParser } from 'saxes'
-import { readZipEntries } from '../zip-reader.js'
+import { readZipEntries } from '../../src/zip-reader.js'
 
 const DOCUMENT = 'word/document.xml'
 const RELATIONSHIPS = 'word/_rels/document.xml.rels'

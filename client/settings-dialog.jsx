@@ -4,7 +4,7 @@ import { UI_SKINS } from '../src/ui-skin-shared.js'
 import { CompatModelPicker } from './compat-model-picker.jsx'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
-import { ChromeBackupCard } from './chrome-backup-card.jsx'
+import { BackupCard } from './backup-card.jsx'
 import { settingsEndpointUrls } from './chrome-model-dialog-model.js'
 import { getHostBridge, getHostKind } from './runtime.js'
 import {
@@ -448,7 +448,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
-    ...(getHostKind() === 'chrome' ? [{ id: 'backup', group: '其他', title: '工作区备份与恢复', icon: 'upload', description: '把稿件、图库、风格与设置导出为 .zip，换机或重装后一键恢复；查看本机存储占用。' }] : []),
+    { id: 'backup', group: '其他', title: '工作区备份与恢复', icon: 'upload', description: '把稿件、图库、风格与设置导出为 .zip，换机、重装或在 Chrome / DSH / Antigravity 之间迁移时一键恢复。' },
     { id: 'about', group: '其他', title: '关于', icon: 'info', description: '公众号成稿台的版本信息、作者与反馈渠道。' },
   ]
 
@@ -1823,11 +1823,9 @@ export function SettingsDialog({ onOpenPlugin }) {
               </div>
             </fieldset>
 
-            {getHostKind() === 'chrome' ? (
-              <div className="ws-st-pane" hidden={page !== 'backup'}>
-                <ChromeBackupCard />
-              </div>
-            ) : null}
+            <div className="ws-st-pane" hidden={page !== 'backup'}>
+              <BackupCard />
+            </div>
 
             {/* 8. 关于（版本志） */}
             <div className="ws-st-pane" hidden={page !== 'about'}>

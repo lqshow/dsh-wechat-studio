@@ -1,10 +1,11 @@
-// Workspace .zip backup & restore (spec 5.6). Browser runtime code: no node: imports.
-import { createZip } from '../client/zip.js'
-import { cleanBaseUrl } from './providers.js'
-import { hasAnyActiveJobLeaseSync } from './shims/job-lease.js'
+// Workspace .zip backup & restore, shared by every host (Chrome VFS, DSH / Antigravity disk via backup-disk.js).
+// No node: imports: the Chrome build bundles this file as-is.
+import { createZip } from './zip.js'
 import { readZipEntries } from './zip-reader.js'
 
-const FORMAT = 'wechat-studio-chrome-backup'
+const FORMAT = 'wechat-studio-backup'
+const LEGACY_FORMATS = new Set(['wechat-studio-chrome-backup']) // Chrome-only backups before the format went cross-host
+const HOSTS = new Set(['chrome', 'dsh', 'antigravity'])
 const SCHEMA_VERSION = 1
 const MANIFEST = 'backup-manifest.json'
 const PROVIDERS = 'providers.json'
@@ -14,7 +15,7 @@ const SETTINGS = '/workspace/settings.json'
 const MB = 1024 * 1024
 // Shared by export (pre-check) and restore (zip-reader caps): anything we can export, we can restore.
 // Per file > image library max (24 MB, src/image-library.js) with margin; entries > 2000 library assets + thumbnails + drafts;
-// total stays under the 4 GiB offsets of client/zip.js (no zip64) and fits one in-memory archive.
+// total stays under the 4 GiB offsets of src/zip.js (no zip64) and fits one in-memory archive.
 export const BACKUP_LIMITS = Object.freeze({ maxEntries: 20000, maxFileBytes: 64 * MB, maxTotalBytes: 2048 * MB })
 
 // Real on-disk shape is grouped (zhuque.key, image.<id>.key; see src/settings.js groupedSettings); flat names are legacy.
@@ -26,6 +27,11 @@ const SECRET_LABELS = {
 }
 // Sidecars of atomic JSON writes (src/fs-json.js) and locks may hold old full settings: never export or restore them.
 const isSidecar = path => /(\.bak|\.tmp|\.lock)$|\.corrupt-/.test(path.slice(path.lastIndexOf('/') + 1))
+// Per-machine state that must neither travel nor be wiped by a restore: job leases, restore scratch dirs,
+// Antigravity's own model config (.antigravity-llm.json holds an API key) and selection.
+const isHostLocal = rel => /^(?:\.jobs|\.restore-[^/]*|\.antigravity-[^/]*|\.DS_Store)(?:\/|$)/.test(rel) || rel.endsWith('/.DS_Store')
+// Whole files that are secrets (DSH ChatGPT subscription OAuth tokens): exported only with secrets.
+const SECRET_FILES = { 'chatgpt-sub-auth.json': 'ChatGPT 订阅登录' }
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v)
 const bad = message => Object.assign(new Error(message), { status: 400 })
 const enc = new TextEncoder()
@@ -85,8 +91,9 @@ const stamp = d => {
 const fmtMb = n => `${Math.round(n / MB)} MB`
 const tooBig = msg => bad(`${msg}，无法生成可恢复的备份。请先清理图库或旧稿件后再导出。`)
 
-export async function exportWorkspaceBackup({ vfs, providerStore, includeSecrets = false, version, limits = BACKUP_LIMITS }) {
-  const files = (await vfs.listFiles(WS)).filter(p => !p.startsWith(`${WS}/${STAGING}/`) && !isSidecar(p))
+export async function exportWorkspaceBackup({ vfs, providerStore, includeSecrets = false, version, host = 'chrome', limits = BACKUP_LIMITS }) {
+  const files = (await vfs.listFiles(WS)).filter(p => !isHostLocal(p.slice(WS.length + 1)) && !isSidecar(p))
+    .filter(p => includeSecrets || !SECRET_FILES[p.slice(WS.length + 1)])
   if (files.length + 2 > limits.maxEntries) throw tooBig(`工作区文件数（${files.length}）超过备份上限 ${limits.maxEntries - 2} 个`)
   const entries = []
   let total = 0
@@ -102,35 +109,37 @@ export async function exportWorkspaceBackup({ vfs, providerStore, includeSecrets
     }
     entries.push({ name: `workspace/${path.slice(WS.length + 1)}`, data })
   }
-  const providers = includeSecrets ? await providerStore.exportFull() : await providerStore.exportSanitized()
-  const providersBytes = enc.encode(JSON.stringify(providers))
+  // Only Chrome keeps BYOK text-model providers outside the workspace; DSH keeps its model in settings.json.
+  const providers = !providerStore ? null : includeSecrets ? await providerStore.exportFull() : await providerStore.exportSanitized()
+  const providersBytes = providers ? enc.encode(JSON.stringify(providers)) : new Uint8Array()
   if (total + providersBytes.length + 4096 > limits.maxTotalBytes) throw tooBig(`工作区总大小超过备份上限 ${fmtMb(limits.maxTotalBytes)}`)
   const manifest = {
-    format: FORMAT, schemaVersion: SCHEMA_VERSION, appVersion: version ?? '',
+    format: FORMAT, schemaVersion: SCHEMA_VERSION, appVersion: version ?? '', host,
     exportedAt: new Date().toISOString(), includesSecrets: Boolean(includeSecrets), fileCount: entries.length,
   }
   const bytes = createZip([
     { name: MANIFEST, data: enc.encode(JSON.stringify(manifest)) },
-    { name: PROVIDERS, data: providersBytes },
+    ...(providers ? [{ name: PROVIDERS, data: providersBytes }] : []),
     ...entries,
   ])
   return { bytes, filename: `wechat-studio-backup-${stamp(new Date())}.zip`, fileCount: entries.length, includesSecrets: manifest.includesSecrets }
 }
 
 // Validate the whole archive without touching any state.
-async function readBackup(zipBytes, limits = BACKUP_LIMITS) {
+async function readBackup(zipBytes, limits = BACKUP_LIMITS, providerStore) {
   const { maxEntries, maxFileBytes, maxTotalBytes } = limits
   const entries = await readZipEntries(zipBytes, { maxEntries, maxFileBytes, maxTotalBytes })
   const manifestBytes = entries.get(MANIFEST)
   const manifest = manifestBytes && parseJson(manifestBytes)
   if (!isObj(manifest)) throw bad('备份清单（manifest）缺失或损坏，不是有效的备份文件。')
-  if (manifest.format !== FORMAT) throw bad('备份清单（manifest）格式不匹配。')
+  if (manifest.format !== FORMAT && !LEGACY_FORMATS.has(manifest.format)) throw bad('备份清单（manifest）格式不匹配。')
   if (manifest.schemaVersion !== SCHEMA_VERSION) throw bad(`不支持的备份版本：${manifest.schemaVersion}。`)
   const files = new Map()
   for (const [name, data] of entries) {
     if (name === MANIFEST || name === PROVIDERS || isSidecar(name)) continue
     const rel = name.startsWith('workspace/') ? name.slice(10) : ''
     if (!rel || rel.split('/').some(s => !s || s === '.' || s === STAGING)) throw bad(`备份内含不允许的路径：${name}`)
+    if (isHostLocal(rel)) continue
     files.set(rel, data)
   }
   let providers = []
@@ -139,23 +148,25 @@ async function readBackup(zipBytes, limits = BACKUP_LIMITS) {
     if (!Array.isArray(providers)) throw bad('备份内 providers.json 无效。')
     for (const r of providers) {
       if (!isObj(r) || typeof r.id !== 'string' || !r.id) throw bad('备份内 providers.json 含无效服务商记录。')
-      cleanBaseUrl(r.baseUrl) // same validation importProviders applies; throws 400
+      providerStore?.checkRecord?.(r) // same validation importProviders applies; throws 400
     }
   }
-  return { manifest, files, providers }
+  const host = LEGACY_FORMATS.has(manifest.format) ? 'chrome' : HOSTS.has(manifest.host) ? manifest.host : ''
+  return { manifest, host, files, providers }
 }
 
-export async function inspectWorkspaceBackup(zipBytes, { limits } = {}) {
-  const { manifest, files, providers } = await readBackup(zipBytes, limits)
+export async function inspectWorkspaceBackup(zipBytes, { limits, providerStore } = {}) {
+  const { manifest, host, files, providers } = await readBackup(zipBytes, limits, providerStore)
   const includesSecrets = manifest.includesSecrets === true
   const secretLabels = []
   if (includesSecrets) {
     const s = parseJson(files.get('settings.json') ?? new Uint8Array())
     if (isObj(s)) for (const p of secretPaths(s)) if (getAt(s, p)) secretLabels.push(labelOf(p))
+    for (const [file, label] of Object.entries(SECRET_FILES)) if (files.has(file)) secretLabels.push(label)
     if (providers.some(p => p?.apiKey)) secretLabels.push('模型服务商 API Key')
   }
   return {
-    version: String(manifest.appVersion ?? ''), exportedAt: String(manifest.exportedAt ?? ''),
+    version: String(manifest.appVersion ?? ''), exportedAt: String(manifest.exportedAt ?? ''), host,
     includesSecrets, fileCount: files.size, providerCount: providers.length, secretLabels,
   }
 }
@@ -167,11 +178,11 @@ export async function inspectWorkspaceBackup(zipBytes, { limits } = {}) {
  * vfs.replaceTree in ONE IndexedDB transaction, so a failure (quota, crash, closed page) at any point leaves either the
  * old or the new workspace, never a mix. A leftover staging dir is therefore never the only copy and is safe to drop.
  */
-export async function restoreWorkspaceBackup(zipBytes, { vfs, providerStore, allowSecrets = false, limits }) {
-  const { manifest, files, providers } = await readBackup(zipBytes, limits)
+export async function restoreWorkspaceBackup(zipBytes, { vfs, providerStore, allowSecrets = false, limits, isBusy = () => false }) {
+  const { manifest, files, providers } = await readBackup(zipBytes, limits, providerStore)
   const withSecrets = manifest.includesSecrets === true && allowSecrets === true
   const refuseIfBusy = () => {
-    if (hasAnyActiveJobLeaseSync(WS)) throw Object.assign(new Error('有任务正在生成，请等待完成后再恢复'), { status: 409 })
+    if (isBusy()) throw Object.assign(new Error('有任务正在生成，请等待完成后再恢复'), { status: 409 })
   }
   refuseIfBusy()
 
@@ -185,6 +196,13 @@ export async function restoreWorkspaceBackup(zipBytes, { vfs, providerStore, all
       if (isObj(incoming) || isObj(local)) {
         files.set('settings.json', enc.encode(JSON.stringify(isObj(local) ? keepLocalSecrets(base, local) : stripSecrets(base))))
       }
+    }
+    // Secret files: key-less restore keeps the local copy; a keyed backup without one keeps the local copy too.
+    for (const file of Object.keys(SECRET_FILES)) {
+      if (withSecrets && files.has(file)) continue
+      files.delete(file)
+      const local = await vfs.readFile(`${WS}/${file}`).catch(() => undefined)
+      if (local) files.set(file, Uint8Array.from(local))
     }
 
     const staging = `${WS}/${STAGING}`
@@ -208,8 +226,9 @@ export async function restoreWorkspaceBackup(zipBytes, { vfs, providerStore, all
       throw err
     }
 
-    if (providers.length) await providerStore.importProviders(providers, { mode: withSecrets ? 'merge-full' : 'merge-sanitized' })
+    const providersSkipped = providerStore ? 0 : providers.length
+    if (providers.length && providerStore) await providerStore.importProviders(providers, { mode: withSecrets ? 'merge-full' : 'merge-sanitized' })
     vfs.notifyChange({ restored: true })
-    return { restoredFiles: files.size, restoredSecrets: withSecrets }
+    return { restoredFiles: files.size, restoredSecrets: withSecrets, providersSkipped }
   })
 }
