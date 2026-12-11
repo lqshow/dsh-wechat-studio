@@ -12,6 +12,7 @@ const OUT = join(ROOT, 'dist-obsidian')
 test('build:obsidian 产出 main.js、manifest.json、styles.css，obsidian 保持外部依赖', () => {
   const result = spawnSync(process.execPath, ['scripts/build-obsidian.mjs'], { cwd: ROOT, encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stderr.trim(), '', result.stderr)
   for (const name of ['main.js', 'manifest.json', 'styles.css']) assert.ok(existsSync(join(OUT, name)), name)
 
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
