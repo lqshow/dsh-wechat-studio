@@ -103,9 +103,11 @@ export class WechatStudioSettingTab extends PluginSettingTab {
     markWrap.innerHTML = BRAND_SVG
     const brandText = el(brand, 'div', 'ws-set-brand-copy')
     const titleRow = el(brandText, 'div', 'ws-set-title-row')
-    el(titleRow, 'h1', 'ws-set-h1', '公众号成稿台')
+    const h1 = el(titleRow, 'div', 'ws-set-h1', '公众号成稿台')
+    h1.setAttribute('role', 'heading')
+    h1.setAttribute('aria-level', '1')
     if (plugin.manifest?.version) el(titleRow, 'span', 'ws-set-ver', `v${plugin.manifest.version}`)
-    el(brandText, 'p', 'ws-set-sub', '默认排版风格、署名印记与发布通道')
+    el(brandText, 'div', 'ws-set-sub', '默认排版风格、署名印记与发布通道')
 
     const ledger = el(masthead, 'div', 'ws-set-ledger')
     const cloudDot = el(ledger, 'div', 'ws-set-stat')
@@ -124,12 +126,19 @@ export class WechatStudioSettingTab extends PluginSettingTab {
       el(root, 'div', 'wechat-studio-warning ws-set-callout', '当前 Obsidian 版本不支持系统密钥存储，密钥保存在插件配置中并随 vault 同步，请勿公开此 vault。')
     }
 
+    const heading2 = (parent, text) => {
+      const h = el(parent, 'div', 'ws-set-h2', text)
+      h.setAttribute('role', 'heading')
+      h.setAttribute('aria-level', '2')
+      return h
+    }
+
     // ── 板块 1：默认版式（实时样张 + 15 套版式矩阵 + 15 套墨色盘） ──
     const layoutSec = el(root, 'section', 'ws-set-sec')
     const layoutHead = el(layoutSec, 'div', 'ws-set-sec-head')
     const layoutTitle = el(layoutHead, 'div', 'ws-set-sec-copy')
-    el(layoutTitle, 'h2', 'ws-set-h2', '默认版式')
-    el(layoutTitle, 'p', 'ws-set-desc', '新建或未单独指定属性的笔记默认套用这套版式；在预览面板可按篇覆盖。')
+    heading2(layoutTitle, '默认版式')
+    el(layoutTitle, 'div', 'ws-set-desc', '新建或未单独指定属性的笔记默认套用这套版式；在预览面板可按篇覆盖。')
     const layoutSummary = el(layoutHead, 'div', 'ws-set-meta-readout')
 
     // 实时样张卡片
@@ -164,11 +173,13 @@ export class WechatStudioSettingTab extends PluginSettingTab {
       tile.type = 'button'
       tile.setAttribute('role', 'radio')
       tile.dataset.style = id
-      tile.dataset.tone = DARK_STYLES.has(id) ? 'dark' : 'light'
-      tile.dataset.family = SERIF_STYLES.has(id) ? 'serif' : 'sans'
       tile.title = STYLE_DESC[id] ?? STYLE_NAMES[id]
+      const glyph = el(tile, 'span', 'ws-style-glyph')
+      glyph.dataset.tone = DARK_STYLES.has(id) ? 'dark' : 'light'
+      glyph.dataset.family = SERIF_STYLES.has(id) ? 'serif' : 'sans'
+      el(glyph, 'i', 'ws-g-bar')
+      el(glyph, 'i', 'ws-g-line')
       el(tile, 'span', 'ws-style-name', STYLE_NAMES[id])
-      el(tile, 'span', 'ws-style-tag', id === 'geek' ? '</>' : DARK_STYLES.has(id) ? '暗底' : SERIF_STYLES.has(id) ? '衬线' : '无衬')
       tile.addEventListener('click', () => {
         s.style = id
         save()
@@ -272,8 +283,8 @@ export class WechatStudioSettingTab extends PluginSettingTab {
     const brandSec = el(root, 'section', 'ws-set-sec')
     const brandHead = el(brandSec, 'div', 'ws-set-sec-head')
     const brandCopy = el(brandHead, 'div', 'ws-set-sec-copy')
-    el(brandCopy, 'h2', 'ws-set-h2', '署名印记')
-    el(brandCopy, 'p', 'ws-set-desc', '显示在文章开头横幅与尾注署名中，改动会实时呈现在上方样张底部。')
+    heading2(brandCopy, '署名印记')
+    el(brandCopy, 'div', 'ws-set-desc', '显示在文章开头横幅与尾注署名中，改动会实时呈现在上方样张底部。')
     const brandGrid = el(brandSec, 'div', 'ws-grid ws-grid-brand')
     field(brandGrid, {
       label: '作者',
@@ -292,8 +303,8 @@ export class WechatStudioSettingTab extends PluginSettingTab {
     const cloudSec = el(root, 'section', 'ws-set-sec')
     const cloudHead = el(cloudSec, 'div', 'ws-set-sec-head')
     const cloudCopy = el(cloudHead, 'div', 'ws-set-sec-copy')
-    el(cloudCopy, 'h2', 'ws-set-h2', 'Cloudinary 图床')
-    el(cloudCopy, 'p', 'ws-set-desc', '配置后，点击「复制到公众号」会自动上传本机图片并替换为公网链接。')
+    heading2(cloudCopy, 'Cloudinary 图床')
+    el(cloudCopy, 'div', 'ws-set-desc', '配置后，点击「复制到公众号」会自动上传本机图片并替换为公网链接。')
     const cloudBtn = el(cloudHead, 'button', 'ws-action-btn', '测试上传')
     cloudBtn.type = 'button'
     const cloudGrid = el(cloudSec, 'div', 'ws-grid ws-grid-2')
@@ -351,8 +362,8 @@ export class WechatStudioSettingTab extends PluginSettingTab {
     const mpSec = el(root, 'section', 'ws-set-sec')
     const mpHead = el(mpSec, 'div', 'ws-set-sec-head')
     const mpCopy = el(mpHead, 'div', 'ws-set-sec-copy')
-    el(mpCopy, 'h2', 'ws-set-h2', '微信公众号')
-    el(mpCopy, 'p', 'ws-set-desc', '用于直推草稿箱；推送前请先把本机公网 IP 加入公众号后台「IP 白名单」。')
+    heading2(mpCopy, '微信公众号')
+    el(mpCopy, 'div', 'ws-set-desc', '用于直推草稿箱；推送前请先把本机公网 IP 加入公众号后台「IP 白名单」。')
     const mpBtn = el(mpHead, 'button', 'ws-action-btn', '验证凭证')
     mpBtn.type = 'button'
     const mpGrid = el(mpSec, 'div', 'ws-grid ws-grid-mp')

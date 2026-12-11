@@ -62,6 +62,8 @@
 .ws-set-title-row { display: flex; align-items: baseline; gap: 9px; }
 .ws-set-h1 {
   margin: 0;
+  padding: 0;
+  text-indent: 0;
   font-family: var(--ws-serif);
   font-size: 21px;
   font-weight: 600;
@@ -70,7 +72,7 @@
   color: var(--ws-ink);
 }
 .ws-set-ver { font-size: 13px; color: var(--ws-ink-3); font-weight: 400; }
-.ws-set-sub { margin: 2px 0 0; font-size: 13px; color: var(--ws-ink-2); }
+.ws-set-sub { margin: 2px 0 0; padding: 0; text-indent: 0; font-size: 13px; color: var(--ws-ink-2); }
 
 .ws-set-ledger { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .ws-set-stat { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ws-ink-2); }
@@ -103,6 +105,8 @@
 .ws-set-sec-copy { min-width: 0; }
 .ws-set-h2 {
   margin: 0;
+  padding: 0;
+  text-indent: 0;
   font-family: var(--ws-serif);
   font-size: 16.5px;
   font-weight: 600;
@@ -110,7 +114,7 @@
   letter-spacing: -0.005em;
   color: var(--ws-ink);
 }
-.ws-set-desc { margin: 3px 0 0; font-size: 13px; color: var(--ws-ink-2); max-width: 54ch; }
+.ws-set-desc { margin: 4px 0 0; padding: 0; text-indent: 0; font-size: 13px; color: var(--ws-ink-2); max-width: 54ch; }
 .ws-set-meta-readout {
   flex-shrink: 0;
   font-size: 13px;
@@ -284,7 +288,7 @@
 .ws-spec-slogan[data-placeholder="true"] { opacity: 0.55; font-weight: 400; }
 .ws-spec-slogan { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ── 版式字盘（统一细线活字盘，告别 15 个零散方框） ── */
+/* ── 版式网格（独立圆角触觉卡 + 微型结构图标） ── */
 .ws-set-group + .ws-set-group { margin-top: 20px; }
 .ws-set-label-row {
   display: flex;
@@ -307,46 +311,57 @@
 .ws-style-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--ws-hair);
-  border: 1px solid var(--ws-hair);
-  border-radius: 11px;
-  overflow: hidden;
+  gap: 8px;
 }
 .ws-set button.ws-style-tile {
-  position: relative;
   appearance: none;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
   height: 40px;
-  padding: 0 13px;
+  padding: 0 11px;
   margin: 0;
-  border: none;
-  border-radius: 0;
+  border-radius: 9px;
+  border: 1px solid var(--ws-hair);
   background: var(--ws-bg);
   color: var(--ws-ink);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   cursor: pointer;
   box-shadow: none;
-  transition: background-color 150ms var(--ws-ease), color 150ms var(--ws-ease);
+  transition: border-color 150ms var(--ws-ease), background-color 150ms var(--ws-ease), box-shadow 150ms var(--ws-ease);
 }
 .ws-set button.ws-style-tile:hover {
-  background: color-mix(in srgb, var(--ws-ui-accent) 6%, var(--ws-bg));
+  border-color: color-mix(in srgb, var(--ws-ui-accent) 45%, var(--ws-hair));
+  background: color-mix(in srgb, var(--ws-ui-accent) 5%, var(--ws-bg));
 }
 .ws-set button.ws-style-tile[aria-checked="true"] {
-  background: color-mix(in srgb, var(--ws-ui-accent) 13%, var(--ws-bg));
-  box-shadow: inset 3px 0 0 var(--ws-ui-accent);
+  border-color: var(--ws-ui-accent);
+  background: color-mix(in srgb, var(--ws-ui-accent) 10%, var(--ws-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ws-ui-accent) 32%, transparent);
 }
-.ws-set button.ws-style-tile[data-family="serif"] .ws-style-name { font-family: var(--ws-serif); font-size: 14px; }
+.ws-style-glyph {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  border-radius: 4px;
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-hair);
+  flex-shrink: 0;
+}
+.ws-style-glyph[data-tone="dark"] { background: #191B22; border-color: rgba(255, 255, 255, 0.16); }
+.ws-g-bar { display: block; width: 70%; height: 2px; border-radius: 1px; background: var(--ws-ui-accent); }
+.ws-g-line { display: block; width: 100%; height: 1.5px; border-radius: 1px; background: var(--ws-ink-3); opacity: 0.55; }
+.ws-style-glyph[data-family="serif"] .ws-g-bar { width: 52%; margin: 0 auto; }
+.ws-style-glyph[data-tone="dark"] .ws-g-bar { background: #E2C692; }
+.ws-style-glyph[data-tone="dark"] .ws-g-line { background: rgba(255, 255, 255, 0.45); }
 .ws-style-name { font-weight: 500; white-space: nowrap; }
-.ws-set button.ws-style-tile[aria-checked="true"] .ws-style-name { font-weight: 600; color: var(--ws-ui-accent); }
-.ws-style-tag { font-size: 11px; color: var(--ws-ink-3); opacity: 0.88; white-space: nowrap; }
-.theme-dark .ws-style-tag { color: var(--ws-ink-2); opacity: 0.62; }
-.ws-set button.ws-style-tile[data-tone="dark"] .ws-style-tag { color: var(--ws-ink-2); opacity: 0.86; }
-.ws-set button.ws-style-tile[aria-checked="true"] .ws-style-tag { color: var(--ws-ui-accent); opacity: 0.92; }
+.ws-set button.ws-style-tile[aria-checked="true"] .ws-style-name { font-weight: 600; color: var(--ws-ink); }
 
 /* ── 主题墨色盘（无框舒展墨池，仅激活项浮现柔和光晕与外环） ── */
 .ws-theme-grid {
