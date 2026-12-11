@@ -18,9 +18,9 @@ export function decodeImage(buffer) {
   return { width: decoded.width, height: decoded.height, data, format: meta.format }
 }
 
-export function encodeImage({ width, height, data }, format = 'png') {
+export function encodeImage({ width, height, data }, format = 'png', quality = 92) {
   return format === 'jpeg'
-    ? Buffer.from(jpeg.encode({ width, height, data }, 92).data)
+    ? Buffer.from(jpeg.encode({ width, height, data }, quality).data)
     : PNG.sync.write({ width, height, data })
 }
 

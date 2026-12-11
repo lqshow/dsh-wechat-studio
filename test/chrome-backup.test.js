@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import { createProviderStore } from '../chrome/providers.js'
-import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../chrome/backup.js'
-import { acquireJobLeaseSync, createJobOwner, disposeJobOwner, setLeaseStorage } from '../chrome/shims/job-lease.js'
-import { createZip } from '../client/zip.js'
+import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../src/backup.js'
+import { acquireJobLeaseSync, createJobOwner, disposeJobOwner, hasAnyActiveJobLeaseSync, setLeaseStorage } from '../chrome/shims/job-lease.js'
+import { createZip } from '../src/zip.js'
 
 const leaseMap = new Map()
 setLeaseStorage({ getItem: k => leaseMap.get(k) ?? null, setItem: (k, v) => leaseMap.set(k, String(v)), removeItem: k => leaseMap.delete(k), key: i => [...leaseMap.keys()][i] ?? null, get length() { return leaseMap.size } })
@@ -289,7 +289,7 @@ test('backup: restore refuses while a job holds a lease on the workspace', async
   const owner = createJobOwner()
   acquireJobLeaseSync('/workspace', 'a1', 'cover', { ownerId: owner, host: 'chrome', label: '生成封面' })
   try {
-    await assert.rejects(() => restoreWorkspaceBackup(bytes, { vfs, providerStore: providers }), /有任务正在生成，请等待完成后再恢复/)
+    await assert.rejects(() => restoreWorkspaceBackup(bytes, { vfs, providerStore: providers, isBusy: () => hasAnyActiveJobLeaseSync('/workspace') }), /有任务正在生成，请等待完成后再恢复/)
     assert.equal(await vfs.readFile('/workspace/index.json', 'utf8'), 'current')
   } finally {
     disposeJobOwner(owner)

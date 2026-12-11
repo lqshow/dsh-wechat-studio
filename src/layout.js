@@ -8,10 +8,10 @@ import { IMAGE_FRAME_STYLES, IMAGE_FRAME_STYLE_IDS, normalizeImageFrame } from '
 
 export { END_MARK_STYLES, END_MARK_STYLE_IDS, normalizeEndMark, IMAGE_FRAME_STYLES, IMAGE_FRAME_STYLE_IDS, normalizeImageFrame }
 
-export const STYLES = ['std', 'mag', 'min', 'geek', 'bold', 'neo', 'note', 'zen', 'bento', 'dark', 'muse', 'swiss', 'press', 'song', 'noir']
+export const STYLES = ['min', 'std', 'mag', 'geek', 'bold', 'neo', 'note', 'zen', 'bento', 'dark', 'muse', 'swiss', 'press', 'song', 'noir']
 export const THEMES = ['orange', 'blue', 'teal', 'ink', 'navy', 'violet', 'rose', 'amber', 'morandi', 'forest', 'petrol', 'mist', 'matcha', 'cocoa', 'dusty']
 // 显示名与 vendor/layout/layout.js 的 STYLES/THEMES 保持一致，复盘对比块用
-export const STYLE_NAMES = { std: '标准', mag: '杂志', min: '极简', geek: '极客', bold: '醒目', neo: '质感', note: '手账', zen: '雅致', bento: '卡片', dark: '暗夜', muse: '画廊', swiss: '瑞士', press: '报刊', song: '宋韵', noir: '黑金' }
+export const STYLE_NAMES = { min: '极简', std: '标准', mag: '杂志', geek: '极客', bold: '醒目', neo: '质感', note: '手账', zen: '雅致', bento: '卡片', dark: '暗夜', muse: '画廊', swiss: '瑞士', press: '报刊', song: '宋韵', noir: '黑金' }
 export const THEME_NAMES = { orange: '品牌橙', blue: '科技蓝', teal: '薄荷绿', ink: '墨黑', navy: '藏青金', violet: '葡萄紫', rose: '胭脂红', amber: '琥珀', morandi: '莫兰迪', forest: '松柏金', petrol: '孔雀青', mist: '雾霾蓝', matcha: '橄榄绿', cocoa: '可可棕', dusty: '豆沙粉', custom: '自定义' }
 
 export function resolveLayoutPreferences(settings = {}, article = {}) {
@@ -51,6 +51,7 @@ const jsonCopy = value => JSON.parse(JSON.stringify(value))
  */
 export async function renderLayout(markdown, { style, theme, color, banner, followCard = false, endMark, imageFrame, brand, studioOptions } = {}) {
   const { html, report } = engine.renderPage(String(markdown), {
+    tapCards: true,
     outro: followCard ? 'true' : 'false',
     endMark: endMark !== undefined ? normalizeEndMark(endMark, 'none') : undefined,
     imageFrame: imageFrame !== undefined ? normalizeImageFrame(imageFrame, 'default') : undefined,
@@ -69,6 +70,7 @@ export async function renderLayout(markdown, { style, theme, color, banner, foll
  */
 export async function renderWechatHtml(markdown, { style, theme, color, banner, followCard = false, endMark, imageFrame, brand, avatarUrl, name = '' } = {}) {
   return engine.renderFragment(String(markdown), {
+    tapCards: true,
     outro: followCard ? 'true' : 'false',
     endMark: endMark !== undefined ? normalizeEndMark(endMark, 'none') : undefined,
     imageFrame: imageFrame !== undefined ? normalizeImageFrame(imageFrame, 'default') : undefined,
@@ -88,7 +90,7 @@ const SVG_ATTRIBUTES = new Set([
   'xmlns', 'viewBox', 'width', 'height', 'style', 'opacity', 'x', 'y', 'rx', 'ry', 'fill', 'stroke',
   'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'font-size',
   'font-weight', 'font-family', 'text-anchor', 'cx', 'cy', 'r', 'x1', 'x2', 'y1', 'y2', 'd', 'transform',
-  'attributeName', 'values', 'keyTimes', 'calcMode', 'keySplines', 'dur', 'repeatCount', 'begin', 'from', 'to', 'type', 'by',
+  'attributeName', 'values', 'keyTimes', 'calcMode', 'keySplines', 'dur', 'repeatCount', 'begin', 'from', 'to', 'type', 'by', 'restart',
 ])
 
 export function assertSvgCardFragment(html) {
@@ -119,14 +121,14 @@ export async function renderSvgCard(card, { style = 'std', theme = 'orange', col
   const safeStyle = STYLES.includes(style) ? style : 'std'
   const customColor = normalizeHex(color)
   const safeTheme = THEMES.includes(theme) || (theme === 'custom' && customColor) ? theme : 'orange'
-  const result = engine.renderSvgCard(card.kind, card.title, card.lines, { style: safeStyle, theme: safeTheme, ...(customColor ? { customColor } : {}) })
+  const result = engine.renderSvgCard(card.kind, card.title, card.lines, { style: safeStyle, theme: safeTheme, tapCards: true, ...(customColor ? { customColor } : {}) })
   if (!String(result.html).includes('<svg')) {
     throw Object.assign(new Error(`卡片格式无法渲染：${result.warnings.join('；') || '请检查条目和分隔符'}`), { status: 422 })
   }
   return { html: assertSvgCardFragment(result.html), report: result.warnings.join('\n') }
 }
 
-const PROMPT_FENCE_LANGS = new Set(['prompt', 'promptbox', 'text', 'txt', 'plain', 'plaintext', ''])
+const PROMPT_FENCE_LANGS = new Set(['prompt', 'promptbox', 'promptmin', 'text', 'txt', 'plain', 'plaintext', ''])
 const SHELL_FENCE_LANGS = new Set(['bash', 'sh', 'shell'])
 const SHELL_LINE_RE = /^\s*(?:#|[$>]\s|(?:npm|npx|node|git|cd|ls|mkdir|rm|cp|mv|curl|wget|export|dsh|agy|pip|pip3|pyt\w*|uv|brew|docker|cat|echo|chmod|sudo|sh)\b)/i
 const UNESCAPE_MD_RE = /\\([\\`*_{}[\]()#+\-.!])/g

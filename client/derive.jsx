@@ -77,7 +77,7 @@ import {
   moveCropRect,
   resizeCropRect,
 } from './xhs-image-crop.js'
-import { createZip } from './zip.js'
+import { createZip } from '../src/zip.js'
 
 const SUB_TABS = [
   { id: 'markdown', label: 'Markdown' },

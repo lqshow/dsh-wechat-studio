@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createZip } from '../client/zip.js'
+import { createZip } from '../src/zip.js'
 import { createArticle } from '../src/article.js'
 import { createHandler, route } from '../src/host.js'
 import { PREP_EMPTY } from '../src/prep.js'

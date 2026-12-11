@@ -9,7 +9,7 @@ import { createPermissionRetry } from '../client/chrome-model-dialog-model.js'
 import { setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
 import { downloadBlob, refresh, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
-import { exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from './backup.js'
+import { exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../src/backup.js'
 import { createChromeEngine } from './engine.js'
 import { createChromeFetch } from './fetch-adapter.js'
 import { transformLayoutHtmlForChrome } from './layout-csp.js'
@@ -17,7 +17,7 @@ import { IMAGE_RESULT_ORIGINS } from './manifest.js'
 import { prepareMediaDownload, resolveMediaDownloadUrl } from './media-proxy.js'
 import { originPatternFor } from './permissions.js'
 import { CHROME_PROVIDER_PRESETS, createProviderStore } from './providers.js'
-import { holdsActiveJobLease } from './shims/job-lease.js'
+import { hasAnyActiveJobLeaseSync, holdsActiveJobLease } from './shims/job-lease.js'
 import { openStudioTab } from './studio-tab.js'
 import { waitForServiceWorkerReady } from './sw-ready.js'
 
@@ -64,12 +64,12 @@ async function boot() {
     },
     retryDeniedRequest: origin => permissionRetry.retry(origin),
     clearDeniedRequest: () => permissionRetry.clear(),
-    exportBackup: ({ includeSecrets = false } = {}) => exportWorkspaceBackup({ vfs, providerStore, includeSecrets, version: APP_VERSION }),
-    inspectBackup: async file => inspectWorkspaceBackup(await bytesOf(file)),
+    exportBackup: ({ includeSecrets = false } = {}) => exportWorkspaceBackup({ vfs, providerStore, includeSecrets, version: APP_VERSION, host: 'chrome' }),
+    inspectBackup: async file => inspectWorkspaceBackup(await bytesOf(file), { providerStore }),
     async restoreBackup(file, { allowSecrets = false } = {}) {
       restoring += 1
       try {
-        const out = await restoreWorkspaceBackup(await bytesOf(file), { vfs, providerStore, allowSecrets }) // broadcasts to other windows
+        const out = await restoreWorkspaceBackup(await bytesOf(file), { vfs, providerStore, allowSecrets, isBusy: () => hasAnyActiveJobLeaseSync('/workspace') }) // broadcasts to other windows
         engine.invalidateCaches()
         await engine.ctx.refresh()
         return out

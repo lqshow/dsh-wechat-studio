@@ -36,9 +36,9 @@ export const THEMES = {
 }
 // 15 套风格：不只换颜色，标题、强调、引用、列表、分隔线、图片的结构都不同。r 是卡片圆角
 export const STYLES = {
+  min: { name: '极简', r: 0, desc: '黑白为主、无底色、不加额外编号、左对齐', themes: ['ink', 'mist'] },
   std: { name: '标准', r: 14, desc: 'PART 大标题 + 荧光笔 + 圆角卡片', themes: ['orange', 'blue'] },
   mag: { name: '杂志', r: 2, desc: '宋体标题居中、细线、留白多', themes: ['ink', 'morandi'] },
-  min: { name: '极简', r: 0, desc: '黑白为主、无底色、不加额外编号、左对齐', themes: ['ink', 'mist'] },
   geek: { name: '极客', r: 6, desc: '等宽字标签、虚线框、终端感', themes: ['blue', 'ink'] },
   bold: { name: '醒目', r: 16, desc: '大色块标题、粗圆角、强对比', themes: ['orange', 'rose'] },
   neo: { name: '质感', r: 16, desc: '巨型数字和大引号做底纹、细线描边、柔和阴影、浅色金句卡', themes: ['orange', 'navy'] },
@@ -78,7 +78,6 @@ function strongCss(T) {
   if (NEW_ST.includes(st)) return xStrong(T)
   if (st === 'neo') return `font-weight:800;color:${INK};background:linear-gradient(100deg,${T.mark},${T.tint});padding:2px 6px;border-radius:4px;`
   if (st === 'mag') return `font-weight:700;color:${T.main};`
-  if (st === 'min') return 'font-weight:700;color:#000000;'
   if (st === 'geek') return `font-weight:700;color:${T.main};background:${T.soft};padding:1px 5px;border-radius:3px;`
   if (st === 'bold') return `font-weight:700;color:${INK};background:${T.mark};padding:2px 4px;border-radius:3px;`
   return `font-weight:700;color:${INK};background:linear-gradient(transparent 58%,${T.mark} 58%);padding:0 2px;`
@@ -106,8 +105,7 @@ function inline(s, T, notes) {
   s = re(String.raw`\[([^\]]+)\]\(<?([^)\s>]+)>?\)`).sub(link, s)
   s = esc(s)
   s = re(String.raw`\*\*(?=\S)(.+?)(?<=\S)\*\*`).sub(m => `<strong style="${strongCss(T)}">${m[1]}</strong>`, s)
-  const chip = T.st === 'min' ? INK : T.main
-  const chipCss = ART_ST.includes(T.st) ? artChip(T) : NEW_ST.includes(T.st) ? xChip(T) : `background:${chip};color:#FFFFFF;font-weight:700;padding:2px 6px;border-radius:3px;`
+  const chipCss = ART_ST.includes(T.st) ? artChip(T) : NEW_ST.includes(T.st) ? xChip(T) : `background:${T.main};color:#FFFFFF;font-weight:700;padding:2px 6px;border-radius:3px;`
   s = re(String.raw`==(?=\S)(.+?)(?<=\S)==`).sub(m => `<span style="${chipCss}">${m[1]}</span>`, s)
   s = re(String.raw`\+\+(?=\S)(.+?)(?<=\S)\+\+|&lt;u&gt;(.+?)&lt;/u&gt;`).sub(m => `<span style="${underlineCss(T)}">${m[1] || m[2]}</span>`, s)
   s = re(String.raw`~~(?=\S)(.+?)(?<=\S)~~`).sub(m => `<span style="text-decoration:line-through;color:#9CA3AF;">${m[1]}</span>`, s)
@@ -143,8 +141,8 @@ function h2Part(n, title, sub, T) {
       + subp(MUTE) + `<span style="display:inline-block;width:32px;height:1px;background:${M};margin-top:14px;"></span></section>`
   }
   if (st === 'min') {
-    return `<section style="margin:48px 0 24px;padding-bottom:10px;border-bottom:2px solid ${INK};">`
-      + `<p style="margin:0;font-size:20px;font-weight:800;color:${INK};line-height:1.45;">${title}</p>` + subp(MUTE) + '</section>'
+    return `<section style="margin:48px 0 24px;">`
+      + `<p style="margin:0;font-size:20px;font-weight:800;color:${INK};line-height:1.25;"><span style="display:inline-block;padding-bottom:2px;border-bottom:2px solid ${INK};">${title}</span></p>` + subp(MUTE) + '</section>'
   }
   if (st === 'geek') {
     return `<section style="margin:46px 0 24px;padding-bottom:12px;border-bottom:1.5px dashed ${T.line};">`
@@ -220,8 +218,31 @@ function promptBox(lines, title, T) {
   return `<section style="margin:26px 0;border:1px solid ${BORDER};border-radius:${T.r}px;background:#F8FAFC;overflow:hidden;">`
     + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${BORDER};background:#FFFFFF;">`
     + `<span style="display:inline-block;background:${INK};color:#FFFFFF;font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;border-radius:20px;font-family:${MONO};">PROMPT</span>`
-    + `<span style="font-size:12px;color:${MUTE};">${esc(title || '提示词')} · 上下滑动查看 ↕</span></section>`
-    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${body.join('')}</section></section>`
+    + `<span style="font-size:12px;color:${MUTE};">${esc(title || '提示词')} · ↑↓ 上下滚动</span></section>`
+    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${T.line} transparent;">${body.join('')}</section></section>`
+}
+
+/** 极简虚线提示词：标题和滚动提示在框外，虚线框颜色随当前配色变化 */
+function promptMinBox(lines, title, T) {
+  const isDark = T.st === 'dark'
+  const isNoir = T.st === 'noir'
+  const titleCol = isNoir ? '#FAF7F2' : isDark ? '#F3F4F6' : INK
+  const hintCol = isNoir ? NOIR_MUTE : isDark ? '#6B7685' : MUTE
+  const borderCol = isNoir ? NOIR_GOLD_SOFT : T.line
+  const bgCol = isNoir ? NOIR_PANEL : isDark ? DK_PANEL : 'transparent'
+  const textCol = isNoir ? NOIR_BODY : isDark ? '#C5CCD6' : '#2B2B2B'
+  const tagCol = isNoir ? NOIR_GOLD : isDark ? T.line : T.main
+  const mark = t => re('(【[^】]+】)').sub(m => `<strong style="color:${tagCol};">${m[1]}</strong>`, t)
+  const body = lines.map(l => {
+    const raw = esc(l)
+    if (!raw.trim()) return '<p style="margin:0;height:10px;line-height:10px;">&nbsp;</p>'
+    return `<p style="margin:0;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.85;color:${textCol};">${mark(raw)}</p>`
+  })
+  return `<section style="margin:26px 0;">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;">`
+    + `<span style="font-size:15px;font-weight:700;color:${titleCol};">${esc(title || '提示词')}</span>`
+    + `<span style="font-size:12px;color:${hintCol};">↑↓ 上下滚动</span></section>`
+    + `<section style="border:1.5px dashed ${borderCol};border-radius:10px;background:${bgCol};max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${borderCol} transparent;">${body.join('')}</section></section>`
 }
 
 /** 虚线滑动卡：长提示词 / 长图 */
@@ -235,7 +256,7 @@ function dashedBox(title, icon, inner, T, height = 320) {
     + `<span style="flex-shrink:0;display:inline-block;width:30px;height:30px;border:1px solid ${T.tint};background:#FFFFFF;border-radius:8px;padding-top:6px;box-sizing:border-box;margin-right:10px;">${ic}</span>`
     + `<span style="flex:1;font-size:15px;font-weight:700;color:#374151;">${esc(title)}</span>`
     + `<span style="font-size:12px;color:${T.main};">↕ 滑动</span></section>`
-    + `<section style="max-height:${height}px;overflow-y:auto;padding:16px 18px;">${inner}</section></section>`
+    + `<section style="max-height:${height}px;overflow-y:auto;padding:16px 18px;scrollbar-width:thin;scrollbar-color:${T.line} transparent;">${inner}</section></section>`
 }
 
 function quote(textHtml, T) {
@@ -330,14 +351,14 @@ function image(src, alt, T, imageFrame = 'default') {
     return renderImageFrameHtml({ frame: imageFrame, src, alt, theme: T, captionHtml: note => caption(esc(note), T, 10, 0) })
   }
   const fr = {
-    mag: 'border-radius:0;', min: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);',
+    mag: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);',
     muse: 'border-radius:0;padding:8px;background:#FFFFFF;border:1px solid #E6E3DC;box-sizing:border-box;',
     swiss: 'border-radius:0;border:1px solid #111111;box-sizing:border-box;',
     press: 'border-radius:0;padding:5px;background:#FFFFFF;border:1px solid #D6D0C4;box-sizing:border-box;',
     song: 'border-radius:0;padding:7px;background:#FFFFFF;border:1px solid #DDD5C1;box-sizing:border-box;',
     noir: 'border-radius:4px;padding:5px;background:#1A1816;border:1px solid #2E2B26;box-sizing:border-box;',
   }[T.st] ?? 'border-radius:8px;'
-  if (T.st === 'neo') {
+  if (T.st === 'neo' || T.st === 'min') {
     const cap = alt && !isPlainAlt(alt) ? caption(esc(alt), T, 14, 0) : ''
     return `<section style="margin:26px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:100%;max-width:100%;vertical-align:top;border-radius:14px;box-shadow:0 12px 32px rgba(17,24,39,0.10);"/>${cap}</section>`
   }
@@ -349,7 +370,7 @@ function image(src, alt, T, imageFrame = 'default') {
 function gallery({ label, items }, T) {
   const total = items.length
   const slideW = total === 1 ? '100%' : '86%'
-  const imgR = { mag: '0', min: '0', neo: '8px', bold: '10px', muse: '0', swiss: '0', press: '0', song: '0', noir: '4px' }[T.st] ?? '4px'
+  const imgR = { mag: '0', min: '8px', neo: '8px', bold: '10px', muse: '0', swiss: '0', press: '0', song: '0', noir: '4px' }[T.st] ?? '4px'
   const { badgeBg, badgeText, countColor, dotActive, dotIdle } = galleryColors(T.st, T)
   const badgeFont = ['zen', 'muse', 'press', 'song', 'noir'].includes(T.st) ? `font-family:${SERIF_CN};` : ''
   const head = `<section style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;">`
@@ -587,7 +608,7 @@ function xChip(T) {
 function underlineCss(T) {
   const st = T.st, M = T.main
   return {
-    mag: `border-bottom:1px solid ${M};padding-bottom:3px;`, min: `border-bottom:2px solid ${INK};padding-bottom:1px;`,
+    mag: `border-bottom:1px solid ${M};padding-bottom:3px;`,
     geek: `border-bottom:2px dashed ${M};padding-bottom:2px;`, bold: `border-bottom:3px solid ${M};padding-bottom:1px;`,
     neo: `border-bottom:2px solid ${T.line};padding-bottom:2px;`, note: `border-bottom:2px dashed ${M};padding-bottom:2px;`,
     zen: `border-bottom:1px solid ${M};padding-bottom:3px;`, bento: `border-bottom:2px solid ${M};padding-bottom:1px;`,
@@ -704,30 +725,30 @@ function xCallout(kind, textHtml, T) {
 }
 
 function xPrompt(body, title, T) {
-  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · 上下滑动查看 ↕`
+  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · ↑↓ 上下滚动`
   const p = (col, lh) => body.map(b => `<p style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:${lh};color:${col};font-family:${MONO};">${b}</p>`).join('')
   if (st === 'note') {
     return `<section style="margin:28px 0;border:1.5px solid ${L};border-radius:6px;background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1.5px dashed ${L};">`
       + `<span style="display:inline-block;background:${T.mark};color:#1F1F1F;font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;transform:rotate(-2deg);font-family:${MONO};">PROMPT</span>`
-      + `<span style="font-size:12px;color:#A8A29E;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#5B5A57', '1.9')}</section></section>`
+      + `<span style="font-size:12px;color:#A8A29E;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#5B5A57', '1.9')}</section></section>`
   }
   if (st === 'zen') {
     return `<section style="margin:30px 0;border:1px solid ${L};padding:4px;"><section style="border:1px solid ${T.tint};background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${T.tint};">`
       + `<span style="font-size:13px;font-weight:700;letter-spacing:4px;color:${T.main};font-family:${SERIF_CN};">PROMPT</span><span style="font-size:12px;color:#A8A29E;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:16px 18px;">${p('#5B5A57', '2')}</section></section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:16px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#5B5A57', '2')}</section></section></section>`
   }
   if (st === 'bento') {
     return `<section style="margin:26px 0;border-radius:20px;background:#F5F5F7;overflow:hidden;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px 0;">`
       + `<span style="display:inline-block;background:#1D1D1F;color:#FFFFFF;font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;border-radius:20px;font-family:${MONO};">PROMPT</span>`
-      + `<span style="font-size:12px;color:#86868B;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px 18px;">${p('#515154', '1.85')}</section></section>`
+      + `<span style="font-size:12px;color:#86868B;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#515154', '1.85')}</section></section>`
   }
   return `<section style="margin:26px 0;border:1px solid ${DK_BORDER};border-radius:14px;background:${DK_PANEL};overflow:hidden;">`
     + `<section style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${DK_BORDER};background:#1A2029;">`
     + `<span style="display:inline-block;background:${L};color:${DK_BG};font-size:12px;font-weight:800;letter-spacing:1px;padding:4px 12px;border-radius:20px;font-family:${MONO};">PROMPT</span>`
-    + `<span style="font-size:12px;color:#6B7685;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#9FB0C3', '1.85')}</section></section>`
+    + `<span style="font-size:12px;color:#6B7685;">${lab}</span></section><section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#9FB0C3', '1.85')}</section></section>`
 }
 
 function xHr(T) {
@@ -1038,28 +1059,28 @@ function artCallout(kind, textHtml, T) {
 }
 
 function artPrompt(body, title, T) {
-  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · 上下滑动查看 ↕`
+  const st = T.st, L = T.line, lab = `${esc(title || '提示词')} · ↑↓ 上下滚动`
   const p = (col, lh) => body.map(b => `<p style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:${lh};color:${col};font-family:${MONO};">${b}</p>`).join('')
   if (st === 'muse') {
     return `<section style="margin:28px 0;border:1px solid #DCD8CE;background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid #ECEAE4;background:#F8F6F1;">`
       + `<span style="font-family:${SERIF};font-size:11.5px;font-weight:700;letter-spacing:3px;color:${T.main};">PROMPT</span>`
       + `<span style="font-size:12px;color:#66625B;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3A3835', '1.9')}</section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#3A3835', '1.9')}</section></section>`
   }
   if (st === 'swiss') {
     return `<section style="margin:28px 0;border:1.5px solid #111111;background:#FFFFFF;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:#111111;color:#FFFFFF;">`
       + `<span style="font-family:${MONO};font-size:11.5px;font-weight:800;letter-spacing:2px;">PROMPT</span>`
       + `<span style="font-size:11.5px;color:#A1A1AA;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#27272A', '1.85')}</section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#27272A', '1.85')}</section></section>`
   }
   if (st === 'press') {
     return `<section style="margin:28px 0;border-top:2px solid #1C1917;border-bottom:2px solid #1C1917;background:#F4EFE4;">`
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid #D6D0C4;">`
       + `<span style="font-family:${SERIF};font-size:12px;font-weight:700;letter-spacing:2.5px;color:${T.main};">PROMPT</span>`
       + `<span style="font-size:12px;color:#67605A;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3C3834', '1.9')}</section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#3C3834', '1.9')}</section></section>`
   }
   if (st === 'song') {
     return `<section style="margin:30px 0;padding:4px;border:1px solid ${L};background:#FAF7F0;">`
@@ -1067,13 +1088,13 @@ function artPrompt(body, title, T) {
       + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid #E5DEC9;">`
       + `<span style="font-family:${SERIF_CN};font-size:12.5px;font-weight:700;letter-spacing:2.5px;color:${T.main};">提示词</span>`
       + `<span style="font-size:12px;color:#5C5449;">${lab}</span></section>`
-      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#3C3731', '1.95')}</section></section></section>`
+      + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${L} transparent;">${p('#3C3731', '1.95')}</section></section></section>`
   }
   return `<section style="margin:28px 0;border:1px solid ${NOIR_BORDER};border-radius:4px;background:${NOIR_PANEL};overflow:hidden;">`
     + `<section style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;border-bottom:1px solid ${NOIR_BORDER};background:#1F1C19;">`
     + `<span style="font-family:${MONO};font-size:11.5px;font-weight:700;letter-spacing:2px;color:${NOIR_GOLD};">PROMPT</span>`
     + `<span style="font-size:12px;color:${NOIR_MUTE};">${lab}</span></section>`
-    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;">${p('#C4BDB3', '1.85')}</section></section>`
+    + `<section style="max-height:320px;overflow-y:auto;padding:14px 18px;scrollbar-width:thin;scrollbar-color:${NOIR_GOLD_SOFT} transparent;">${p('#C4BDB3', '1.85')}</section></section>`
 }
 
 function artCaption(textHtml, T, top, bottom) {
@@ -1253,7 +1274,7 @@ export function plainMd(md) {
     if (m && !fence) { fence = true; lang = m[2].toLowerCase(); buf = []; continue }
     if (fence && (s.startsWith('```') || s.startsWith('~~~'))) {
       fence = false
-      if (['prompt', 'promptbox', 'text', ''].includes(lang)) out.push(...buf.filter(x => strip(x)).map(x => '> ' + x))
+      if (['prompt', 'promptbox', 'promptmin', 'text', ''].includes(lang)) out.push(...buf.filter(x => strip(x)).map(x => '> ' + x))
       continue
     }
     if (fence) { buf.push(ln); continue }
@@ -1510,27 +1531,6 @@ function svgTimeline(title, lines, T) {
   return sFrame(title, o.join(''), y2 + 24, T)
 }
 
-function svgBreakdown(title, lines, T) {
-  const [rows, quote] = sSplit(lines)
-  const lw = max(rows.map(r => stw(r[0][0], 20))) + 30, tx = 40 + lw + 18, tmax = SW - 40 - tx
-  const o = []
-  let y = 112, t = 0.5
-  for (const [cells, hl] of rows) {
-    const tl = swrap(cells.length > 1 ? cells[1] : '', 22, tmax), h = tl.length * 36
-    o.push(sFade(`<rect x="40" y="${sR(y - 2)}" width="${sR(lw)}" height="36" rx="18" fill="${hl ? T.main : T.tint}"/>`
-      + sText(40 + lw / 2, y + 23, cells[0], 20, hl ? '#FFFFFF' : T.main, 800, 'middle'), t, 0, 0))
-    tl.forEach((ln, j) => {
-      const ly = y + j * 36, w = stw(ln, 22) + 12, ts = t + 0.35 + j * 0.25
-      o.push(`<g opacity="0">${sIn(t + 0.15, 0.2)}`
-        + `<rect x="${sR(tx - 6)}" y="${sR(ly + 1)}" width="0" height="32" rx="6" fill="${hl ? T.main : T.tint}">${sGrow('width', 0, sR(w), ts, 0.35)}</rect>`
-        + `<text x="${sR(tx)}" y="${sR(ly + 25)}" font-size="22" font-weight="${hl ? 700 : 400}" fill="#9CA3AF">${sA('fill', ['#9CA3AF', '#9CA3AF', hl ? '#FFFFFF' : INK, hl ? '#FFFFFF' : INK], [0, ts + 0.2, ts + 0.35, SD])}${esc(ln)}</text></g>`)
-    })
-    y += Math.max(h, 36) + 20; t += 0.35 + tl.length * 0.25 + 0.15
-  }
-  const [f, y2] = sFooter(quote, y, t + 0.2, T); o.push(f)
-  return sFrame(title, o.join(''), y2 + 24, T)
-}
-
 function svgCompare(title, lines, T) {
   const [rows, quote] = sSplit(lines)
   const headCells = ix(ix(rows, 0), 0).slice(0, 2)
@@ -1649,17 +1649,297 @@ function svgPhone(title, lines, T) {
   return sFrame(title, o.join(''), py + ph + 30, T)
 }
 
+// ---------------- 轻点交互卡（柱状、步骤、时间线、对比、概念、手机） ----------------
+// 只靠 begin="click"：事件落在动画的父元素上，所以不需要 id。入场只播一次、不循环，之后的状态由读者点出来。
+// 入口传 tapCards: true 才启用；默认仍走上面与上游 layout.py 逐字节一致的循环卡（layout-golden 测试靠它对照）。
+let TAP = false
+const SP = '0.2 0.8 0.2 1'
+const oIn = (t, d = 0.35) => `<animate attributeName="opacity" from="0" to="1" begin="${sR(t)}s" dur="${d}s" fill="freeze"/>`
+const oFade = (inner, t, dx = 0, dy = 14) => `<g opacity="0">${oIn(t)}<animateTransform attributeName="transform" type="translate" values="${dx} ${dy};0 0" keyTimes="0;1" calcMode="spline" keySplines="${SP}" begin="${sR(t)}s" dur="0.5s" fill="freeze"/>${inner}</g>`
+const oGrow = (attr, a, b, t, d = 0.5) => `<animate attributeName="${attr}" values="${a};${b}" keyTimes="0;1" calcMode="spline" keySplines="${SP}" begin="${sR(t)}s" dur="${d}s" fill="freeze"/>`
+// 透明点击区：opacity 为 0 仍然接收点击，放在组的最上层
+const sHit = (x, y, w, h) => `<rect x="${sR(x)}" y="${sR(y)}" width="${sR(w)}" height="${sR(h)}" fill="#FFFFFF" opacity="0"/>`
+const sPulse = (cx, cy, r, col) => `<circle cx="${sR(cx)}" cy="${sR(cy)}" r="${r}" fill="none" stroke="${col}" stroke-width="2">`
+  + `<animate attributeName="r" values="${r};${r + 13}" dur="1.8s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.7;0" dur="1.8s" repeatCount="indefinite"/></circle>`
+const sTick = (cx, cy, col, w = 2.8, extra = '') => `<path d="M${sR(cx - 8)} ${sR(cy)}l6 6l10 -12" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"${extra}/>`
+// 盖板：轻点（或到 auto 秒还没人点）淡出并移出画面，露出下面一层。restart="never" 保证只走一次，
+// 读者不点也能看到全部内容，静态截图取末尾一帧也是完整的
+const sCover = (inner, auto) => `<g><animate attributeName="opacity" from="1" to="0" begin="click;${sR(auto)}s" dur="0.3s" fill="freeze" restart="never"/>`
+  + `<animateTransform attributeName="transform" type="translate" from="0 -3000" to="0 -3000" begin="click+0.3s;${sR(auto + 0.3)}s" dur="0.1s" fill="freeze" restart="never"/>${inner}</g>`
+const sBg = T => ({ mag: '#FFFFFF', min: '#FFFFFF', neo: '#FFFFFF', bold: T.tint, dark: '#151A21' })[get(T, 'st', 'std')] ?? T.soft
+
+/** 右上角「轻点 xx」提示胶囊；标题太长会撞上时不画 */
+function sHint(label, title, T) {
+  const w = stw(label, 18) + 54, x = SW - 36 - w
+  if (Math.max(84 + stw(title, 24), 58 + stw(title, 27)) > x - 30) return ''
+  return `<rect x="${x}" y="35" width="${w}" height="38" rx="19" fill="#FFFFFF" stroke="${T.line}" stroke-width="1.5"/>`
+    + `<circle cx="${x + 22}" cy="54" r="5" fill="${T.main}"/>` + sPulse(x + 22, 54, 5, T.main) + sText(x + 38, 60.5, label, 18, INK, 700)
+}
+
+function oFooter(quote, y, t, T) {
+  if (!quote) return ['', y]
+  const w = Math.min(stw(quote, 24), 640), x0 = (SW - w) / 2
+  return [oFade(sText(SW / 2, y + 30, quote, 24, INK, 800, 'middle'), t, 0, 10)
+    + `<line x1="${sR(x0)}" y1="${sR(y + 44)}" x2="${sR(x0 + w)}" y2="${sR(y + 44)}" stroke="${T.main}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${sR(w + 6)}" stroke-dashoffset="${sR(w + 6)}">${oGrow('stroke-dashoffset', sR(w + 6), 0, t + 0.3, 0.6)}</line>`, y + 80]
+}
+
+/** 柱状：轻点一条，变色并弹出它占最高值的多少，3 秒后收回，可反复点 */
+function tapBars(title, lines, T) {
+  const [rows, quote] = sSplit(lines)
+  const vals = rows.map(r => float(re(String.raw`[^\d.]`).sub('', ix(r[0], 1)) || '0'))
+  const vmax = max(vals) || 1
+  let hls = rows.map(([, hl]) => hl)
+  if (!hls.some(Boolean)) hls = vals.map(v => v === vmax)
+  const X0 = 40, WID = SW - 80, o = [sHint('轻点柱子', title, T)], tap = []
+  let y = 118, t = 0.3
+  rows.forEach(([cells], i) => {
+    const v = vals[i], w = Math.max(14, WID * v / vmax), txt = cells.length > 2 && cells[2] ? cells[2] : cells[1]
+    const bar = (col, grow = '') => `<rect x="${X0}" y="${y + 38}" width="${grow ? 0 : sR(w)}" height="14" rx="7" fill="${col}">${grow}</rect>`
+    o.push(oFade(sText(X0, y + 22, cells[0], 22, INK, 600) + sText(X0 + WID, y + 24, txt, 26, hls[i] ? T.main : INK, 800, 'end'), t, 0, 8),
+      `<rect x="${X0}" y="${y + 38}" width="${WID}" height="14" rx="7" fill="${T.tint}"/>`,
+      bar(hls[i] ? T.main : T.line, oGrow('width', 0, sR(w), t + 0.1, 0.9)))
+    const tip = v === vmax ? '最高值' : `是最高值的 ${Math.round(v / vmax * 100)}%`
+    const tw = stw(tip, 16) + 32, tx = Math.max(X0 + stw(cells[0], 22) + 12, X0 + WID - stw(txt, 26) - 16 - tw)
+    tap.push(`<g opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.07;0.88;1" begin="click" dur="3.4s"/>` + bar(hls[i] ? INK : T.main)
+      + `<g><animateTransform attributeName="transform" type="translate" values="0 8;0 0" keyTimes="0;1" calcMode="spline" keySplines="${SP}" begin="click" dur="0.4s" fill="freeze"/>`
+      + `<rect x="${sR(tx)}" y="${y}" width="${sR(tw)}" height="32" rx="16" fill="${INK}"/>` + sText(tx + tw / 2, y + 22, tip, 16, '#FFFFFF', 700, 'middle')
+      + sHit(X0, y - 6, WID, 70) + '</g></g>')
+    y += 84; t += 0.15
+  })
+  const [f, y2] = oFooter(quote, y - 4, t + 0.6, T)
+  return sFrame(title, o.join('') + f + tap.join(''), y2 + 20, T)
+}
+
+/** 步骤：做完一步轻点一步，序号填色、对勾画出、连线往下长 */
+function tapSteps(title, lines, T) {
+  const [rows, quote] = sSplit(lines)
+  const X0 = 40, WID = SW - 80, rx = X0 + 26, px = X0 + 66, pw = WID - 66, o = [sHint('轻点打勾', title, T)], tap = []
+  let y = 108
+  const geo = rows.map(([cells]) => {
+    const tl = swrap(cells[0], 24, pw - 110), sl = cells.length > 1 && cells[1] ? swrap(cells[1], 19, pw - 110) : []
+    const h = 36 + tl.length * 32 + sl.length * 28 + (sl.length ? 6 : 0), g = { tl, sl, h, y, cy: y + h / 2 }
+    y += h + 14
+    return g
+  })
+  if (geo.length > 1) {
+    const L = sR(geo.at(-1).cy - geo[0].cy)
+    o.push(`<line x1="${rx}" y1="${sR(geo[0].cy)}" x2="${rx}" y2="${sR(geo.at(-1).cy)}" stroke="${T.tint}" stroke-width="4" stroke-dasharray="${L}" stroke-dashoffset="${L}">${oGrow('stroke-dashoffset', L, 0, 0.3, 0.9)}</line>`)
+  }
+  geo.forEach((g, i) => {
+    const panel = attrs => `<rect x="${px}" y="${sR(g.y)}" width="${pw}" height="${sR(g.h)}" rx="18" ${attrs}/>`
+    const num = fill => sText(rx, g.cy + 8, String(i + 1), 22, fill, 800, 'middle')
+    let inner = panel(`fill="#FFFFFF" stroke="${T.tint}" stroke-width="1.5"`) + `<circle cx="${rx}" cy="${sR(g.cy)}" r="22" fill="#FFFFFF" stroke="${T.line}" stroke-width="2"/>` + num(T.main)
+    let ty = g.y + 18 + 26
+    for (const ln of g.tl) { inner += sText(px + 26, ty, ln, 24, INK, 800); ty += 32 }
+    ty += 4
+    for (const ln of g.sl) { inner += sText(px + 26, ty, ln, 19, GRAY); ty += 28 }
+    inner += `<circle cx="${px + pw - 40}" cy="${sR(g.cy)}" r="16" fill="none" stroke="${T.line}" stroke-width="2"/>`
+    o.push(oFade(inner, 0.2 + i * 0.15, 0, 20))
+    // stroke-dashoffset 会被子元素继承，所以把动画挂在组上，点组里的任何地方都能触发
+    const done = `<g stroke-dashoffset="26"><animate attributeName="stroke-dashoffset" from="26" to="0" begin="click+0.1s" dur="0.35s" fill="freeze"/>`
+      + panel(`fill="none" stroke="${T.main}" stroke-width="2.5"`) + `<circle cx="${rx}" cy="${sR(g.cy)}" r="23" fill="${T.main}"/>` + num('#FFFFFF')
+      + `<circle cx="${px + pw - 40}" cy="${sR(g.cy)}" r="17" fill="${T.main}"/>` + sTick(px + pw - 41, g.cy, '#FFFFFF', 3, ' stroke-dasharray="26"')
+      + sHit(X0, g.y - 6, WID, g.h + 12) + '</g>'
+    const next = geo[i + 1], L = next ? sR(next.cy - g.cy - 44) : 0
+    const seg = next ? `<g stroke-dashoffset="${L}"><animate attributeName="stroke-dashoffset" from="${L}" to="0" begin="click+0.3s" dur="0.5s" fill="freeze"/>`
+      + `<line x1="${rx}" y1="${sR(g.cy + 22)}" x2="${rx}" y2="${sR(next.cy - 22)}" stroke="${T.main}" stroke-width="4" stroke-dasharray="${L}"/>${done}</g>` : done
+    tap.push(`<g opacity="0"><animate attributeName="opacity" from="0" to="1" begin="click" dur="0.25s" fill="freeze"/>${seg}</g>`)
+  })
+  const [f, y2] = oFooter(quote, y + 4, 0.9 + geo.length * 0.15, T)
+  return sFrame(title, o.join('') + f + tap.join(''), y2 + 24, T)
+}
+
+/** 时间线：一次只讲一个节点，轻点卡片进度线往前一段、下方大字换成下一件事 */
+function tapTimeline(title, lines, T) {
+  let [rows, quote] = sSplit(lines)
+  rows = rows.slice(0, 6)
+  const n = rows.length, xa = 90, xb = SW - 90, xs = range(n).map(i => xa + (xb - xa) * i / Math.max(n - 1, 1)), ly = 172, bg = sBg(T)
+  const wl = rows.map(([c]) => swrap(c.length > 1 ? c[1] : '', 34, SW - 80 - 72 - 150)), maxl = Math.max(1, ...wl.map(w => w.length))
+  const py = ly + 44, ph = Math.max(190, 126 + maxl * 46)
+  const [f, y2] = oFooter(quote, py + ph + 6, 0.8, T), H = y2 + 24
+  const stage = i => `<rect x="42" y="${py + 2}" width="${SW - 84}" height="${ph - 4}" rx="24" fill="#FFFFFF"/>`
+    + sText(SW - 74, py + ph - 36, String(i + 1).padStart(2, '0'), 130, T.tint, 800, 'end')
+    + sText(76, py + 52, `${rows[i][0][0]} · ${i + 1} / ${n}`, 18, T.main, 700)
+    + wl[i].map((ln, j) => sText(76, py + 112 + j * 46, ln, 34, INK, 800)).join('')
+  const node = x => `<circle cx="${sR(x)}" cy="${ly}" r="11" fill="${T.main}"/>`
+  // 下层盖板的呼吸圈会长到 r=24，先用底色圆盖掉，再画未到达的空心节点
+  const pend = x => `<circle cx="${sR(x)}" cy="${ly}" r="26" fill="${bg}"/><line x1="${sR(x - 28)}" y1="${ly}" x2="${sR(Math.min(x + 28, xb))}" y2="${ly}" stroke="${T.tint}" stroke-width="6"/>`
+    + `<circle cx="${sR(x)}" cy="${ly}" r="10" fill="#FFFFFF" stroke="${T.line}" stroke-width="2"/>`
+  const o = [sHint('轻点下一步', title, T), ...rows.map(([c], i) => sText(xs[i], ly - 28, c[0], 19, GRAY, 700, 'middle')),
+    `<line x1="${xa}" y1="${ly}" x2="${xb}" y2="${ly}" stroke="${T.main}" stroke-width="4" stroke-linecap="round"/>`, ...xs.map(node), sPulse(xs[n - 1], ly, 11, T.main),
+    `<rect x="40" y="${py}" width="${SW - 80}" height="${ph}" rx="26" fill="#FFFFFF" stroke="${T.tint}" stroke-width="1.5"/>`, stage(n - 1), f]
+  for (let k = n - 2; k >= 0; k--) {
+    o.push(sCover(`<line x1="${sR(xs[k])}" y1="${ly}" x2="${xb}" y2="${ly}" stroke="${T.tint}" stroke-width="6" stroke-linecap="round"/>` + node(xs[k]) + sPulse(xs[k], ly, 11, T.main)
+      + xs.slice(k + 1).map(pend).join('') + stage(k) + sHit(0, 0, SW, H), 2.4 + k * 2.2))
+  }
+  return sFrame(title, o.join(''), H, T)
+}
+
+function svgBreakdown(title, lines, T) {
+  const [rows, quote] = sSplit(lines)
+  const lw = max(rows.map(r => stw(r[0][0], 20))) + 30, tx = 40 + lw + 18, tmax = SW - 40 - tx
+  const o = []
+  let y = 112, t = 0.5
+  for (const [cells, hl] of rows) {
+    const tl = swrap(cells.length > 1 ? cells[1] : '', 22, tmax), h = tl.length * 36
+    o.push(sFade(`<rect x="40" y="${sR(y - 2)}" width="${sR(lw)}" height="36" rx="18" fill="${hl ? T.main : T.tint}"/>`
+      + sText(40 + lw / 2, y + 23, cells[0], 20, hl ? '#FFFFFF' : T.main, 800, 'middle'), t, 0, 0))
+    tl.forEach((ln, j) => {
+      const ly = y + j * 36, w = stw(ln, 22) + 12, ts = t + 0.35 + j * 0.25
+      o.push(`<g opacity="0">${sIn(t + 0.15, 0.2)}`
+        + `<rect x="${sR(tx - 6)}" y="${sR(ly + 1)}" width="0" height="32" rx="6" fill="${hl ? T.main : T.tint}">${sGrow('width', 0, sR(w), ts, 0.35)}</rect>`
+        + `<text x="${sR(tx)}" y="${sR(ly + 25)}" font-size="22" font-weight="${hl ? 700 : 400}" fill="#9CA3AF">${sA('fill', ['#9CA3AF', '#9CA3AF', hl ? '#FFFFFF' : INK, hl ? '#FFFFFF' : INK], [0, ts + 0.2, ts + 0.35, SD])}${esc(ln)}</text></g>`)
+    })
+    y += Math.max(h, 36) + 20; t += 0.35 + tl.length * 0.25 + 0.15
+  }
+  const [f, y2] = sFooter(quote, y, t + 0.2, T); o.push(f)
+  return sFrame(title, o.join(''), y2 + 24, T)
+}
+
+/** 对比：每行先给「以前」，轻点后像翻牌一样收起，露出「现在」；没人点也会按顺序自己翻 */
+function tapCompare(title, lines, T) {
+  const [rows, quote] = sSplit(lines)
+  const headCells = ix(ix(rows, 0), 0).slice(0, 2)
+  if (headCells.length !== 2) throw new PyError('ValueError', 'not enough values to unpack (expected 2)')
+  const [lt, rt] = headCells, items = rows.slice(1)
+  const X0 = 40, WID = SW - 80, tw_ = WID - 82 - Math.max(stw(lt, 16), stw(rt, 16)) - 76
+  const o = [sHint('轻点翻面', title, T)]
+  let y = 108
+  items.forEach(([c], i) => {
+    const a = swrap(c[0], 24, tw_), b = swrap(c.length > 1 ? c[1] : '', 24, tw_), h = Math.max(a.length, b.length) * 32 + 50, cy = sR(y + h / 2)
+    // 行内坐标以行的中线为 0，翻牌才能朝中线收起
+    const txt = (ls, fill, w) => ls.map((ln, j) => sText(X0 + 82, 8 - (ls.length - 1) * 16 + j * 32, ln, 24, fill, w)).join('')
+    const box = attrs => `<rect x="${X0}" y="${sR(-h / 2)}" width="${WID}" height="${sR(h)}" rx="20" ${attrs}/>`
+    const after = box(`fill="${T.main}"`) + `<circle cx="${X0 + 46}" cy="0" r="17" fill="#FFFFFF"/>` + sTick(X0 + 45, 0, T.main)
+      + txt(b, '#FFFFFF', 700) + sText(X0 + WID - 24, 6, rt, 16, '#FFFFFF', 700, 'end')
+    const before = box(`fill="#FFFFFF" stroke="${T.tint}" stroke-width="1.5"`) + `<circle cx="${X0 + 46}" cy="0" r="17" fill="#F3F4F6"/>`
+      + `<path d="M${X0 + 40} -6l12 12M${X0 + 52} -6l-12 12" fill="none" stroke="${GRAY}" stroke-width="2.6" stroke-linecap="round"/>`
+      + txt(a, BODY, 600) + sText(X0 + WID - 62, 6, lt, 16, GRAY, 400, 'end')
+      + `<circle cx="${X0 + WID - 34}" cy="0" r="13" fill="${T.tint}"/><path d="M${X0 + WID - 39} -3l5 6l5 -6" fill="none" stroke="${T.main}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
+      + (i === 0 ? sPulse(X0 + WID - 34, 0, 13, T.main) : '')
+    const t = 0.2 + i * 0.12
+    o.push(`<g transform="translate(0 ${cy})" opacity="0">${oIn(t)}<animateTransform attributeName="transform" type="translate" values="48 ${cy};0 ${cy}" keyTimes="0;1" calcMode="spline" keySplines="${SP}" begin="${sR(t)}s" dur="0.6s" fill="freeze"/>${after}`
+      + `<g><animateTransform attributeName="transform" type="scale" values="1 1;1 0" keyTimes="0;1" calcMode="spline" keySplines="0.6 0 0.8 0.4" begin="click;${sR(3 + i * 1.8)}s" dur="0.32s" fill="freeze" restart="never"/>${before}</g></g>`)
+    y += h + 14
+  })
+  const [f, y2] = oFooter(quote, y + 2, 0.9 + items.length * 0.12, T)
+  return sFrame(title, o.join('') + f, y2 + 24, T)
+}
+
+/** 概念对比：灰色虚线是「以前」，主题色实线是「现在」，线上有个光点一直在跑；轻点节点，涟漪散开、文字被荧光笔标亮 */
+function tapConcept(title, lines, T) {
+  const [rows, quote] = sSplit(lines.filter(l => !strip(l).startsWith('!')))
+  const notes = lines.filter(l => strip(l).startsWith('!')).map(l => strip(strip(l).slice(1)))
+  const lead = rows.filter(r => r[0].length === 1).map(r => r[0][0]), tracks = rows.filter(r => r[0].length > 1).slice(0, 2)
+  const [old, nw] = tracks.length === 2 ? [...tracks, null].slice(0, 2) : [null, ix(tracks, 0)]
+  const M = T.main, o = [sHint('轻点节点', title, T)], tap = []
+  let y = 104, t = 0.3
+  for (const ld of lead.slice(0, 1)) {
+    for (const ln of swrap(ld, 26, SW - 80)) {
+      y += 36; o.push(oFade(sText(40, y, ln, 26, INK, 800), t, 0, 10))
+    }
+    y += 14; t += 0.3
+  }
+  const lw = Math.min(230, max([old, nw].filter(Boolean).map(tr => stw(tr[0][0], 21))) + 34), xa = 40 + lw + 34, xb = SW - 70
+  const track = (tr, y, t, live) => {
+    const cells = tr[0], nodes = cells.slice(1, 5), n = nodes.length, col = live ? M : '#B6BCC6'
+    const xs = range(n).map(i => xa + (xb - xa) * (i + 0.5) / n), span = (xb - xa) / n, dur = live ? 0.35 * n + 0.2 : 0.4
+    const out = [oFade(`<rect x="40" y="${sR(y - 19)}" width="${sR(lw)}" height="38" rx="19" fill="${live ? M : '#E5E7EB'}"/>`
+      + sText(40 + lw / 2, y + 7, cells[0], 21, live ? '#FFFFFF' : GRAY, 800, 'middle'), t, -12, 0)]
+    const dash = live ? '' : ' stroke-dasharray="3 9"'
+    out.push(`<g opacity="0">${oIn(t + 0.15, 0.05)}<line x1="${sR(xa)}" y1="${sR(y)}" x2="${sR(xa)}" y2="${sR(y)}" stroke="${col}" stroke-width="${live ? 5 : 4}" stroke-linecap="round"${dash}>${oGrow('x2', sR(xa), sR(xb), t + 0.15, dur)}</line></g>`)
+    if (live) {
+      out.push(`<g opacity="0">${oIn(t + 0.15 + dur, 0.3)}<circle cx="0" cy="${sR(y)}" r="6" fill="#FFFFFF" stroke="${M}" stroke-width="3">`
+        + `<animateTransform attributeName="transform" type="translate" values="${sR(xa)} 0;${sR(xb)} 0" begin="${sR(t + 0.15 + dur)}s" dur="3.2s" repeatCount="indefinite"/></circle></g>`)
+    }
+    let maxl = 1
+    nodes.forEach((nd, i) => {
+      const ti = t + 0.15 + dur * (xs[i] - xa) / (xb - xa), tl = swrap(nd, 19, span - 12); maxl = Math.max(maxl, tl.length)
+      out.push(oFade(`<circle cx="${sR(xs[i])}" cy="${sR(y)}" r="${live ? 11 : 8}" fill="${live ? col : '#FFFFFF'}" stroke="${live ? '#FFFFFF' : col}" stroke-width="${live ? 4 : 3}"/>`
+        + tl.map((ln, j) => sText(xs[i], y + 40 + j * 26, ln, 19, live ? INK : '#9CA3AF', live ? 700 : 400, 'middle')).join(''), ti, 0, 8))
+      if (!live) return
+      tap.push(`<g opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.06;0.88;1" begin="click" dur="3.2s"/>`
+        + tl.map((ln, j) => `<rect x="${sR(xs[i] - stw(ln, 19) / 2 - 8)}" y="${sR(y + 21 + j * 26)}" width="${sR(stw(ln, 19) + 16)}" height="26" rx="6" fill="${T.mark}"/>` + sText(xs[i], y + 40 + j * 26, ln, 19, INK, 700, 'middle')).join('')
+        + `<g transform="translate(${sR(xs[i])} ${sR(y)})"><g><animateTransform attributeName="transform" type="scale" values="1;2.2;1" begin="click" dur="0.9s"/>`
+        + `<circle cx="0" cy="0" r="14" fill="none" stroke="${M}" stroke-width="2"/><circle cx="0" cy="0" r="${sR(Math.min(30, span / 2))}" fill="#FFFFFF" opacity="0"/></g></g></g>`)
+    })
+    return [out, y + 40 + maxl * 26, t + 0.15 + dur + 0.2]
+  }
+  if (old) { const [a, y2, t2] = track(old, y + 34, t, false); o.push(...a); y = y2 + 6; t = t2 }
+  if (nw === null) throw new PyError('TypeError', "'NoneType' object is not subscriptable")
+  const [a, y2, t2] = track(nw, y + 34, t, true); o.push(...a); y = y2 + 4; t = t2
+  for (const nt of notes.slice(0, 1)) {
+    const tl = swrap(nt, 21, SW - 140), h = tl.length * 32 + 28
+    o.push(oFade(`<rect x="40" y="${sR(y)}" width="${SW - 80}" height="${sR(h)}" rx="14" fill="#FFFFFF" stroke="${T.line}" stroke-width="2" stroke-dasharray="8 6"/>`
+      + tl.map((ln, j) => sText(SW / 2, y + 38 + j * 32, ln, 21, M, 700, 'middle')).join(''), t, 0, 10))
+    y += h + 14; t += 0.3
+  }
+  const [f, y3] = oFooter(quote, y + 4, t + 0.2, T)
+  return sFrame(title, o.join('') + f + tap.join(''), y3 + 24, T)
+}
+
+/** 手机演示卡：轻点任意位置对话多一条，右边功能列表同步点亮；没人点也会自己往下走。是示意，不是真实截图 */
+function tapPhone(title, lines, T) {
+  const [rows] = sSplit(lines)
+  const subs = rows.filter(r => r[0].length === 1).map(r => r[0][0]), sc = rows.filter(r => r[0].length > 1).map(r => r[0]).slice(0, 5)
+  const sub = subs.length ? subs[0] : '示意演示，非真实截图'
+  const M = T.main, n = sc.length, SCR = '#F3F4F6'
+  if (n === 0) throw new PyError('ZeroDivisionError', 'division by zero')
+  const px = 44, py = 132, pw = 262, sx = px + 12, sy = py + 12, sw_ = pw - 24
+  let y = sy + 50
+  const msgs = sc.map(c => {
+    const who = c.length > 2 ? c[1] : '', me = ['我', 'me', 'Me', '用户'].includes(who), lab = Boolean(who) && !me
+    const tl = swrap(c[c.length - 1], 18, sw_ - 66), bw = Math.max(...tl.map(l => stw(l, 18))) + 28, bh = tl.length * 26 + 20, top = y
+    if (lab) y += 24
+    const m = { name: c[0], who, me, lab, tl, bw, bh, top, by: y, bx: me ? sx + sw_ - 14 - bw : sx + 14 }
+    y += bh + 14
+    return m
+  })
+  // 对话多了手机就长高：公众号不支持 clipPath，不能靠裁切
+  const ph = Math.max(520, y + 46 - py), sh = ph - 24, bot = sy + sh - 32, H = py + ph + 30
+  const bubble = m => (m.lab ? sText(px + pw / 2, m.top + 15, m.who, 13, GRAY, 400, 'middle') : '')
+    + `<rect x="${sR(m.bx)}" y="${m.by}" width="${sR(m.bw)}" height="${m.bh}" rx="16" fill="${m.me ? M : '#FFFFFF'}"/>`
+    + m.tl.map((l, j) => sText(m.bx + 14, m.by + 27 + j * 26, l, 18, m.me ? '#FFFFFF' : INK)).join('')
+  const lx = px + pw + 40, lwid = SW - 40 - lx, rh = Math.min(92, (ph - 12 * (n - 1)) / n), ly = py + (ph - (n * rh + (n - 1) * 12)) / 2
+  // mode：done 已演示过 / cur 正在演示 / pen 还没到
+  const item = (i, mode) => {
+    const yy = ly + i * (rh + 12), cy = yy + rh / 2, m = msgs[i], cur = mode === 'cur', pen = mode === 'pen', two = m.who && rh >= 80
+    return `<rect x="${lx}" y="${sR(yy)}" width="${lwid}" height="${sR(rh)}" rx="20" fill="${cur ? M : '#FFFFFF'}" stroke="${cur ? M : pen ? T.tint : T.line}" stroke-width="1.5"/>`
+      + `<circle cx="${lx + 42}" cy="${sR(cy)}" r="18" fill="${cur ? '#FFFFFF' : pen ? '#F3F4F6' : T.tint}"/>`
+      + (mode === 'done' ? sTick(lx + 41, cy, M, 2.6) : sText(lx + 42, cy + 7, String(i + 1), 19, cur ? M : GRAY, 800, 'middle'))
+      + sText(lx + 76, cy + (two ? -4 : 8), swrap(m.name, 22, lwid - 96)[0], 22, cur ? '#FFFFFF' : pen ? GRAY : INK, 800)
+      + (two ? sText(lx + 76, cy + 22, m.who, 16, cur ? '#FFFFFF' : GRAY) : '')
+  }
+  const dots = yy => `<rect x="${sx + 14}" y="${yy}" width="64" height="36" rx="18" fill="#FFFFFF"/>`
+    + [0, 1, 2].map(d => `<circle cx="${sx + 34 + d * 12}" cy="${yy + 18}" r="4" fill="${M}"><animate attributeName="opacity" values="0.25;1;0.25" begin="${sR(d * 0.2)}s" dur="1.2s" repeatCount="indefinite"/></circle>`).join('')
+  const ghost = yy => `<rect x="${sx + sw_ - 118}" y="${yy}" width="104" height="40" rx="16" fill="none" stroke="${M}" stroke-width="1.5" stroke-dasharray="5 5"/>`
+    + sText(sx + sw_ - 66, yy + 26, '轻点发送', 15, M, 700, 'middle')
+  const o = [sHint('轻点下一幕', title, T), sText(40, 112, sub, 19, GRAY),
+    `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="42" fill="${INK}"/>`,
+    `<rect x="${sx}" y="${sy}" width="${sw_}" height="${sh}" rx="31" fill="${SCR}"/>`,
+    `<rect x="${floatStr(px + pw / 2 - 36)}" y="${sy + 10}" width="72" height="18" rx="9" fill="${INK}"/>`,
+    oFade(bubble(msgs[0]), 0.4, 0, 12), ...msgs.slice(1).map(bubble), ...msgs.map((_, i) => item(i, i === n - 1 ? 'cur' : 'done'))]
+  // 第 k 块盖板盖住第 k 条消息及以下；最上面是第 1 块，点一下露出第 1 条之后的下一条
+  for (let k = n - 1; k >= 1; k--) {
+    const m = msgs[k]
+    o.push(sCover(`<rect x="${sx + 2}" y="${m.top - 4}" width="${sw_ - 4}" height="${bot - m.top + 4}" fill="${SCR}"/>` + (m.me ? ghost(m.by) : dots(m.top + 2))
+      + item(k - 1, 'cur') + item(k, 'pen') + sHit(0, 0, SW, H), 0.4 + k * 2.6))
+  }
+  return sFrame(title, o.join(''), H, T)
+}
+
 const SVG_KINDS = {
   'svg-table': svgTable, 'svg-bars': svgBars, 'svg-steps': svgSteps, 'svg-timeline': svgTimeline,
   'svg-breakdown': svgBreakdown, 'svg-compare': svgCompare, 'svg-concept': svgConcept, 'svg-phone': svgPhone,
 }
+const SVG_TAP = { 'svg-bars': tapBars, 'svg-steps': tapSteps, 'svg-timeline': tapTimeline, 'svg-compare': tapCompare, 'svg-concept': tapConcept, 'svg-phone': tapPhone }
 const SVG_TITLES = { 'svg-table': '一张表看懂', 'svg-bars': '数据对比', 'svg-steps': '照着做', 'svg-timeline': '时间线', 'svg-breakdown': '拆开看', 'svg-compare': '对比', 'svg-concept': '一张图看懂', 'svg-phone': '演示' }
 
 /** 动画卡写错格式时不让整篇崩掉：退回成普通代码框，并在自查报告里提示 */
 function svgCardHtml(lang, title, body, T) {
   title = title || SVG_TITLES[lang]
   try {
-    return SVG_KINDS[lang](title, body, T)
+    return ((TAP && SVG_TAP[lang]) || SVG_KINDS[lang])(title, body, T)
   } catch (e) {
     warn(`${lang}「${title}」的内容格式不对（${e?.name ?? 'Exception'}），没画成动画卡，先按普通代码框显示。对照写法表检查每行的 | 分隔`)
     return terminal(body)
@@ -1772,6 +2052,7 @@ function render(md, T, meta, stat = null) {
       if (Object.hasOwn(SVG_KINDS, lang)) { bump(stat, '动画卡'); emit(svgCardHtml(lang, arg, body, T)) }
       else if (lang === 'video') { bump(stat, '视频占位'); emit(renderVideoCardHtml(parseVideoCardLines(body, arg), T), true) }
       else if (lang === 'prompt') { bump(stat, '滑动卡'); emit(promptBox(body, arg, T)) }
+      else if (lang === 'promptmin') { bump(stat, '滑动卡'); emit(promptMinBox(body, arg, T)) }
       else if (lang === 'promptbox') {
         const inner = body.map(b => `<p style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:13px;line-height:1.85;color:${PROMPT_INK};font-family:${MONO};">${esc(b) || ' '}</p>`).join('')
         bump(stat, '滑动卡'); emit(dashedBox(arg || '滑动查看完整提示词', 'list', inner, T))
@@ -2211,9 +2492,10 @@ const jsonCopy = v => JSON.parse(JSON.stringify(v))
  * @param {{banner?: object, style?: string, theme?: string, studioOptions?: object, outro?: 'true'|'false', brandAuthor?: string, brandSlogan?: string, name?: string}} [options]
  * @returns {{html: string, report: string, filename: string}} 页面、自查报告（原脚本打印的内容）、原脚本会写出的文件名。
  */
-export function renderPage(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, studioOptions, outro, endMark, imageFrame, brandAuthor, brandSlogan, name = 'article.md' } = {}) {
+export function renderPage(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, studioOptions, outro, endMark, imageFrame, brandAuthor, brandSlogan, name = 'article.md', tapCards = false } = {}) {
   const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
+  TAP = tapCards
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
   if (!Object.hasOwn(themeTable, argTheme)) argTheme = undefined
   let [meta, md] = frontMatter(cleanMd(source))
@@ -2302,9 +2584,10 @@ export const SVG_CARD_KINDS = Object.keys(SVG_KINDS)
  * 单独画一张动画卡，用真实配色（不是占位色）。
  * @returns {{html: string, warnings: string[]}} 格式不对时 html 是普通代码框，原因在 warnings 里。
  */
-export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'orange', customColor } = {}) {
+export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'orange', customColor, tapCards = false } = {}) {
   const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
+  TAP = tapCards
   const T = { ...themeTable[theme], st: style, r: STYLES[style].r }
   const html = svgCardHtml(kind, title, lines, T)
   return { html, warnings: [...WARN] }
@@ -2313,9 +2596,10 @@ export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'oran
 /**
  * 渲染可直接推送到微信公众号草稿箱的 HTML 片段（与预览页「复制全文 / 推送草稿箱」一致）。
  */
-export function renderFragment(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, outro, endMark, imageFrame, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md' } = {}) {
+export function renderFragment(source, { banner: bannerSpec, customColor, style: argStyle, theme: argTheme, outro, endMark, imageFrame, brandAuthor, brandSlogan, avatarUrl = '', name = 'article.md', tapCards = false } = {}) {
   const themeTable = customColor ? { ...THEMES, custom: { name: '自定义', ...deriveCustomTheme(customColor) } } : THEMES
   WARN = []
+  TAP = tapCards
   if (!Object.hasOwn(STYLES, argStyle)) argStyle = undefined
   if (!Object.hasOwn(themeTable, argTheme)) argTheme = undefined
   let [meta, md] = frontMatter(cleanMd(source))

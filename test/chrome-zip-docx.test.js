@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { deflateRawSync } from 'node:zlib'
-import { crc32, createZip } from '../client/zip.js'
-import { readZipEntries } from '../chrome/zip-reader.js'
+import { crc32, createZip } from '../src/zip.js'
+import { readZipEntries } from '../src/zip-reader.js'
 import { docxToText } from '../chrome/shims/docx-text.js'
 
 const enc = s => new TextEncoder().encode(s)

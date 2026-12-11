@@ -18,7 +18,8 @@
     <a href="#六大工坊">六大工坊</a> &nbsp;·&nbsp;
     <a href="#外部-agent-与-cli">外部 Agent 与 CLI</a> &nbsp;·&nbsp;
     <a href="#配置与架构">配置与架构</a> &nbsp;·&nbsp;
-    <a href="#作者与交流">作者与交流</a>
+    <a href="#作者与交流">作者与交流</a> &nbsp;·&nbsp;
+    <a href="SPONSOR.md">赞赏支持</a>
   </p>
 </div>
 
@@ -467,12 +468,22 @@ Host 接口通过宿主鉴权，页面仅读取凭证配置状态，密钥仅由
 
 我是**林月半子**，平时在公众号和小红书分享 AI 工程实践与内容工具。这个「公众号成稿台」最初就是为我自己每天写稿做的——备稿灵感散落、改稿来回搬运、生图精修与小红书一稿多发太耗时间，踩过的坑都一点点做进了这套工作台里。
 
-用得顺手或不顺手，欢迎提 [Issue](https://github.com/lqshow/dsh-wechat-studio/issues) 或 PR，也欢迎加微信一起交流玩法与需求（备注「**成稿台**」）：
+用得顺手或不顺手，欢迎提 [Issue](https://github.com/lqshow/dsh-wechat-studio/issues) 或 PR，也欢迎加微信交流玩法与需求（备注「**成稿台**」）；如果这套工具确实帮你省下了时间，也欢迎通过 [赞赏页](SPONSOR.md) 请作者喝杯咖啡：
 
-<p align="center">
+<div align="center">
+<table>
+<tr>
+<td align="center" width="220">
   <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/wechat-author.jpg" width="172" alt="作者微信：林月半子"><br>
   <sub><b>林月半子</b> · 加好友请备注「成稿台」</sub>
-</p>
+</td>
+<td align="center" width="220">
+  <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/wechat-sponsor.jpg" width="172" alt="微信赞赏码：林月半子"><br>
+  <sub><b>请作者喝杯咖啡</b> · <a href="SPONSOR.md">自愿赞赏支持</a></sub>
+</td>
+</tr>
+</table>
+</div>
 
 <br>
 

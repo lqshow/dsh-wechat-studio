@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>公众号成稿台 · 本地优先的中文创作工作台</title>
+  <meta name="description" content="从灵感备稿、按段精修、朱雀质检、暗房生图到公众号排版直推与小红书一稿多发。支持 Chrome 扩展、DeepSeek Harness、Antigravity 与 CLI。">
+  <meta name="theme-color" content="#F6F8F7">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,400;1,500&family=Noto+Sans+SC:wght@400;500&family=Noto+Serif+SC:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --paper: #F6F8F7;
+      --paper-2: #EAEFEE;
+      --ink: #0B1B16;
+      --ink-2: #3F524B;
+      --ink-3: #5C6F68;
+      --hair: rgba(11, 27, 22, 0.09);
+      --hair-2: rgba(11, 27, 22, 0.18);
+      --accent: #0B6E53;
+      --accent-soft: rgba(11, 110, 83, 0.13);
+      --accent-night: #42D1A2;
+      --night: #071612;
+      --night-2: #0E221C;
+      --on-night: #EDF3F0;
+      --on-night-2: #93ABA2;
+      --hair-night: rgba(237, 243, 240, 0.11);
+      --serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+      --sans: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --italic: "Cormorant Garamond", "Iowan Old Style", Georgia, serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --wrap: 1240px;
+      --gutter: clamp(1.25rem, 4.5vw, 3.5rem);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html {
+      scroll-behavior: smooth; background: var(--paper); color: var(--ink);
+      font-family: var(--sans); font-size: 16px; line-height: 1.75;
+      -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+    }
+    body { overflow-x: hidden; }
+    /* 纸纹：极淡的颗粒，让屏幕像纸而不是塑料 */
+    body::after {
+      content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: 0.05;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+    ::selection { background: var(--accent-soft); }
+    img { display: block; max-width: 100%; height: auto; }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+    :focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; }
+    code { font-family: var(--mono); font-size: 0.86em; }
+    .wrap { max-width: var(--wrap); margin-inline: auto; padding-inline: var(--gutter); }
+
+    /* ── 印 ── 全站唯一的装饰：一枚青玉小印 */
+    .seal {
+      display: inline-grid; place-items: center; flex-shrink: 0;
+      width: 1.6em; height: 2.6em; border-radius: 0.14em;
+      background: var(--accent); color: #F2FAF7;
+      font-family: var(--serif); font-weight: 600; font-size: 1rem; line-height: 1;
+      writing-mode: vertical-rl; letter-spacing: 0.1em; filter: url(#inkEdge);
+    }
+
+    /* ── 页眉 ── */
+    .site-header {
+      position: fixed; inset: 0 0 auto; z-index: 50;
+      transition: background-color 300ms var(--ease), border-color 300ms var(--ease);
+      border-bottom: 1px solid transparent;
+    }
+    .site-header.is-scrolled {
+      background: rgba(246, 248, 247, 0.84);
+      backdrop-filter: saturate(1.4) blur(16px); -webkit-backdrop-filter: saturate(1.4) blur(16px);
+      border-bottom-color: var(--hair);
+    }
+    .site-header.is-dark { background: rgba(7, 22, 18, 0.78); border-bottom-color: var(--hair-night); color: var(--on-night); }
+    .site-header.is-dark .brand-icon { box-shadow: 0 0 0 1px var(--hair-night); border-radius: 6px; }
+    .site-header.is-dark .nav { color: var(--on-night-2); }
+    .site-header.is-dark .nav a:hover, .site-header.is-dark .nav-cta { color: var(--on-night) !important; }
+    .site-header.is-dark .nav-cta::before { background: var(--accent-night); }
+    .header-inner { height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 2rem; }
+    .brand { display: inline-flex; align-items: center; gap: 0.7rem; font-family: var(--serif); font-size: 1.0625rem; font-weight: 500; letter-spacing: 0.02em; }
+    .brand-icon { width: 24px; height: 24px; }
+    .nav { display: flex; align-items: center; gap: 2.25rem; font-size: 0.875rem; color: var(--ink-2); }
+    .nav a { position: relative; transition: color 200ms var(--ease); }
+    .nav a:hover { color: var(--ink); }
+    .nav-cta { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--ink) !important; }
+    .nav-cta::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+    /* ── 按钮 ── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 0.75rem;
+      height: 48px; padding: 0 1.5rem; border-radius: 999px;
+      background: var(--ink); color: var(--paper); font-size: 0.9375rem; letter-spacing: 0.02em;
+      transition: background-color 260ms var(--ease);
+    }
+    .btn:hover { background: var(--accent); }
+    .btn .arrow { width: 14px; height: 14px; transition: transform 300ms var(--ease); }
+    .btn:hover .arrow { transform: translateX(3px); }
+    .link {
+      display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.9375rem; color: var(--ink);
+      background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat;
+      padding-bottom: 2px; transition: background-size 400ms var(--ease);
+    }
+    .link:hover { background-size: 0 1px; background-position: 100% 100%; }
+
+    /* ── 扉页 ── */
+    .hero {
+      padding-top: clamp(8.5rem, 18vh, 12rem);
+      background: radial-gradient(ellipse 80% 42% at 50% 0%, rgba(11, 110, 83, 0.055), transparent 72%);
+    }
+    .hero-meta {
+      display: flex; align-items: center; gap: 1rem; font-size: 0.8125rem; letter-spacing: 0.14em; color: var(--ink-3);
+    }
+    .hero-meta i { font-family: var(--italic); font-size: 1.0625rem; letter-spacing: 0; color: var(--ink-2); }
+    .hero-meta::after { content: ""; flex: 0 0 3rem; height: 1px; background: var(--hair-2); }
+    .hero-grid { margin-top: 2.25rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3rem; align-items: end; }
+    .hero-title {
+      font-family: var(--serif); font-weight: 500; font-size: clamp(2.875rem, 7.4vw, 6.75rem);
+      line-height: 1.14; letter-spacing: -0.015em;
+    }
+    .hero-title .line { display: block; overflow: hidden; padding-bottom: 0.06em; }
+    .hero-title .line > span { display: inline-block; }
+    .hero-title .seal { font-size: clamp(0.875rem, 1.6vw, 1.375rem); margin-left: 0.55em; vertical-align: 0.35em; transform: rotate(-4deg); }
+    .hero-verse {
+      writing-mode: vertical-rl; font-family: var(--serif); font-size: 0.9375rem; letter-spacing: 0.5em;
+      color: var(--ink-3); padding-left: 1.25rem; border-left: 1px solid var(--hair); line-height: 2.2;
+    }
+    .hero-verse b { font-weight: 400; color: var(--ink); }
+    .hero-foot {
+      margin-top: clamp(2.5rem, 5vw, 4rem); padding-top: 1.75rem; border-top: 1px solid var(--hair);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.75rem 3rem;
+    }
+    .hero-desc { max-width: 36em; color: var(--ink-2); font-size: 1.0625rem; line-height: 1.85; }
+    .hero-actions { display: flex; align-items: center; gap: 2rem; }
+
+    .plate { margin-top: clamp(3.5rem, 7vw, 6rem); }
+    .plate-frame {
+      display: block; width: 100%; overflow: hidden; border-radius: 6px; background: var(--night-2);
+      cursor: zoom-in; box-shadow: 0 1px 0 var(--hair), 0 40px 80px -48px rgba(11, 27, 22, 0.30);
+    }
+    .plate-frame img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; transition: transform 1600ms var(--ease); }
+    .plate-frame:hover img { transform: scale(1.012); }
+    .caption {
+      margin-top: 1rem; display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+      font-size: 0.8125rem; color: var(--ink-3); letter-spacing: 0.04em;
+    }
+    .caption i { font-family: var(--italic); font-size: 1rem; color: var(--ink-2); margin-right: 0.6rem; letter-spacing: 0; }
+
+    /* ── 章节骨架 ── */
+    .section { padding-block: clamp(6rem, 12vw, 10.5rem); }
+    .chapter { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 9fr); gap: 2rem; align-items: start; }
+    .chapter-mark { display: flex; align-items: baseline; gap: 0.85rem; padding-top: 0.9rem; }
+    .chapter-no { font-family: var(--serif); font-size: 1rem; color: var(--accent); }
+    .chapter-label { font-size: 0.75rem; letter-spacing: 0.22em; color: var(--ink-3); text-transform: uppercase; }
+    .section-title {
+      font-family: var(--serif); font-weight: 500; font-size: clamp(2rem, 4vw, 3.25rem);
+      line-height: 1.24; letter-spacing: -0.01em; text-wrap: balance;
+    }
+    .section-lead { margin-top: 1.25rem; max-width: 34em; color: var(--ink-2); font-size: 1.0625rem; line-height: 1.85; }
+
+    /* ── 壹 工序 ── */
+    .folio { margin-top: clamp(3.5rem, 6vw, 5.5rem); display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(2rem, 5vw, 5rem); align-items: start; }
+    .stages { list-style: none; border-top: 1px solid var(--hair); }
+    .stage { border-bottom: 1px solid var(--hair); }
+    .stage-btn {
+      position: relative; width: 100%; text-align: left;
+      display: grid; grid-template-columns: 2.5rem auto 1fr; align-items: baseline; gap: 0.25rem 1rem;
+      padding: 1.35rem 0; color: var(--ink-3); transition: color 300ms var(--ease);
+    }
+    .stage-btn:hover, .stage.is-active .stage-btn { color: var(--ink); }
+    .stage-no { font-family: var(--italic); font-size: 1.125rem; }
+    .stage-name { font-family: var(--serif); font-size: 1.25rem; font-weight: 500; letter-spacing: 0.06em; }
+    .stage-hint { font-size: 0.875rem; justify-self: end; color: var(--ink-3); }
+    .stage-btn::after {
+      content: ""; position: absolute; left: 0; bottom: -1px; height: 1px; width: 100%;
+      background: var(--accent); transform: scaleX(0); transform-origin: left;
+    }
+    .stage.is-active .stage-btn::after { animation: tick var(--dwell, 7s) linear forwards; }
+    .folio.is-paused .stage.is-active .stage-btn::after { animation: none; transform: scaleX(1); }
+    @keyframes tick { to { transform: scaleX(1); } }
+    .stage-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 500ms var(--ease); }
+    .stage.is-active .stage-body { grid-template-rows: 1fr; }
+    .stage-body > div { overflow: hidden; padding-left: 3.5rem; }
+    .stage-title { font-family: var(--serif); font-size: 1.0625rem; font-weight: 500; line-height: 1.6; }
+    .stage-summary { margin-top: 0.5rem; color: var(--ink-2); font-size: 0.9375rem; }
+    .stage-points { list-style: none; margin: 1.25rem 0 1.75rem; display: grid; gap: 0.7rem; }
+    .stage-points li { position: relative; padding-left: 1.1rem; font-size: 0.9375rem; color: var(--ink-2); }
+    .stage-points li::before { content: ""; position: absolute; left: 0; top: 0.78em; width: 5px; height: 1px; background: var(--accent); }
+    .stage-points strong { font-weight: 500; color: var(--ink); margin-right: 0.4em; }
+    .folio-figure { position: sticky; top: 104px; }
+    .folio-frame {
+      display: block; width: 100%; overflow: hidden; border-radius: 6px; background: var(--paper-2);
+      box-shadow: 0 0 0 1px var(--hair), 0 32px 64px -44px rgba(11, 27, 22, 0.26); cursor: zoom-in;
+    }
+    .folio-frame img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top center; transition: opacity 360ms var(--ease), transform 900ms var(--ease); }
+    .folio-frame img.is-swapping { opacity: 0; transform: scale(1.015); }
+
+    /* ── 贰 暗房 ── 深林微光下的显影 */
+    .darkroom { position: relative; isolation: isolate; background: var(--night); color: var(--on-night); overflow: hidden; }
+    .darkroom::before {
+      content: ""; position: absolute; z-index: -1; top: -28vw; right: -18vw; width: 82vw; height: 82vw; border-radius: 50%;
+      background: radial-gradient(closest-side, rgba(28, 176, 134, 0.26), rgba(11, 110, 83, 0.10) 44%, rgba(7, 22, 18, 0) 74%);
+    }
+    .darkroom .section-lead, .darkroom .chapter-label { color: var(--on-night-2); }
+    .darkroom .chapter-no { color: var(--accent-night); }
+    .darkroom .plate-frame { background: var(--night-2); box-shadow: 0 0 0 1px var(--hair-night), 0 40px 90px -40px rgba(2, 10, 8, 0.78); }
+    .darkroom .caption { color: var(--on-night-2); }
+    .darkroom .caption i { color: var(--on-night); }
+    .notes { margin-top: clamp(3rem, 5vw, 4.5rem); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 3.5rem); }
+    .note { padding-top: 1.5rem; border-top: 1px solid var(--hair-night); }
+    .note i { font-family: var(--italic); font-size: 1.125rem; color: var(--accent-night); }
+    .note h3 { margin-top: 0.75rem; font-family: var(--serif); font-size: 1.125rem; font-weight: 500; letter-spacing: 0.02em; }
+    .note p { margin-top: 0.6rem; font-size: 0.9375rem; color: var(--on-night-2); }
+    .duo { margin-top: clamp(5rem, 9vw, 8rem); display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(2rem, 5vw, 4.5rem); align-items: start; }
+    .duo > :last-child { margin-top: clamp(0rem, 10vw, 9rem); }
+    .duo h3 { margin-top: 1.75rem; font-family: var(--serif); font-size: 1.375rem; font-weight: 500; }
+    .duo p { margin-top: 0.75rem; max-width: 32em; font-size: 0.9375rem; color: var(--on-night-2); }
+
+    /* ── 叁 入口 ── */
+    .tabs { margin-top: clamp(3rem, 5vw, 4.5rem); display: flex; flex-wrap: wrap; gap: 0 2.5rem; border-bottom: 1px solid var(--hair); }
+    .tab {
+      position: relative; padding: 0.9rem 0; font-size: 0.9375rem; color: var(--ink-3); white-space: nowrap;
+      transition: color 240ms var(--ease);
+    }
+    .tab:hover { color: var(--ink-2); }
+    .tab[aria-selected="true"] { color: var(--ink); }
+    .tab::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--accent); transform: scaleX(0); transition: transform 400ms var(--ease); }
+    .tab[aria-selected="true"]::after { transform: scaleX(1); }
+    .platform { margin-top: 3rem; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(2rem, 5vw, 5rem); align-items: start; }
+    .platform h3 { font-family: var(--serif); font-size: 1.5rem; font-weight: 500; line-height: 1.45; text-wrap: balance; }
+    .platform-summary { margin-top: 1rem; color: var(--ink-2); font-size: 0.9375rem; }
+    .facts { margin-top: 2rem; }
+    .fact { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 1rem; padding: 0.9rem 0; border-top: 1px solid var(--hair); font-size: 0.9375rem; }
+    .fact dt { color: var(--ink-3); font-size: 0.8125rem; letter-spacing: 0.08em; padding-top: 0.15em; }
+    .terminal { border-radius: 10px; background: var(--night); color: var(--on-night); overflow: hidden; box-shadow: 0 40px 80px -48px rgba(7, 22, 18, 0.48); }
+    .terminal-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.85rem 1.25rem; background: var(--night-2); border-bottom: 1px solid var(--hair-night); font-size: 0.8125rem; color: var(--on-night-2); }
+    .terminal-cmd { display: flex; align-items: center; gap: 1rem; padding: 1.6rem 1.25rem; overflow-x: auto; }
+    .terminal-cmd code { white-space: pre; font-size: 0.9375rem; }
+    .terminal-cmd code::before { content: "$ "; color: var(--accent-night); }
+    .copy-btn { flex-shrink: 0; margin-left: auto; padding: 0.3rem 0.8rem; border-radius: 999px; font-size: 0.8125rem; color: var(--on-night-2); border: 1px solid var(--hair-night); transition: color 200ms, border-color 200ms; }
+    .copy-btn:hover { color: var(--on-night); border-color: rgba(237, 243, 240, 0.35); }
+    .steps { list-style: none; counter-reset: s; padding: 1.5rem 1.25rem 1.75rem; border-top: 1px solid var(--hair-night); display: grid; gap: 0.85rem; }
+    .steps li { counter-increment: s; display: grid; grid-template-columns: 1.75rem 1fr; font-size: 0.9375rem; color: var(--on-night-2); }
+    .steps li::before { content: counter(s); font-family: var(--italic); font-size: 1.0625rem; color: var(--on-night); }
+    .steps strong { font-weight: 500; color: var(--on-night); }
+    .platform-actions { margin-top: 1.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 2rem; }
+    .platform-note { font-size: 0.8125rem; color: var(--ink-3); letter-spacing: 0.06em; }
+
+    /* ── 肆 问答 ── */
+    .faq { margin-top: clamp(3rem, 5vw, 4.5rem); }
+    .faq-list { grid-column: 2; border-top: 1px solid var(--hair); }
+    .faq-item { border-bottom: 1px solid var(--hair); }
+    .faq-item summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 2rem; padding: 1.6rem 0; cursor: pointer; font-family: var(--serif); font-size: 1.125rem; font-weight: 500; }
+    .faq-item summary::-webkit-details-marker { display: none; }
+    .faq-plus { width: 14px; height: 14px; flex-shrink: 0; color: var(--ink-3); transition: transform 400ms var(--ease), color 300ms; }
+    .faq-item[open] .faq-plus { transform: rotate(45deg); color: var(--accent); }
+    .faq-answer { padding-bottom: 1.75rem; max-width: 40em; color: var(--ink-2); font-size: 0.9375rem; }
+
+    /* ── 跋 ── */
+    footer { background: linear-gradient(180deg, var(--paper) 0%, var(--paper-2) 100%); }
+    .coda { padding-block: clamp(7rem, 14vw, 12rem) clamp(5rem, 9vw, 8rem); text-align: center; border-top: 1px solid var(--hair); }
+    .coda .seal { font-size: 1.125rem; margin-bottom: 2.5rem; transform: rotate(-4deg); }
+    .coda-statement { font-family: var(--serif); font-weight: 400; font-size: clamp(2rem, 4.6vw, 3.75rem); line-height: 1.4; letter-spacing: 0.01em; }
+    .coda-actions { margin-top: 3rem; display: flex; justify-content: center; align-items: center; gap: 2rem; flex-wrap: wrap; }
+    .colophon { padding-block: 1.75rem 2.25rem; border-top: 1px solid var(--hair); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; font-size: 0.8125rem; color: var(--ink-3); }
+    .colophon nav { display: flex; flex-wrap: wrap; gap: 1.75rem; }
+    .colophon a, .colophon button { font-size: 0.8125rem; color: var(--ink-3); transition: color 200ms; }
+    .colophon a:hover, .colophon button:hover { color: var(--ink); }
+
+    /* ── 弹层 ── */
+    dialog.modal { margin: auto; border: 0; padding: 0; background: transparent; max-width: min(94vw, 1400px); max-height: 94vh; overflow: visible; }
+    dialog.modal::backdrop { background: rgba(7, 22, 18, 0.88); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+    dialog.modal[open] { animation: rise 400ms var(--ease); }
+    @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+    .lightbox { display: grid; gap: 0.9rem; }
+    .lightbox img { max-height: 84vh; width: auto; margin-inline: auto; border-radius: 6px; }
+    .lightbox-bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; color: var(--on-night-2); font-size: 0.8125rem; }
+    .modal-close { padding: 0.35rem 0.9rem; border-radius: 999px; border: 1px solid var(--hair-night); color: var(--on-night); font-size: 0.8125rem; }
+    .sheet { width: min(92vw, 540px); background: var(--paper); color: var(--ink); border-radius: 10px; padding: 2.25rem; box-shadow: 0 32px 72px -24px rgba(7, 22, 18, 0.45); }
+    .sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--hair); }
+    .sheet h3 { font-family: var(--serif); font-size: 1.125rem; font-weight: 500; }
+    .sheet p { margin-top: 1rem; font-size: 0.9375rem; color: var(--ink-2); }
+    .sheet-close { font-size: 0.8125rem; color: var(--ink-3); }
+    .qr { margin-top: 1.75rem; display: grid; justify-items: center; text-align: center; gap: 0.5rem; }
+    .qr img { width: 200px; border-radius: 6px; box-shadow: 0 0 0 1px var(--hair); }
+    .qr p { font-size: 0.875rem; text-wrap: balance; }
+
+    /* ── 动效：如墨入纸，缓而不炫 ── */
+    .js .reveal { opacity: 0; transform: translateY(18px); filter: blur(6px); transition: opacity 1000ms var(--ease), transform 1000ms var(--ease), filter 1000ms var(--ease); transition-delay: var(--d, 0ms); }
+    .js .reveal.is-in { opacity: 1; transform: none; filter: none; }
+    .js .hero-title .line > span { transform: translateY(105%); transition: transform 1300ms var(--ease); transition-delay: var(--d); }
+    .js .is-loaded .hero-title .line > span { transform: none; }
+    .js .hero-title .seal { opacity: 0; transform: rotate(-4deg) scale(1.6); transition: opacity 260ms ease 1350ms, transform 520ms cubic-bezier(0.3, 1.5, 0.5, 1) 1350ms; }
+    .js .is-loaded .hero-title .seal { opacity: 1; transform: rotate(-4deg) scale(1); }
+
+    @media (max-width: 980px) {
+      .chapter, .folio, .platform, .duo { grid-template-columns: minmax(0, 1fr); }
+      .chapter-mark { padding-top: 0; }
+      .faq-list { grid-column: 1; }
+      .duo > :last-child { margin-top: 0; }
+      .folio-figure { position: static; order: -1; }
+      .hero-verse { display: none; }
+      .hero-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      .nav a:not(.nav-cta) { display: none; }
+      .notes { grid-template-columns: 1fr; }
+      .stage-hint { display: none; }
+      .caption { flex-direction: column; gap: 0.25rem; }
+      .caption > span:last-child { display: none; }
+      .tabs { gap: 0 1.5rem; overflow-x: auto; flex-wrap: nowrap; }
+      .fact { grid-template-columns: 1fr; gap: 0.15rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: 0.01ms !important; transition-delay: 0ms !important; animation-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="inkEdge"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="2.2"/></filter>
+  </svg>
+
+  <header class="site-header" id="siteHeader">
+    <div class="wrap header-inner">
+      <a href="#" class="brand" aria-label="公众号成稿台首页">
+        <svg class="brand-icon" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+          <rect width="128" height="128" rx="30" fill="#17160F"/>
+          <path d="M64 20 L34 65 Q28 79 44 90 L84 90 Q100 79 94 65 Z" fill="#F6F4EF"/>
+          <path d="M64 20 L64 62" stroke="#17160F" stroke-width="5" stroke-linecap="round"/>
+          <path d="M64 49 L68.5 59.5 L79 64 L68.5 68.5 L64 79 L59.5 68.5 L49 64 L59.5 59.5 Z" fill="#C23A22"/>
+          <rect x="43" y="97" width="42" height="12" rx="6" fill="#C23A22"/>
+        </svg>
+        <span>公众号成稿台</span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="#workflow">工序</a>
+        <a href="#darkroom">暗房</a>
+        <a href="#install">入口</a>
+        <a href="#faq">问答</a>
+        <a href="#install" class="nav-cta">开始使用</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <p class="hero-meta reveal"><i>Local‑first</i>本地优先的中文创作工作台</p>
+        <div class="hero-grid">
+          <h1 class="hero-title">
+            <span class="line"><span style="--d:80ms">从灵感落纸，</span></span>
+            <span class="line"><span style="--d:220ms">到成稿发出<span class="seal" aria-hidden="true">成稿</span></span></span>
+          </h1>
+          <p class="hero-verse reveal" style="--d:900ms" aria-label="写稿、精修、质检、生图、排版、分发"><b>写稿</b> 精修 质检 生图 排版 <b>分发</b></p>
+        </div>
+        <div class="hero-foot reveal" style="--d:500ms">
+          <p class="hero-desc">写稿、按段精修、朱雀质检、暗房生图、公众号排版直推与小红书一稿多发，留在同一张本地桌面上。不必再在五个窗口之间来回复制。</p>
+          <div class="hero-actions">
+            <a href="#install" class="btn">选择你的入口
+              <svg class="arrow" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M1 7h12m0 0L8 2m5 5L8 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a href="https://github.com/lqshow/dsh-wechat-studio" target="_blank" rel="noopener noreferrer" class="link">GitHub 源码</a>
+          </div>
+        </div>
+
+        <figure class="plate reveal" style="--d:700ms">
+          <button type="button" class="plate-frame" data-zoom-src="assets/hero.webp" data-zoom-caption="公众号成稿台主工作区：今日校样、五印进度与全链路稿件总览">
+            <img src="assets/hero.webp" alt="公众号成稿台主工作区真实界面：今日校样提醒、五印进度与稿件排期列表" width="2400" height="1351">
+          </button>
+          <figcaption class="caption"><span><i>Fig. 1</i>主工作区 · 今日校样、五印进度与稿件总览</span><span>Chrome 扩展 · DeepSeek Harness · Antigravity · CLI</span></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="workflow">
+      <div class="wrap">
+        <div class="chapter reveal">
+          <div class="chapter-mark"><span class="chapter-no">壹</span><span class="chapter-label">工序</span></div>
+          <div>
+            <h2 class="section-title">五道工序，一张桌面</h2>
+            <p class="section-lead">每一段修改都留痕、可对比、可撤销。数据在工序之间实时互通，不在备忘录、对话框、生图站与排版器之间搬运。</p>
+          </div>
+        </div>
+
+        <div class="folio reveal" id="folio">
+          <ol class="stages" id="stages"></ol>
+          <figure class="folio-figure">
+            <button type="button" class="folio-frame" id="folioFrame" data-zoom-src="assets/prep.webp" data-zoom-caption="">
+              <img id="folioImg" src="assets/prep.webp" alt="" loading="lazy" width="2000" height="1259">
+            </button>
+            <figcaption class="caption"><span><i id="folioFig">Fig. 2</i><span id="folioCaption"></span></span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section darkroom" id="darkroom">
+      <div class="wrap">
+        <div class="chapter reveal">
+          <div class="chapter-mark"><span class="chapter-no">贰</span><span class="chapter-label">暗房与排版</span></div>
+          <div>
+            <h2 class="section-title">在暗房里显影，<br>在版面上落定</h2>
+            <p class="section-lead">文生图、局部重绘、公众号白名单排版与小红书高清图文，所有视觉资产都在同一条版本链里流转。</p>
+          </div>
+        </div>
+
+        <figure class="plate reveal">
+          <button type="button" class="plate-frame" data-zoom-src="assets/darkroom.webp" data-zoom-caption="全屏暗房画布：标注图层、局部重绘、前后拖动对比与版本链管理">
+            <img src="assets/darkroom.webp" alt="全屏暗房画布真实界面：支持标注图层、局部重绘与前后滑杆对比" loading="lazy" width="2000" height="1259" style="aspect-ratio:2000/1259">
+          </button>
+          <figcaption class="caption"><span><i>Fig. 3</i>全屏暗房 · 标注图层、局部重绘与前后对比</span></figcaption>
+        </figure>
+
+        <div class="notes">
+          <div class="note reveal"><i>i.</i><h3>七种生图引擎</h3><p>火山方舟、阿里云百炼、MiniMax、Gemini、OpenAI、ChatGPT 订阅通道与自定义兼容接口，随手切换。</p></div>
+          <div class="note reveal" style="--d:120ms"><i>ii.</i><h3>无痕局部重绘</h3><p>框选、箭头、编号与马赛克各自成层；涂抹重绘时，选区外像素逐字节保持原样。</p></div>
+          <div class="note reveal" style="--d:240ms"><i>iii.</i><h3>一键回写文章</h3><p>拖动滑杆对比改前改后，满意即绑定为头条封面或替换正文插图，自动保留最近五版。</p></div>
+        </div>
+
+        <div class="duo">
+          <div class="reveal">
+            <button type="button" class="plate-frame" data-zoom-src="assets/layout.webp" data-zoom-caption="公众号排版预览：15 套正文皮肤、装裱组件与直推草稿箱">
+              <img src="assets/layout.webp" alt="公众号排版预览界面：多套主题皮肤与信息流实时预览" loading="lazy" width="2000" height="1259">
+            </button>
+            <h3>出版级公众号排版</h3>
+            <p>纯 JS 零外部依赖，严守公众号白名单内联样式。15 套正文皮肤、15 套配色，索引图注框、视频装裱卡与 SMIL 动画 SVG 卡片，一键复制或直推草稿箱。</p>
+          </div>
+          <div class="reveal" style="--d:160ms">
+            <button type="button" class="plate-frame" data-zoom-src="assets/xhs.webp" data-zoom-caption="小红书图文自由画布：10 套风格、多版同屏对比与 2× 高清导出">
+              <img src="assets/xhs.webp" alt="小红书图文自由画布界面：多版本风格切换与卡片网格排版" loading="lazy" width="2000" height="1259">
+            </button>
+            <h3>一稿，拆成小红书与串推</h3>
+            <p>母稿定稿后顺手派生：瑞士大字报、Monocle 杂志等 10 套风格与无限画布，四版同屏对比，2160×2880 高清导出；即刻、X 串推与 Markdown 同步可得。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="wrap">
+        <div class="chapter reveal">
+          <div class="chapter-mark"><span class="chapter-no">叁</span><span class="chapter-label">入口</span></div>
+          <div>
+            <h2 class="section-title">同一张桌面，四扇门</h2>
+            <p class="section-lead">不碰命令行的创作者装浏览器扩展；AI 桌面与终端用户接入同一个本地目录，随时切换，无缝续写。</p>
+          </div>
+        </div>
+
+        <div class="tabs reveal" role="tablist" aria-label="安装入口">
+          <button type="button" class="tab" role="tab" aria-selected="true" data-platform="chrome">Chrome 扩展</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-platform="dsh">DeepSeek Harness</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-platform="antigravity">Antigravity</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-platform="cli">独立 CLI</button>
+        </div>
+
+        <div class="platform reveal" role="tabpanel">
+          <div>
+            <h3 id="platformTitle"></h3>
+            <p class="platform-summary" id="platformSummary"></p>
+            <dl class="facts" id="platformFacts"></dl>
+          </div>
+          <div>
+            <div class="terminal">
+              <div class="terminal-bar"><span id="installLabel"></span></div>
+              <div class="terminal-cmd"><code id="installCmd"></code><button type="button" class="copy-btn" id="copyCmdBtn">复制</button></div>
+              <ol class="steps" id="installSteps"></ol>
+            </div>
+            <div class="platform-actions">
+              <a id="platformLink" href="#" target="_blank" rel="noopener noreferrer" class="link"></a>
+              <span class="platform-note" id="platformNote"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq" style="padding-top:0">
+      <div class="wrap">
+        <div class="chapter reveal">
+          <div class="chapter-mark"><span class="chapter-no">肆</span><span class="chapter-label">问答</span></div>
+          <h2 class="section-title">开始之前</h2>
+        </div>
+        <div class="chapter faq">
+          <div class="faq-list reveal">
+            <details class="faq-item" open>
+              <summary>我的文章、商单和 API 密钥会上传到第三方吗？<svg class="faq-plus" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></summary>
+              <p class="faq-answer">不会。成稿台坚持本地优先：稿件、备稿纸条、暗房图库与密钥只保存在你的本机磁盘或浏览器本地存储，界面不会回传明文密钥。只有你主动点击 AI 改稿、生图、图床上传或推草稿箱时，才由本机直连你自己配置的服务商接口。</p>
+            </details>
+            <details class="faq-item">
+              <summary>四个入口之间的数据互通吗？<svg class="faq-plus" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></summary>
+              <p class="faq-answer">DeepSeek Harness、Antigravity 与独立 CLI 共享同一个本机数据目录（<code>~/.dsh/wechat-studio/</code>），内置跨进程文件锁，随时切换无缝续写。Chrome 扩展受浏览器沙盒限制，数据独立保存在浏览器本地，但提供完整的压缩包导出与恢复，方便迁移。</p>
+            </details>
+            <details class="faq-item">
+              <summary>必须另外购买模型 API Key 吗？<svg class="faq-plus" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></summary>
+              <p class="faq-answer">看入口。Antigravity 可直接复用订阅模型，DeepSeek Harness 复用宿主模型，都不必额外购买文本 Key。备稿管理、本地发布体检、公众号排版预览与一键复制，在所有入口下都免费且离线可用。</p>
+            </details>
+            <details class="faq-item">
+              <summary>怎么选最适合自己的入口？<svg class="faq-plus" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></summary>
+              <p class="faq-answer">主要在浏览器里写、不想装命令行，选 Chrome 扩展；已经在用 Antigravity 或 DeepSeek Harness，装对应插件即可；习惯在 Claude Code、Cursor 或 Codex 里用自然语言驱动整条流水线，选独立 CLI。</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="coda">
+      <div class="wrap reveal">
+        <span class="seal" aria-hidden="true">成稿</span>
+        <p class="coda-statement">认真对待每一段文字，<br>把时间还给表达。</p>
+        <div class="coda-actions">
+          <a href="#install" class="btn">开始使用
+            <svg class="arrow" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M1 7h12m0 0L8 2m5 5L8 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+          <a href="https://github.com/lqshow/dsh-wechat-studio" target="_blank" rel="noopener noreferrer" class="link">在 GitHub 上查看</a>
+        </div>
+      </div>
+    </div>
+    <div class="wrap colophon">
+      <span>林月半子 开源维护 · MIT License</span>
+      <nav aria-label="页脚">
+        <a href="https://github.com/lqshow/dsh-wechat-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/lqshow/dsh-wechat-studio/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+        <button type="button" data-open="privacyDialog">隐私说明</button>
+        <button type="button" data-open="qrDialog">微信交流</button>
+      </nav>
+    </div>
+  </footer>
+
+  <dialog class="modal" id="lightboxDialog" aria-label="产品截图放大预览">
+    <div class="lightbox">
+      <div class="lightbox-bar"><span id="lightboxCaption"></span><button type="button" class="modal-close" data-close>关闭 Esc</button></div>
+      <img id="lightboxImg" src="" alt="">
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="privacyDialog" aria-labelledby="privacyTitle">
+    <div class="sheet">
+      <div class="sheet-head"><h3 id="privacyTitle">隐私与本地存储</h3><button type="button" class="sheet-close" data-close>关闭</button></div>
+      <p>公众号成稿台是本地优先（Local-First）的开源创作工具，不设官方云端账号，也不收集、追踪或出售你的文章、图片素材、行为日志与 API 密钥。</p>
+      <p>Chrome 扩展版本中，稿件、排版偏好与服务凭证均保存在浏览器本地存储；网络请求只在你主动触发 AI 改稿、生图、图床转存、朱雀质检或推送草稿箱时，由浏览器直接发往你配置的服务接口。</p>
+      <p>全部源码以 MIT 协议在 GitHub 公开，欢迎审计与自行构建。</p>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="qrDialog" aria-labelledby="qrTitle">
+    <div class="sheet">
+      <div class="sheet-head"><h3 id="qrTitle">与作者交流</h3><button type="button" class="sheet-close" data-close>关闭</button></div>
+      <div class="qr">
+        <img src="assets/wechat-author.jpg" alt="作者林月半子微信二维码" width="200">
+        <p>微信扫码添加林月半子，备注「成稿台」，聊聊写作工作流与新需求。</p>
+      </div>
+    </div>
+  </dialog>
+
+  <script>
+    document.documentElement.classList.add('js');
+    setTimeout(() => document.body.classList.add('is-loaded'), 60);
+    const $ = (id) => document.getElementById(id);
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const header = $('siteHeader');
+    const dark = $('darkroom');
+    const onScroll = () => {
+      const r = dark.getBoundingClientRect();
+      header.classList.toggle('is-scrolled', scrollY > 24);
+      header.classList.toggle('is-dark', r.top < 68 && r.bottom > 68);
+    };
+    addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+
+    const io = new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); }
+    }), { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
+    document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+
+    const stages = {
+      prep: {
+        img: 'assets/prep.webp',
+        caption: '备稿与商单闭环：全局速记、交稿时间表与商单袋',
+        title: '动笔之前，把灵感与甲方约束拢在手边',
+        summary: '任意页面一键呼出浮窗记下想法、截图与链接，按交稿日期归入选题袋或商单袋，纯本地离线也能跑通。',
+        points: [
+          ['全局速记浮窗', '随时粘贴文字、截图与链接，关闭即回到原编辑选区。'],
+          ['商单袋自动提炼', '拖入 PDF 或 Word 需求文档，自动拆出卖点、必带项与禁忌红线。'],
+          ['双轨成稿出口', '可站内带料起草，也可导出备料单去外部工具写完再原地导入。']
+        ]
+      },
+      writing: {
+        img: 'assets/writing.webp',
+        caption: '成稿工作区：左侧对话定向改段、中间按段精修与右侧标题候选',
+        title: '只改你指定的段落，每次改动都可对比可撤销',
+        summary: '导入 Markdown 直入纸面稿纸，左侧一句话定向改段，正文支持插入组件、查找替换与飞书图片自动转存。',
+        points: [
+          ['按段定向精修', '只动选中段落，不破坏全文语气与结构，告别整篇重写失控。'],
+          ['逐字差异安全网', '未保存内容自动本机暂存，随时查看任意一次改稿的逐字对比。'],
+          ['五印进度清晰可见', '正文、标题、质检、封面、横幅五道状态一目了然，拒绝漏项。']
+        ]
+      },
+      quality: {
+        img: 'assets/quality.webp',
+        caption: '朱雀 AI 味质检与零成本本地发布体检',
+        title: '发布前拦住失误，把高风险段落留在草稿里',
+        summary: '同时覆盖朱雀 AI 味检测与零成本本地发布体检，把外链失效、手机端文字墙与商单禁忌逐段标在纸边。',
+        points: [
+          ['朱雀纸边批注', '支持 API 在线检测或拖入 PDF 报告，标红段落支持并发改写或保留原样。'],
+          ['零成本发布体检', '即时拦下飞书临时图、本地路径图、空标题或超长截断标题。'],
+          ['商单红线核对', '关联商单袋后自动核对必带信息与禁用表述，提供段落级定位。']
+        ]
+      },
+      schedule: {
+        img: 'assets/schedule.webp',
+        caption: '一周排期日历：下一篇倒计时、空版占位与过点提醒',
+        title: '让更新节奏稳下来，不再临时赶稿',
+        summary: '待排稿件按就绪状态筛选并拖拽排期，备稿袋的目标日以虚线占位，过点未发自动标红提醒确认。',
+        points: [
+          ['七日视图一目了然', '清晰看到本周已排篇目与空档，轻松规划头条与次条节奏。'],
+          ['备稿排期打通', '还没动笔的商单或选题先占好坑位，成稿后自动无缝接棒。'],
+          ['真实发表留档', '标记已发时记录真实发布时间，方便后续复盘前七天走势。']
+        ]
+      },
+      insights: {
+        img: 'assets/insights.webp',
+        caption: '数据复盘与个人写作风格沉淀',
+        title: '把有效经验沉淀成下一篇的默认标准',
+        summary: '导入公众号后台 XLS 报表，对比题材与标题套路表现，把复盘结论直接带入下一篇的改稿对话。',
+        points: [
+          ['多维复盘视图', '自动汇总每日阅读趋势、流量来源占比与单篇明细补齐。'],
+          ['复盘回流稿面', '关联实验记录后，打开新稿侧栏即提示本篇要验证的改法。'],
+          ['固化个人文风', '投喂一至五篇历史代表作提炼个人口吻，保存为本地写作技能。']
+        ]
+      }
+    };
+
+    const platforms = {
+      chrome: {
+        title: '打开浏览器，直接开始写稿与排版',
+        summary: '专为不想折腾命令行的公众号与小红书创作者打造。支持 Chrome 侧边栏随时速记与独立全屏工作台，所有草稿、图库与配置保存在浏览器本地存储，可随时一键备份导出。',
+        facts: [
+          ['适合人群', '所有内容创作者，无需安装 Node.js 或终端工具'],
+          ['模型配置', '直连自有 API Key（DeepSeek / Gemini / OpenAI / OpenRouter 等）'],
+          ['运行形态', 'Chrome 侧边栏伴写与独立全屏标签页，支持离线备份与恢复']
+        ],
+        label: '从源码构建或加载已打包扩展（Chrome 120+）',
+        cmd: 'npm ci && npm run build:chrome',
+        steps: [
+          '在 GitHub Releases 下载最新 <strong>Chrome 扩展包</strong>（或克隆仓库执行上方命令生成 <code>dist-chrome</code>）。',
+          '浏览器地址栏打开 <strong>chrome://extensions</strong>，开启右上角「开发者模式」。',
+          '点击「加载已解压的扩展程序」选中 <code>dist-chrome</code> 目录，点击工具栏图标即可进入工作台。'
+        ],
+        linkHref: 'https://github.com/lqshow/dsh-wechat-studio/releases',
+        linkText: '前往 GitHub Releases 获取',
+        note: '开源免费 · MIT 协议'
+      },
+      dsh: {
+        title: '装进 DeepSeek Harness，复用宿主全部模型槽位',
+        summary: '在 DeepSeek Harness 桌面版或网页版侧栏一键进入完整工作台。纯 JS 零运行时依赖，macOS、Windows、Linux 全平台通用，与 Antigravity、CLI 实时共享同一份本地数据目录。',
+        facts: [
+          ['适合人群', 'DeepSeek Harness 桌面版与网页版重度用户'],
+          ['模型配置', '直接复用 DSH 宿主模型，支持按写作、标题、视觉分槽位分配'],
+          ['数据互通', '读写本机 ~/.dsh/wechat-studio/，内置跨进程文件锁']
+        ],
+        label: '桌面版命令行安装（网页版将 desktop 改为 web）',
+        cmd: 'dsh plugin --profile desktop add dsh-wechat-studio',
+        steps: [
+          '也可直接在 DeepSeek Harness 的「插件 → 添加插件」中输入 <strong>dsh-wechat-studio</strong> 一键安装。',
+          '安装桌面版前请完全退出 DeepSeek Harness，完成后重新打开。',
+          '重启后在左侧边栏点击「公众号成稿台」图标即可开始使用。'
+        ],
+        linkHref: 'https://github.com/lqshow/dsh-wechat-studio#方式一deepseek-harness-插件',
+        linkText: '查看完整 DSH 文档',
+        note: '需 DSH 0.2.x'
+      },
+      antigravity: {
+        title: '原生 MCP App，免额外文本 Key 直用订阅模型',
+        summary: '内置零外部依赖的 MCP App 服务。安装后在对话里说一句「打开公众号成稿台」，即可在侧边栏或全屏画布中完成改段、起标题、SVG 动画卡与小红书出图，结果自动写回画布。',
+        facts: [
+          ['适合人群', 'Antigravity 订阅用户，希望免配文本 Key 直接开写'],
+          ['模型配置', '默认直用 Antigravity 订阅模型，右上角亦可选配自有 API'],
+          ['数据互通', '与 DSH、CLI 共享本机 ~/.dsh/wechat-studio/ 工作区']
+        ],
+        label: '在终端运行一行命令完成自包含安装（需 Node.js 20+）',
+        cmd: 'agy plugin install https://github.com/lqshow/dsh-wechat-studio',
+        steps: [
+          '在终端执行上方安装命令，或直接让 Antigravity 对话框中的 Agent 代为执行。',
+          '安装完成后重启 Antigravity 客户端。',
+          '在任意对话中说 <strong>「打开公众号成稿台」</strong> 即可唤出侧边栏或全屏画布。'
+        ],
+        linkHref: 'https://github.com/lqshow/dsh-wechat-studio#方式二antigravity-原生-mcp-app',
+        linkText: '查看 Antigravity 指南',
+        note: '默认免额外文本 Key'
+      },
+      cli: {
+        title: '交给 Claude Code、Cursor 或 Codex 自动跑完流水线',
+        summary: '不装任何宿主即可完整调用全部 13 个子命令，均支持 JSON 结构化输出与标准输入管道。搭配内置 Skill 文件，直接用自然语言让外部 Agent 帮你排版、体检、转小红书并推草稿箱。',
+        facts: [
+          ['适合人群', 'Claude Code / Cursor / Codex 用户与自动化脚本玩家'],
+          ['核心能力', '备稿、体检、排版、SVG 卡、封面、小红书导出、推草稿箱全覆盖'],
+          ['数据互通', '与 DSH、Antigravity 共享本机目录，命令行产出立即可视化精修']
+        ],
+        label: '全局安装或通过 npx 免安装试用（需 Node.js 20+）',
+        cmd: 'npm install -g dsh-wechat-studio',
+        steps: [
+          '执行上方命令全局安装，运行 <code>wechat-studio --help</code> 查看全部 13 个子命令。',
+          '想先免安装体验，可直接运行 <code>npx dsh-wechat-studio --help</code>。',
+          '在 Claude Code 或 Cursor 中加载内置 <code>wechat-studio-cli</code> 技能，即可用自然语言调用。'
+        ],
+        linkHref: 'https://github.com/lqshow/dsh-wechat-studio#外部-agent-与-cli',
+        linkText: '查看 13 个子命令速查',
+        note: '零运行时依赖 · 支持 --json'
+      }
+    };
+
+    const names = { prep: ['备稿', '灵感与商单'], writing: ['稿面', '按段精修'], quality: ['质检', '朱雀与体检'], schedule: ['排期', '一周节奏'], insights: ['复盘', '经验回流'] };
+    const keys = Object.keys(stages);
+    const folio = $('folio'), stagesEl = $('stages'), folioImg = $('folioImg'), folioFrame = $('folioFrame');
+    const DWELL = 7000;
+    stagesEl.innerHTML = keys.map((k, i) => {
+      const s = stages[k];
+      return `<li class="stage" data-stage="${k}">
+        <button type="button" class="stage-btn" aria-expanded="false"><span class="stage-no">0${i + 1}</span><span class="stage-name">${names[k][0]}</span><span class="stage-hint">${names[k][1]}</span></button>
+        <div class="stage-body"><div><p class="stage-title">${s.title}</p><p class="stage-summary">${s.summary}</p>
+        <ul class="stage-points">${s.points.map(([l, d]) => `<li><strong>${l}</strong>${d}</li>`).join('')}</ul></div></div></li>`;
+    }).join('');
+    const items = [...stagesEl.children];
+    let current = -1, timer = 0;
+    folio.style.setProperty('--dwell', DWELL + 'ms');
+
+    function show(i) {
+      if (i === current) return;
+      current = i;
+      const s = stages[keys[i]];
+      items.forEach((li, j) => { li.classList.toggle('is-active', j === i); li.firstElementChild.setAttribute('aria-expanded', j === i); });
+      folioImg.classList.add('is-swapping');
+      setTimeout(() => {
+        folioImg.src = s.img; folioImg.alt = s.caption;
+        folioFrame.dataset.zoomSrc = s.img; folioFrame.dataset.zoomCaption = s.caption;
+        $('folioFig').textContent = `Fig. 2.${i + 1}`; $('folioCaption').textContent = s.caption;
+        folioImg.decode().catch(() => {}).finally(() => folioImg.classList.remove('is-swapping'));
+      }, 280);
+    }
+    // 自动翻页：进入视野才走，用户一碰就停
+    const auto = () => { clearInterval(timer); timer = setInterval(() => show((current + 1) % keys.length), DWELL); };
+    const pause = () => { clearInterval(timer); timer = 0; folio.classList.add('is-paused'); };
+    items.forEach((li, i) => li.firstElementChild.addEventListener('click', () => { pause(); show(i); }));
+    show(0);
+    if (reduced) folio.classList.add('is-paused');
+    else new IntersectionObserver(([e]) => {
+      if (folio.classList.contains('is-paused')) return;
+      if (e.isIntersecting) { items[current].classList.remove('is-active'); void items[current].offsetWidth; items[current].classList.add('is-active'); auto(); }
+      else clearInterval(timer);
+    }, { threshold: 0.35 }).observe(folio);
+
+    const tabs = document.querySelectorAll('[data-platform]');
+    function setPlatform(key) {
+      const p = platforms[key];
+      tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.platform === key)));
+      $('platformTitle').textContent = p.title;
+      $('platformSummary').textContent = p.summary;
+      $('platformFacts').innerHTML = p.facts.map(([dt, dd]) => `<div class="fact"><dt>${dt}</dt><dd>${dd}</dd></div>`).join('');
+      $('installLabel').textContent = p.label;
+      $('installCmd').textContent = p.cmd;
+      $('installSteps').innerHTML = p.steps.map((s) => `<li><span>${s}</span></li>`).join('');
+      $('platformLink').href = p.linkHref;
+      $('platformLink').textContent = p.linkText;
+      $('platformNote').textContent = p.note;
+      $('copyCmdBtn').textContent = '复制';
+    }
+    tabs.forEach((t) => t.addEventListener('click', () => setPlatform(t.dataset.platform)));
+    setPlatform('chrome');
+
+    $('copyCmdBtn').addEventListener('click', async (e) => {
+      try { await navigator.clipboard.writeText($('installCmd').textContent); e.target.textContent = '已复制'; }
+      catch { e.target.textContent = '请手动复制'; }
+      setTimeout(() => { e.target.textContent = '复制'; }, 1800);
+    });
+
+    const lightbox = $('lightboxDialog');
+    document.addEventListener('click', (e) => {
+      const zoom = e.target.closest('[data-zoom-src]');
+      if (zoom) {
+        $('lightboxImg').src = zoom.dataset.zoomSrc;
+        $('lightboxImg').alt = $('lightboxCaption').textContent = zoom.dataset.zoomCaption || '';
+        return lightbox.showModal();
+      }
+      const open = e.target.closest('[data-open]');
+      if (open) return $(open.dataset.open).showModal();
+      if (e.target.closest('[data-close]') || e.target.tagName === 'DIALOG') e.target.closest('dialog')?.close();
+    });
+  </script>
+</body>
+</html>

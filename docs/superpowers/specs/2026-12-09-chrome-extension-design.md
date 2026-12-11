@@ -105,7 +105,7 @@
 - **JSON / 写入 / 二进制上传请求**（所有 `POST` / `PATCH` / `DELETE` 以及所有返回 JSON 的 `GET`）：
   - 前端通过 `setApiBase('wechat-studio/')` + `setApiTransport(chromeTransport)`，在 `studio.html` / `sidepanel.html` 内存里构造轻量 `req` / `res` 对象，直接调用 `src/host.js` 的 `createHandler(chromeCtx, options)`。
   - 对于二进制上传（PDF 报告、DOCX/Brief、备稿图片、图库上传、人像参考图、复盘 XLS），`chromeTransport` 直接把 `Blob` / `ArrayBuffer` / `File` 转成 `Uint8Array` 喂给 `req` 流，完全不经 JSON 序列化，也无需本地端口。
-  - `chromeCtx` 提供最小 `connection.admit = () => true`（因为调用发生在同源扩展页内存内，无外部网络暴露），以及 `chromeCtx.get('llm')` 与 `chromeCtx.get('agentDefaultModel')`。
+  - `chromeCtx` 提供最小 `connection.admit = () => ({ peer: { principal: { kind: 'owner' } } })`（因为调用发生在同源扩展页内存内，无外部网络暴露），以及 `chromeCtx.get('llm')` 与 `chromeCtx.get('agentDefaultModel')`。
 - **只读二进制媒体 GET 请求**（全部 9 条二进制 GET 路由）：
   1. `GET wechat-studio/prep/assets`
   2. `GET wechat-studio/cover/image`

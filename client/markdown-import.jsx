@@ -1,5 +1,5 @@
 import React from 'react'
-import { plainOf, splitMarkdown } from '../src/article.js'
+import { cleanImportedMarkdown, plainOf, splitMarkdown } from '../src/article.js'
 import { countMarkdownImages, feishuImageUrls } from '../src/markdown-images.js'
 import { AnimatedNumber } from './motion.jsx'
 
@@ -29,7 +29,7 @@ export function MarkdownImportFields({ Icon, value, onChange, locked, reading, o
         setFileError('这个 Markdown 文件没有内容。')
         return
       }
-      onChange(text)
+      onChange(cleanImportedMarkdown(text))
       setFileName(file.name)
     } catch {
       setFileError('读取文件失败，请重新选择。')

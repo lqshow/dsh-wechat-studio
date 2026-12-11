@@ -5,6 +5,7 @@ import { deflateSync } from 'node:zlib'
 import { isIP } from 'node:net'
 import { computeWechatCrop1x1, coverSquareFocusOf, deriveDigest, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
 import { imageDimensions } from './image-meta.js'
+import { detectImageFormat } from './cloudinary.js'
 
 export { latestCover }
 
@@ -13,6 +14,8 @@ const API = 'https://api.weixin.qq.com'
 const TIMEOUT_MS = 30_000
 // 微信 /cgi-bin/media/uploadimg 只收 1MB 内的 JPG/PNG（不支持 GIF）
 const MAX_CONTENT_IMAGE_BYTES = 1_000_000
+// 下载上限：超 1MB 的 JPG/PNG 会先压成 JPEG；GIF 走 add_material，上限 10MB
+const MAX_FETCH_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_CONTENT_IMAGES = 50
 const MAX_REDIRECTS = 3
 
@@ -100,6 +103,38 @@ export async function uploadContentImage(token, buffer, mime, fetchImpl = fetch)
   return data.url
 }
 
+/** 超 1MB 的 JPG/PNG：透明处铺白，宽度逐级缩小、降质量，压到 1MB 内的 JPEG。 */
+async function shrinkToJpeg(buffer) {
+  const { decodeImage, resizeBilinear, encodeImage } = await import('../dist/image-ops.mjs')
+  const img = decodeImage(buffer)
+  const d = img.data
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3] / 255
+    if (a < 1) for (let k = 0; k < 3; k++) d[i + k] = Math.round(d[i + k] * a + 255 * (1 - a))
+  }
+  for (const width of [1280, 1080, 800, 640]) {
+    const scaled = img.width > width ? resizeBilinear(img, width, Math.max(1, Math.round(img.height * width / img.width))) : img
+    for (const quality of [85, 70, 55]) {
+      const out = encodeImage(scaled, 'jpeg', quality)
+      if (out.length <= MAX_CONTENT_IMAGE_BYTES) return out
+    }
+  }
+  throw new Error('图片压缩后仍超过 1 MB')
+}
+
+/** 按图片实际字节决定怎么传：JPG/PNG 走 uploadimg（超 1MB 先压缩），GIF 走永久素材，其它格式不收。 */
+async function uploadAnyContentImage(token, buffer, fetchImpl) {
+  const format = detectImageFormat(buffer)
+  if (format?.ext === 'gif') {
+    const data = await uploadImage(token, '/cgi-bin/material/add_material', buffer, 'img.gif', 'image/gif', fetchImpl, 'type=image')
+    if (!data.url) throw new Error('微信没有返回 GIF 地址')
+    return data.url
+  }
+  if (format?.ext !== 'png' && format?.ext !== 'jpg') throw new Error('微信正文图片只支持 JPG/PNG/GIF，WebP 等格式请换图')
+  if (buffer.length > MAX_CONTENT_IMAGE_BYTES) return uploadContentImage(token, await shrinkToJpeg(buffer), 'image/jpeg', fetchImpl)
+  return uploadContentImage(token, buffer, format.mimeType, fetchImpl)
+}
+
 function isPrivateAddress(host) {
   // IPv4 私网/回环/链路本地/CGNAT/组播保留段
   const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
@@ -160,10 +195,9 @@ async function fetchRemoteImage(url, fetchImpl) {
     break
   }
   if (!res.ok) throw new Error(`下载图片失败（${res.status}）`)
-  const type = (res.headers.get('content-type') ?? '').split(';')[0].trim()
   const buffer = Buffer.from(await res.arrayBuffer())
-  if (buffer.length > MAX_CONTENT_IMAGE_BYTES) throw new Error('图片超过 1 MB 上限（微信正文图片只收 1MB 内的 JPG/PNG）')
-  return { buffer, type }
+  if (buffer.length > MAX_FETCH_IMAGE_BYTES) throw new Error('图片超过 10 MB，无法转存')
+  return buffer
 }
 
 /** 从排版 HTML 里挑出要转存的图：http(s) 地址、不是公众号自己的图、不是 data: 内联图。 */
@@ -184,13 +218,9 @@ export async function rewriteContentImages(html, { token, fetchImpl = fetch } = 
   const warnings = []
   for (const url of urls) {
     try {
-      const { buffer, type } = await fetchRemoteImage(url, fetchImpl)
-      // uploadimg 只支持 JPG/PNG，不支持 GIF
-      if (!['image/jpeg', 'image/png'].includes(type)) throw new Error('微信正文图片只支持 JPG/PNG，不支持 GIF 等其它格式')
-      const lower = url.toLowerCase()
-      const mime = ['image/jpeg', 'image/png'].includes(type) ? type
-        : /\.(jpe?g)(\?|$)/.test(lower) ? 'image/jpeg' : 'image/png'
-      map.set(url, await uploadContentImage(token, buffer, mime, fetchImpl))
+      // src 是 HTML 转义过的，下载前还原 &amp;
+      const buffer = await fetchRemoteImage(url.replace(/&amp;/g, '&'), fetchImpl)
+      map.set(url, await uploadAnyContentImage(token, buffer, fetchImpl))
     } catch (err) {
       warnings.push(`有一张图没能转存（${err.message}），推送的草稿里它还是原来的地址。`)
     }

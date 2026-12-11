@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { defaultSelection, listModels, modelInfo, modelOverride, modelSlotOverrides, modelStatus, modelVisionSupport, setModelOverride, setModelSlotOverrides, skillSources } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
-import { blockKind, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
+import { blockKind, cleanImportedMarkdown, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
 import { MAX_LOCAL_IMAGE } from './cloudinary.js'
 import { imageHost, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './image-host.js'
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
@@ -88,6 +88,8 @@ import { cacheMpHeadImg, hasImageProviderAuth, imageProviderConfig, readPublicSe
 import { scheduleTime as parseScheduleTime } from './schedule-time.js'
 import { JsonStore, Store } from './store.js'
 import { createVersionChecker } from './version.js'
+import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from './backup.js'
+import { createDiskVfs } from './backup-disk.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
 import { latestCover, pushWechatDraft, verifyCredentials } from './wechat.js'
@@ -1157,6 +1159,37 @@ export async function route(deps, req, res) {
     })
   }
 
+  // Workspace backup (DSH / Antigravity; the Chrome extension runs it in-page over its VFS instead).
+  if (path.startsWith('backup/') && hostLabel !== 'chrome' && req.method === 'POST') {
+    try {
+      const vfs = createDiskVfs(store.root)
+      if (path === 'backup/export') {
+        const { includeSecrets = false } = await readJson(req)
+        const out = await exportWorkspaceBackup({ vfs, includeSecrets: includeSecrets === true, version: VERSION, host: hostLabel })
+        const buffer = Buffer.from(out.bytes.buffer, out.bytes.byteOffset, out.bytes.byteLength)
+        // Antigravity: write straight to Downloads; its iframe download path caps far below backup size.
+        if (deps.saveDownload) return json(res, 200, { saved: await deps.saveDownload(buffer, out.filename) })
+        res.statusCode = 200
+        res.setHeader('content-type', 'application/zip')
+        res.setHeader('cache-control', 'no-store')
+        res.setHeader('content-disposition', `attachment; filename="${out.filename}"`)
+        return res.end(buffer)
+      }
+      const zip = await readBuffer(req, BACKUP_LIMITS.maxTotalBytes + 64 * 1024 * 1024)
+      if (path === 'backup/inspect') return json(res, 200, await inspectWorkspaceBackup(zip))
+      if (path === 'backup/restore') {
+        const out = await restoreWorkspaceBackup(zip, {
+          vfs, allowSecrets: url.searchParams.get('secrets') === '1', isBusy: () => hasAnyActiveJobLeaseSync(store.root),
+        })
+        store.cache = null
+        prepStore.cache = null
+        return json(res, 200, out)
+      }
+    } catch (err) {
+      return json(res, err.status || 500, { error: err.message || '备份操作失败' })
+    }
+  }
+
   if (get) {
     if (hostLabel === 'antigravity' && path === 'state/changes') {
       // 先取版本再读快照。读取期间的新写入最迟会在下次检查时被发现。
@@ -1687,7 +1720,8 @@ export async function route(deps, req, res) {
     case 'articles/new': {
       const hasBody = typeof body.markdown === 'string' && body.markdown.trim()
       if (!hasBody && !String(body.topic ?? '').trim() && !String(body.material ?? '').trim()) throw Object.assign(new Error('写一句选题，或者贴入已有的文章。'), { status: 400 })
-      const article = createArticle({ topic: body.topic, material: body.material, markdown: body.markdown })
+      const markdown = hasBody ? cleanImportedMarkdown(body.markdown) : body.markdown
+      const article = createArticle({ topic: body.topic, material: body.material, markdown })
       const urls = hasBody ? feishuImageUrls(article.blocks) : []
       if (urls.length) article.imageImport = { error: '图片转存中断，可以重试。', remaining: urls.length }
       await store.update(state => {
@@ -3065,24 +3099,46 @@ export function admissionFacts(req) {
   return { method: req?.method ?? 'GET', headers, socket: req?.socket, url }
 }
 
+function validRejectionStatus(status) {
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403
+}
+
+function isAuthorizedPeer(peer) {
+  if (!peer || typeof peer !== 'object') return false
+  if (peer.signal?.aborted === true) return false
+  return peer.principal?.kind === 'owner'
+}
+
 /**
  * Web 服务不会替插件路由鉴权，每个请求都要自己过一遍 Host/Origin 和登录凭证检查。
- * 兼容 DSH < 0.2.3 的 `connection.requestRejection` 和 DSH 0.2.3+ 的 `connection.admit`。
- * 拿不到鉴权服务或鉴权调用抛错时一律拒绝。
+ * 兼容 DSH 0.2.2+ 的 `connection.admit` 和旧版 DSH 的 `connection.requestRejection`。
+ * 新版 Connection 分支仅在取得有效的 owner 会话身份时放行；空判定、无权身份、服务缺失或鉴权异常一律拒绝。
  */
 export function requestRejection(ctx, req) {
-  const connection = ctx.get('connection')
-  if (typeof connection?.requestRejection === 'function') {
-    try {
-      return connection.requestRejection({ headers: req?.headers ?? {} })
-    } catch {
-      return 403
-    }
+  let connection
+  try {
+    connection = ctx?.get?.('connection')
+  } catch {
+    return 403
   }
   if (typeof connection?.admit === 'function') {
     try {
       const answer = connection.admit(admissionFacts(req))
-      return typeof answer?.rejection === 'number' ? answer.rejection : answer ? undefined : 403
+      if (!answer || typeof answer !== 'object') return 403
+      if ('rejection' in answer && answer.rejection !== undefined) {
+        return validRejectionStatus(answer.rejection)
+      }
+      if (isAuthorizedPeer(answer.peer)) return undefined
+      return 403
+    } catch {
+      return 403
+    }
+  }
+  if (typeof connection?.requestRejection === 'function') {
+    try {
+      const status = connection.requestRejection({ headers: req?.headers ?? {} })
+      if (status === undefined || status === null) return undefined
+      return validRejectionStatus(status)
     } catch {
       return 403
     }
@@ -3099,13 +3155,14 @@ export function createHandler(ctx, {
   selectionFile = null,
   isolateModel = false,
   hostLabel = 'dsh',
+  saveDownload = null,
 } = {}) {
   const ownerId = createJobOwner()
   const selection = createSelectionController({ isolateSelection, selectionFile })
   const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl, hostLabel, ownerId })
   const insightsStore = new JsonStore(store.root, { file: 'insights.json', empty: INSIGHTS_EMPTY })
   const versionChecker = createVersionChecker({ currentVersion: VERSION, fetchImpl })
-  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel }
+  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload }
   const startupReady = (async () => {
     const [state] = await Promise.all([store.read(), prepStore.read()])
     for (const problem of [...store.problems, ...prepStore.problems]) {

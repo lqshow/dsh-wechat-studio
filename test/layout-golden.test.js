@@ -69,13 +69,46 @@ test('已带图注的图片后隔空行的短段落保持正文排版，不被�
   assert.match(html, /<p style="[^"]*">我是谁<\/p>/)
 })
 
-test('极简二级标题不渲染自动序号，保留左对齐标题、可选副标题和底线', () => {
+test('极简二级标题不渲染自动序号，保留左对齐标题、可选副标题和贴文字宽度的紧凑底线', () => {
   const { html } = renderFragment('## 阅读秩序 | Reading Order\n\n## 内容本身', { style: 'min', theme: 'ink', outro: 'false' })
-  assert.match(html, /<p style="margin:0;font-size:20px;font-weight:800;color:#111827;line-height:1\.45;">阅读秩序<\/p>/)
+  assert.match(html, /<p style="margin:0;font-size:20px;font-weight:800;color:#111827;line-height:1\.25;"><span style="display:inline-block;padding-bottom:2px;border-bottom:2px solid #111827;">阅读秩序<\/span><\/p>/)
   assert.match(html, />READING ORDER<\/p>/)
-  assert.match(html, />内容本身<\/p>/)
-  assert.match(html, /border-bottom:2px solid #111827;/)
+  assert.match(html, />内容本身<\/span><\/p>/)
+  assert.doesNotMatch(html, /padding-bottom:10px;border-bottom:2px solid/)
   assert.doesNotMatch(html, />0[12]</)
+})
+
+test('极简风格的行内加粗、色块、横线跟随配色，采用荧光笔/主色块/主色底线样式', () => {
+  const { html } = renderFragment('**每次想到要打开剪辑软件** ==对口播== ++脑子里就犯怵。++\n\n![演示截图](https://mmbiz.qpic.cn/demo.png)', { style: 'min', theme: 'orange', outro: 'false' })
+  assert.match(html, /<strong style="font-weight:700;color:#111827;background:linear-gradient\(transparent 58%,#FCE7A6 58%\);padding:0 2px;">每次想到要打开剪辑软件<\/strong>/)
+  assert.match(html, /<span style="background:#C9643E;color:#FFFFFF;font-weight:700;padding:2px 6px;border-radius:3px;">对口播<\/span>/)
+  assert.match(html, /<span style="border-bottom:2px solid #C9643E;padding-bottom:1px;">脑子里就犯怵。<\/span>/)
+  assert.match(html, /border-radius:14px;box-shadow:0 12px 32px rgba\(17,24,39,0\.10\);/)
+})
+
+test('所有风格的提示词卡片均使用简洁的「↑↓ 上下滚动」提示', () => {
+  const md = '```prompt 提示词.txt\n【角色】测试\n```'
+  for (const style of Object.keys(STYLES)) {
+    const { html } = renderFragment(md, { style, theme: 'orange', outro: 'false' })
+    assert.match(html, /提示词\.txt · ↑↓ 上下滚动/, `${style} 风格提示词滚动提示应为「↑↓ 上下滚动」`)
+    assert.doesNotMatch(html, /上下滑动查看/, `${style} 风格不应再出现旧文案「上下滑动查看」`)
+  }
+})
+
+test('极简虚线提示词卡片（promptmin）外置标题与滚动提示，虚线边框跟随配色变化', () => {
+  const md = '```promptmin 提示词\n第一段说明。\n\n第二段说明。\n```'
+  const orange = renderFragment(md, { style: 'min', theme: 'orange', outro: 'false' })
+  assert.match(orange.html, />提示词<\/span><span style="font-size:12px;color:#94A3B8;">↑↓ 上下滚动<\/span>/)
+  assert.match(orange.html, /border:1\.5px dashed #DAB196;border-radius:10px;/)
+  assert.match(orange.html, /scrollbar-width:thin;scrollbar-color:#DAB196 transparent;/)
+
+  const blue = renderFragment(md, { style: 'min', theme: 'blue', outro: 'false' })
+  assert.match(blue.html, /border:1\.5px dashed #A6BBE2;border-radius:10px;/)
+  assert.match(blue.html, /scrollbar-width:thin;scrollbar-color:#A6BBE2 transparent;/)
+
+  const noir = renderFragment(md, { style: 'noir', theme: 'navy', outro: 'false' })
+  assert.match(noir.html, /border:1\.5px dashed #8F7D60;border-radius:10px;/)
+  assert.match(noir.html, /scrollbar-width:thin;scrollbar-color:#8F7D60 transparent;/)
 })
 
 test('新增 5 套艺术典藏正文风格（画廊/瑞士/报刊/宋韵/黑金）全元素渲染合规且与 src/layout.js 同步', async () => {

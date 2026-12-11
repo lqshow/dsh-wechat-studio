@@ -10,3 +10,5 @@ __pycache__/
 dist-chrome/
 dist-chrome.zip
 dist-obsidian/
+.worktrees/
+.superpowers/
