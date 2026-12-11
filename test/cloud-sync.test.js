@@ -981,3 +981,218 @@ test('settings.json conflict strips secrets from conflict copy and article confl
   assert.deepEqual(new Uint8Array(await devB.readFile(`/workspace/covers/${copyArticle.cover.id}.png`)), new Uint8Array([9, 8, 7]))
   assert.deepEqual(new Uint8Array(await devB.readFile(`/workspace/inline-images/${copyArticle.inlineDiagrams[0].assetId}.png`)), new Uint8Array([6, 5, 4]))
 })
+
+test('recoverSyncJournal Branch A deduplicates shared sha256 staging (get count === 1) and applies from .sync-staging/blobs/ without heap buffering', async () => {
+  const vfs = memVfs()
+  const backend = createMemoryBackend('mem:branch-a-dedup')
+
+  const sharedBytes = new Uint8Array([10, 20, 30, 40, 50])
+  const sharedSha = sha256Of(sharedBytes)
+  const idxBytes = enc({ format: 2, order: [] })
+  const idxSha = sha256Of(idxBytes)
+
+  await backend.put(`blobs/${sharedSha}`, sharedBytes)
+  await backend.put(`blobs/${idxSha}`, idxBytes)
+
+  const targetManifest = {
+    format: MANIFEST_FORMAT,
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    revision: 2,
+    updatedAt: '2026-12-11T10:00:00.000Z',
+    updatedBy: { deviceId: 'dev_a', deviceName: 'DevA', host: 'dsh' },
+    files: {
+      'index.json': { sha256: idxSha, size: idxBytes.byteLength },
+      'media/dup1.bin': { sha256: sharedSha, size: sharedBytes.byteLength },
+      'media/dup2.bin': { sha256: sharedSha, size: sharedBytes.byteLength },
+      'media/dup3.bin': { sha256: sharedSha, size: sharedBytes.byteLength },
+    },
+    tombstones: {},
+  }
+  const targetManifestHash = await canonicalManifestHash(targetManifest)
+  await backend.put('sync/manifest.json', enc(targetManifest))
+
+  // Seed interrupted pull-only journal (staging wiped or missing -> must fetch sharedSha ONCE)
+  await writeSyncState(vfs, {
+    deviceId: 'dev_b',
+    deviceName: 'DevB',
+    backendKind: 'memory',
+    backendIdentity: backend.identity,
+    baseRevision: 1,
+    baseFiles: {},
+    baseProviders: {},
+  })
+  await vfs.writeFile(SYNC_JOURNAL_PATH, enc({
+    backendIdentity: backend.identity,
+    remoteCommit: false,
+    targetRevision: 2,
+    targetManifestHash,
+    targetManifest,
+    preApplyLocalHashes: {},
+    stage: 'applying_local',
+  }))
+
+  let sharedGetCount = 0
+  let activeGets = 0
+  let maxConcurrentGets = 0
+  const trackedBackend = {
+    ...backend,
+    async get(key) {
+      if (key.startsWith('blobs/')) {
+        activeGets += 1
+        maxConcurrentGets = Math.max(maxConcurrentGets, activeGets)
+        await new Promise(r => setTimeout(r, 10))
+        activeGets -= 1
+      }
+      if (key === `blobs/${sharedSha}`) sharedGetCount += 1
+      return backend.get(key)
+    },
+  }
+
+  const txReadStagingPaths = []
+  const trackedVfs = {
+    ...vfs,
+    withLock(key, fn) {
+      return vfs.withLock(key, txVfs => fn({
+        ...txVfs,
+        async readFile(path, opts) {
+          if (path.startsWith('/workspace/.sync-staging/blobs/')) {
+            txReadStagingPaths.push(path)
+          }
+          return txVfs.readFile(path, opts)
+        },
+      }))
+    },
+  }
+
+  const res = await recoverSyncJournal({ vfs: trackedVfs, backend: trackedBackend, host: 'chrome', deviceName: 'DevB' })
+  assert.equal(res.recovered, true)
+  assert.equal(res.branch, 'A')
+  assert.equal(sharedGetCount, 1, 'shared sha256 across 3 files must be downloaded exactly once')
+  assert.ok(maxConcurrentGets <= 4, `expected bounded concurrency <= 4, got ${maxConcurrentGets}`)
+  assert.equal(
+    txReadStagingPaths.filter(p => p === `/workspace/.sync-staging/blobs/${sharedSha}`).length,
+    3,
+    'each target file must be read from .sync-staging/blobs/ inside txVfs rather than buffered in JS heap',
+  )
+
+  for (const rel of ['media/dup1.bin', 'media/dup2.bin', 'media/dup3.bin']) {
+    assert.deepEqual(new Uint8Array(await vfs.readFile(`/workspace/${rel}`)), sharedBytes)
+  }
+})
+
+test('malformed remote providers.json baseUrl fails cleanly with 400 BEFORE remoteCommit, .sync-journal.json, or local writes', async () => {
+  const vfs = memVfs()
+  const backend = createMemoryBackend('mem:bad-provider-url')
+  const providerStore = createProviderStore(makeMemoryStorage())
+  await providerStore.upsert({
+    id: 'local-p',
+    name: 'LocalValid',
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKey: 'sk-local',
+    models: [],
+  })
+
+  await writeWsJson(vfs, 'index.json', { format: 2, order: ['a1'], currentId: 'a1' })
+  await writeWsJson(vfs, 'articles/a1/article.json', makeArticle('a1', 'KeepUntouched', 'local-v1'))
+  await writeWsJson(vfs, 'articles/a1/history.json', [])
+  await writeSyncState(vfs, {
+    deviceId: 'dev_c',
+    deviceName: 'ChromeC',
+    backendKind: 'memory',
+    backendIdentity: backend.identity,
+    baseRevision: 1,
+    baseFiles: {},
+    baseProviders: {},
+  })
+
+  // Seed remote manifest at revision 2 with a malformed providers.json record (baseUrl: ftp://bad) and a new remote article
+  const badProvidersBytes = enc([{ id: 'bad-p', name: 'Bad', baseUrl: 'ftp://bad', models: [] }])
+  const badProvidersSha = sha256Of(badProvidersBytes)
+  const remoteArticleBytes = enc(makeArticle('a2', 'RemoteArticle', 'remote-v2'))
+  const remoteArticleSha = sha256Of(remoteArticleBytes)
+  const remoteIdxBytes = enc({ format: 2, order: ['a2'], currentId: 'a2' })
+  const remoteIdxSha = sha256Of(remoteIdxBytes)
+
+  await backend.put(`blobs/${badProvidersSha}`, badProvidersBytes)
+  await backend.put(`blobs/${remoteArticleSha}`, remoteArticleBytes)
+  await backend.put(`blobs/${remoteIdxSha}`, remoteIdxBytes)
+  await backend.put('sync/manifest.json', enc({
+    format: MANIFEST_FORMAT,
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    revision: 2,
+    updatedAt: '2026-12-11T10:00:00.000Z',
+    updatedBy: { deviceId: 'dev_other', deviceName: 'Other', host: 'chrome' },
+    files: {
+      'index.json': { sha256: remoteIdxSha, size: remoteIdxBytes.byteLength },
+      'articles/a2/article.json': { sha256: remoteArticleSha, size: remoteArticleBytes.byteLength },
+    },
+    tombstones: {},
+    providers: { sha256: badProvidersSha, size: badProvidersBytes.byteLength },
+  }))
+
+  let putCalls = 0
+  let lockCalls = 0
+  const trackedBackend = {
+    ...backend,
+    async put(key, bytes, opts) {
+      putCalls += 1
+      return backend.put(key, bytes, opts)
+    },
+  }
+  const trackedVfs = {
+    ...vfs,
+    withLock(key, fn) {
+      lockCalls += 1
+      return vfs.withLock(key, fn)
+    },
+  }
+
+  await assert.rejects(
+    () => runCloudSync({
+      vfs: trackedVfs,
+      backend: trackedBackend,
+      providerStore,
+      host: 'chrome',
+      deviceName: 'ChromeC',
+    }),
+    err => err.status === 400,
+  )
+
+  assert.equal(putCalls, 0, 'invalid remote providers.json must fail before uploading blobs or committing manifest')
+  assert.equal(lockCalls, 0, 'invalid remote providers.json must fail before entering withLock')
+  await assert.rejects(() => vfs.readFile(SYNC_JOURNAL_PATH), { code: 'ENOENT' })
+  await assert.rejects(() => vfs.readFile('/workspace/articles/a2/article.json'), { code: 'ENOENT' })
+  assert.equal((await readWsJson(vfs, 'articles/a1/article.json')).title, 'KeepUntouched')
+  assert.equal((await readRemoteManifest(backend)).manifest.revision, 2)
+
+  // Also test Branch A recovery rejecting malformed targetManifest.providers BEFORE acquiring withLock
+  const badTargetManifest = {
+    format: MANIFEST_FORMAT,
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    revision: 2,
+    updatedAt: '2026-12-11T10:00:00.000Z',
+    updatedBy: { deviceId: 'dev_other', deviceName: 'Other', host: 'chrome' },
+    files: {
+      'index.json': { sha256: remoteIdxSha, size: remoteIdxBytes.byteLength },
+    },
+    tombstones: {},
+    providers: { sha256: badProvidersSha, size: badProvidersBytes.byteLength },
+  }
+  await vfs.writeFile(SYNC_JOURNAL_PATH, enc({
+    backendIdentity: backend.identity,
+    remoteCommit: false,
+    targetRevision: 2,
+    targetManifestHash: await canonicalManifestHash(badTargetManifest),
+    targetManifest: badTargetManifest,
+    preApplyLocalHashes: {},
+    stage: 'applying_local',
+  }))
+
+  lockCalls = 0
+  await assert.rejects(
+    () => recoverSyncJournal({ vfs: trackedVfs, backend: trackedBackend, providerStore, host: 'chrome', deviceName: 'ChromeC' }),
+    err => err.status === 400,
+  )
+  assert.equal(lockCalls, 0, 'Branch A recovery must reject malformed providers before acquiring withLock')
+  assert.equal((await readWsJson(vfs, 'articles/a1/article.json')).title, 'KeepUntouched')
+})

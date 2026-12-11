@@ -304,6 +304,31 @@ function sanitizeProvidersList(list) {
     .map(({ apiKey, ...rest }) => structuredClone(rest))
 }
 
+function parseAndValidateRemoteProviders(bytes, providerStore, label = '云端 providers.json') {
+  let parsed
+  try {
+    parsed = JSON.parse(dec.decode(bytes))
+  } catch {
+    throw bad(`${label} 已损坏，无法解析 JSON。`)
+  }
+  if (!Array.isArray(parsed)) throw bad(`${label} 格式无效。`)
+  for (const item of parsed) {
+    if (!isPlainObject(item) || typeof item.id !== 'string' || !item.id) {
+      throw bad(`${label} 含无效服务商记录。`)
+    }
+    providerStore?.checkRecord?.(item)
+  }
+  return sanitizeProvidersList(parsed)
+}
+
+async function readStagedBlobVerified(vfs, sha256, label) {
+  const bytes = toBytes(await vfs.readFile(`${STAGING_BLOBS_DIR}/${sha256}`))
+  if (await sha256Hex(bytes) !== sha256) {
+    throw bad(`暂存文件校验失败（${label}）。`)
+  }
+  return bytes
+}
+
 function providersEqual(a, b) {
   const mapA = new Map(sanitizeProvidersList(a).map(p => [p.id, p]))
   const mapB = new Map(sanitizeProvidersList(b).map(p => [p.id, p]))
@@ -348,13 +373,14 @@ async function ensureStagedBlob(vfs, backend, sha256, {
   expectedSize = null,
   localCandidatePaths = [],
   stagedCandidatePaths = [],
+  returnBytes = true,
 } = {}) {
   const stagedBlobPath = `${STAGING_BLOBS_DIR}/${sha256}`
   const existing = await readOptionalFile(vfs, stagedBlobPath)
   if (existing !== null) {
     const existingBytes = toBytes(existing)
     if (await sha256Hex(existingBytes) === sha256 && (expectedSize == null || existingBytes.byteLength === expectedSize)) {
-      return existingBytes
+      return returnBytes ? existingBytes : null
     }
   }
 
@@ -364,7 +390,7 @@ async function ensureStagedBlob(vfs, backend, sha256, {
     const bytes = toBytes(raw)
     if (await sha256Hex(bytes) === sha256) {
       await writeVfsBytes(vfs, stagedBlobPath, bytes)
-      return bytes
+      return returnBytes ? bytes : null
     }
   }
 
@@ -379,7 +405,7 @@ async function ensureStagedBlob(vfs, backend, sha256, {
     }
     if (await sha256Hex(bytes) === sha256) {
       await writeVfsBytes(vfs, stagedBlobPath, bytes)
-      return bytes
+      return returnBytes ? bytes : null
     }
   }
 
@@ -409,7 +435,7 @@ async function ensureStagedBlob(vfs, backend, sha256, {
     throw bad(`云端文件对象大小不匹配（blobs/${sha256}）。`)
   }
   await writeVfsBytes(vfs, stagedBlobPath, downloaded)
-  return downloaded
+  return returnBytes ? downloaded : null
 }
 
 async function checkGcLease(backend, { now, gcWaitMs = DEFAULT_GC_WAIT_MS } = {}) {
@@ -668,10 +694,7 @@ async function applyLocalFileWritesAndDeletes({
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i]
     if (op.type === 'pull') {
-      const blobBytes = toBytes(await txVfs.readFile(`${STAGING_BLOBS_DIR}/${op.sha256}`))
-      if (await sha256Hex(blobBytes) !== op.sha256) {
-        throw bad(`暂存文件校验失败（${op.path}）。`)
-      }
+      const blobBytes = await readStagedBlobVerified(txVfs, op.sha256, op.path)
       if (op.path === 'settings.json') {
         const incoming = parseSettingsObject(blobBytes)
         const existingLocal = await readOptionalJson(txVfs, `${WS}/settings.json`, '本地 settings.json')
@@ -763,14 +786,7 @@ async function executeSyncRound({
       affectedPaths: [PROVIDERS_BASE_REL_PATH],
       expectedSize: remoteManifest.providers.size,
     })
-    let parsedProv
-    try {
-      parsedProv = JSON.parse(dec.decode(provBytes))
-    } catch {
-      throw bad('云端 providers.json 已损坏，无法解析 JSON。')
-    }
-    if (!Array.isArray(parsedProv)) throw bad('云端 providers.json 格式无效。')
-    remoteProviders = sanitizeProvidersList(parsedProv)
+    remoteProviders = parseAndValidateRemoteProviders(provBytes, providerStore, '云端 providers.json')
   }
 
   const hasBase = !forcePushOverwrite && syncState?.baseRevision != null && remoteManifest != null
@@ -1085,6 +1101,7 @@ async function executeSyncRound({
       await ensureStagedBlob(vfs, backend, item.sha256, {
         affectedPaths: item.affectedPaths,
         expectedSize: item.size,
+        returnBytes: false,
       })
       completed += 1
       onProgress?.({ stage: 'downloading', completed, total: downloadEntries.length })
@@ -1455,36 +1472,59 @@ export async function recoverSyncJournal({
   if (isBranchA) {
     const preApply = journal.preApplyLocalHashes ?? {}
     const { snapshot: lPre } = await scanWorkspace(vfs)
-    const stagedDataBySha = new Map()
 
-    // Ensure all needed target blobs (for local apply AND .sync-base/ 4 shared JSONs) are staged & verified
+    // Deduplicate required target blobs (unapplied local files, settings.json, 4 shared JSONs, providers)
+    // and stage to .sync-staging/blobs/<sha256> with bounded concurrency <= 4 without retaining bytes in JS heap.
+    const stageBySha = new Map()
     for (const [rel, tMeta] of Object.entries(targetManifest.files)) {
       const needLocal = lPre[rel]?.sha256 !== tMeta.sha256 || rel === 'settings.json'
       const needBase = SHARED_JSON_REL_PATHS.includes(rel)
       if (!needLocal && !needBase) continue
-      const bytes = await ensureStagedBlob(vfs, backend, tMeta.sha256, {
-        affectedPaths: [rel],
-        expectedSize: tMeta.size,
-        stagedCandidatePaths: [`${STAGING_CONFLICTS_DIR}/${rel}`],
-        localCandidatePaths: rel === 'settings.json' ? [] : [rel],
-      })
-      stagedDataBySha.set(tMeta.sha256, bytes)
+      let entry = stageBySha.get(tMeta.sha256)
+      if (!entry) {
+        entry = {
+          sha256: tMeta.sha256,
+          size: tMeta.size,
+          affectedPaths: [],
+          stagedCandidatePaths: [],
+          localCandidatePaths: [],
+        }
+        stageBySha.set(tMeta.sha256, entry)
+      }
+      entry.affectedPaths.push(rel)
+      entry.stagedCandidatePaths.push(`${STAGING_CONFLICTS_DIR}/${rel}`)
+      if (rel !== 'settings.json') entry.localCandidatePaths.push(rel)
     }
+    if (providerStore && targetManifest.providers) {
+      const pMeta = targetManifest.providers
+      let entry = stageBySha.get(pMeta.sha256)
+      if (!entry) {
+        entry = {
+          sha256: pMeta.sha256,
+          size: pMeta.size,
+          affectedPaths: [],
+          stagedCandidatePaths: [],
+          localCandidatePaths: [],
+        }
+        stageBySha.set(pMeta.sha256, entry)
+      }
+      entry.affectedPaths.push(PROVIDERS_BASE_REL_PATH)
+    }
+
+    await runWithConcurrency([...stageBySha.values()], TRANSFER_CONCURRENCY, async item => {
+      await ensureStagedBlob(vfs, backend, item.sha256, {
+        affectedPaths: item.affectedPaths,
+        expectedSize: item.size,
+        stagedCandidatePaths: item.stagedCandidatePaths,
+        localCandidatePaths: item.localCandidatePaths,
+        returnBytes: false,
+      })
+    })
 
     let targetProvidersList = null
     if (providerStore && targetManifest.providers) {
-      const provBytes = await ensureStagedBlob(vfs, backend, targetManifest.providers.sha256, {
-        affectedPaths: [PROVIDERS_BASE_REL_PATH],
-        expectedSize: targetManifest.providers.size,
-      })
-      let parsedProv
-      try {
-        parsedProv = JSON.parse(dec.decode(provBytes))
-      } catch {
-        throw bad('目标 providers.json 已损坏，无法解析 JSON。')
-      }
-      if (!Array.isArray(parsedProv)) throw bad('目标 providers.json 格式无效。')
-      targetProvidersList = sanitizeProvidersList(parsedProv)
+      const provBytes = await readStagedBlobVerified(vfs, targetManifest.providers.sha256, PROVIDERS_BASE_REL_PATH)
+      targetProvidersList = parseAndValidateRemoteProviders(provBytes, providerStore, '目标 providers.json')
     }
 
     let hasPostCrashEdits = false
@@ -1494,13 +1534,13 @@ export async function recoverSyncJournal({
       refuseIfBusy(isBusy)
       const { snapshot: lNow } = await scanWorkspace(txVfs)
 
-      // Apply or preserve files based on preApplyLocalHashes vs targetManifest vs L_now
+      // Apply or preserve files one-by-one from .sync-staging/blobs/ based on preApplyLocalHashes vs targetManifest vs L_now
       for (const [rel, tMeta] of Object.entries(targetManifest.files)) {
         const lMeta = lNow[rel] ?? null
         const preMeta = preApply[rel] ?? null
 
         if (rel === 'settings.json') {
-          const targetObj = parseSettingsObject(stagedDataBySha.get(tMeta.sha256))
+          const targetObj = parseSettingsObject(await readStagedBlobVerified(txVfs, tMeta.sha256, rel))
           const localObj = await readOptionalJson(txVfs, `${WS}/settings.json`, '本地 settings.json')
           if (localObj) {
             const expectedApplied = keepLocalSecrets(targetObj, localObj)
@@ -1522,8 +1562,7 @@ export async function recoverSyncJournal({
 
         if (lMeta && lMeta.sha256 === tMeta.sha256) continue
         if ((lMeta?.sha256 ?? null) === (preMeta?.sha256 ?? null)) {
-          const bytes = stagedDataBySha.get(tMeta.sha256)
-            ?? toBytes(await txVfs.readFile(`${STAGING_BLOBS_DIR}/${tMeta.sha256}`))
+          const bytes = await readStagedBlobVerified(txVfs, tMeta.sha256, rel)
           await writeVfsBytes(txVfs, `${WS}/${rel}`, bytes)
         } else {
           hasPostCrashEdits = true
@@ -1590,17 +1629,10 @@ export async function recoverSyncJournal({
         targetProviderHashes = await computeProviderHashMap(targetList)
       }
 
-      // Rebuild .sync-base/ from verified target blobs BEFORE deleting journal
-      const parsedShared = new Map()
-      for (const rel of SHARED_JSON_REL_PATHS) {
-        if (targetManifest.files[rel]) {
-          const bytes = stagedDataBySha.get(targetManifest.files[rel].sha256)
-          if (bytes) parsedShared.set(rel, JSON.parse(dec.decode(bytes)))
-        }
-      }
+      // Rebuild .sync-base/ one JSON at a time from verified .sync-staging/blobs/ BEFORE deleting journal
       await rebuildSyncBaseFiles(txVfs, {
         targetFiles: targetManifest.files,
-        mergedJson: parsedShared,
+        mergedJson: null,
         providerStore,
         providersList: targetProvidersList ?? [],
       })
