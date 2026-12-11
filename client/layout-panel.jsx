@@ -9,6 +9,8 @@ import { applyCustomPlan, bannerStatus, customSwatch, nextPending, reviewSummary
 import { deriveCustomTheme, normalizeHex } from '../src/custom-theme.js'
 import { MoreMenu } from './style-row.jsx'
 import { SlidingTabs, usePresenceValue } from './motion.jsx'
+import { DraftPushLedger, useDraftElapsedClock } from './draft-push-ledger.jsx'
+import { resolveDraftPushView } from './draft-push-model.js'
 
 export async function runSectionSubtitles(article) {
   await act('headings/subtitles', { id: article.id })
@@ -408,8 +410,10 @@ function parseReviewStats(raw) {
   return nonZero.length ? nonZero : items
 }
 
-function SendSection({ info, ready, legacy, summary, open, queued, flash, drafting, onRequest, onToggle, onConfirm, onLook, confirmRef, hasBanner, canOpenColophon, onOpenColophon }) {
+function SendSection({ info, ready, legacy, summary, open, queued, flash, draftView, onRequest, onRetryFailed, onToggle, onConfirm, onLook, onDismissDraft, onCopyIp, confirmRef, hasBanner, canOpenColophon, onOpenColophon }) {
   const gated = Boolean(queued)
+  const drafting = Boolean(draftView?.isRunning)
+  const draftElapsed = useDraftElapsedClock(draftView?.job?.id ?? null, drafting)
   const review = info?.review
   const beforeItems = review?.before ?? []
   const videoItems = review?.videos ?? []
@@ -417,14 +421,32 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, drafti
   const statItems = React.useMemo(() => parseReviewStats(review?.stats), [review?.stats])
   const summaryDetail = summary.text.replace(/^自查\s*·\s*/, '')
   const allClear = Boolean(review && !summary.expandable && !summary.dot)
+  const showStandaloneColophon = canOpenColophon && !draftView?.isSucceeded
   return (
     <section className="ws-lp-section ws-lp-send" aria-label="发出去">
       <button type="button" className={`ws-lp-copy${gated ? ' is-secondary' : ''}`} disabled={!ready} onClick={() => onRequest('copy')}>
         {flash ? '已复制' : '复制全文到公众号'}
       </button>
       <div className="ws-lp-send-row">
-        <button type="button" className="ws-lp-push" disabled={!ready || drafting} onClick={() => onRequest('draft')}>
-          {drafting ? '推送中…' : '推送草稿箱'}
+        <button
+          type="button"
+          className={`ws-lp-push${drafting ? ' is-pushing' : ''}${draftView?.isSucceeded ? ' is-done' : ''}${draftView?.isFailed ? ' is-failed' : ''}`}
+          style={drafting ? { '--dp-progress': `${draftView.percent}%` } : undefined}
+          aria-busy={drafting || undefined}
+          disabled={!ready || drafting}
+          onClick={() => onRequest('draft')}
+        >
+          {drafting ? (
+            <span className="ws-lp-push-live">
+              <span className="ws-lp-push-live-main">
+                <span className="ws-dp-beacon" aria-hidden="true" />
+                <span className="ws-lp-push-live-text">{draftView.buttonLabel}</span>
+              </span>
+              <span className="ws-lp-push-timer" aria-hidden="true">{draftElapsed}</span>
+            </span>
+          ) : (
+            draftView?.isFailed ? '重新推送' : '推送草稿箱'
+          )}
         </button>
         <MoreMenu label="其他复制方式" title="其他复制方式" disabled={!ready} items={[
           ...(hasBanner ? [{ label: '只复制横幅', onSelect: () => onRequest('banner') }] : []),
@@ -432,7 +454,21 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, drafti
           { label: '复制 Markdown', onSelect: () => onRequest('md') },
         ]} />
       </div>
-      {canOpenColophon ? (
+      {draftView ? (
+        <div className="ws-dp-wrap" data-open="true">
+          <DraftPushLedger
+            view={draftView}
+            elapsed={draftElapsed}
+            canOpenColophon={canOpenColophon}
+            onRetry={() => onRequest('draft')}
+            onRetryFailed={onRetryFailed}
+            onDismiss={onDismissDraft}
+            onCopyIp={onCopyIp}
+            onOpenColophon={onOpenColophon}
+          />
+        </div>
+      ) : null}
+      {showStandaloneColophon ? (
         <button type="button" className="ws-lp-colophon-link" onClick={onOpenColophon}>
           查看出刊小票
         </button>
@@ -603,8 +639,41 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
   const [flash, setFlash] = React.useState(false)
   const [pushedEpoch, setPushedEpoch] = React.useState(0)
   const flashTimer = React.useRef(0)
+  const colophonTimer = React.useRef(0)
   const confirmRef = React.useRef(null)
-  React.useEffect(() => () => clearTimeout(flashTimer.current), [])
+  const draftJob = article.draftJob ?? null
+  const draftView = React.useMemo(() => resolveDraftPushView(draftJob, { pending }), [draftJob, pending])
+  const handledDraftJobRef = React.useRef(draftJob?.status === 'succeeded' ? draftJob.id : null)
+  const lastArticleIdRef = React.useRef(article.id)
+  if (lastArticleIdRef.current !== article.id) {
+    lastArticleIdRef.current = article.id
+    handledDraftJobRef.current = draftJob?.status === 'succeeded' ? draftJob.id : null
+  }
+  React.useEffect(() => () => {
+    clearTimeout(flashTimer.current)
+    clearTimeout(colophonTimer.current)
+  }, [])
+  React.useEffect(() => {
+    if (!draftJob?.id || draftJob.status !== 'succeeded') return
+    if (handledDraftJobRef.current === draftJob.id) return
+    handledDraftJobRef.current = draftJob.id
+    const styleName = info?.styles.find(item => item.id === info.style)?.name ?? ''
+    const isFirstPush = markDraftPushed(article.id)
+    setPushedEpoch(n => n + 1)
+    if (isFirstPush) {
+      clearTimeout(colophonTimer.current)
+      colophonTimer.current = window.setTimeout(() => {
+        openColophonSlip({
+          articleId: article.id,
+          mode: article.publishedAt ? 'published' : 'draft',
+          styleName,
+          paletteName: paletteName ?? '',
+        })
+      }, 720)
+    } else {
+      toast('已推送到公众号草稿箱，去后台「草稿箱」查看')
+    }
+  }, [draftJob?.id, draftJob?.status, article.id, article.publishedAt, info, paletteName])
   const summary = reviewSummary(info?.review)
   const open = reviewOpen || Boolean(queued)
   const collapse = () => { setReviewOpen(false); setQueued(nextPending(queued, { type: 'collapse' }).pending) }
@@ -620,7 +689,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
     return `${style} · ${paletteName ?? ''}`
   }
   // 点击到剪贴板写入之间不能 await：content() / markdown() 都是同步的
-  const perform = ({ kind, fallback }) => {
+  const perform = ({ kind, fallback, existingMediaId = null }) => {
     const studio = bridge()
     if (!studio) return
     if (kind === 'md') {
@@ -637,20 +706,10 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
     setAvatarBad(null)
     if (kind === 'draft') {
       primeCraftAudio()
-      const styleName = info?.styles.find(item => item.id === info.style)?.name ?? ''
-      void act('wechat/draft', { id: article.id, html: made.html }).then(ok => {
-        if (!ok) return
-        toast('已推送到公众号草稿箱，去后台「草稿箱」查看')
-        const isFirstPush = markDraftPushed(article.id)
-        setPushedEpoch(n => n + 1)
-        if (isFirstPush) {
-          openColophonSlip({
-            articleId: article.id,
-            mode: article.publishedAt ? 'published' : 'draft',
-            styleName,
-            paletteName: paletteName ?? '',
-          })
-        }
+      void act('wechat/draft/start', {
+        id: article.id,
+        html: made.html,
+        ...(existingMediaId ? { existingMediaId } : {}),
       })
       return
     }
@@ -692,8 +751,13 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
   return (
     <aside className="ws-lp" aria-label="排版设置" onScroll={tooltip.hideNow}>
       <SendSection info={info} ready={ready} legacy={legacy} summary={summary} open={open} queued={queued} flash={flash}
-        drafting={pending === 'wechat/draft'} hasBanner={Boolean(info?.hasBanner)} confirmRef={confirmRef}
+        draftView={draftView} hasBanner={Boolean(info?.hasBanner)} confirmRef={confirmRef}
         canOpenColophon={Boolean(article.publishedAt) || pushedEpoch >= 0 && hasEverPushedDraft(article.id)}
+        onDismissDraft={() => {
+          if (!draftJob?.id) return
+          void act('wechat/draft/dismiss', { id: article.id, jobId: draftJob.id }, { quiet: true })
+        }}
+        onCopyIp={ip => copyText(ip, `已复制白名单 IP：${ip}`)}
         onOpenColophon={() => {
           primeCraftAudio()
           openColophonSlip({
@@ -703,7 +767,9 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
             paletteName: paletteName ?? '',
           })
         }}
-        onRequest={request} onConfirm={confirm} onLook={onLook}
+        onRequest={request}
+        onRetryFailed={() => perform({ kind: 'draft', fallback: false, existingMediaId: draftJob?.mediaId || null })}
+        onConfirm={confirm} onLook={onLook}
         onToggle={() => (open ? collapse() : setReviewOpen(true))} />
       {legacy ? null : (
         <>

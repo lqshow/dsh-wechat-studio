@@ -497,8 +497,9 @@ function accept(data) {
     else if (current.derivatives?.some(d => d.platform === 'xhs')) toast('小红书卡片已全部精绘完成')
   }
   clearTimeout(timer)
-  if (current?.job || current?.coverJob || current?.inlineDiagramJob || current?.xhsJob || current?.imageImport?.total) {
-    timer = setTimeout(refresh, current?.xhsJob ? 400 : 900)
+  const draftRunning = current?.draftJob?.status === 'running'
+  if (current?.job || current?.coverJob || current?.inlineDiagramJob || current?.xhsJob || current?.imageImport?.total || draftRunning) {
+    timer = setTimeout(refresh, draftRunning ? 280 : current?.xhsJob ? 400 : 900)
   }
 }
 

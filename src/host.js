@@ -92,7 +92,7 @@ import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWo
 import { createDiskVfs } from './backup-disk.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
-import { latestCover, pushWechatDraft, verifyCredentials } from './wechat.js'
+import { contentImageUrls, latestCover, pushWechatDraft, verifyCredentials } from './wechat.js'
 import { coverSquareFocusOf, normalizeCoverSquareFocus } from './wechat-meta.js'
 import { MAX_DIGEST, sliceUtf16Safe } from './wechat-meta.js'
 import { normalizeStyleProfile } from './writing-style-shared.js'
@@ -359,6 +359,31 @@ const coverJobs = new WeakMap()
 const diagramJobs = new WeakMap()
 const deriveJobs = new WeakMap()
 const xhsJobs = new WeakMap()
+const draftJobs = new WeakMap()
+const wechatMediaCaches = new WeakMap()
+const DRAFT_JOB_TTL_MS = 15 * 60 * 1000
+const MAX_WECHAT_MEDIA_CACHE = 600
+
+function wechatMediaCacheStore(store) {
+  if (!wechatMediaCaches.has(store)) {
+    wechatMediaCaches.set(store, new JsonStore(store.root, {
+      file: 'wechat-media-cache.json',
+      empty: { entries: {} },
+    }))
+  }
+  return wechatMediaCaches.get(store)
+}
+
+function buildLocalArticleImageMap(article) {
+  const map = new Map()
+  for (const diagram of article?.inlineDiagrams ?? []) {
+    if (diagram?.publicUrl && diagram?.assetId) map.set(diagram.publicUrl, diagram.assetId)
+    for (const ver of diagram?.versions ?? []) {
+      if (ver?.publicUrl && ver?.assetId) map.set(ver.publicUrl, ver.assetId)
+    }
+  }
+  return map
+}
 
 export const COVER_STYLE_TEST_JOB_TTL_MS = 30 * 60 * 1000
 export const MAX_COVER_STYLE_TEST_JOB_HISTORY = 20
@@ -556,6 +581,294 @@ function xhsJobMap(store) {
 function coverJobMap(store) {
   if (!coverJobs.has(store)) coverJobs.set(store, new Map())
   return coverJobs.get(store)
+}
+
+function draftJobMap(store) {
+  if (!draftJobs.has(store)) draftJobs.set(store, new Map())
+  return draftJobs.get(store)
+}
+
+function shortDraftImageLabel(url, index) {
+  const fallback = `素材 ${String(index + 1).padStart(2, '0')}`
+  try {
+    const parsed = new URL(String(url || '').replace(/&amp;/g, '&'))
+    const segment = parsed.pathname.split('/').filter(Boolean).pop() ?? ''
+    const decoded = decodeURIComponent(segment).trim()
+    if (!decoded) return fallback
+    return decoded.length > 28 ? `${decoded.slice(0, 14)}…${decoded.slice(-10)}` : decoded
+  } catch {
+    return fallback
+  }
+}
+
+function publicDraftJob(job) {
+  if (!job) return null
+  return {
+    id: job.id,
+    status: job.status,
+    stage: job.stage,
+    failedStage: job.failedStage ?? null,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt ?? null,
+    updatedAt: job.updatedAt,
+    cover: {
+      status: job.cover?.status ?? 'pending',
+      usingPlaceholder: Boolean(job.cover?.usingPlaceholder),
+      bytes: job.cover?.bytes ?? null,
+      error: job.cover?.error ?? null,
+    },
+    totalImages: Array.isArray(job.images) ? job.images.length : 0,
+    images: Array.isArray(job.images)
+      ? job.images.map(item => ({
+        index: item.index,
+        url: item.url,
+        label: item.label,
+        status: item.status,
+        format: item.format ?? null,
+        originalBytes: item.originalBytes ?? null,
+        finalBytes: item.finalBytes ?? null,
+        compressed: Boolean(item.compressed),
+        cached: Boolean(item.cached),
+        attempt: Number(item.attempt) || 1,
+        maxAttempts: Number(item.maxAttempts) || 1,
+        retried: Boolean(item.retried),
+        error: item.error ?? null,
+      }))
+      : [],
+    mediaId: job.mediaId ?? null,
+    updated: Boolean(job.updated),
+    warnings: Array.isArray(job.warnings) ? [...job.warnings] : [],
+    error: job.error ?? null,
+    errcode: job.errcode ?? null,
+    remote: Boolean(job.remote),
+    host: job.host ?? null,
+  }
+}
+
+function activeDraftJob(store, articleId, ownerId = null) {
+  const map = draftJobMap(store)
+  const local = map.get(articleId)
+  if (local) {
+    if (local.status !== 'running' && local.finishedAt && Date.now() - local.finishedAt > DRAFT_JOB_TTL_MS) {
+      map.delete(articleId)
+    } else {
+      return publicDraftJob(local)
+    }
+  }
+  const remote = readActiveJobLeaseSync(store?.root, articleId, 'draft', ownerId)
+  if (!remote) return null
+  return {
+    id: remote.jobId,
+    status: 'running',
+    stage: 'images',
+    failedStage: null,
+    startedAt: Number(remote.startedAt) || Date.now(),
+    finishedAt: null,
+    updatedAt: Date.now(),
+    cover: { status: 'pending', usingPlaceholder: false, bytes: null, error: null },
+    totalImages: 0,
+    images: [],
+    mediaId: null,
+    warnings: [],
+    error: null,
+    errcode: null,
+    remote: true,
+    host: remote.host || 'other',
+  }
+}
+
+function isDraftJobRunning(store, articleId, ownerId = null) {
+  return activeDraftJob(store, articleId, ownerId)?.status === 'running'
+}
+
+async function startWechatDraftJob(deps, { article, html, settings, cover = null, existingMediaId = null }) {
+  const { store, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
+  const map = draftJobMap(store)
+  const existing = map.get(article.id)
+  if (existing?.status === 'running') return existing
+  const remote = readActiveJobLeaseSync(store?.root, article.id, 'draft', ownerId)
+  if (remote) {
+    throw Object.assign(new Error(busyLeaseMessage(remote, '推送公众号草稿箱')), { status: 409 })
+  }
+  const appId = settings.mp?.appId
+  const appSecret = settings.mp?.appSecret
+  if (!appId || !appSecret) {
+    throw Object.assign(new Error('请先在「设置 → 公众号凭证」里填写并保存 AppID 和 AppSecret。'), { status: 400 })
+  }
+  const content = String(html ?? '').trim()
+  if (!content || content.length > 1_000_000) {
+    throw Object.assign(new Error('正文内容是空的或者太大，先回到排版预览再推送。'), { status: 400 })
+  }
+
+  const urls = contentImageUrls(content)
+  const jobId = randomUUID()
+  const now = Date.now()
+  const leaseHandle = store?.root
+    ? acquireJobLeaseSync(store.root, article.id, 'draft', {
+      ownerId,
+      host: hostLabel,
+      label: '推送公众号草稿箱',
+      kind: 'draft',
+      jobId,
+    })
+    : null
+
+  const cacheStore = store?.root ? wechatMediaCacheStore(store) : null
+  const cachePrefix = `${appId}\u0000`
+  const localCacheMap = new Map()
+  if (cacheStore) {
+    try {
+      const persisted = await cacheStore.read()
+      const entries = persisted?.entries && typeof persisted.entries === 'object' ? persisted.entries : {}
+      for (const [key, value] of Object.entries(entries)) {
+        if (key.startsWith(cachePrefix) && value?.url) {
+          localCacheMap.set(key.slice(cachePrefix.length), value)
+        }
+      }
+    } catch {
+      // 缓存损坏时忽略，照常走实时上传
+    }
+  }
+  const pendingCacheWrites = new Map()
+  const uploadedCache = {
+    get: url => localCacheMap.get(url) ?? null,
+    set: (url, entry) => {
+      const record = { ...entry, updatedAt: Date.now() }
+      localCacheMap.set(url, record)
+      pendingCacheWrites.set(url, record)
+    },
+  }
+  const localImageMap = buildLocalArticleImageMap(article)
+  const resolveLocalImage = store?.root && localImageMap.size
+    ? async url => {
+      const assetId = localImageMap.get(url)
+      if (!assetId) return null
+      try {
+        return await readInlineImage(store.root, assetId)
+      } catch {
+        return null
+      }
+    }
+    : null
+
+  const job = {
+    id: jobId,
+    status: 'running',
+    stage: 'auth',
+    failedStage: null,
+    startedAt: now,
+    finishedAt: null,
+    updatedAt: now,
+    cover: {
+      status: 'pending',
+      usingPlaceholder: !cover,
+      bytes: cover?.buffer?.length ?? null,
+      error: null,
+    },
+    images: urls.map((url, index) => ({
+      index,
+      url,
+      label: shortDraftImageLabel(url, index),
+      status: 'pending',
+      format: null,
+      originalBytes: null,
+      finalBytes: null,
+      compressed: false,
+      cached: false,
+      attempt: 1,
+      maxAttempts: 1,
+      retried: false,
+      error: null,
+    })),
+    mediaId: null,
+    updated: false,
+    warnings: [],
+    error: null,
+    errcode: null,
+  }
+  map.set(article.id, job)
+
+  const onProgress = event => {
+    if (!event || typeof event !== 'object') return
+    job.updatedAt = Date.now()
+    if (event.type === 'stage' && typeof event.stage === 'string') {
+      job.stage = event.stage
+    } else if (event.type === 'cover') {
+      job.cover = {
+        status: event.status ?? job.cover.status,
+        usingPlaceholder: Boolean(event.usingPlaceholder),
+        bytes: event.bytes ?? job.cover.bytes,
+        error: event.error ?? null,
+      }
+    } else if (event.type === 'image' && Number.isInteger(event.index) && job.images[event.index]) {
+      const target = job.images[event.index]
+      if (event.status) target.status = event.status
+      if (event.format !== undefined) target.format = event.format
+      if (event.originalBytes !== undefined) target.originalBytes = event.originalBytes
+      if (event.finalBytes !== undefined) target.finalBytes = event.finalBytes
+      if (event.compressed !== undefined) target.compressed = Boolean(event.compressed)
+      if (event.cached !== undefined) target.cached = Boolean(event.cached)
+      if (event.attempt !== undefined) target.attempt = Number(event.attempt) || 1
+      if (event.maxAttempts !== undefined) target.maxAttempts = Number(event.maxAttempts) || 1
+      if (event.retried !== undefined) target.retried = Boolean(event.retried)
+      if (event.error !== undefined) target.error = event.error
+      else if (event.status === 'done') target.error = null
+    }
+  }
+
+  const flushCache = async () => {
+    if (!cacheStore || !pendingCacheWrites.size) return
+    const snapshot = new Map(pendingCacheWrites)
+    pendingCacheWrites.clear()
+    await cacheStore.update(state => {
+      const entries = state.entries && typeof state.entries === 'object' ? { ...state.entries } : {}
+      for (const [url, record] of snapshot) {
+        entries[`${cachePrefix}${url}`] = record
+      }
+      const pairs = Object.entries(entries)
+      if (pairs.length > MAX_WECHAT_MEDIA_CACHE) {
+        pairs.sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0))
+        state.entries = Object.fromEntries(pairs.slice(0, MAX_WECHAT_MEDIA_CACHE))
+      } else {
+        state.entries = entries
+      }
+    }).catch(() => {})
+  }
+
+  void pushWechatDraft({
+    article,
+    html: content,
+    settings,
+    cover,
+    fetchImpl,
+    uploadedCache,
+    resolveLocalImage,
+    existingMediaId,
+    onProgress,
+  }).then(async result => {
+    await flushCache()
+    const finishedAt = Date.now()
+    job.status = 'succeeded'
+    job.stage = 'done'
+    job.finishedAt = finishedAt
+    job.updatedAt = finishedAt
+    job.mediaId = result.mediaId
+    job.updated = Boolean(result.updated)
+    job.warnings = Array.isArray(result.warnings) ? [...result.warnings] : []
+  }).catch(async err => {
+    await flushCache()
+    const finishedAt = Date.now()
+    job.status = 'failed'
+    job.failedStage = job.stage
+    job.finishedAt = finishedAt
+    job.updatedAt = finishedAt
+    job.error = err?.message || '推送草稿箱失败'
+    job.errcode = err?.errcode ?? null
+  }).finally(() => {
+    leaseHandle?.release()
+  })
+
+  return job
 }
 
 function createSelectionController({ isolateSelection = false, selectionFile = null } = {}) {
@@ -982,6 +1295,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
   const activeDiagram = activeDiagramJob(store, article.id, ownerId)
   const activeImage = activeImageJob(store, article.id, ownerId)
   const activeXhs = activeXhsJob(store, article.id, ownerId) ?? activeCollabXhsJob(article)
+  const activeDraft = activeDraftJob(store, article.id, ownerId)
   return {
     id: article.id, topic: article.topic, title: article.title, titles: article.titles, summary: article.summary,
     publishedAt: article.publishedAt ?? null,
@@ -1015,6 +1329,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     coverRuns: coverRuns(article).map(run => run.status === 'running' && activeCover?.id !== run.id
       ? { ...run, status: 'interrupted' } : run),
     cover: article.cover ?? null, coverSquareFocus: coverSquareFocusOf(article), coverJob: activeCover, coverError: article.coverError ?? null,
+    draftJob: activeDraft,
     imageImport: activeImage ?? article.imageImport ?? null,
     inlineDiagrams: inlineDiagramView(article, store, ownerId),
     inlineDiagramJob: activeDiagram,
@@ -2097,9 +2412,10 @@ export async function route(deps, req, res) {
           || activeImageJob(store, article.id, ownerId)
           || activeDiagramJob(store, article.id, ownerId)
           || activeXhsJob(store, article.id, ownerId)
+          || isDraftJobRunning(store, article.id, ownerId)
           || hasDeriveJob(store, article.id)
         ) {
-          throw Object.assign(new Error('请等封面生成、图片转存、插图或派生任务完成后再归档。'), { status: 409 })
+          throw Object.assign(new Error('请等封面生成、图片转存、插图、推送草稿箱或派生任务完成后再归档。'), { status: 409 })
         }
         article.archivedAt ??= new Date().toISOString()
         selection?.clearIf(article.id)
@@ -2131,9 +2447,10 @@ export async function route(deps, req, res) {
           || activeImageJob(store, article.id, ownerId)
           || activeDiagramJob(store, article.id, ownerId)
           || activeXhsJob(store, article.id, ownerId)
+          || isDraftJobRunning(store, article.id, ownerId)
           || hasDeriveJob(store, article.id)
         ) {
-          throw Object.assign(new Error('请等封面生成、图片转存、插图或派生任务完成后再删除这篇文章。'), { status: 409 })
+          throw Object.assign(new Error('请等封面生成、图片转存、插图、推送草稿箱或派生任务完成后再删除这篇文章。'), { status: 409 })
         }
         const remaining = state.articles.filter(a => a.id !== article.id)
         state.articles = remaining
@@ -2521,6 +2838,36 @@ export async function route(deps, req, res) {
         await cacheMpHeadImg(store.root, appId, headImg)
       }
       return json(res, 200, { ok: true, nickname, headImg })
+    }
+    case 'wechat/draft/start': {
+      const article = mustFind(await store.read(), body.id)
+      if (typeof body.html !== 'string' || !body.html.trim()) throw Object.assign(new Error('没有要推送的正文，先回到排版预览再推送。'), { status: 400 })
+      const settings = await readSettings(store.root)
+      const cover = latestCover(article)
+      let coverImage = null
+      if (cover) {
+        try {
+          coverImage = { buffer: await readCover(store.root, cover.id, cover.format), format: cover.format }
+        } catch {
+          // 本地封面文件缺失时降级用占位图，推送照常进行
+        }
+      }
+      const existingMediaId = typeof body.existingMediaId === 'string' && body.existingMediaId.trim()
+        ? body.existingMediaId.trim()
+        : null
+      const job = await startWechatDraftJob(deps, { article, html: body.html, settings, cover: coverImage, existingMediaId })
+      return json(res, 200, { ...(await snap()), ok: true, jobId: job.id })
+    }
+    case 'wechat/draft/dismiss': {
+      const articleId = String(body.id ?? '').trim()
+      if (articleId) {
+        const map = draftJobMap(store)
+        const existing = map.get(articleId)
+        if (existing && existing.status !== 'running' && (!body.jobId || existing.id === body.jobId)) {
+          map.delete(articleId)
+        }
+      }
+      return json(res, 200, { ...(await snap()), ok: true })
     }
     case 'wechat/draft': {
       // 页面把排版好的 HTML（横幅 + 正文，和复制到公众号的同一份）发上来，推到草稿箱。
