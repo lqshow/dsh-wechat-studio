@@ -10,6 +10,18 @@ const SYNC_CONFIG_VFS_PATH = `${WS}/.sync-config.json`
 const WORKSPACE_LOCK_OPTIONS = { timeoutMs: 30_000, staleMs: 35_000 }
 const SYNC_CONFIG_LOCK_OPTIONS = { timeoutMs: 30_000, staleMs: 35_000 }
 const STAGING = '.restore-staging'
+const WIN_TRANSIENT_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+async function readFileWithWindowsRetry(filePath, maxAttempts = 10) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readFile(filePath)
+    } catch (err) {
+      if (process.platform !== 'win32' || !WIN_TRANSIENT_CODES.has(err?.code) || attempt >= maxAttempts - 1) throw err
+      await new Promise(resolve => setTimeout(resolve, Math.min(5 * (attempt + 1), 30)))
+    }
+  }
+}
 // Stays in place across a swap: per-machine state (see isHostLocal in backup.js) and lock files other processes hold.
 const keepInPlace = name => /^\.(?:jobs|restore-|antigravity-|sync-)/.test(name) || name.endsWith('.lock')
 
@@ -47,7 +59,7 @@ export function createDiskVfs(root) {
   let configTxVfs
   const diskVfs = {
     listFiles: dir => walk(dir, []),
-    readFile: p => readFile(real(p)),
+    readFile: p => readFileWithWindowsRetry(real(p)),
     writeFile: (p, data) => {
       if (p === SYNC_CONFIG_VFS_PATH) {
         return diskVfs.withLock('sync-config', txVfs => txVfs.writeFile(p, data))

@@ -1547,25 +1547,29 @@ test('Fix Round 1 (5 & 7): Chrome custom onTokenRefreshed persists tokens (lock-
     }
   })()
 
-  await Promise.all([
-    ensureDesktopGDriveAccessToken(root, { forceRefresh: true, fetchImpl: raceDrive.fetchImpl }),
-    writeSyncConfig(diskVfs, {
-      backendKind: 'gdrive',
-      encryptSecrets: true,
-      gdrive: {
-        mode: 'custom',
-        customClientId: 'test-client-id',
-        accountSub: 'sub_race',
-        accountEmail: 'race@example.com',
-        rootFolderId: 'rf_race',
-        refreshToken: 'refresh-tok-1',
-        accessToken: 'expired-tok',
-        accessTokenExpiresAt: 1,
-      },
-    }),
-    ensureDesktopGDriveAccessToken(root, { forceRefresh: true, fetchImpl: raceDrive.fetchImpl }),
-  ])
-  stopReading = true
+  try {
+    await Promise.all([
+      ensureDesktopGDriveAccessToken(root, { forceRefresh: true, fetchImpl: raceDrive.fetchImpl }),
+      writeSyncConfig(diskVfs, {
+        backendKind: 'gdrive',
+        encryptSecrets: true,
+        gdrive: {
+          mode: 'custom',
+          customClientId: 'test-client-id',
+          accountSub: 'sub_race',
+          accountEmail: 'race@example.com',
+          rootFolderId: 'rf_race',
+          refreshToken: 'refresh-tok-1',
+          accessToken: 'expired-tok',
+          accessTokenExpiresAt: 1,
+        },
+      }),
+      ensureDesktopGDriveAccessToken(root, { forceRefresh: true, fetchImpl: raceDrive.fetchImpl }),
+    ])
+  } finally {
+    stopReading = true
+    await readerPromise.catch(() => {})
+  }
   await readerPromise
   assert.ok(readCount > 0)
   const finalDiskCfg = await readSyncConfig(diskVfs)
@@ -1781,6 +1785,33 @@ test('Final Fix Wave (1 & 4): createChromeFetch keeps redirect: manual on PUT, g
   assert.equal(finalLockedCfg.gdrive.rootFolderName, 'UpdatedFolder')
   assert.equal(finalLockedCfg.gdrive.accessToken, 'at-fresh-from-lock')
   assert.equal(finalLockedCfg.gdrive.refreshToken, 'rt-rotated-under-lock')
+})
+
+test('renameWithRetry: retries transient Windows EPERM/EACCES/EBUSY and fails fast on non-retryable errors', async () => {
+  const { renameWithRetry } = await import('../src/fs-json.js')
+  let attempts = 0
+  await renameWithRetry('a.tmp', 'a.json', {
+    retry: true,
+    renameImpl: async () => {
+      attempts += 1
+      if (attempts === 1) throw Object.assign(new Error('eperm'), { code: 'EPERM' })
+      if (attempts === 2) throw Object.assign(new Error('ebusy'), { code: 'EBUSY' })
+    },
+  })
+  assert.equal(attempts, 3)
+
+  let enoentAttempts = 0
+  await assert.rejects(
+    renameWithRetry('missing.tmp', 'a.json', {
+      retry: true,
+      renameImpl: async () => {
+        enoentAttempts += 1
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      },
+    }),
+    { code: 'ENOENT' },
+  )
+  assert.equal(enoentAttempts, 1)
 })
 
 
