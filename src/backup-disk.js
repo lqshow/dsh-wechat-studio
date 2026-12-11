@@ -7,7 +7,7 @@ import { withFileLock } from './store.js'
 const WS = '/workspace'
 const STAGING = '.restore-staging'
 // Stays in place across a swap: per-machine state (see isHostLocal in backup.js) and lock files other processes hold.
-const keepInPlace = name => /^\.(?:jobs|restore-|antigravity-)/.test(name) || name.endsWith('.lock')
+const keepInPlace = name => /^\.(?:jobs|restore-|antigravity-|sync-)/.test(name) || name.endsWith('.lock')
 
 export function createDiskVfs(root) {
   const real = p => {
@@ -24,7 +24,7 @@ export function createDiskVfs(root) {
     return out
   }
   let queue = Promise.resolve()
-  return {
+  const diskVfs = {
     listFiles: dir => walk(dir, []),
     readFile: p => readFile(real(p)),
     writeFile: (p, data) => writeFile(real(p), data),
@@ -32,13 +32,13 @@ export function createDiskVfs(root) {
     rm: (p, opts) => rm(real(p), opts),
     // One restore at a time in this process; cross-process safety is the store lock taken around the swap.
     withLock(_key, fn) {
-      const next = queue.then(fn, fn)
+      const next = queue.then(() => fn(diskVfs), () => fn(diskVfs))
       queue = next.catch(() => {})
       return next
     },
     // Swap '<root>/.restore-staging' in for the workspace with renames only, under the store lock.
     // Any failure moves everything back; a leftover .restore-old-* dir is never exported or touched again.
-    async replaceTree(from, to) {
+    async replaceTree(from, to, { keep } = {}) {
       if (from !== `${WS}/${STAGING}` || to !== WS) throw new Error('replaceTree: 只支持整体替换工作区')
       const staging = join(root, STAGING)
       const old = join(root, `.restore-old-${Date.now()}`)
@@ -48,7 +48,7 @@ export function createDiskVfs(root) {
         const movedIn = []
         try {
           for (const name of await readdir(root)) {
-            if (keepInPlace(name)) continue
+            if (keepInPlace(name) || keep?.(name)) continue
             await rename(join(root, name), join(old, name))
             movedOut.push(name)
           }
@@ -67,4 +67,5 @@ export function createDiskVfs(root) {
     },
     notifyChange() {},
   }
+  return diskVfs
 }
