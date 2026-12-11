@@ -15,7 +15,7 @@ import {
 import { DialogIcon } from './model-dialog.jsx'
 import { SlidingTabs } from './motion.jsx'
 import { getHostBridge, getHostKind } from './runtime.js'
-import { confirmAction, refresh, setState, toast, useStudio } from './state.js'
+import { confirmAction, copyText, refresh, setState, toast, useStudio } from './state.js'
 
 function CloudSecretInput({ value, placeholder, onChange, onEnter, disabled, inputRef, autoComplete = 'off' }) {
   const [revealed, setRevealed] = React.useState(false)
@@ -245,6 +245,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
   const [secretsResult, setSecretsResult] = React.useState(null)
   const [maintenanceResult, setMaintenanceResult] = React.useState(null)
   const [restoreModal, setRestoreModal] = React.useState(null)
+  const [gdriveAuthState, setGDriveAuthState] = React.useState(null)
 
   const mountedRef = React.useRef(true)
   const passphraseRef = React.useRef(null)
@@ -307,6 +308,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
     setMissingBlobError,
     setSecretsResult,
     setMaintenanceResult,
+    setGDriveAuthState,
   }), [bridge, cloudApi, hostKind])
 
   React.useEffect(() => {
@@ -321,7 +323,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
         if (!mountedRef.current) return
         setConfig(cfg)
         setForm(formFromConfig(cfg))
-        if (cfg?.backendKind === 'r2') {
+        if (cfg?.backendKind === 'r2' || (cfg?.backendKind === 'gdrive' && cfg?.gdrive?.connected)) {
           await Promise.all([
             controller.loadSnapshots(),
             controller.checkUpdates({ config: cfg }, { silent: true }),
@@ -335,12 +337,13 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
     })()
     return () => {
       mountedRef.current = false
+      controller.cancelGDriveAuth()
       restoreModalRef.current?.resolve?.({ confirmed: false, publishLatest: false })
     }
   }, [cloudApi, controller])
 
   React.useEffect(() => {
-    if (loading || !cloudPendingAction || config?.backendKind !== 'r2') return
+    if (loading || !cloudPendingAction || !config?.backendKind) return
     if (cloudPendingAction.type === 'first-sync') {
       setFirstSyncPrompt(cloudPendingAction.data)
       setFirstSyncChoice('pull-overwrite')
@@ -364,8 +367,9 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
 
   if (!cloudApi) return null
 
-  const activeMode = form.backendKind === 'r2' ? 'r2' : 'none'
+  const activeMode = form.backendKind === 'r2' ? 'r2' : form.backendKind === 'gdrive' ? 'gdrive' : 'none'
   const savedR2 = config?.r2 ?? {}
+  const savedGDrive = config?.gdrive ?? {}
   const imageR2 = config?.imageHostR2 ?? {}
   const sameBucketConflict = Boolean(
     form.backendKind === 'r2'
@@ -379,6 +383,10 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
     && form.accountId.trim() === savedR2.accountId
     && form.accessKeyId.trim() === savedR2.accessKeyId,
   )
+  const keepsSavedGDriveSecret = Boolean(
+    savedGDrive.hasCustomClientSecret
+    && form.gdriveCustomClientId.trim() === (savedGDrive.customClientId ?? ''),
+  )
 
   const isDirty = Boolean(config) && (
     (form.backendKind ?? null) !== (config.backendKind ?? null)
@@ -390,6 +398,11 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
       || form.bucket.trim() !== (savedR2.bucket ?? '')
       || (form.prefix.trim() || 'wechat-studio-sync') !== (savedR2.prefix || 'wechat-studio-sync')
       || form.privateConfirmed !== Boolean(savedR2.privateConfirmed)
+    ))
+    || (form.backendKind === 'gdrive' && (
+      !savedGDrive.connected
+      || form.gdriveCustomClientId.trim() !== (savedGDrive.customClientId ?? '')
+      || Boolean(form.gdriveCustomClientSecret.trim())
     ))
   )
 
@@ -424,6 +437,11 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
   }
 
   const isSavedR2 = config?.backendKind === 'r2'
+  const isSavedGDrive = config?.backendKind === 'gdrive' && Boolean(savedGDrive.connected)
+  const isConnectedBackend = isSavedR2 || isSavedGDrive
+  const chromeRedirectHint = hostKind === 'chrome' && typeof chrome !== 'undefined' && chrome.identity?.getRedirectURL
+    ? chrome.identity.getRedirectURL('oauth2')
+    : ''
   const limitMb = Math.round((config?.limits?.maxTotalBytes || (hostKind === 'chrome' ? 128 : 512) * 1024 * 1024) / 1024 / 1024)
   const maxKeep = config?.limits?.maxKeep || 10
 
@@ -445,9 +463,9 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
           <strong>云端增量同步与快照</strong>
           <p className="ws-st-note">按文件哈希增量同步稿件、备稿与图库（大图只传一次），并支持整包云端快照备份与可选端到端加密密钥同步。</p>
         </div>
-        <span className={`ws-st-pill ${isDirty ? 'is-pending' : isSavedR2 ? 'is-ok' : 'is-muted'}`}>
-          <i className={`ws-md-dot ${isDirty ? 'is-pinned' : isSavedR2 ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
-          <span>{isDirty ? '有未保存修改' : isSavedR2 ? '已连接 R2 私有桶' : '未启用'}</span>
+        <span className={`ws-st-pill ${isDirty ? 'is-pending' : isConnectedBackend ? 'is-ok' : 'is-muted'}`}>
+          <i className={`ws-md-dot ${isDirty ? 'is-pinned' : isConnectedBackend ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+          <span>{isDirty ? '有未保存修改' : isSavedR2 ? '已连接 R2 私有桶' : isSavedGDrive ? '已连接 Google Drive' : '未启用'}</span>
         </span>
       </div>
 
@@ -472,7 +490,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
                     onClick={() => {
                       if (opt.disabled) return
                       setTestState(null)
-                      setForm(prev => ({ ...prev, backendKind: opt.id === 'r2' ? 'r2' : null }))
+                      setForm(prev => ({ ...prev, backendKind: opt.id === 'none' ? null : opt.id }))
                     }}
                   >
                     {opt.label}
@@ -624,9 +642,159 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
 
               {testState?.error ? <p className="ws-st-text-bad">{testState.error}</p> : null}
             </div>
+          ) : form.backendKind === 'gdrive' ? (
+            <div className="ws-st-section">
+              <div className={`ws-st-sub-pass${isSavedGDrive ? ' is-ready' : ''}`}>
+                <div className="ws-st-sub-pass-head">
+                  <span className={`ws-st-sub-seal${isSavedGDrive ? ' is-on' : ''}`} aria-hidden="true">
+                    {isSavedGDrive
+                      ? String(savedGDrive.accountEmail || savedGDrive.accountSub || 'G').slice(0, 1).toUpperCase()
+                      : <DialogIcon name="user" size={16} />}
+                  </span>
+                  <div className="ws-st-sub-ident">
+                    <strong>
+                      {isSavedGDrive
+                        ? (savedGDrive.accountEmail || savedGDrive.accountSub)
+                        : 'Google Drive 私有同步目录'}
+                    </strong>
+                    <span>
+                      {isSavedGDrive
+                        ? `目录：${savedGDrive.rootFolderName || 'WeChat Studio Sync'}（${savedGDrive.mode === 'custom' ? '自定义 Client ID' : '官方授权'}）`
+                        : '仅申请最小权限 drive.file，只读写「WeChat Studio Sync」目录，不访问其他云盘文件。'}
+                    </span>
+                  </div>
+                  <span className={`ws-st-pill ${isSavedGDrive ? 'is-ok' : 'is-muted'}`}>
+                    <i className={`ws-md-dot ${isSavedGDrive ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
+                    <span>{isSavedGDrive ? '已连接' : '未连接'}</span>
+                  </span>
+                </div>
+
+                <div className="ws-st-sub-pass-foot">
+                  <div className="ws-st-action-bar">
+                    <button
+                      type="button"
+                      className={`ws-btn${isSavedGDrive ? '' : ' is-primary'} ws-st-btn`}
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.connectGDrive({ form, config })}
+                    >
+                      {busy === 'gdrive-connect'
+                        ? '正在授权…'
+                        : isSavedGDrive
+                          ? '重新授权'
+                          : '连接 Google Drive'}
+                    </button>
+                    {isSavedGDrive ? (
+                      <button
+                        type="button"
+                        className="ws-btn ws-st-btn"
+                        disabled={Boolean(busy)}
+                        onClick={() => void controller.runTest({ form, config })}
+                      >
+                        {busy === 'test' || testState?.running ? '正在测试…' : '测试连接'}
+                      </button>
+                    ) : null}
+                    {testState?.ok ? (
+                      <span className="ws-st-receipt is-ok">
+                        <DialogIcon name="check" size={13} />
+                        <span>连接可用{testState.detail ? `（${testState.detail}）` : ''}</span>
+                      </span>
+                    ) : null}
+                  </div>
+                  {isSavedGDrive ? (
+                    <button
+                      type="button"
+                      className="ws-st-ghost-btn is-bad"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.disconnectGDrive({ config })}
+                    >
+                      {busy === 'gdrive-disconnect' ? '正在断开…' : '断开连接'}
+                    </button>
+                  ) : null}
+                </div>
+
+                {gdriveAuthState?.waiting ? (
+                  <div className="ws-st-sub-feedback">
+                    <p className="ws-st-note" role="status">
+                      正在等待浏览器完成 Google Drive 授权…授权成功后本页面会自动刷新连接状态。
+                    </p>
+                    <div className="ws-st-action-bar">
+                      <a className="ws-st-ext-link" href={gdriveAuthState.authUrl} target="_blank" rel="noreferrer">
+                        <span>打开授权页</span>
+                        <DialogIcon name="arrowUpRight" size={12} />
+                      </a>
+                      <button
+                        type="button"
+                        className="ws-st-ghost-btn"
+                        onClick={() => void copyText(gdriveAuthState.authUrl, '已复制 Google 授权链接')}
+                      >
+                        复制授权链接
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-st-ghost-btn"
+                        onClick={() => controller.cancelGDriveAuth()}
+                      >
+                        取消等待
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {testState?.error ? <p className="ws-st-text-bad">{testState.error}</p> : null}
+
+              <details
+                className="ws-st-fold"
+                open={Boolean(form.gdriveCustomClientId.trim() || savedGDrive.hasCustomClientSecret)}
+              >
+                <summary>高级选项：自定义 OAuth Client ID（可选）</summary>
+                <div className="ws-st-fold-body">
+                  <p className="ws-st-note">
+                    默认使用内置官方 OAuth 客户端；如需在自建 Google Cloud 项目中运行（须开启 Google Drive API 并配置 <code>drive.file</code> scope），可在此填写你自己的 OAuth Client ID。
+                    {chromeRedirectHint
+                      ? ` Chrome 扩展自定义客户端回调地址：${chromeRedirectHint}`
+                      : ' 桌面端使用本地回环地址 http://127.0.0.1:<port>/oauth2/callback（GCP 选「桌面应用」类型）。'}
+                  </p>
+                  <div className="ws-st-grid-2">
+                    <label className="ws-st-field">
+                      <span className="ws-st-label"><span>自定义 OAuth Client ID</span></span>
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={Boolean(busy)}
+                        placeholder="例如 123456-abc.apps.googleusercontent.com"
+                        value={form.gdriveCustomClientId}
+                        onChange={e => {
+                          setTestState(null)
+                          setForm(prev => ({ ...prev, gdriveCustomClientId: e.target.value }))
+                        }}
+                      />
+                    </label>
+                    <label className="ws-st-field">
+                      <span className="ws-st-label">
+                        <span>Client Secret（桌面应用可选）</span>
+                        {keepsSavedGDriveSecret ? (
+                          <span className="ws-st-saved-tag">已保存 {savedGDrive.customClientSecretMask}</span>
+                        ) : null}
+                      </span>
+                      <CloudSecretInput
+                        value={form.gdriveCustomClientSecret}
+                        disabled={Boolean(busy)}
+                        placeholder={keepsSavedGDriveSecret ? '已保存，留空保持不变' : '按需填写 Google Client Secret'}
+                        onChange={e => {
+                          setTestState(null)
+                          setForm(prev => ({ ...prev, gdriveCustomClientSecret: e.target.value }))
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+              </details>
+            </div>
           ) : (
             <>
-              <p className="ws-st-note">选择「Cloudflare R2 私有桶」即可开启文件级增量同步与整包云端快照备份，凭证仅保存在本机 `.sync-config.json` 中。</p>
+              <p className="ws-st-note">选择「Cloudflare R2 私有桶」或「Google Drive」即可开启文件级增量同步与整包云端快照备份，凭证仅保存在本机 `.sync-config.json` 中。</p>
               {config?.backendKind ? (
                 <div className="ws-st-action-bar">
                   <button
@@ -656,7 +824,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
             </div>
           ) : null}
 
-          {isSavedR2 ? (
+          {isConnectedBackend ? (
             <>
               <div className="ws-cloud-snapshots ws-cloud-sync-panel">
                 <div className="ws-cloud-snap-head">

@@ -112,6 +112,37 @@ function validateSyncConfig(config, { imageR2Bucket } = {}) {
       prefix,
       privateConfirmed: true,
     }
+  } else if (backendKind === 'gdrive') {
+    if (!isObj(config.gdrive)) throw bad('请先点击「连接 Google Drive」完成授权。')
+    const mode = config.gdrive.mode === 'custom' ? 'custom' : 'official'
+    const customClientId = typeof config.gdrive.customClientId === 'string' ? config.gdrive.customClientId.trim() : ''
+    const customClientSecret = typeof config.gdrive.customClientSecret === 'string' ? config.gdrive.customClientSecret.trim() : ''
+    if (mode === 'custom' && !customClientId) {
+      throw bad('自定义 OAuth 模式请填写 Google OAuth Client ID。')
+    }
+    const accountSub = requireNonEmptyString(config.gdrive.accountSub, 'Google 账号标识')
+    const rootFolderId = requireNonEmptyString(config.gdrive.rootFolderId, 'Google Drive 同步目录 ID')
+    const accountEmail = typeof config.gdrive.accountEmail === 'string' ? config.gdrive.accountEmail.trim() : ''
+    const rootFolderName = typeof config.gdrive.rootFolderName === 'string' && config.gdrive.rootFolderName.trim()
+      ? config.gdrive.rootFolderName.trim()
+      : 'WeChat Studio Sync'
+    const refreshToken = typeof config.gdrive.refreshToken === 'string' ? config.gdrive.refreshToken.trim() : ''
+    const accessToken = typeof config.gdrive.accessToken === 'string' ? config.gdrive.accessToken.trim() : ''
+    const accessTokenExpiresAt = Number(config.gdrive.accessTokenExpiresAt) || 0
+
+    out.gdrive = {
+      ...config.gdrive,
+      mode,
+      customClientId: mode === 'custom' ? customClientId : '',
+      customClientSecret: mode === 'custom' ? customClientSecret : '',
+      accountEmail,
+      accountSub,
+      rootFolderId,
+      rootFolderName,
+      refreshToken,
+      accessToken,
+      accessTokenExpiresAt,
+    }
   }
 
   return out

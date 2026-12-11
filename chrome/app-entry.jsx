@@ -14,6 +14,7 @@ import { createCloudApi } from '../src/cloud-api.js'
 import { readSettings } from '../src/settings.js'
 import { createChromeEngine } from './engine.js'
 import { createChromeFetch } from './fetch-adapter.js'
+import { connectChromeGDrive, disconnectChromeGDrive, getChromeGDriveAccessToken } from './gdrive-auth.js'
 import { transformLayoutHtmlForChrome } from './layout-csp.js'
 import { IMAGE_RESULT_ORIGINS } from './manifest.js'
 import { prepareMediaDownload, resolveMediaDownloadUrl } from './media-proxy.js'
@@ -78,6 +79,29 @@ async function boot() {
     isBusy: () => hasAnyActiveJobLeaseSync('/workspace'),
     fetchImpl: globalThis.fetch,
     ensurePermission: ensureR2Permission,
+    getGDriveAccessToken: (config, opts) => getChromeGDriveAccessToken({
+      config,
+      forceRefresh: Boolean(opts?.forceRefresh),
+      interactive: Boolean(opts?.interactive),
+      fetchImpl: opts?.fetchImpl || globalThis.fetch,
+    }),
+    onConnectGDrive: (payload, { existing, fetchImpl }) => {
+      const prevGd = existing?.gdrive ?? {}
+      const wantCustom = payload?.mode === 'custom' || (typeof payload?.customClientId === 'string' && payload.customClientId.trim())
+      const customClientId = wantCustom ? String(payload?.customClientId ?? prevGd.customClientId ?? '').trim() : ''
+      const typedSecret = typeof payload?.customClientSecret === 'string' ? payload.customClientSecret.trim() : ''
+      const customClientSecret = customClientId
+        ? (typedSecret || (prevGd.customClientId === customClientId ? String(prevGd.customClientSecret ?? '').trim() : ''))
+        : ''
+      return connectChromeGDrive({
+        mode: wantCustom ? 'custom' : 'official',
+        customClientId,
+        customClientSecret,
+        rootFolderName: payload?.rootFolderName || prevGd.rootFolderName || 'WeChat Studio Sync',
+        fetchImpl,
+      })
+    },
+    onDisconnectGDrive: config => disconnectChromeGDrive({ config }),
     onRestored: async () => {
       engine.invalidateCaches()
       await engine.ctx.refresh()
@@ -101,6 +125,11 @@ async function boot() {
       const origins = [].concat(target).map(t => (/\/\*$/.test(t) ? t : originPatternFor(t))).filter(Boolean)
       return origins.length ? chrome.permissions.request({ origins }) : Promise.resolve(true)
     },
+    requestIdentityPermission() {
+      return chrome.permissions?.request
+        ? chrome.permissions.request({ permissions: ['identity'] })
+        : Promise.resolve(Boolean(chrome.identity))
+    },
     retryDeniedRequest: origin => permissionRetry.retry(origin),
     clearDeniedRequest: () => permissionRetry.clear(),
     exportBackup: ({ includeSecrets = false } = {}) => exportWorkspaceBackup({ vfs, providerStore, includeSecrets, version: APP_VERSION, host: 'chrome' }),
@@ -120,6 +149,8 @@ async function boot() {
     cloud: {
       getConfig: () => cloudApi.getConfig(),
       saveConfig: payload => cloudApi.saveConfig(payload),
+      connectGDrive: payload => cloudApi.connectGDrive(payload),
+      disconnectGDrive: () => cloudApi.disconnectGDrive(),
       testConnection: (payload, opts) => cloudApi.testConnection(payload, opts),
       check: opts => cloudApi.checkUpdates(opts),
       sync: (payload, opts) => cloudApi.sync(payload, opts),

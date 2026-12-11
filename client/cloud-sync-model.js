@@ -8,7 +8,7 @@ export const HOST_LABELS = { chrome: 'Chrome 扩展', dsh: 'DSH', antigravity: '
 export const BACKEND_OPTIONS = [
   { id: 'none', label: '未启用', disabled: false },
   { id: 'r2', label: 'Cloudflare R2 私有桶', disabled: false },
-  { id: 'gdrive', label: 'Google Drive（即将支持）', disabled: true, title: '阶段三将支持 Google Drive（drive.file）' },
+  { id: 'gdrive', label: 'Google Drive', disabled: false },
 ]
 
 export const FIRST_SYNC_OPTIONS = [
@@ -50,6 +50,8 @@ export async function requestCloudJson(path, body) {
 export const desktopCloudApi = {
   getConfig: () => requestCloudJson('cloud/config'),
   saveConfig: payload => requestCloudJson('cloud/config', payload),
+  startGDriveAuth: payload => requestCloudJson('cloud/gdrive/auth/start', payload ?? {}),
+  disconnectGDrive: () => requestCloudJson('cloud/gdrive/disconnect', {}),
   testConnection: payload => requestCloudJson('cloud/test', payload ?? {}),
   check: opts => requestCloudJson(opts?.silent ? 'cloud/check?silent=1' : 'cloud/check'),
   sync: payload => requestCloudJson('cloud/sync', payload ?? {}),
@@ -93,10 +95,25 @@ export function formFromConfig(cfg) {
     prefix: cfg?.r2?.prefix ?? 'wechat-studio-sync',
     privateConfirmed: Boolean(cfg?.r2?.privateConfirmed),
     reuseImageR2Credentials: false,
+    gdriveCustomClientId: cfg?.gdrive?.customClientId ?? '',
+    gdriveCustomClientSecret: '',
   }
 }
 
 export function buildCloudConfigPayload(form, config) {
+  if (form.backendKind === 'gdrive') {
+    const customId = String(form.gdriveCustomClientId ?? '').trim()
+    const customSecret = String(form.gdriveCustomClientSecret ?? '').trim()
+    return {
+      backendKind: 'gdrive',
+      encryptSecrets: Boolean(form.encryptSecrets ?? config?.encryptSecrets),
+      gdrive: {
+        mode: customId ? 'custom' : 'official',
+        customClientId: customId,
+        ...(customSecret ? { customClientSecret: customSecret } : {}),
+      },
+    }
+  }
   if (form.backendKind !== 'r2') {
     return { backendKind: null, encryptSecrets: false }
   }
@@ -287,8 +304,18 @@ export function createCloudSyncController({
   setMissingBlobError = () => {},
   setSecretsResult = () => {},
   setMaintenanceResult = () => {},
+  setGDriveAuthState = () => {},
 }) {
   let currentSyncStatus = null
+  let gdrivePollTimer = null
+  let gdrivePollGen = 0
+  const stopGDrivePolling = () => {
+    gdrivePollGen += 1
+    if (gdrivePollTimer) {
+      clearTimeout(gdrivePollTimer)
+      gdrivePollTimer = null
+    }
+  }
   const updateSyncStatus = nextOrUpdater => {
     currentSyncStatus = typeof nextOrUpdater === 'function'
       ? nextOrUpdater(currentSyncStatus)
@@ -346,10 +373,13 @@ export function createCloudSyncController({
     }
   }
 
+  const r2AccountIdOf = cfg => (cfg?.backendKind === 'r2' ? cfg?.r2?.accountId : null)
+
   const checkUpdates = async ({ config } = {}, { skipPermissionRequest = false, silent = false } = {}) => {
     const checkFn = cloudApi?.check ?? cloudApi?.checkUpdates
     if (typeof checkFn !== 'function') return null
-    const permPromise = !silent && !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !silent && !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     if (!silent) {
       setBusy('check')
       setSyncError('')
@@ -357,8 +387,8 @@ export function createCloudSyncController({
       setPermPrompt(null)
     }
     try {
-      if (!silent) {
-        await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (!silent && r2Acct) {
+        await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       }
       const res = await checkFn({ silent, ...(skipPermissionRequest ? { skipPermissionRequest: true } : {}) })
       if (!isMounted()) return null
@@ -424,13 +454,14 @@ export function createCloudSyncController({
 
   const runSync = async ({ config, firstSyncStrategy = null } = {}, { skipPermissionRequest = false } = {}) => {
     if (typeof cloudApi?.sync !== 'function') return null
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy('sync')
     setSyncError('')
     setMissingBlobError(null)
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       const res = await cloudApi.sync(
         firstSyncStrategy ? { firstSyncStrategy } : {},
         { skipPermissionRequest },
@@ -448,13 +479,14 @@ export function createCloudSyncController({
 
   const recoverJournal = async ({ config, firstSyncStrategy = null } = {}, { skipPermissionRequest = false } = {}) => {
     if (typeof cloudApi?.recover !== 'function') return null
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy('recover')
     setSyncError('')
     setMissingBlobError(null)
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       const res = await cloudApi.recover(
         firstSyncStrategy ? { firstSyncStrategy } : {},
         { skipPermissionRequest },
@@ -496,12 +528,13 @@ export function createCloudSyncController({
       toast(msg, true)
       return null
     }
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy('secrets-sync')
     setSyncError('')
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       const res = await cloudApi.syncSecrets({ passphrase }, { skipPermissionRequest })
       if (!isMounted()) return null
       setSecretsResult(res)
@@ -553,12 +586,13 @@ export function createCloudSyncController({
       )
       if (!ok) return null
     }
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy('secrets-reset')
     setSyncError('')
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       const res = await cloudApi.resetSecrets({ newPassphrase }, { skipPermissionRequest })
       if (!isMounted()) return null
       setSecretsResult(res)
@@ -593,12 +627,13 @@ export function createCloudSyncController({
 
   const runGc = async ({ config } = {}, { skipPermissionRequest = false } = {}) => {
     if (typeof cloudApi?.gc !== 'function') return null
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy('gc')
     setSyncError('')
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       const res = await cloudApi.gc({ skipPermissionRequest })
       if (!isMounted()) return null
       setMaintenanceResult({ kind: 'gc', ...res })
@@ -620,12 +655,13 @@ export function createCloudSyncController({
 
   const repairBlobs = async ({ config } = {}, { skipPermissionRequest = false } = {}) => {
     if (typeof cloudApi?.repair !== 'function') return null
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy('repair')
     setSyncError('')
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       const res = await cloudApi.repair({ skipPermissionRequest })
       if (!isMounted()) return null
       setMaintenanceResult({ kind: 'repair', ...res })
@@ -696,10 +732,12 @@ export function createCloudSyncController({
     setTestState({ running: true })
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(form.accountId, skipPermissionRequest, permPromise)
-      await cloudApi.testConnection(payload, { skipPermissionRequest })
+      if (form.backendKind === 'r2') {
+        await ensurePermBeforeCall(form.accountId, skipPermissionRequest, permPromise)
+      }
+      const res = await cloudApi.testConnection(payload, { skipPermissionRequest })
       if (!isMounted()) return false
-      setTestState({ ok: true })
+      setTestState({ ok: true, detail: res?.detail || '' })
       return true
     } catch (err) {
       if (isMounted()) captureError(err, () => runTest({ form, config }, { skipPermissionRequest: true }), 'test')
@@ -724,9 +762,9 @@ export function createCloudSyncController({
       if (!permGranted) {
         toast('已保存配置，但未获得 R2 域名授权；测试、同步或备份前需先授权。', true)
       } else {
-        toast(saved.backendKind === 'r2' ? '已保存云端存储配置' : '已停用云端同步与快照')
+        toast(saved.backendKind ? '已保存云端存储配置' : '已停用云端同步与快照')
       }
-      if (saved.backendKind === 'r2') {
+      if (saved.backendKind === 'r2' || (saved.backendKind === 'gdrive' && saved.gdrive?.connected)) {
         await loadSnapshots()
         if (permGranted) {
           await checkUpdates({ config: saved }, { silent: true })
@@ -749,19 +787,160 @@ export function createCloudSyncController({
     }
   }
 
+  const cancelGDriveAuth = () => {
+    stopGDrivePolling()
+    setGDriveAuthState(null)
+  }
+
+  const connectGDrive = async ({ form, config } = {}) => {
+    const identityPermPromise = hostKind === 'chrome' && typeof bridge?.requestIdentityPermission === 'function'
+      ? bridge.requestIdentityPermission()
+      : null
+    const customId = String(form?.gdriveCustomClientId ?? '').trim()
+    const customSecret = String(form?.gdriveCustomClientSecret ?? '').trim()
+    const payload = {
+      mode: customId ? 'custom' : 'official',
+      customClientId: customId,
+      ...(customSecret ? { customClientSecret: customSecret } : {}),
+      encryptSecrets: Boolean(form?.encryptSecrets ?? config?.encryptSecrets),
+    }
+
+    stopGDrivePolling()
+    setBusy('gdrive-connect')
+    setTestState(null)
+    setSyncError('')
+    setPermPrompt(null)
+    try {
+      if (identityPermPromise && !(await identityPermPromise.catch(() => false))) {
+        throw new Error('需要授予浏览器身份认证（identity）权限才能连接 Google Drive。')
+      }
+      if (typeof cloudApi?.connectGDrive === 'function') {
+        const saved = await cloudApi.connectGDrive(payload)
+        if (!isMounted()) return null
+        setGDriveAuthState(null)
+        setConfig(saved)
+        setForm(formFromConfig(saved))
+        toast(`已连接 Google Drive（${saved?.gdrive?.accountEmail || saved?.gdrive?.accountSub || '已授权'}）`)
+        await loadSnapshots()
+        await checkUpdates({ config: saved }, { silent: true })
+        return saved
+      }
+
+      if (typeof cloudApi?.startGDriveAuth !== 'function') {
+        throw new Error('当前宿主不支持 Google Drive 授权连接。')
+      }
+      const started = await cloudApi.startGDriveAuth(payload)
+      if (!isMounted()) return null
+
+      let opened = false
+      if (typeof bridge?.openExternalUrl === 'function') {
+        try {
+          await bridge.openExternalUrl(started.authUrl)
+          opened = true
+        } catch {
+          opened = typeof window !== 'undefined' && Boolean(window.open?.(started.authUrl, '_blank', 'noopener'))
+        }
+      } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        opened = Boolean(window.open(started.authUrl, '_blank', 'noopener'))
+      }
+
+      setGDriveAuthState({
+        waiting: true,
+        authUrl: started.authUrl,
+        opened,
+        since: Date.now(),
+      })
+      toast(opened ? '已在浏览器打开 Google 授权页，请完成授权后返回。' : '请点击下方授权链接在浏览器中完成 Google Drive 授权。')
+
+      const pollGen = ++gdrivePollGen
+      const deadline = Date.now() + 5 * 60 * 1000
+      const pollOnce = async () => {
+        if (!isMounted() || pollGen !== gdrivePollGen || Date.now() > deadline) {
+          if (pollGen === gdrivePollGen && isMounted() && Date.now() > deadline) {
+            setGDriveAuthState(null)
+          }
+          return
+        }
+        try {
+          const latest = await cloudApi.getConfig()
+          if (!isMounted() || pollGen !== gdrivePollGen) return
+          if (latest?.backendKind === 'gdrive' && latest?.gdrive?.connected) {
+            stopGDrivePolling()
+            setGDriveAuthState(null)
+            setConfig(latest)
+            setForm(formFromConfig(latest))
+            toast(`已连接 Google Drive（${latest.gdrive.accountEmail || latest.gdrive.accountSub || '已授权'}）`)
+            await loadSnapshots()
+            await checkUpdates({ config: latest }, { silent: true })
+            return
+          }
+        } catch {
+          // ignore transient poll error while user completes browser OAuth
+        }
+        if (isMounted() && pollGen === gdrivePollGen) {
+          gdrivePollTimer = setTimeout(() => { void pollOnce() }, 1500)
+        }
+      }
+      gdrivePollTimer = setTimeout(() => { void pollOnce() }, 1500)
+      return started
+    } catch (err) {
+      if (isMounted()) captureError(err, null, 'toast')
+      return null
+    } finally {
+      if (isMounted()) setBusy(null)
+    }
+  }
+
+  const disconnectGDrive = async ({ config } = {}, { confirmed = false } = {}) => {
+    if (typeof cloudApi?.disconnectGDrive !== 'function') return null
+    if (!confirmed && typeof confirmAction === 'function') {
+      const ok = await confirmAction(
+        '确定断开 Google Drive 连接？本地稿件、备稿与图库数据会完整保留。',
+        { title: '断开 Google Drive', confirmText: '断开连接', danger: true },
+      )
+      if (!ok) return null
+    }
+    stopGDrivePolling()
+    setGDriveAuthState(null)
+    setBusy('gdrive-disconnect')
+    setTestState(null)
+    setSyncError('')
+    try {
+      const saved = await cloudApi.disconnectGDrive()
+      if (!isMounted()) return null
+      setConfig(saved)
+      setForm(formFromConfig(saved))
+      setSnapshots([])
+      setSnapError('')
+      updateSyncStatus(null)
+      setSyncResult(null)
+      setMissingBlobError(null)
+      onSyncStateChange?.(null, null)
+      toast('已断开 Google Drive 连接')
+      return saved
+    } catch (err) {
+      if (isMounted()) captureError(err, null, 'toast')
+      return null
+    } finally {
+      if (isMounted()) setBusy(null)
+    }
+  }
+
   const refreshSnapshots = async ({ config }) => {
-    const permPromise = requestR2PermSync(config?.r2?.accountId)
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = r2Acct ? requestR2PermSync(r2Acct) : null
     if (permPromise) await permPromise.catch(() => false)
     await loadSnapshots()
   }
 
   const createSnapshot = async ({ config }, { skipPermissionRequest = false } = {}) => {
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy('create')
     setSnapError('')
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       const res = await cloudApi.createSnapshot({ skipPermissionRequest })
       if (!isMounted()) return null
       toast(`已备份云端快照（${res?.snapshot?.fileCount ?? 0} 个文件）`)
@@ -782,12 +961,13 @@ export function createCloudSyncController({
   ) => {
     let hasConfirmed = confirmed
     let resolvedPublishLatest = publishLatest
-    const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
+    const r2Acct = r2AccountIdOf(config)
+    const permPromise = !skipPermissionRequest && r2Acct ? requestR2PermSync(r2Acct) : null
     setBusy(hasConfirmed ? `restore:${snap.key}` : `inspect:${snap.key}`)
     setSnapError('')
     setPermPrompt(null)
     try {
-      await ensurePermBeforeCall(config?.r2?.accountId, skipPermissionRequest, permPromise)
+      if (r2Acct) await ensurePermBeforeCall(r2Acct, skipPermissionRequest, permPromise)
       if (!hasConfirmed) {
         const info = await cloudApi.inspectSnapshot({ key: snap.key }, { skipPermissionRequest })
         if (!isMounted()) return false
@@ -924,6 +1104,9 @@ export function createCloudSyncController({
     authorizeAndRetry,
     runTest,
     saveConfig,
+    connectGDrive,
+    cancelGDriveAuth,
+    disconnectGDrive,
     refreshSnapshots,
     createSnapshot,
     restoreSnapshot,

@@ -8,6 +8,8 @@ import {
   writeSyncConfig,
   writeSyncState,
 } from './cloud-config.js'
+import { CLOUD_ERROR_CODES, CloudError } from './cloud-backend.js'
+import { createGDriveBackend, refreshGDriveToken } from './cloud-gdrive.js'
 import { repairMissingRemoteBlobs, runCloudGc } from './cloud-gc.js'
 import { createR2Backend } from './cloud-r2.js'
 import { resetEncryptedSecrets, syncEncryptedSecrets } from './cloud-secrets.js'
@@ -43,18 +45,39 @@ export function maskSecret(value) {
 }
 
 function computeConfigIdentity(config) {
-  if (!config || config.backendKind !== 'r2' || !config.r2) return null
-  const accountId = String(config.r2.accountId ?? '').trim()
-  const bucket = String(config.r2.bucket ?? '').trim()
-  const prefix = String(config.r2.prefix ?? '').trim() || DEFAULT_PREFIX
-  if (!accountId || !bucket) return null
-  return `r2:${accountId}:${bucket}:${prefix}`
+  if (!config) return null
+  if (config.backendKind === 'r2' && config.r2) {
+    const accountId = String(config.r2.accountId ?? '').trim()
+    const bucket = String(config.r2.bucket ?? '').trim()
+    const prefix = String(config.r2.prefix ?? '').trim() || DEFAULT_PREFIX
+    if (!accountId || !bucket) return null
+    return `r2:${accountId}:${bucket}:${prefix}`
+  }
+  if (config.backendKind === 'gdrive' && config.gdrive) {
+    const sub = String(config.gdrive.accountSub ?? '').trim()
+    const rootId = String(config.gdrive.rootFolderId ?? '').trim()
+    if (!sub || !rootId) return null
+    return `gdrive:${sub}:${rootId}`
+  }
+  return null
 }
 
 function toPublicCloudConfig(config, settings, { host }) {
   const imgR2 = settings?.r2 ?? {}
   const r2 = config?.r2 ?? {}
   const secret = typeof r2.secretAccessKey === 'string' ? r2.secretAccessKey : ''
+  const gd = config?.gdrive ?? {}
+  const customClientSecret = typeof gd.customClientSecret === 'string' ? gd.customClientSecret : ''
+  const refreshToken = typeof gd.refreshToken === 'string' ? gd.refreshToken : ''
+  const accessToken = typeof gd.accessToken === 'string' ? gd.accessToken : ''
+  const gdriveConnected = Boolean(
+    config?.backendKind === 'gdrive'
+    && gd.accountSub
+    && gd.rootFolderId
+    && (gd.mode === 'official'
+      ? (host === 'chrome' || refreshToken || accessToken)
+      : (refreshToken || accessToken)),
+  )
   return {
     backendKind: config?.backendKind ?? null,
     encryptSecrets: Boolean(config?.encryptSecrets),
@@ -67,6 +90,18 @@ function toPublicCloudConfig(config, settings, { host }) {
       privateConfirmed: Boolean(r2.privateConfirmed),
       hasSecretAccessKey: Boolean(secret),
       secretAccessKeyMask: maskSecret(secret),
+    },
+    gdrive: {
+      mode: gd.mode === 'custom' ? 'custom' : 'official',
+      customClientId: String(gd.customClientId ?? ''),
+      hasCustomClientSecret: Boolean(customClientSecret),
+      customClientSecretMask: maskSecret(customClientSecret),
+      accountEmail: String(gd.accountEmail ?? ''),
+      accountSub: String(gd.accountSub ?? ''),
+      rootFolderId: String(gd.rootFolderId ?? ''),
+      rootFolderName: String(gd.rootFolderName || 'WeChat Studio Sync'),
+      connected: gdriveConnected,
+      hasRefreshToken: Boolean(refreshToken),
     },
     imageHostR2: {
       available: Boolean(imgR2.accountId && imgR2.accessKeyId && imgR2.secretAccessKey),
@@ -90,10 +125,53 @@ function resolveNextConfig(payload, { existing, settings, forTest = false } = {}
   }
   const backendKind = body.backendKind !== undefined ? (body.backendKind ?? null) : (existing?.backendKind ?? null)
   if (backendKind === 'gdrive') {
-    throw badRequest('Google Drive 后端即将支持，当前请选择 Cloudflare R2 私有桶。')
+    const inGd = body.gdrive && typeof body.gdrive === 'object' ? body.gdrive : {}
+    const prevGd = existing?.gdrive ?? {}
+    const mode = (inGd.mode ?? prevGd.mode) === 'custom' ? 'custom' : 'official'
+    const customClientId = typeof inGd.customClientId === 'string'
+      ? inGd.customClientId.trim()
+      : String(prevGd.customClientId ?? '').trim()
+    const typedSecret = typeof inGd.customClientSecret === 'string' ? inGd.customClientSecret.trim() : ''
+    const customClientSecret = typedSecret
+      || (prevGd.customClientId === customClientId ? String(prevGd.customClientSecret ?? '').trim() : '')
+    const accountSub = typeof inGd.accountSub === 'string' ? inGd.accountSub.trim() : String(prevGd.accountSub ?? '').trim()
+    const rootFolderId = typeof inGd.rootFolderId === 'string' ? inGd.rootFolderId.trim() : String(prevGd.rootFolderId ?? '').trim()
+    if (!accountSub || !rootFolderId) {
+      throw badRequest('请先点击「连接 Google Drive」完成授权。')
+    }
+    const accountEmail = typeof inGd.accountEmail === 'string' ? inGd.accountEmail.trim() : String(prevGd.accountEmail ?? '').trim()
+    const rootFolderName = typeof inGd.rootFolderName === 'string' && inGd.rootFolderName.trim()
+      ? inGd.rootFolderName.trim()
+      : (prevGd.rootFolderName || 'WeChat Studio Sync')
+    const refreshToken = typeof inGd.refreshToken === 'string' ? inGd.refreshToken.trim() : String(prevGd.refreshToken ?? '').trim()
+    const accessToken = typeof inGd.accessToken === 'string' ? inGd.accessToken.trim() : String(prevGd.accessToken ?? '').trim()
+    const accessTokenExpiresAt = inGd.accessTokenExpiresAt !== undefined
+      ? (Number(inGd.accessTokenExpiresAt) || 0)
+      : (Number(prevGd.accessTokenExpiresAt) || 0)
+    return {
+      ...(existing?.r2 ? { r2: existing.r2 } : {}),
+      backendKind: 'gdrive',
+      encryptSecrets: body.encryptSecrets !== undefined ? Boolean(body.encryptSecrets) : Boolean(existing?.encryptSecrets),
+      gdrive: {
+        mode,
+        customClientId: mode === 'custom' ? customClientId : '',
+        customClientSecret: mode === 'custom' ? customClientSecret : '',
+        accountEmail,
+        accountSub,
+        rootFolderId,
+        rootFolderName,
+        refreshToken,
+        accessToken,
+        accessTokenExpiresAt,
+      },
+    }
   }
   if (backendKind === null) {
-    return { backendKind: null, encryptSecrets: Boolean(body.encryptSecrets) }
+    return {
+      ...(existing?.gdrive ? { gdrive: existing.gdrive } : {}),
+      backendKind: null,
+      encryptSecrets: Boolean(body.encryptSecrets),
+    }
   }
   if (backendKind !== 'r2') {
     throw badRequest(`不支持的云端后端类型：${backendKind}`)
@@ -202,6 +280,9 @@ export function createCloudApi({
   isBusy = () => false,
   fetchImpl = globalThis.fetch,
   createCloudBackend = null,
+  getGDriveAccessToken = null,
+  onConnectGDrive = null,
+  onDisconnectGDrive = null,
   onRestored = null,
   ensurePermission = null,
 } = {}) {
@@ -211,6 +292,26 @@ export function createCloudApi({
       Promise.resolve(readSettings()).catch(() => ({})),
     ])
     return { config, settings }
+  }
+
+  async function resolveFallbackGDriveToken(config, { forceRefresh = false } = {}) {
+    const gd = config?.gdrive
+    if (!gd) throw new CloudError(CLOUD_ERROR_CODES.CLOUD_AUTH_ERROR, '请先连接 Google Drive 账号。', 401)
+    if (!forceRefresh && gd.accessToken && Number(gd.accessTokenExpiresAt || 0) - 60_000 > Date.now()) {
+      return gd.accessToken
+    }
+    if (gd.mode === 'custom' && gd.customClientId && gd.refreshToken) {
+      const tokens = await refreshGDriveToken({
+        clientId: gd.customClientId,
+        clientSecret: gd.customClientSecret || '',
+        refreshToken: gd.refreshToken,
+      }, fetchImpl)
+      gd.accessToken = tokens.accessToken
+      gd.accessTokenExpiresAt = tokens.accessTokenExpiresAt
+      if (tokens.refreshToken) gd.refreshToken = tokens.refreshToken
+      return tokens.accessToken
+    }
+    throw new CloudError(CLOUD_ERROR_CODES.CLOUD_AUTH_ERROR, '当前宿主未提供 Google Drive 令牌刷新器，请重新连接。', 401)
   }
 
   async function buildBackend(config, { interactive = false } = {}) {
@@ -228,6 +329,18 @@ export function createCloudApi({
         return createCloudBackend(config, { fetchImpl, vfs })
       }
       return createR2Backend(config.r2, fetchImpl)
+    }
+    if (config.backendKind === 'gdrive') {
+      if (typeof createCloudBackend === 'function') {
+        return createCloudBackend(config, { fetchImpl, vfs })
+      }
+      const tokenFn = typeof getGDriveAccessToken === 'function'
+        ? opts => getGDriveAccessToken(config, { ...opts, interactive, vfs, fetchImpl })
+        : opts => resolveFallbackGDriveToken(config, opts)
+      return createGDriveBackend({
+        getAccessToken: tokenFn,
+        rootFolderName: config.gdrive?.rootFolderName || 'WeChat Studio Sync',
+      }, fetchImpl)
     }
     if (typeof createCloudBackend === 'function') {
       return createCloudBackend(config, { fetchImpl, vfs })
@@ -281,6 +394,45 @@ export function createCloudApi({
         await ensurePermission(saved.r2.accountId, { interactive: true }).catch(() => false)
       }
 
+      const sync = await loadSyncMeta()
+      return { ...toPublicCloudConfig(saved, settings, { host }), sync }
+    },
+
+    async connectGDrive(payload = {}) {
+      if (typeof onConnectGDrive !== 'function') {
+        throw badRequest('当前宿主请通过云端授权端点连接 Google Drive。')
+      }
+      const { config: existing, settings } = await loadConfigAndSettings()
+      const result = await onConnectGDrive(payload, { existing, settings, vfs, fetchImpl })
+      return api.saveConfig({
+        backendKind: 'gdrive',
+        encryptSecrets: payload?.encryptSecrets !== undefined ? Boolean(payload.encryptSecrets) : Boolean(existing?.encryptSecrets),
+        gdrive: result?.gdrive ?? result,
+      })
+    },
+
+    async disconnectGDrive() {
+      const { config: existing, settings } = await loadConfigAndSettings()
+      await onDisconnectGDrive?.(existing)
+      const prevGd = existing?.gdrive ?? {}
+      const next = {
+        ...(existing?.r2 ? { r2: existing.r2 } : {}),
+        backendKind: null,
+        encryptSecrets: Boolean(existing?.encryptSecrets),
+        gdrive: {
+          mode: prevGd.mode === 'custom' ? 'custom' : 'official',
+          customClientId: String(prevGd.customClientId ?? ''),
+          customClientSecret: String(prevGd.customClientSecret ?? ''),
+          accountEmail: '',
+          accountSub: '',
+          rootFolderId: '',
+          rootFolderName: String(prevGd.rootFolderName || 'WeChat Studio Sync'),
+          refreshToken: '',
+          accessToken: '',
+          accessTokenExpiresAt: 0,
+        },
+      }
+      const saved = await writeSyncConfig(vfs, next, { imageR2Bucket: settings?.r2?.bucket })
       const sync = await loadSyncMeta()
       return { ...toPublicCloudConfig(saved, settings, { host }), sync }
     },
