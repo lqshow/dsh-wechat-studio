@@ -1204,9 +1204,15 @@ export async function route(deps, req, res) {
   // Cloud sync & snapshots (DSH / Antigravity; the Chrome extension uses hostBridge.cloud instead).
   if (path.startsWith('cloud/') && hostLabel !== 'chrome') {
     const cloudPath = path.slice('cloud/'.length)
-    const knownCloudGet = cloudPath === 'config' || cloudPath === 'snapshots'
+    const knownCloudGet = cloudPath === 'config' || cloudPath === 'snapshots' || cloudPath === 'check'
     const knownCloudPost = cloudPath === 'config'
       || cloudPath === 'test'
+      || cloudPath === 'sync'
+      || cloudPath === 'recover'
+      || cloudPath === 'gc'
+      || cloudPath === 'repair'
+      || cloudPath === 'secrets/sync'
+      || cloudPath === 'secrets/reset'
       || cloudPath === 'snapshot/create'
       || cloudPath === 'snapshot/inspect'
       || cloudPath === 'snapshot/restore'
@@ -1233,15 +1239,30 @@ export async function route(deps, req, res) {
       })
       if (get && cloudPath === 'config') return json(res, 200, await cloudApi.getConfig())
       if (get && cloudPath === 'snapshots') return json(res, 200, await cloudApi.listSnapshots())
+      if (get && cloudPath === 'check') {
+        const silentParam = url.searchParams.get('silent')
+        const silent = silentParam === '1' || silentParam === 'true'
+        return json(res, 200, await cloudApi.checkUpdates({ silent }))
+      }
       const body = await readJson(req)
       if (cloudPath === 'config') return json(res, 200, await cloudApi.saveConfig(body))
       if (cloudPath === 'test') return json(res, 200, await cloudApi.testConnection(body))
+      if (cloudPath === 'sync') return json(res, 200, await cloudApi.sync(body))
+      if (cloudPath === 'recover') return json(res, 200, await cloudApi.recover(body))
+      if (cloudPath === 'gc') return json(res, 200, await cloudApi.gc())
+      if (cloudPath === 'repair') return json(res, 200, await cloudApi.repair())
+      if (cloudPath === 'secrets/sync') return json(res, 200, await cloudApi.syncSecrets(body))
+      if (cloudPath === 'secrets/reset') return json(res, 200, await cloudApi.resetSecrets(body))
       if (cloudPath === 'snapshot/create') return json(res, 200, await cloudApi.createSnapshot())
       if (cloudPath === 'snapshot/inspect') return json(res, 200, await cloudApi.inspectSnapshot(body))
       if (cloudPath === 'snapshot/restore') return json(res, 200, await cloudApi.restoreSnapshot(body))
       if (cloudPath === 'snapshot/delete') return json(res, 200, await cloudApi.deleteSnapshot(body))
     } catch (err) {
-      return json(res, err.status || 500, { error: err.message || '云端同步操作失败', ...(err.code ? { code: err.code } : {}) })
+      return json(res, err.status || 500, {
+        error: err.message || '云端同步操作失败',
+        ...(err.code ? { code: err.code } : {}),
+        ...(Array.isArray(err.affectedPaths) ? { affectedPaths: err.affectedPaths } : {}),
+      })
     }
   }
 

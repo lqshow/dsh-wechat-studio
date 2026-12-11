@@ -23049,6 +23049,171 @@ body[data-ds-dark-theme] .ws-svg-wb-frame-wrap {
   gap: 8px;
   flex: none;
 }
+.ws-cloud-banner {
+  padding: 6px 14px 6px 18px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+}
+.ws-cloud-banner.is-warn {
+  background: color-mix(in srgb, var(--accent) 13%, var(--card));
+}
+.ws-cloud-banner-text {
+  font-size: 13px;
+  color: var(--ink);
+}
+.ws-cloud-banner-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.ws-cloud-banner-acts .ws-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.ws-cloud-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 2.5%, var(--card));
+}
+.ws-cloud-callout.is-warn {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--card));
+}
+.ws-cloud-callout.is-bad {
+  border-color: color-mix(in srgb, var(--bad) 36%, var(--line));
+  background: color-mix(in srgb, var(--bad) 7%, var(--card));
+}
+.ws-cloud-callout strong {
+  display: block;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ws-cloud-callout.is-bad strong {
+  color: var(--bad);
+}
+.ws-cloud-callout p {
+  margin: 3px 0 0;
+}
+.ws-cloud-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--card));
+}
+.ws-cloud-conflicts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ws-cloud-conflicts-head strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.ws-cloud-conflict-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-cloud-conflict-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.ws-cloud-conflict-item strong {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.ws-cloud-conflict-item code {
+  font-size: 11.5px;
+  color: var(--ink2);
+  word-break: break-all;
+}
+.ws-cloud-reset-box {
+  margin-top: 4px;
+}
+.ws-cloud-modal {
+  max-width: 500px;
+}
+.ws-cloud-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+.ws-cloud-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  cursor: pointer;
+}
+.ws-cloud-choice:hover {
+  background: var(--hover);
+}
+.ws-cloud-choice.is-selected {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, var(--card));
+}
+.ws-cloud-choice input[type="radio"] {
+  margin-top: 3px;
+  flex: none;
+}
+.ws-cloud-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ws-cloud-choice-copy strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.ws-cloud-choice-copy span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
+.ws-cloud-restore-lines {
+  margin: 6px 0 12px;
+  white-space: pre-line;
+  line-height: 1.6;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ws-cloud-restore-publish {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 2.5%, var(--card));
+}
+.ws-cloud-restore-publish p {
+  margin: 0;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .ws-svg-gen-rail-fill,

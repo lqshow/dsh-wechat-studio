@@ -129,6 +129,9 @@ export function SettingsDialog({ onOpenPlugin }) {
   const update = useStudio(s => s.update)
   const settingsPage = useStudio(s => s.settingsPage)
   const [page, setPage] = React.useState(settingsPage ?? 'brand')
+  React.useEffect(() => {
+    if (settingsPage) setPage(settingsPage)
+  }, [settingsPage])
   const [cloudinary, setCloudinary] = React.useState({})
   const [imageHost, setImageHost] = React.useState(null)
   const [r2, setR2] = React.useState({})
@@ -334,6 +337,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     const onKeyDown = event => {
       if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
+        if (document.querySelector('[data-ws-nested-modal="true"]')) return
         event.preventDefault()
         event.stopPropagation()
         if (compatPickerOpenRef.current) {

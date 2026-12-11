@@ -1,56 +1,32 @@
-// 「设置 → 工作区备份与恢复」下的云端快照备份区块（M1：Cloudflare R2 私有桶配置、连通测试与整包快照管理）。
+// 「设置 → 工作区备份与恢复」下的云端同步与快照区块（M1 + M2：R2 私有桶配置、增量同步、崩溃恢复、加密密钥、GC 与快照管理）。
 // Chrome 走 hostBridge.cloud（页内 VFS + Web Crypto SigV4）；DSH / Antigravity 走 /wechat-studio/cloud/* 接口。
 import React from 'react'
 import {
   BACKEND_OPTIONS,
+  FIRST_SYNC_OPTIONS,
   HOST_LABELS,
   createCloudSyncController,
+  desktopCloudApi,
   formFromConfig,
   formatBytes,
   formatSnapshotTime,
 } from './cloud-sync-model.js'
 import { DialogIcon } from './model-dialog.jsx'
 import { SlidingTabs } from './motion.jsx'
-import { apiUrl, getApiTransport, getHostBridge, getHostKind } from './runtime.js'
-import { confirmAction, refresh, toast } from './state.js'
+import { getHostBridge, getHostKind } from './runtime.js'
+import { confirmAction, refresh, setState, toast, useStudio } from './state.js'
 
-async function requestCloudJson(path, body) {
-  const options = body === undefined
-    ? { method: 'GET' }
-    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
-  const transport = getApiTransport()
-  if (transport) return transport(path, options)
-  const res = await fetch(apiUrl(path), options)
-  const data = await res.json().catch(() => null)
-  if (!res.ok) {
-    const err = new Error(data?.error || `请求失败（${res.status}）`)
-    err.status = res.status
-    if (data?.code) err.code = data.code
-    throw err
-  }
-  return data
-}
-
-const desktopCloudApi = {
-  getConfig: () => requestCloudJson('cloud/config'),
-  saveConfig: payload => requestCloudJson('cloud/config', payload),
-  testConnection: payload => requestCloudJson('cloud/test', payload ?? {}),
-  listSnapshots: () => requestCloudJson('cloud/snapshots'),
-  createSnapshot: () => requestCloudJson('cloud/snapshot/create', {}),
-  inspectSnapshot: payload => requestCloudJson('cloud/snapshot/inspect', payload),
-  restoreSnapshot: payload => requestCloudJson('cloud/snapshot/restore', payload),
-  deleteSnapshot: payload => requestCloudJson('cloud/snapshot/delete', payload),
-}
-
-function CloudSecretInput({ value, placeholder, onChange, disabled }) {
+function CloudSecretInput({ value, placeholder, onChange, disabled, inputRef, minLength, autoComplete = 'off' }) {
   const [revealed, setRevealed] = React.useState(false)
   const canToggle = Boolean(value)
   return (
     <div className="ws-st-secret">
       <input
+        ref={inputRef}
         type={revealed && canToggle ? 'text' : 'password'}
-        autoComplete="off"
+        autoComplete={autoComplete}
         spellCheck={false}
+        minLength={minLength}
         value={value}
         placeholder={placeholder}
         disabled={disabled}
@@ -72,10 +48,171 @@ function CloudSecretInput({ value, placeholder, onChange, disabled }) {
   )
 }
 
+function ConflictSummaryPanel({ conflicts, secretsConflicts = [], onDismiss }) {
+  const list = Array.isArray(conflicts) ? conflicts : []
+  const secList = Array.isArray(secretsConflicts) ? secretsConflicts : []
+  if (!list.length && !secList.length) return null
+  return (
+    <div className="ws-cloud-conflicts" role="region" aria-label="冲突副本摘要">
+      <div className="ws-cloud-conflicts-head">
+        <strong>本次同步共产生 {list.length + secList.length} 项冲突</strong>
+        <button type="button" className="ws-link" onClick={onDismiss}>收起</button>
+      </div>
+      <p className="ws-st-note">原路径已保留云端最新内容，本机冲突改动已完整保存为独立副本，不会静默丢稿：</p>
+      {list.length ? (
+        <ul className="ws-cloud-conflict-list">
+          {list.map((item, idx) => {
+            const title = item.conflictTitle || item.name || item.detail || item.sourcePath || `冲突项 #${idx + 1}`
+            const path = item.conflictPath || item.sourcePath || (item.conflictId ? `provider:${item.conflictId}` : '')
+            return (
+              <li key={`${item.kind || 'c'}-${path}-${idx}`} className="ws-cloud-conflict-item">
+                <strong>{title}</strong>
+                {item.detail && item.detail !== title ? <span className="ws-st-note">{item.detail}</span> : null}
+                {path ? <code>{path}</code> : null}
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
+      {secList.length ? (
+        <p className="ws-st-note">密钥字段冲突（已采用云端最新值）：{secList.join('、')}</p>
+      ) : null}
+    </div>
+  )
+}
+
+function FirstSyncModal({ prompt, choice, onChoice, busy, onConfirm, onCancel }) {
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !busy) {
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, onCancel])
+
+  if (!prompt) return null
+  const fromDevice = prompt.remoteUpdatedBy?.deviceName
+    || HOST_LABELS[prompt.remoteUpdatedBy?.host]
+    || prompt.remoteUpdatedBy?.deviceId
+    || '云端设备'
+  return (
+    <div
+      className="ws-scrim"
+      style={{ zIndex: 92 }}
+      data-ws-nested-modal="true"
+      onMouseDown={e => { if (e.target === e.currentTarget && !busy) onCancel() }}
+    >
+      <div className="ws-dialog ws-cloud-modal" role="dialog" aria-modal="true" aria-label="选择首次同步方式">
+        <div className="ws-dialog-head">
+          <h2 className="ws-dialog-title">首次连接云端同步策略</h2>
+          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={busy} onClick={onCancel}>
+            <DialogIcon name="close" />
+          </button>
+        </div>
+        <p className="ws-st-note" style={{ marginTop: 4 }}>
+          本机共有 <strong>{prompt.localFileCount ?? 0}</strong> 个工作区文件，云端已有第 <strong>{prompt.remoteRevision ?? 1}</strong> 版
+          （<strong>{prompt.remoteFileCount ?? 0}</strong> 个文件，来自 {fromDevice}），且本机暂无上次同步基线。请选择本次同步方式：
+        </p>
+        <div className="ws-cloud-choice-list" role="radiogroup" aria-label="首次连接同步策略">
+          {FIRST_SYNC_OPTIONS.map(opt => {
+            const selected = choice === opt.id
+            return (
+              <label key={opt.id} className={`ws-cloud-choice${selected ? ' is-selected' : ''}`}>
+                <input
+                  type="radio"
+                  name="first-sync-strategy"
+                  value={opt.id}
+                  checked={selected}
+                  disabled={busy}
+                  onChange={() => onChoice(opt.id)}
+                />
+                <div className="ws-cloud-choice-copy">
+                  <strong>{opt.label}</strong>
+                  <span>{opt.description}</span>
+                </div>
+              </label>
+            )
+          })}
+        </div>
+        <div className="ws-dialog-foot">
+          <button type="button" className="ws-btn" disabled={busy} onClick={onCancel}>取消</button>
+          <button type="button" className="ws-btn is-primary" disabled={busy} onClick={() => onConfirm(choice)}>
+            {busy ? '正在同步…' : '确认并开始同步'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SnapshotRestoreModal({ modal, busy, onTogglePublishLatest, onConfirm, onCancel }) {
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !busy) {
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, onCancel])
+
+  if (!modal) return null
+  return (
+    <div
+      className="ws-scrim"
+      style={{ zIndex: 92 }}
+      data-ws-nested-modal="true"
+      onMouseDown={e => { if (e.target === e.currentTarget && !busy) onCancel() }}
+    >
+      <div className="ws-dialog ws-cloud-modal" role="alertdialog" aria-modal="true" aria-label="从云端快照恢复">
+        <div className="ws-dialog-head">
+          <h2 className="ws-dialog-title">从云端快照恢复</h2>
+          <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={busy} onClick={onCancel}>
+            <DialogIcon name="close" />
+          </button>
+        </div>
+        <p className="ws-cloud-restore-lines">{modal.lines.join('\n')}</p>
+        <div className="ws-cloud-restore-publish">
+          <label className="ws-chrome-backup-check">
+            <input
+              type="checkbox"
+              checked={modal.publishLatest}
+              disabled={busy}
+              onChange={e => onTogglePublishLatest(e.target.checked)}
+            />
+            <span>同时将此快照发布为云端最新状态</span>
+          </label>
+          <p className="ws-st-note">
+            {modal.publishLatest
+              ? '勾选后：恢复完成立即以该快照发布新的云端增量清单，其他设备同步时将一并回滚到此状态。'
+              : '不勾选：仅恢复本机工作区并清空本机同步基线；下次点击「立即同步」时将由你选择合并策略。'}
+          </p>
+        </div>
+        <div className="ws-dialog-foot">
+          <button type="button" className="ws-btn" disabled={busy} onClick={onCancel}>取消</button>
+          <button type="button" className="ws-btn is-danger-solid" disabled={busy} onClick={onConfirm}>
+            {busy ? '正在恢复…' : '确认恢复'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function CloudSyncCard({ onWorkspaceRestored } = {}) {
   const hostKind = getHostKind()
   const bridge = getHostBridge()
   const cloudApi = hostKind === 'chrome' ? bridge?.cloud : desktopCloudApi
+
+  const storedSyncResult = useStudio(s => s.cloudSyncResult)
+  const storedCloudStatus = useStudio(s => s.cloudStatus)
+  const cloudPendingAction = useStudio(s => s.cloudPendingAction)
 
   const [loading, setLoading] = React.useState(true)
   const [config, setConfig] = React.useState(null)
@@ -86,7 +223,26 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
   const [testState, setTestState] = React.useState(null)
   const [snapError, setSnapError] = React.useState('')
   const [permPrompt, setPermPrompt] = React.useState(null)
+
+  // M2 incremental sync, conflict summary, maintenance, and memory-only passphrase states
+  const [syncStatus, setSyncStatus] = React.useState(null)
+  const [localSyncResult, setLocalSyncResult] = React.useState(null)
+  const [conflictsDismissed, setConflictsDismissed] = React.useState(false)
+  const [firstSyncPrompt, setFirstSyncPrompt] = React.useState(null)
+  const [firstSyncChoice, setFirstSyncChoice] = React.useState('pull-overwrite')
+  const [syncError, setSyncError] = React.useState('')
+  const [missingBlobError, setMissingBlobError] = React.useState(null)
+  const [passphrase, setPassphrase] = React.useState('')
+  const [resetOpen, setResetOpen] = React.useState(false)
+  const [newPassphrase, setNewPassphrase] = React.useState('')
+  const [secretsResult, setSecretsResult] = React.useState(null)
+  const [maintenanceResult, setMaintenanceResult] = React.useState(null)
+  const [restoreModal, setRestoreModal] = React.useState(null)
+
   const mountedRef = React.useRef(true)
+  const passphraseRef = React.useRef(null)
+  const restoreModalRef = React.useRef(null)
+  restoreModalRef.current = restoreModal
   const onWorkspaceRestoredRef = React.useRef(onWorkspaceRestored)
   onWorkspaceRestoredRef.current = onWorkspaceRestored
 
@@ -95,8 +251,31 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
     bridge,
     hostKind,
     confirmAction,
+    promptRestoreConfirm: ({ snap, info, lines, defaultPublishLatest }) => new Promise(resolve => {
+      setRestoreModal({ snap, info, lines, publishLatest: defaultPublishLatest, resolve })
+    }),
     refreshWorkspace: refresh,
     onWorkspaceRestored: () => onWorkspaceRestoredRef.current?.(),
+    onSyncStateChange: (nextCheck, syncRes) => {
+      if (syncRes !== undefined) {
+        setState({ cloudSyncResult: syncRes, cloudBanner: null })
+        setConflictsDismissed(false)
+        return
+      }
+      if (!nextCheck) {
+        setState({ cloudBanner: null, cloudStatus: null, cloudSyncResult: null })
+        return
+      }
+      const needsBanner = Boolean(
+        nextCheck.hasPendingJournal
+        || (!nextCheck.offline && !nextCheck.permissionRequired && (nextCheck.hasUpdate || nextCheck.needsFirstSync || nextCheck.hasSecretsUpdate)),
+      )
+      setState({
+        cloudStatus: nextCheck,
+        cloudBanner: needsBanner ? nextCheck : null,
+        ...(needsBanner ? { cloudBannerDismissed: false } : {}),
+      })
+    },
     toast,
     isMounted: () => mountedRef.current,
     setBusy,
@@ -107,6 +286,19 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
     setTestState,
     setSnapError,
     setPermPrompt,
+    setSyncStatus,
+    setSyncResult: res => {
+      setLocalSyncResult(res)
+      setConflictsDismissed(false)
+    },
+    setFirstSyncPrompt: p => {
+      setFirstSyncPrompt(p)
+      if (p) setFirstSyncChoice('pull-overwrite')
+    },
+    setSyncError,
+    setMissingBlobError,
+    setSecretsResult,
+    setMaintenanceResult,
   }), [bridge, cloudApi, hostKind])
 
   React.useEffect(() => {
@@ -122,7 +314,10 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
         setConfig(cfg)
         setForm(formFromConfig(cfg))
         if (cfg?.backendKind === 'r2') {
-          await controller.loadSnapshots()
+          await Promise.all([
+            controller.loadSnapshots(),
+            controller.checkUpdates({ config: cfg }, { silent: true }),
+          ])
         }
       } catch (err) {
         if (mountedRef.current) toast(err?.message || '读取云端同步配置失败', true)
@@ -130,8 +325,31 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
         if (mountedRef.current) setLoading(false)
       }
     })()
-    return () => { mountedRef.current = false }
+    return () => {
+      mountedRef.current = false
+      restoreModalRef.current?.resolve?.({ confirmed: false, publishLatest: false })
+    }
   }, [cloudApi, controller])
+
+  React.useEffect(() => {
+    if (loading || !cloudPendingAction || config?.backendKind !== 'r2') return
+    if (cloudPendingAction.type === 'first-sync') {
+      setFirstSyncPrompt(cloudPendingAction.data)
+      setFirstSyncChoice('pull-overwrite')
+      setState({ cloudPendingAction: null })
+    } else if (cloudPendingAction.type === 'secrets') {
+      setState({ cloudPendingAction: null })
+      requestAnimationFrame(() => passphraseRef.current?.focus())
+    } else if (cloudPendingAction.type === 'error') {
+      const err = cloudPendingAction.error
+      if (err?.code === 'MISSING_REMOTE_BLOB') {
+        setMissingBlobError({ message: err.message, affectedPaths: err.affectedPaths || [] })
+      } else if (err?.code === 'HOST_PERMISSION_REQUIRED') {
+        setPermPrompt({ origin: err.origin, retry: () => controller.runSync({ config }) })
+      }
+      setState({ cloudPendingAction: null })
+    }
+  }, [loading, cloudPendingAction, config, controller])
 
   if (!cloudApi) return null
 
@@ -198,12 +416,23 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
   const limitMb = Math.round((config?.limits?.maxTotalBytes || (hostKind === 'chrome' ? 128 : 512) * 1024 * 1024) / 1024 / 1024)
   const maxKeep = config?.limits?.maxKeep || 10
 
+  const effectiveSyncStatus = syncStatus ?? storedCloudStatus
+  const syncMeta = config?.sync ?? {}
+  const baseRevision = effectiveSyncStatus?.localBaseRevision ?? syncMeta.baseRevision ?? null
+  const remoteRevision = effectiveSyncStatus?.remoteRevision ?? null
+  const hasPendingJournal = Boolean(effectiveSyncStatus?.hasPendingJournal ?? syncMeta.hasPendingJournal)
+  const lastSyncedAt = effectiveSyncStatus?.lastSyncedAt ?? syncMeta.lastSyncedAt ?? null
+  const deviceName = effectiveSyncStatus?.deviceName || syncMeta.deviceName || HOST_LABELS[hostKind] || '本机'
+  const secretsRevision = effectiveSyncStatus?.lastSecretsRevision ?? syncMeta.lastSecretsRevision ?? 0
+  const syncResult = localSyncResult ?? storedSyncResult
+  const hasConflicts = !conflictsDismissed && Boolean(syncResult?.conflicts?.length)
+
   return (
     <div className="ws-st-section ws-cloud-sync">
       <div className="ws-cloud-head">
         <div>
-          <strong>云端快照备份（M1）</strong>
-          <p className="ws-st-note">把不含 API 密钥的工作区整包快照存到自己的私有云端桶，随时在 Chrome、DSH、Antigravity 间一键恢复。</p>
+          <strong>云端增量同步与快照</strong>
+          <p className="ws-st-note">按文件哈希增量同步稿件、备稿与图库（大图只传一次），并支持整包云端快照备份与可选端到端加密密钥同步。</p>
         </div>
         <span className={`ws-st-pill ${isDirty ? 'is-pending' : isSavedR2 ? 'is-ok' : 'is-muted'}`}>
           <i className={`ws-md-dot ${isDirty ? 'is-pinned' : isSavedR2 ? 'is-ok' : 'is-muted'}`} aria-hidden="true" />
@@ -345,7 +574,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
 
               <div className="ws-st-callout ws-cloud-risk">
                 <strong>私有桶安全确认</strong>
-                <p>云端快照会包含全部文章、草稿与备稿素材。客户端无法自动验证 Bucket 是否绑定了公网域名或开启 r2.dev，请务必仅使用未公开访问的私有 Bucket。</p>
+                <p>云端同步与快照包含全部文章、草稿与备稿素材。客户端无法自动验证 Bucket 是否绑定了公网域名或开启 r2.dev，请务必仅使用未公开访问的私有 Bucket。</p>
                 <label className="ws-chrome-backup-check">
                   <input
                     type="checkbox"
@@ -386,7 +615,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
             </div>
           ) : (
             <>
-              <p className="ws-st-note">选择「Cloudflare R2 私有桶」即可把工作区整包快照备份到自己的私有存储桶，密钥仅保存在本机 `.sync-config.json` 中。</p>
+              <p className="ws-st-note">选择「Cloudflare R2 私有桶」即可开启文件级增量同步与整包云端快照备份，凭证仅保存在本机 `.sync-config.json` 中。</p>
               {config?.backendKind ? (
                 <div className="ws-st-action-bar">
                   <button
@@ -417,84 +646,350 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
           ) : null}
 
           {isSavedR2 ? (
-            <div className="ws-cloud-snapshots">
-              <div className="ws-cloud-snap-head">
-                <div>
-                  <strong>云端快照列表</strong>
-                  <p className="ws-st-note">不含 API 密钥；单包上限 {limitMb} MB，最多保留最近 {maxKeep} 份并自动轮转。</p>
+            <>
+              <div className="ws-cloud-snapshots ws-cloud-sync-panel">
+                <div className="ws-cloud-snap-head">
+                  <div>
+                    <strong>增量同步状态</strong>
+                    <p className="ws-st-note">
+                      设备：{deviceName} · 版本：{baseRevision != null ? `第 ${baseRevision} 版` : '未建立基线'}
+                      {remoteRevision != null ? `（云端第 ${remoteRevision} 版）` : ''}
+                      {` · 上次同步：${lastSyncedAt ? formatSnapshotTime(lastSyncedAt) : '尚未同步'}`}
+                    </p>
+                  </div>
+                  <div className="ws-st-action-bar">
+                    <button
+                      type="button"
+                      className="ws-btn ws-st-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.checkUpdates({ config })}
+                    >
+                      {busy === 'check' ? '检查中…' : '检查更新'}
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-btn is-primary ws-st-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.runSync({ config })}
+                    >
+                      {busy === 'sync' ? '正在同步…' : '立即同步'}
+                    </button>
+                  </div>
                 </div>
-                <div className="ws-st-action-bar">
-                  <button
-                    type="button"
-                    className="ws-btn ws-st-btn"
-                    disabled={Boolean(busy) || snapshotsLoading}
-                    onClick={() => void controller.refreshSnapshots({ config })}
-                  >
-                    {snapshotsLoading ? '刷新中…' : '刷新'}
-                  </button>
-                  <button
-                    type="button"
-                    className="ws-btn is-primary ws-st-btn"
-                    disabled={Boolean(busy)}
-                    onClick={() => void controller.createSnapshot({ config })}
-                  >
-                    {busy === 'create' ? '正在备份…' : '立即备份快照到云端'}
-                  </button>
-                </div>
+
+                {hasPendingJournal ? (
+                  <div className="ws-cloud-callout is-warn" role="status">
+                    <div>
+                      <strong>检测到上次同步中断</strong>
+                      <p className="ws-st-note">存在未完成的同步恢复日志（.sync-journal.json），建议立即完成恢复以确保本地与云端状态一致。</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="ws-btn is-primary ws-st-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.recoverJournal({ config })}
+                    >
+                      {busy === 'recover' ? '正在恢复…' : '完成上次中断同步恢复'}
+                    </button>
+                  </div>
+                ) : effectiveSyncStatus?.needsFirstSync ? (
+                  <p className="ws-st-note">本机暂无同步基线而云端已有数据，点击「立即同步」后可选择覆盖或合并方式。</p>
+                ) : effectiveSyncStatus?.hasUpdate ? (
+                  <p className="ws-st-note">
+                    云端有来自 {effectiveSyncStatus.remoteUpdatedBy?.deviceName || '其他设备'} 的新改动，点击「立即同步」即可拉取并合并。
+                  </p>
+                ) : null}
+
+                {missingBlobError ? (
+                  <div className="ws-cloud-callout is-bad" role="alert">
+                    <div>
+                      <strong>云端缺失文件对象（MISSING_REMOTE_BLOB）</strong>
+                      <p className="ws-st-note">{missingBlobError.message}</p>
+                      {missingBlobError.affectedPaths?.length ? (
+                        <p className="ws-st-note">受影响路径：{missingBlobError.affectedPaths.join('、')}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className="ws-btn is-primary ws-st-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.repairBlobs({ config })}
+                    >
+                      {busy === 'repair' ? '正在修复…' : '修复云端缺失对象'}
+                    </button>
+                  </div>
+                ) : null}
+
+                {syncError && !missingBlobError ? <p className="ws-st-text-bad">{syncError}</p> : null}
+
+                {hasConflicts ? (
+                  <ConflictSummaryPanel
+                    conflicts={syncResult.conflicts}
+                    onDismiss={() => setConflictsDismissed(true)}
+                  />
+                ) : null}
               </div>
 
-              {snapError ? <p className="ws-st-text-bad">{snapError}</p> : null}
+              <div className="ws-cloud-snapshots ws-cloud-secrets-panel">
+                <div className="ws-cloud-snap-head">
+                  <div>
+                    <strong>API 密钥端到端加密同步（可选）</strong>
+                    <p className="ws-st-note">
+                      默认关闭（密钥永不上传）。开启后通过 PBKDF2-SHA256 + AES-256-GCM 加密写入云端 <code>sync/secrets.enc.json</code>；同步口令仅存当前页面会话内存，绝不落盘或上传。
+                    </p>
+                  </div>
+                </div>
 
-              {snapshotsLoading && !snapshots.length ? (
-                <p className="ws-st-note">正在加载云端快照列表…</p>
-              ) : !snapshots.length ? (
-                <p className="ws-st-note">云端暂无快照，点击右上角「立即备份快照到云端」即可创建第一份。</p>
-              ) : (
-                <div className="ws-cloud-snap-list" role="list">
-                  {snapshots.map(snap => {
-                    const hostLabel = HOST_LABELS[snap.host] || snap.host || '未知来源'
-                    const deviceInfo = snap.deviceName && snap.deviceName !== hostLabel && snap.deviceName !== snap.host
-                      ? `${hostLabel} · ${snap.deviceName}`
-                      : hostLabel
-                    const isRestoringThis = busy === `restore:${snap.key}`
-                    const isDeletingThis = busy === `delete:${snap.key}`
-                    return (
-                      <div key={snap.key} className="ws-cloud-snap-row" role="listitem">
-                        <div className="ws-cloud-snap-meta">
-                          <strong>{formatSnapshotTime(snap.exportedAt)}</strong>
-                          <span className="ws-st-note">
-                            {deviceInfo}
-                            {snap.appVersion ? ` · v${snap.appVersion}` : ''}
-                            {` · ${snap.fileCount ?? 0} 个文件 · ${formatBytes(snap.bytes)}`}
-                          </span>
-                        </div>
-                        <div className="ws-cloud-snap-acts">
+                <label className="ws-chrome-backup-check">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.encryptSecrets)}
+                    disabled={Boolean(busy)}
+                    onChange={e => void controller.toggleEncryptSecrets(e.target.checked, { config })}
+                  />
+                  <span>启用端到端加密同步 API 密钥（encryptSecrets）</span>
+                </label>
+
+                {config.encryptSecrets ? (
+                  <div className="ws-st-section">
+                    <div className="ws-st-field">
+                      <span className="ws-st-label">
+                        <span>同步口令（仅存当前会话内存）</span>
+                        <span className="ws-st-saved-tag">
+                          {secretsRevision > 0 ? `已同步第 ${secretsRevision} 版` : '尚未同步密钥'}
+                          {effectiveSyncStatus?.hasSecretsUpdate ? ' · 云端有新密钥' : ''}
+                        </span>
+                      </span>
+                      <CloudSecretInput
+                        inputRef={passphraseRef}
+                        value={passphrase}
+                        disabled={Boolean(busy)}
+                        minLength={8}
+                        autoComplete="new-password"
+                        placeholder="输入至少 8 位同步口令（仅驻留内存，关闭页面即清除）"
+                        onChange={e => setPassphrase(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="ws-st-action-bar">
+                      <button
+                        type="button"
+                        className="ws-btn is-primary ws-st-btn"
+                        disabled={Boolean(busy)}
+                        onClick={() => void controller.syncSecrets({ passphrase, config })}
+                      >
+                        {busy === 'secrets-sync' ? '正在同步密钥…' : '同步加密密钥'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-st-ghost-btn"
+                        disabled={Boolean(busy)}
+                        onClick={() => {
+                          setResetOpen(v => !v)
+                          setNewPassphrase('')
+                        }}
+                      >
+                        忘记口令 · 重置云端加密密钥
+                      </button>
+                    </div>
+
+                    {secretsResult?.conflicts?.length ? (
+                      <p className="ws-st-note">
+                        密钥冲突已按云端最新值覆盖：{secretsResult.conflicts.join('、')}
+                      </p>
+                    ) : null}
+
+                    {resetOpen ? (
+                      <div className="ws-st-callout ws-cloud-reset-box">
+                        <strong>重置云端加密密钥</strong>
+                        <p>此操作将使用新口令生成全新密钥世代（不影响任何稿件正文与图库），并覆盖云端 <code>sync/secrets.enc.json</code>。其他设备下次需输入新口令。</p>
+                        <CloudSecretInput
+                          value={newPassphrase}
+                          disabled={Boolean(busy)}
+                          minLength={8}
+                          autoComplete="new-password"
+                          placeholder="输入新的同步口令（至少 8 位）"
+                          onChange={e => setNewPassphrase(e.target.value)}
+                        />
+                        <div className="ws-st-action-bar">
                           <button
                             type="button"
                             className="ws-btn ws-st-btn"
                             disabled={Boolean(busy)}
-                            onClick={() => void controller.restoreSnapshot(snap, { config })}
+                            onClick={() => { setResetOpen(false); setNewPassphrase('') }}
                           >
-                            {isRestoringThis ? '正在恢复…' : '恢复'}
+                            取消
                           </button>
                           <button
                             type="button"
-                            className="ws-st-ghost-btn is-bad"
+                            className="ws-btn is-danger-solid ws-st-btn"
                             disabled={Boolean(busy)}
-                            onClick={() => void controller.deleteSnapshot(snap, { config })}
+                            onClick={async () => {
+                              const res = await controller.resetSecrets({ newPassphrase, config }, { confirmed: true })
+                              if (res) {
+                                setPassphrase(newPassphrase)
+                                setNewPassphrase('')
+                                setResetOpen(false)
+                              }
+                            }}
                           >
-                            {isDeletingThis ? '删除中…' : '删除'}
+                            {busy === 'secrets-reset' ? '正在重置…' : '确认重置云端加密密钥'}
                           </button>
                         </div>
                       </div>
-                    )
-                  })}
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="ws-cloud-snapshots">
+                <div className="ws-cloud-snap-head">
+                  <div>
+                    <strong>云端快照列表</strong>
+                    <p className="ws-st-note">不含 API 密钥；单包上限 {limitMb} MB，最多保留最近 {maxKeep} 份并自动轮转。</p>
+                  </div>
+                  <div className="ws-st-action-bar">
+                    <button
+                      type="button"
+                      className="ws-btn ws-st-btn"
+                      disabled={Boolean(busy) || snapshotsLoading}
+                      onClick={() => void controller.refreshSnapshots({ config })}
+                    >
+                      {snapshotsLoading ? '刷新中…' : '刷新'}
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-btn is-primary ws-st-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.createSnapshot({ config })}
+                    >
+                      {busy === 'create' ? '正在备份…' : '立即备份快照到云端'}
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
+
+                {snapError ? <p className="ws-st-text-bad">{snapError}</p> : null}
+
+                {snapshotsLoading && !snapshots.length ? (
+                  <p className="ws-st-note">正在加载云端快照列表…</p>
+                ) : !snapshots.length ? (
+                  <p className="ws-st-note">云端暂无快照，点击右上角「立即备份快照到云端」即可创建第一份。</p>
+                ) : (
+                  <div className="ws-cloud-snap-list" role="list">
+                    {snapshots.map(snap => {
+                      const hostLabel = HOST_LABELS[snap.host] || snap.host || '未知来源'
+                      const deviceInfo = snap.deviceName && snap.deviceName !== hostLabel && snap.deviceName !== snap.host
+                        ? `${hostLabel} · ${snap.deviceName}`
+                        : hostLabel
+                      const isRestoringThis = busy === `restore:${snap.key}`
+                      const isDeletingThis = busy === `delete:${snap.key}`
+                      return (
+                        <div key={snap.key} className="ws-cloud-snap-row" role="listitem">
+                          <div className="ws-cloud-snap-meta">
+                            <strong>{formatSnapshotTime(snap.exportedAt)}</strong>
+                            <span className="ws-st-note">
+                              {deviceInfo}
+                              {snap.appVersion ? ` · v${snap.appVersion}` : ''}
+                              {` · ${snap.fileCount ?? 0} 个文件 · ${formatBytes(snap.bytes)}`}
+                            </span>
+                          </div>
+                          <div className="ws-cloud-snap-acts">
+                            <button
+                              type="button"
+                              className="ws-btn ws-st-btn"
+                              disabled={Boolean(busy)}
+                              onClick={() => void controller.restoreSnapshot(snap, { config, syncStatus: effectiveSyncStatus })}
+                            >
+                              {isRestoringThis ? '正在恢复…' : '恢复'}
+                            </button>
+                            <button
+                              type="button"
+                              className="ws-st-ghost-btn is-bad"
+                              disabled={Boolean(busy)}
+                              onClick={() => void controller.deleteSnapshot(snap, { config })}
+                            >
+                              {isDeletingThis ? '删除中…' : '删除'}
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="ws-cloud-snapshots ws-cloud-maint">
+                <div className="ws-cloud-snap-head">
+                  <div>
+                    <strong>云端存储维护</strong>
+                    <p className="ws-st-note">安全清理超过 7 天宽限期的孤儿历史文件，或在发生对象缺失时从本机补传修复。</p>
+                  </div>
+                  <div className="ws-st-action-bar">
+                    <button
+                      type="button"
+                      className="ws-btn ws-st-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.runGc({ config })}
+                    >
+                      {busy === 'gc' ? '清理中…' : '清理云端冗余缓存 (GC)'}
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-btn ws-st-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => void controller.repairBlobs({ config })}
+                    >
+                      {busy === 'repair' ? '修复中…' : '修复云端缺失对象'}
+                    </button>
+                  </div>
+                </div>
+                {maintenanceResult?.kind === 'gc' ? (
+                  <p className="ws-st-note">
+                    {maintenanceResult.aborted
+                      ? '上次 GC 检测到云端清单在清理前已更新，已安全中止（删除 0 个对象）。'
+                      : `上次 GC 结果：删除 ${maintenanceResult.deleted ?? 0} 个过期对象，保留 ${maintenanceResult.skipped ?? 0} 个活跃或宽限期内对象。`}
+                  </p>
+                ) : maintenanceResult?.kind === 'repair' ? (
+                  <p className="ws-st-note">
+                    {`上次修复检查 ${maintenanceResult.totalChecked ?? 0} 个对象：已修复 ${maintenanceResult.repaired?.length ?? 0} 个，仍缺失 ${maintenanceResult.stillMissing?.length ?? 0} 个。`}
+                  </p>
+                ) : null}
+              </div>
+            </>
           ) : null}
         </>
       )}
+
+      <FirstSyncModal
+        prompt={firstSyncPrompt}
+        choice={firstSyncChoice}
+        onChoice={setFirstSyncChoice}
+        busy={busy === 'sync' || busy === 'recover'}
+        onCancel={() => setFirstSyncPrompt(null)}
+        onConfirm={strategy => {
+          if (firstSyncPrompt?.fromRecover) {
+            void controller.recoverJournal({ config, firstSyncStrategy: strategy })
+          } else {
+            void controller.runSync({ config, firstSyncStrategy: strategy })
+          }
+        }}
+      />
+
+      <SnapshotRestoreModal
+        modal={restoreModal}
+        busy={Boolean(busy && String(busy).startsWith('restore:'))}
+        onTogglePublishLatest={checked => setRestoreModal(prev => (prev ? { ...prev, publishLatest: checked } : prev))}
+        onCancel={() => {
+          const current = restoreModal
+          setRestoreModal(null)
+          current?.resolve?.({ confirmed: false, publishLatest: false })
+        }}
+        onConfirm={() => {
+          const current = restoreModal
+          setRestoreModal(null)
+          current?.resolve?.({ confirmed: true, publishLatest: Boolean(current.publishLatest) })
+        }}
+      />
     </div>
   )
 }

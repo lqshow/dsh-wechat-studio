@@ -1,13 +1,16 @@
-// Shared M1 cloud config and snapshot service across Chrome extension, DSH, and Antigravity.
+// Shared M1/M2 cloud config, snapshot, incremental sync, GC, and encrypted secrets service across Chrome, DSH, and Antigravity.
 // Zero node: imports.
 import {
+  SYNC_JOURNAL_PATH,
   readSyncConfig,
   readSyncState,
   resetSyncBase,
   writeSyncConfig,
   writeSyncState,
 } from './cloud-config.js'
+import { repairMissingRemoteBlobs, runCloudGc } from './cloud-gc.js'
 import { createR2Backend } from './cloud-r2.js'
+import { resetEncryptedSecrets, syncEncryptedSecrets } from './cloud-secrets.js'
 import {
   SNAPSHOT_LIMITS,
   createCloudSnapshot,
@@ -16,8 +19,15 @@ import {
   listCloudSnapshots,
   restoreCloudSnapshot,
 } from './cloud-snapshots.js'
+import {
+  checkCloudUpdates,
+  publishWorkspaceAsLatest,
+  recoverSyncJournal,
+  runCloudSync,
+} from './cloud-sync.js'
 
 const DEFAULT_PREFIX = 'wechat-studio-sync'
+const SYNC_STAGING_DIR = '/workspace/.sync-staging'
 
 function badRequest(message) {
   return Object.assign(new Error(message), { status: 400 })
@@ -225,10 +235,30 @@ export function createCloudApi({
     throw badRequest(`暂不支持的云端后端类型：${config.backendKind}`)
   }
 
-  return {
+  async function loadSyncMeta() {
+    const [state, hasPendingJournal] = await Promise.all([
+      readSyncState(vfs).catch(() => null),
+      vfs.readFile(SYNC_JOURNAL_PATH).then(() => true, () => false),
+    ])
+    return {
+      deviceId: state?.deviceId ?? null,
+      deviceName: state?.deviceName || deviceName || host,
+      backendIdentity: state?.backendIdentity ?? null,
+      baseRevision: state?.baseRevision ?? null,
+      lastSyncedAt: state?.lastSyncedAt ?? null,
+      hasPendingJournal,
+      lastSecretsGenerationId: state?.lastSecretsGenerationId ?? null,
+      lastSecretsRevision: Number(state?.lastSecretsRevision ?? 0),
+    }
+  }
+
+  const api = {
     async getConfig() {
-      const { config, settings } = await loadConfigAndSettings()
-      return toPublicCloudConfig(config, settings, { host })
+      const [{ config, settings }, sync] = await Promise.all([
+        loadConfigAndSettings(),
+        loadSyncMeta(),
+      ])
+      return { ...toPublicCloudConfig(config, settings, { host }), sync }
     },
 
     async saveConfig(payload) {
@@ -251,7 +281,8 @@ export function createCloudApi({
         await ensurePermission(saved.r2.accountId, { interactive: true }).catch(() => false)
       }
 
-      return toPublicCloudConfig(saved, settings, { host })
+      const sync = await loadSyncMeta()
+      return { ...toPublicCloudConfig(saved, settings, { host }), sync }
     },
 
     async testConnection(payload, opts = {}) {
@@ -264,6 +295,163 @@ export function createCloudApi({
       const backend = await buildBackend(candidate, { interactive: !opts?.skipPermissionRequest })
       const result = await backend.test()
       return { ok: true, identity: backend.identity, ...(result && typeof result === 'object' ? result : {}) }
+    },
+
+    async checkUpdates(opts = {}) {
+      const [config, syncMeta] = await Promise.all([
+        readSyncConfig(vfs),
+        loadSyncMeta(),
+      ])
+      if (!config || !config.backendKind) {
+        return {
+          configured: false,
+          offline: false,
+          hasUpdate: false,
+          needsFirstSync: false,
+          hasPendingJournal: syncMeta.hasPendingJournal,
+          backendIdentityChanged: false,
+          backendIdentity: null,
+          localBaseRevision: syncMeta.baseRevision,
+          remoteRevision: null,
+          remoteUpdatedBy: null,
+          remoteUpdatedAt: null,
+          localFileCount: 0,
+          hasSecretsUpdate: false,
+          remoteSecretsGenerationId: null,
+          remoteSecretsRevision: null,
+          ...syncMeta,
+        }
+      }
+      try {
+        const backend = await buildBackend(config, { interactive: Boolean(opts?.interactive) })
+        const result = await checkCloudUpdates({ vfs, backend })
+        return {
+          configured: true,
+          offline: false,
+          ...result,
+          lastSyncedAt: syncMeta.lastSyncedAt,
+          deviceId: syncMeta.deviceId,
+          deviceName: syncMeta.deviceName,
+          lastSecretsGenerationId: syncMeta.lastSecretsGenerationId,
+          lastSecretsRevision: syncMeta.lastSecretsRevision,
+        }
+      } catch (err) {
+        if (opts?.silent === true) {
+          const isPerm = err?.code === 'HOST_PERMISSION_REQUIRED'
+          return {
+            configured: true,
+            offline: !isPerm,
+            ...(isPerm ? { permissionRequired: true, origin: err.origin } : {}),
+            error: err?.message || '检查云端更新失败',
+            hasUpdate: false,
+            needsFirstSync: false,
+            hasPendingJournal: syncMeta.hasPendingJournal,
+            backendIdentityChanged: false,
+            backendIdentity: computeConfigIdentity(config),
+            localBaseRevision: syncMeta.baseRevision,
+            remoteRevision: null,
+            remoteUpdatedBy: null,
+            remoteUpdatedAt: null,
+            localFileCount: 0,
+            hasSecretsUpdate: false,
+            remoteSecretsGenerationId: null,
+            remoteSecretsRevision: null,
+            ...syncMeta,
+          }
+        }
+        throw err
+      }
+    },
+
+    check(opts = {}) {
+      return api.checkUpdates(opts)
+    },
+
+    async sync(payload = {}, opts = {}) {
+      const config = await readSyncConfig(vfs)
+      const skipPerm = Boolean(opts?.skipPermissionRequest ?? payload?.skipPermissionRequest)
+      const backend = await buildBackend(config, { interactive: !skipPerm })
+      const device = await resolveDeviceInfo(vfs, { host, deviceName })
+      const res = await runCloudSync({
+        vfs,
+        backend,
+        providerStore,
+        host,
+        deviceName: device.deviceName,
+        isBusy,
+        firstSyncStrategy: payload?.firstSyncStrategy ?? null,
+      })
+      if (res?.status === 'synced' || res?.status === 'recovered') {
+        await onRestored?.()
+      }
+      return res
+    },
+
+    async recover(payload = {}, opts = {}) {
+      const config = await readSyncConfig(vfs)
+      const skipPerm = Boolean(opts?.skipPermissionRequest ?? payload?.skipPermissionRequest)
+      const backend = await buildBackend(config, { interactive: !skipPerm })
+      const device = await resolveDeviceInfo(vfs, { host, deviceName })
+      const res = await recoverSyncJournal({
+        vfs,
+        backend,
+        providerStore,
+        host,
+        deviceName: device.deviceName,
+        isBusy,
+        firstSyncStrategy: payload?.firstSyncStrategy ?? null,
+      })
+      if (res?.recovered && res.status !== 'needs_first_sync') {
+        await onRestored?.()
+      }
+      return res
+    },
+
+    async gc(payload = {}, opts = {}) {
+      const config = await readSyncConfig(vfs)
+      const skipPerm = Boolean(opts?.skipPermissionRequest ?? payload?.skipPermissionRequest)
+      const backend = await buildBackend(config, { interactive: !skipPerm })
+      const graceMs = Number.isFinite(payload?.graceMs) && payload.graceMs >= 0 ? payload.graceMs : undefined
+      return runCloudGc({
+        backend,
+        ...(graceMs !== undefined ? { graceMs } : {}),
+      })
+    },
+
+    async repair(payload = {}, opts = {}) {
+      const config = await readSyncConfig(vfs)
+      const skipPerm = Boolean(opts?.skipPermissionRequest ?? payload?.skipPermissionRequest)
+      const backend = await buildBackend(config, { interactive: !skipPerm })
+      return repairMissingRemoteBlobs({ vfs, backend, providerStore })
+    },
+
+    async syncSecrets(payload = {}, opts = {}) {
+      const config = await readSyncConfig(vfs)
+      const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
+      const res = await syncEncryptedSecrets({
+        vfs,
+        backend,
+        providerStore,
+        passphrase: payload?.passphrase,
+        isBusy,
+      })
+      await onRestored?.()
+      return res
+    },
+
+    async resetSecrets(payload = {}, opts = {}) {
+      const config = await readSyncConfig(vfs)
+      const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
+      const newPassphrase = payload?.newPassphrase ?? payload?.passphrase
+      const res = await resetEncryptedSecrets({
+        vfs,
+        backend,
+        providerStore,
+        newPassphrase,
+        isBusy,
+      })
+      await onRestored?.()
+      return res
     },
 
     async listSnapshots() {
@@ -303,11 +491,31 @@ export function createCloudApi({
 
     async restoreSnapshot(payload, opts = {}) {
       const key = requireSnapshotKey(payload)
+      const publishLatest = payload?.publishLatest === true
       const config = await readSyncConfig(vfs)
       const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
       const out = await restoreCloudSnapshot({ vfs, backend, key, providerStore, isBusy })
       await onRestored?.()
-      return { key, ...out }
+      if (publishLatest) {
+        const device = await resolveDeviceInfo(vfs, { host, deviceName })
+        const syncResult = await publishWorkspaceAsLatest({
+          vfs,
+          backend,
+          providerStore,
+          host,
+          deviceName: device.deviceName,
+          isBusy,
+        })
+        await onRestored?.()
+        return { key, ...out, publishLatest: true, syncResult }
+      }
+      await vfs.withLock('workspace-write', async (txVfs = vfs) => {
+        const currentState = await readSyncState(txVfs).catch(() => null)
+        await txVfs.rm(SYNC_JOURNAL_PATH, { force: true })
+        await txVfs.rm(SYNC_STAGING_DIR, { recursive: true, force: true })
+        await resetSyncBase(txVfs, currentState, backend.identity)
+      })
+      return { key, ...out, publishLatest: false }
     },
 
     async deleteSnapshot(payload, opts = {}) {
@@ -317,4 +525,6 @@ export function createCloudApi({
       return deleteCloudSnapshot({ backend, key })
     },
   }
+
+  return api
 }
