@@ -9,3 +9,5 @@ __pycache__/
 /content/
 dist-chrome/
 dist-chrome.zip
+.worktrees/
+.superpowers/
