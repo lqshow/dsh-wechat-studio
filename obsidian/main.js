@@ -52,7 +52,11 @@ export default class WechatStudioPlugin extends Plugin {
   }
 
   saveSettings() {
-    return this.saveData(toPersisted(this.settings))
+    const payload = toPersisted(this.settings)
+    this._saveQueue = (this._saveQueue ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this.saveData(payload))
+    return this._saveQueue
   }
 
   refreshPreviews() {

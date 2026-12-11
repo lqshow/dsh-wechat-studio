@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import Module from 'node:module'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,21 @@ test('build:obsidian 产出 main.js、manifest.json、styles.css，obsidian 保�
   assert.match(main, /require\("obsidian"\)/)
   assert.ok(statSync(join(OUT, 'main.js')).size < 2 * 1024 * 1024)
   assert.ok(!pkg.files.some(f => f.includes('dist-obsidian')))
+})
+
+test('build:obsidian 不删除 dist-obsidian/data.json（兼容软链接调试）', () => {
+  mkdirSync(OUT, { recursive: true })
+  const dataPath = join(OUT, 'data.json')
+  const existed = existsSync(dataPath)
+  const before = existed ? readFileSync(dataPath, 'utf8') : '{"cloudinary":{"cloudName":"keep-me"}}'
+  if (!existed) writeFileSync(dataPath, before)
+  try {
+    const result = spawnSync(process.execPath, ['scripts/build-obsidian.mjs'], { cwd: ROOT, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(readFileSync(dataPath, 'utf8'), before)
+  } finally {
+    if (!existed && existsSync(dataPath)) unlinkSync(dataPath)
+  }
 })
 
 // 最小的 obsidian 替身：只够打包产物完成加载与 onload 接线。

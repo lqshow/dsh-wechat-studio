@@ -2,7 +2,7 @@
 // Obsidian 插件打包：obsidian/ + src/ 排版与发布模块 → dist-obsidian/（main.js、manifest.json、styles.css）。
 // 桌面版 Obsidian 跑在 Electron 里，Node 内置模块与 obsidian、electron 都由宿主提供，标为 external。
 import { builtinModules } from 'node:module'
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -26,7 +26,8 @@ const imageOpsSourcePlugin = {
   },
 }
 
-rmSync(OUT, { recursive: true, force: true })
+// 只覆盖三个构建产物，绝不清空整个 dist-obsidian/：若用户把 dist-obsidian/ 软链接到 vault 插件目录，
+// Obsidian 会在里面写入 data.json，清空目录会导致每次重新打包都丢失用户配置。
 mkdirSync(OUT, { recursive: true })
 await build({
   entryPoints: [join(ROOT, 'obsidian/main.js')],
