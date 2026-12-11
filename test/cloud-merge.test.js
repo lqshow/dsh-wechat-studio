@@ -1005,3 +1005,160 @@ test('extra edge cases: shared article cover survives deletion of one article, b
   assert.deepEqual(pHashOnly.removedIds, ['p1'])
   assert.deepEqual(pHashOnly.mergedProviders, [])
 })
+
+test('conflicted local article protects its embedded prep-assets from pullDelete and keeps/pushes/revives them', async () => {
+  const prepImgBlock = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const prepImgHist = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const baseArticle = { id: 'a1', title: 'Base', blocks: [{ id: 'b1', text: 'base' }], cover: null, coverRuns: [], inlineDiagrams: [] }
+  const localArticle = {
+    id: 'a1',
+    title: 'Local Conflict',
+    blocks: [{ id: 'b1', text: `![插图](prep-assets/${prepImgBlock}.png)` }],
+    cover: null,
+    coverRuns: [],
+    inlineDiagrams: [],
+  }
+  const localHistory = [{ label: 'old', blocks: [{ id: 'b0', text: `/wechat-studio/prep/assets?id=${prepImgHist}&ext=webp` }] }]
+  const remoteArticle = {
+    id: 'a1',
+    title: 'Remote Conflict',
+    blocks: [{ id: 'b1', text: 'remote text without prep asset' }],
+    cover: null,
+    coverRuns: [],
+    inlineDiagrams: [],
+  }
+  const baseIdx = { format: 2, order: ['a1'], currentId: 'a1' }
+  const basePrep = {
+    v: 1,
+    bags: [],
+    notes: [
+      { id: 'n1', text: 'img1', kind: 'image', image: { assetId: prepImgBlock, ext: 'png', mimeType: 'image/png', bytes: 10 }, bagId: null },
+      { id: 'n2', text: 'img2', kind: 'image', image: { assetId: prepImgHist, ext: 'webp', mimeType: 'image/webp', bytes: 12 }, bagId: null },
+    ],
+  }
+  const emptyPrep = { v: 1, bags: [], notes: [] }
+
+  const plan = await planThreeWayMerge({
+    baseFiles: {
+      'index.json': jsonMeta(baseIdx),
+      'articles/a1/article.json': jsonMeta(baseArticle),
+      'articles/a1/history.json': jsonMeta([]),
+      'prep.json': jsonMeta(basePrep),
+      [`prep-assets/${prepImgBlock}.png`]: { sha256: VALID_SHA, size: 10 },
+      [`prep-assets/${prepImgHist}.webp`]: { sha256: SHA_B, size: 12 },
+    },
+    localFiles: {
+      'index.json': jsonMeta(baseIdx),
+      'articles/a1/article.json': jsonMeta(localArticle),
+      'articles/a1/history.json': jsonMeta(localHistory),
+      'prep.json': jsonMeta(basePrep),
+      [`prep-assets/${prepImgBlock}.png`]: { sha256: VALID_SHA, size: 10 },
+      [`prep-assets/${prepImgHist}.webp`]: { sha256: SHA_B, size: 12 },
+    },
+    remoteFiles: {
+      'index.json': jsonMeta(baseIdx),
+      'articles/a1/article.json': jsonMeta(remoteArticle),
+      'articles/a1/history.json': jsonMeta([]),
+      'prep.json': jsonMeta(emptyPrep), // Remote deleted notes + prep-assets
+    },
+    remoteTombstones: {
+      [`prep-assets/${prepImgBlock}.png`]: { deletedAt: '2026-12-11T09:00:00Z', revision: 2 },
+      [`prep-assets/${prepImgHist}.webp`]: { deletedAt: '2026-12-11T09:00:00Z', revision: 2 },
+    },
+    readBaseJson: async p => ({ 'index.json': baseIdx, 'prep.json': basePrep }[p] ?? null),
+    readLocalJson: async p => ({
+      'index.json': baseIdx,
+      'articles/a1/article.json': localArticle,
+      'articles/a1/history.json': localHistory,
+      'prep.json': basePrep,
+    }[p] ?? null),
+    readRemoteJson: async p => ({
+      'index.json': baseIdx,
+      'articles/a1/article.json': remoteArticle,
+      'articles/a1/history.json': [],
+      'prep.json': emptyPrep,
+    }[p] ?? null),
+    deviceShortId: 'devA',
+    deviceName: 'Mac',
+    now: new Date('2026-12-11T10:20:00.000Z'),
+  })
+
+  assert.equal(plan.pullDelete.includes(`prep-assets/${prepImgBlock}.png`), false)
+  assert.equal(plan.pullDelete.includes(`prep-assets/${prepImgHist}.webp`), false)
+  assert.equal(plan.push.includes(`prep-assets/${prepImgBlock}.png`), true)
+  assert.equal(plan.push.includes(`prep-assets/${prepImgHist}.webp`), true)
+  assert.equal(plan.revivedTombstones.includes(`prep-assets/${prepImgBlock}.png`), true)
+  assert.equal(plan.revivedTombstones.includes(`prep-assets/${prepImgHist}.webp`), true)
+  assert.ok(plan.pendingConflicts.find(c => c.kind === 'article' && c.articleId === 'a1'))
+})
+
+test('settings.json conflict pulls remote, emits sanitized conflict copy in mergedJson without raw file conflict, and fails closed if unparseable', async () => {
+  const baseSettings = {
+    theme: 'classic',
+    zhuque: { endpoint: 'https://zq.local' },
+    mp: { appId: 'wx_app' },
+    r2: { accountId: 'acc1', accessKeyId: 'ak1', bucket: 'img-pub' },
+  }
+  const localSettingsWithSecrets = {
+    theme: 'local-theme',
+    zhuque: { key: 'sk-zhuque-secret', endpoint: 'https://zq.local' },
+    mp: { appId: 'wx_app', appSecret: 'mp-super-secret' },
+    r2: { accountId: 'acc1', accessKeyId: 'ak1', secretAccessKey: 'r2-super-secret', bucket: 'img-pub' },
+    image: { custom: { key: 'img-provider-secret', baseUrl: 'https://img.example.com' } },
+  }
+  const remoteSanitizedSettings = {
+    theme: 'remote-theme',
+    zhuque: { endpoint: 'https://zq.remote' },
+    mp: { appId: 'wx_app' },
+    r2: { accountId: 'acc1', accessKeyId: 'ak1', bucket: 'img-pub' },
+  }
+
+  const plan = await planThreeWayMerge({
+    baseFiles: { 'settings.json': jsonMeta(baseSettings) },
+    localFiles: { 'settings.json': { sha256: SHA_B, size: 200 } },
+    remoteFiles: { 'settings.json': jsonMeta(remoteSanitizedSettings) },
+    readLocalJson: async p => (p === 'settings.json' ? localSettingsWithSecrets : null),
+    deviceShortId: 'devA',
+    now: new Date('2026-12-11T10:20:00.000Z'),
+  })
+
+  // Remote settings.json is pulled
+  assert.equal(plan.pull.some(x => x.path === 'settings.json'), true)
+  // No raw kind: 'file' descriptor for settings.json
+  assert.equal(plan.pendingConflicts.some(c => c.kind === 'file' && c.sourceRelPath === 'settings.json'), false)
+
+  // Sanitized conflict copy is in mergedJson + push
+  const conflictPath = 'settings.conflict-devA-20261211-1020.json'
+  assert.equal(plan.push.includes(conflictPath), true)
+  const conflictDoc = plan.mergedJson.get(conflictPath)
+  assert.ok(conflictDoc)
+  assert.equal(conflictDoc.theme, 'local-theme')
+  assert.equal(conflictDoc.zhuque?.key, undefined)
+  assert.equal(conflictDoc.zhuque?.endpoint, 'https://zq.local')
+  assert.equal(conflictDoc.mp?.appSecret, undefined)
+  assert.equal(conflictDoc.mp?.appId, 'wx_app')
+  assert.equal(conflictDoc.r2?.secretAccessKey, undefined)
+  assert.equal(conflictDoc.r2?.accessKeyId, 'ak1')
+  assert.equal(conflictDoc.image?.custom?.key, undefined)
+  assert.equal(conflictDoc.image?.custom?.baseUrl, 'https://img.example.com')
+
+  const serialized = JSON.stringify(conflictDoc)
+  assert.equal(serialized.includes('sk-zhuque-secret'), false)
+  assert.equal(serialized.includes('mp-super-secret'), false)
+  assert.equal(serialized.includes('r2-super-secret'), false)
+  assert.equal(serialized.includes('img-provider-secret'), false)
+  assert.ok(plan.summary.conflicts.some(c => c.conflictPath === conflictPath))
+
+  // Also test first-sync (base = null) conflict on settings.json & fail-closed if readLocalJson returns non-object
+  await assert.rejects(
+    () => planThreeWayMerge({
+      baseFiles: {},
+      localFiles: { 'settings.json': { sha256: SHA_B, size: 10 } },
+      remoteFiles: { 'settings.json': jsonMeta(remoteSanitizedSettings) },
+      readLocalJson: async () => null,
+      deviceShortId: 'devA',
+      now: new Date('2026-12-11T10:20:00.000Z'),
+    }),
+    err => err.status === 400,
+  )
+})

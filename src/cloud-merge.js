@@ -2,6 +2,7 @@
 // Zero node: imports and zero formal workspace mutations: shared across Chrome, DSH, and Antigravity.
 import { newId as defaultNewId } from './article.js'
 import { collectCoverEntries, collectDiagramEntries } from './article-duplicate-core.js'
+import { stripSecrets } from './backup.js'
 import { canonicalManifestHash } from './cloud-manifest.js'
 
 const SHARED_JSON_PATHS = new Set([
@@ -954,6 +955,34 @@ function mergePrepCollection(baseList, localList, remoteList, { kind, newId, sum
   return [...merged, ...copies]
 }
 
+async function collectPrepRefsForArticle({
+  id,
+  article,
+  side,
+  localFiles,
+  remoteFiles,
+  readLocalJson,
+  readRemoteJson,
+  prepAssetPaths,
+  exactPaths,
+  assetIds,
+}) {
+  collectPrepRefsFromBlocks(article?.blocks, exactPaths, assetIds)
+  const hasUnresolved = assetIds.size === 0 || [...prepAssetPaths].some(p => {
+    const m = PREP_ASSET_PATH_RE.exec(p)
+    return m && !exactPaths.has(p) && !assetIds.has(m[1].toLowerCase())
+  })
+  if (!hasUnresolved) return
+  const reader = side === 'local' ? readLocalJson : readRemoteJson
+  const histPath = `articles/${id}/history.json`
+  const hasHist = side === 'local' ? localFiles.has(histPath) : remoteFiles.has(histPath)
+  if (!hasHist) return
+  const hist = await reader(histPath)
+  if (Array.isArray(hist)) {
+    for (const entry of hist) collectPrepRefsFromBlocks(entry?.blocks, exactPaths, assetIds)
+  }
+}
+
 async function resolvePrepEntity({
   baseFiles,
   localFiles,
@@ -963,6 +992,7 @@ async function resolvePrepEntity({
   readLocalJson,
   readRemoteJson,
   survivingArticlesContent,
+  pendingConflicts,
   newId,
   handledPaths,
   mergedJson,
@@ -1061,25 +1091,37 @@ async function resolvePrepEntity({
     }
   }
 
-  // Protect all prep-assets/* referenced by surviving prep.json or surviving articles
+  // Protect all prep-assets/* referenced by surviving prep.json, surviving articles, or conflicted local articles
   const { exactPaths, assetIds } = collectPrepAssetRefsFromPrep(mergedPrep)
   if (prepAssetPaths.size > 0) {
     for (const [id, info] of survivingArticlesContent) {
-      collectPrepRefsFromBlocks(info.article?.blocks, exactPaths, assetIds)
-      if (assetIds.size === 0 || [...prepAssetPaths].some(p => {
-        const m = PREP_ASSET_PATH_RE.exec(p)
-        return m && !exactPaths.has(p) && !assetIds.has(m[1].toLowerCase())
-      })) {
-        const reader = info.side === 'local' ? readLocalJson : readRemoteJson
-        const histPath = `articles/${id}/history.json`
-        const hasHist = info.side === 'local' ? localFiles.has(histPath) : remoteFiles.has(histPath)
-        if (hasHist) {
-          const hist = await reader(histPath)
-          if (Array.isArray(hist)) {
-            for (const entry of hist) collectPrepRefsFromBlocks(entry?.blocks, exactPaths, assetIds)
-          }
-        }
-      }
+      await collectPrepRefsForArticle({
+        id,
+        article: info.article,
+        side: info.side,
+        localFiles,
+        remoteFiles,
+        readLocalJson,
+        readRemoteJson,
+        prepAssetPaths,
+        exactPaths,
+        assetIds,
+      })
+    }
+    for (const conflict of pendingConflicts) {
+      if (conflict.kind !== 'article') continue
+      await collectPrepRefsForArticle({
+        id: conflict.articleId,
+        article: conflict.localArticle,
+        side: 'local',
+        localFiles,
+        remoteFiles,
+        readLocalJson,
+        readRemoteJson,
+        prepAssetPaths,
+        exactPaths,
+        assetIds,
+      })
     }
   }
 
@@ -1098,7 +1140,7 @@ async function resolvePrepEntity({
     }
     if (lMeta && !rMeta) {
       pushSet.add(p)
-      if (remoteTombstones.has(p)) revivedSet.add(p)
+      if (bMeta || remoteTombstones.has(p)) revivedSet.add(p)
     } else if (!lMeta && rMeta) {
       pullMap.set(p, { path: p, sha256: rMeta.sha256, size: rMeta.size })
     } else if (lMeta && rMeta) {
@@ -1390,15 +1432,58 @@ async function resolveIndexEntity({
   }
 }
 
-function resolveIndependentFiles({
-  baseFiles,
-  localFiles,
-  remoteFiles,
-  remoteTombstones,
+async function recordIndependentConflict({
+  path,
+  remoteMeta,
+  readLocalJson,
   deviceShortId,
   fileStamp,
   usedPaths,
   handledPaths,
+  mergedJson,
+  pushSet,
+  pullMap,
+  pendingConflicts,
+  summaryConflicts,
+}) {
+  pullMap.set(path, { path, sha256: remoteMeta.sha256, size: remoteMeta.size })
+  const conflictRelPath = allocateConflictPath(path, deviceShortId, fileStamp, usedPaths)
+  if (path === 'settings.json') {
+    const localSettings = await readLocalJson('settings.json')
+    if (!isPlainObject(localSettings)) {
+      throw Object.assign(new Error('本地 settings.json 无法解析或格式无效，已中止同步以防密钥泄露。'), { status: 400 })
+    }
+    handledPaths.add(conflictRelPath)
+    mergedJson.set(conflictRelPath, stripSecrets(localSettings))
+    pushSet.add(conflictRelPath)
+    summaryConflicts.push({
+      kind: 'settings-conflict',
+      sourcePath: path,
+      conflictPath: conflictRelPath,
+      detail: `设置文件 ${path} 双端修改冲突，保留远端版本并将本机脱敏副本另存为 ${conflictRelPath}`,
+    })
+    return
+  }
+  pendingConflicts.push({ kind: 'file', sourceRelPath: path, conflictRelPath })
+  summaryConflicts.push({
+    kind: 'file',
+    sourcePath: path,
+    conflictPath: conflictRelPath,
+    detail: `文件 ${path} 双端修改冲突，保留远端版本并将本机另存为 ${conflictRelPath}`,
+  })
+}
+
+async function resolveIndependentFiles({
+  baseFiles,
+  localFiles,
+  remoteFiles,
+  remoteTombstones,
+  readLocalJson,
+  deviceShortId,
+  fileStamp,
+  usedPaths,
+  handledPaths,
+  mergedJson,
   pushSet,
   pullMap,
   pushDeleteSet,
@@ -1432,14 +1517,19 @@ function resolveIndependentFiles({
       } else if (lSha === null && rSha !== null) {
         pullMap.set(p, { path: p, sha256: rSha, size: rMeta.size })
       } else if (lSha !== null && rSha !== null && lSha !== rSha) {
-        pullMap.set(p, { path: p, sha256: rSha, size: rMeta.size })
-        const conflictRelPath = allocateConflictPath(p, deviceShortId, fileStamp, usedPaths)
-        pendingConflicts.push({ kind: 'file', sourceRelPath: p, conflictRelPath })
-        summaryConflicts.push({
-          kind: 'file',
-          sourcePath: p,
-          conflictPath: conflictRelPath,
-          detail: `文件 ${p} 双端均有新增且内容不同，保留远端版本并将本机另存为 ${conflictRelPath}`,
+        await recordIndependentConflict({
+          path: p,
+          remoteMeta: rMeta,
+          readLocalJson,
+          deviceShortId,
+          fileStamp,
+          usedPaths,
+          handledPaths,
+          mergedJson,
+          pushSet,
+          pullMap,
+          pendingConflicts,
+          summaryConflicts,
         })
       }
       continue
@@ -1460,14 +1550,19 @@ function resolveIndependentFiles({
     } else if (lSha === null && rSha !== null && rSha !== bSha) {
       pullMap.set(p, { path: p, sha256: rSha, size: rMeta.size })
     } else if (lSha !== null && rSha !== null && lSha !== bSha && rSha !== bSha && lSha !== rSha) {
-      pullMap.set(p, { path: p, sha256: rSha, size: rMeta.size })
-      const conflictRelPath = allocateConflictPath(p, deviceShortId, fileStamp, usedPaths)
-      pendingConflicts.push({ kind: 'file', sourceRelPath: p, conflictRelPath })
-      summaryConflicts.push({
-        kind: 'file',
-        sourcePath: p,
-        conflictPath: conflictRelPath,
-        detail: `文件 ${p} 双端修改冲突，保留远端版本并将本机另存为 ${conflictRelPath}`,
+      await recordIndependentConflict({
+        path: p,
+        remoteMeta: rMeta,
+        readLocalJson,
+        deviceShortId,
+        fileStamp,
+        usedPaths,
+        handledPaths,
+        mergedJson,
+        pushSet,
+        pullMap,
+        pendingConflicts,
+        summaryConflicts,
       })
     }
   }
@@ -1567,6 +1662,7 @@ export async function planThreeWayMerge({
     readLocalJson,
     readRemoteJson,
     survivingArticlesContent,
+    pendingConflicts,
     newId,
     handledPaths,
     mergedJson,
@@ -1618,15 +1714,17 @@ export async function planThreeWayMerge({
     revivedSet,
   })
 
-  resolveIndependentFiles({
+  await resolveIndependentFiles({
     baseFiles,
     localFiles,
     remoteFiles,
     remoteTombstones,
+    readLocalJson,
     deviceShortId: cleanDev,
     fileStamp,
     usedPaths,
     handledPaths,
+    mergedJson,
     pushSet,
     pullMap,
     pushDeleteSet,
