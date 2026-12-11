@@ -317,6 +317,111 @@ test('R2 error mapping handles 401/403/412, network failures, CompleteMultipartU
   await r2Del404.delete('already-gone')
 })
 
+test('R2 normalizes mid-stream response body read failures to CLOUD_NETWORK_ERROR and aborts multipart on complete stream failure', async () => {
+  const failingResponse = (status, errFactory, headers = new Headers()) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers,
+    body: { cancel: async () => {} },
+    async arrayBuffer() { throw errFactory() },
+    async text() { throw errFactory() },
+  })
+
+  const r2GetTimeout = createR2Backend(
+    { accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' },
+    async (_url, init) => {
+      assert.ok(init.signal instanceof AbortSignal)
+      return failingResponse(200, () => new DOMException('Timed out', 'TimeoutError'))
+    },
+  )
+  await assert.rejects(
+    () => r2GetTimeout.get('blobs/abc'),
+    err => err instanceof CloudError && err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+  )
+
+  const r2GetReset = createR2Backend(
+    { accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' },
+    async () => failingResponse(200, () => new TypeError('terminated')),
+  )
+  await assert.rejects(
+    () => r2GetReset.get('blobs/abc', { timeoutMs: 5000 }),
+    err => err instanceof CloudError && err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+  )
+
+  const r2ListStreamErr = createR2Backend(
+    { accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' },
+    async () => failingResponse(200, () => new DOMException('Body timeout', 'TimeoutError')),
+  )
+  await assert.rejects(
+    () => r2ListStreamErr.list('blobs/'),
+    err => err instanceof CloudError && err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+  )
+
+  const r2InitStreamErr = createR2Backend(
+    { accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' },
+    async () => failingResponse(200, () => new TypeError('socket hang up')),
+  )
+  await assert.rejects(
+    () => r2InitStreamErr.putMultipart('snapshots/s.zip', new Uint8Array(100), { partSize: 60 }),
+    err => err instanceof CloudError && err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+  )
+
+  const mpCalls = []
+  const r2CompleteStreamErr = createR2Backend(
+    { accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' },
+    async (url, init) => {
+      mpCalls.push({ url, method: init.method })
+      if (init.method === 'POST' && url.includes('?uploads=')) {
+        return new Response('<InitiateMultipartUploadResult><UploadId>u-stream</UploadId></InitiateMultipartUploadResult>', { status: 200 })
+      }
+      if (init.method === 'PUT') return new Response('', { status: 200, headers: { etag: '"p1"' } })
+      if (init.method === 'POST' && url.includes('uploadId=u-stream')) {
+        return failingResponse(200, () => new TypeError('mid-body reset'))
+      }
+      if (init.method === 'DELETE' && url.includes('uploadId=u-stream')) return new Response(null, { status: 204 })
+      return new Response('', { status: 200 })
+    },
+  )
+  await assert.rejects(
+    () => r2CompleteStreamErr.putMultipart('snapshots/s.zip', new Uint8Array(100), { partSize: 60 }),
+    err => err instanceof CloudError && err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+  )
+  assert.ok(mpCalls.some(c => c.method === 'DELETE' && c.url.includes('uploadId=u-stream')))
+})
+
+test('R2 rejects CR/LF in metadata and header values before collapsing whitespace', async () => {
+  let fetchCalled = false
+  let seenHeaders = null
+  const r2 = createR2Backend(
+    { accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' },
+    async (_url, init) => {
+      fetchCalled = true
+      seenHeaders = init.headers
+      return new Response('', { status: 200, headers: { etag: '"ok"' } })
+    },
+  )
+
+  for (const badVal of ['a\r\nb', 'a\nb', 'a\rb', 'trailing\n', '\rleading']) {
+    await assert.rejects(
+      () => r2.put('k.txt', new Uint8Array([1]), { metadata: { note: badVal } }),
+      /Invalid header value/,
+    )
+    await assert.rejects(
+      () => r2.put('k.txt', new Uint8Array([1]), { contentType: `text/plain${badVal}` }),
+      /Invalid header value/,
+    )
+    await assert.rejects(
+      () => r2.put('k.txt', new Uint8Array([1]), { ifMatch: `"e"${badVal}` }),
+      /Invalid header value/,
+    )
+  }
+  assert.equal(fetchCalled, false)
+
+  await r2.put('k.txt', new Uint8Array([1]), { metadata: { note: '  hello\t  world  ' } })
+  assert.equal(fetchCalled, true)
+  assert.equal(seenHeaders['x-amz-meta-note'], 'hello world')
+})
+
 test('src/cloud-r2.js has zero node: imports', async () => {
   const source = await readFile(new URL('../src/cloud-r2.js', import.meta.url), 'utf8')
   assert.equal(/\bfrom\s+['"]node:/.test(source), false)

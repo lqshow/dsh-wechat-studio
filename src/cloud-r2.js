@@ -6,6 +6,7 @@ const REGION = 'auto'
 const SERVICE = 's3'
 const DEFAULT_PREFIX = 'wechat-studio-sync'
 const DEFAULT_TIMEOUT_MS = 30_000
+const GET_TIMEOUT_MS = 120_000
 const PART_TIMEOUT_MS = 60_000
 const DEFAULT_PART_SIZE = 8 * 1024 * 1024
 const HEADER_KEY_RE = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/
@@ -140,6 +141,39 @@ function applyConditionHeaders(headers, opts) {
   return headers
 }
 
+function normalizeHeaderValue(raw, label) {
+  const value = String(raw)
+  if (/[\r\n]/.test(value)) {
+    throw new Error(`Invalid header value for ${label}`)
+  }
+  return value.trim().replace(/[^\S\r\n]+/g, ' ')
+}
+
+function toNetworkCloudError(err) {
+  if (err instanceof CloudError || err?.code === 'HOST_PERMISSION_REQUIRED') return err
+  return new CloudError(
+    CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+    `连接 R2 失败或超时：${err?.message || '网络错误'}`,
+    502,
+  )
+}
+
+async function readBodyText(res) {
+  try {
+    return await res.text()
+  } catch (err) {
+    throw toNetworkCloudError(err)
+  }
+}
+
+async function readBodyBytes(res) {
+  try {
+    return new Uint8Array(await res.arrayBuffer())
+  } catch (err) {
+    throw toNetworkCloudError(err)
+  }
+}
+
 function buildMetadataHeaders(metadata) {
   const headers = {}
   if (!metadata || typeof metadata !== 'object') return headers
@@ -150,11 +184,7 @@ function buildMetadataHeaders(metadata) {
     if (!HEADER_KEY_RE.test(headerName)) {
       throw new Error(`Invalid R2 metadata key: ${rawKey}`)
     }
-    const value = String(rawVal).trim().replace(/\s+/g, ' ')
-    if (/[\r\n]/.test(value)) {
-      throw new Error(`Invalid R2 metadata value for key: ${rawKey}`)
-    }
-    headers[headerName] = value
+    headers[headerName] = normalizeHeaderValue(rawVal, `R2 metadata "${rawKey}"`)
   }
   return headers
 }
@@ -234,9 +264,7 @@ export function createR2Backend(config, fetchImpl = fetch) {
       if (v === undefined || v === null) continue
       const lower = k.toLowerCase()
       if (!HEADER_KEY_RE.test(lower)) throw new Error(`Invalid header name: ${k}`)
-      const value = String(v).trim().replace(/\s+/g, ' ')
-      if (/[\r\n]/.test(value)) throw new Error(`Invalid header value for ${k}`)
-      canonicalMap[lower] = value
+      canonicalMap[lower] = normalizeHeaderValue(v, k)
     }
 
     const sortedKeys = Object.keys(canonicalMap).sort()
@@ -280,12 +308,7 @@ export function createR2Backend(config, fetchImpl = fetch) {
         redirect: 'error',
       })
     } catch (err) {
-      if (err instanceof CloudError || err?.code === 'HOST_PERMISSION_REQUIRED') throw err
-      throw new CloudError(
-        CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
-        `连接 R2 失败或超时：${err?.message || '网络错误'}`,
-        502,
-      )
+      throw toNetworkCloudError(err)
     }
   }
 
@@ -336,7 +359,7 @@ export function createR2Backend(config, fetchImpl = fetch) {
         ],
       })
       if (!res.ok) await throwHttpError(res)
-      const xml = await res.text().catch(() => '')
+      const xml = await readBodyText(res)
       const errCode = extractXmlTag(xml, 'Code')
       if (xml.includes('<Error>') && errCode) {
         throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, `R2 测试失败：${parseXmlErrorDetail(xml)}`, 502)
@@ -360,7 +383,7 @@ export function createR2Backend(config, fetchImpl = fetch) {
 
         const res = await sendRequest({ method: 'GET', queryEntries })
         if (!res.ok) await throwHttpError(res)
-        const xml = await res.text()
+        const xml = await readBodyText(res)
         const page = parseListObjectsXml(xml, cleanPrefix)
         results.push(...page.items)
 
@@ -375,15 +398,16 @@ export function createR2Backend(config, fetchImpl = fetch) {
       return results
     },
 
-    async get(key) {
+    async get(key, opts = {}) {
       const objectKey = `${cleanPrefix}/${normalizeRelativeKey(key)}`
-      const res = await sendRequest({ method: 'GET', objectKey })
+      const timeoutMs = Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : GET_TIMEOUT_MS
+      const res = await sendRequest({ method: 'GET', objectKey, timeoutMs })
       if (res.status === 404) {
         await res.body?.cancel().catch(() => {})
         return null
       }
       if (!res.ok) await throwHttpError(res)
-      const bytes = new Uint8Array(await res.arrayBuffer())
+      const bytes = await readBodyBytes(res)
       const etag = res.headers.get('etag') ?? undefined
       const metadata = extractResponseMetadata(res.headers)
       return { bytes, etag, metadata }
@@ -429,7 +453,7 @@ export function createR2Backend(config, fetchImpl = fetch) {
         headers: initHeaders,
       })
       if (!initRes.ok) await throwHttpError(initRes)
-      const initXml = await initRes.text()
+      const initXml = await readBodyText(initRes)
       const uploadId = extractXmlTag(initXml, 'UploadId')?.trim()
       if (!uploadId) {
         throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, 'R2 未返回有效的 Multipart UploadId。', 502)
@@ -477,7 +501,7 @@ export function createR2Backend(config, fetchImpl = fetch) {
           timeoutMs: PART_TIMEOUT_MS,
         })
         if (!completeRes.ok) await throwHttpError(completeRes)
-        const resultXml = await completeRes.text()
+        const resultXml = await readBodyText(completeRes)
         if (resultXml.includes('<Error>')) {
           const detail = parseXmlErrorDetail(resultXml)
           throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, `R2 完成分片上传失败${detail ? `：${detail}` : ''}`, 502)
