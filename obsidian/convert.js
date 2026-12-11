@@ -2,7 +2,10 @@
 // 本机图换成占位地址 https://ws-local.invalid/<n>.img：不含空格、互不为前缀（src/wechat.js 按前缀替换），引擎图片正则吃得下；
 // 推草稿时 request-adapter 的 createVaultFetch 认这个主机名，从 vault 读字节。
 
+import { feishuImageUrls } from '../src/markdown-images.js'
+
 export const LOCAL_HOST = 'ws-local.invalid'
+const isFeishuUrl = url => feishuImageUrls([{ text: `![](${url})` }]).length > 0
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i
 const CALLOUT_KIND = {
@@ -22,7 +25,7 @@ const safeDecode = s => { try { return decodeURIComponent(s) } catch { return s 
 /**
  * @param {string} source 笔记原文
  * @param {(linkpath: string) => {path: string} | null} resolve 解析 vault 内文件
- * @returns {{markdown: string, images: Array<{url: string, kind: 'remote'|'local'|'missing', path?: string, link: string}>, notices: string[]}}
+ * @returns {{markdown: string, images: Array<{url: string, kind: 'remote'|'feishu'|'local'|'missing', path?: string, link: string}>, notices: string[]}}
  */
 export function convertNote(source, resolve) {
   const images = []
@@ -57,7 +60,8 @@ export function convertNote(source, resolve) {
       const raw = (angled ?? bare).trim()
       if (raw.startsWith(`https://${LOCAL_HOST}/`)) return match
       if (/^https?:\/\//i.test(raw)) {
-        if (!images.some(i => i.kind === 'remote' && i.url === raw)) images.push({ kind: 'remote', url: raw, link: raw })
+        const kind = isFeishuUrl(raw) ? 'feishu' : 'remote'
+        if (!images.some(i => i.kind === kind && i.url === raw)) images.push({ kind, url: raw, link: raw })
         return match
       }
       if (/^data:/i.test(raw)) return match

@@ -7,7 +7,7 @@ import { errorState, panelState, prefsEditable, snapshotAction } from './panel-s
 import { embedPreviewHtml, markLocalImages, withLocalImages, withScrollMemory } from './preview-html.js'
 import { imageSummary } from './publish.js'
 import { hasCloudinary, hasMp } from './settings.js'
-import { copyToWechat, openSettings, pushToDraft } from './actions.js'
+import { copyToWechat, openSettings, pushToDraft, transferFeishuInNote } from './actions.js'
 
 export const VIEW_TYPE = 'wechat-studio-preview'
 
@@ -97,6 +97,7 @@ export class PreviewView extends ItemView {
     this.copyButton.disabled = this.busy || !ready
     this.pushButton.disabled = this.busy || !ready
     this.pushButton.toggle(hasMp(this.plugin.settings))
+    if (this.feishuButton) this.feishuButton.disabled = this.busy || !ready
     const editable = prefsEditable(this.state, this.file)
     for (const el of [this.styleSelect, this.themeSelect, this.colorInput]) el.disabled = !editable
   }
@@ -160,19 +161,32 @@ export class PreviewView extends ItemView {
   }
 
   renderStatus(note) {
-    const { local, missing, remote } = imageSummary(note.images)
+    const { local, feishu, missing, remote } = imageSummary(note.images)
+    const cloudReady = hasCloudinary(this.plugin.settings)
     const lines = []
     if (local.length) {
-      lines.push(hasCloudinary(this.plugin.settings)
+      lines.push(cloudReady
         ? `${local.length} 张本机图片，复制时自动上传到图床`
         : `${local.length} 张本机图片：配置图床可自动上传`)
+    }
+    if (feishu.length) {
+      lines.push(cloudReady
+        ? `${feishu.length} 张飞书临时图，复制时自动转存到图床`
+        : `${feishu.length} 张飞书临时图（有时效）：配置图床可自动转存`)
     }
     if (missing.length) lines.push(`${missing.length} 张图片在 vault 里找不到`)
     if (remote.length) lines.push(`${remote.length} 张图在外部图床，公众号会尝试转存，失败的要手动重传`)
     for (const notice of note.notices) lines.push(notice)
     this.statusEl.empty()
+    this.feishuButton = null
     for (const line of lines) this.statusEl.createDiv({ text: line })
-    if (local.length && !hasCloudinary(this.plugin.settings)) {
+    if (feishu.length && cloudReady) {
+      const row = this.statusEl.createDiv({ cls: 'wechat-studio-status-actions' })
+      this.feishuButton = row.createEl('button', { text: '转存飞书图并写回笔记', cls: 'wechat-studio-status-btn' })
+      this.feishuButton.disabled = this.busy
+      this.feishuButton.addEventListener('click', () => this.run(transferFeishuInNote))
+    }
+    if ((local.length || feishu.length) && !cloudReady) {
       this.statusEl.createEl('a', { text: '去配置图床', href: '#' }).addEventListener('click', e => { e.preventDefault(); openSettings(this.plugin) })
     }
   }

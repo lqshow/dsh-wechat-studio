@@ -3,18 +3,27 @@
 // createVaultFetch 让 rewriteContentImages 直接读 vault 字节；第 3 档：照常复制，列出会缺的图。
 import { createHash } from 'node:crypto'
 import { renderWechatHtml } from '../src/layout.js'
-import { detectImageFormat, uploadLocalImage } from '../src/cloudinary.js'
+import { detectImageFormat, transferFeishuImages, uploadLocalImage } from '../src/cloudinary.js'
+import { feishuImageUrls, replaceFeishuImages } from '../src/markdown-images.js'
 import { pushWechatDraft } from '../src/wechat.js'
 import { toArticle } from './meta.js'
 import { createVaultFetch } from './request-adapter.js'
 
 const REASON_LOCAL = '本机图片，需要在公众号后台手动补传'
 const REASON_MISSING = '在 vault 里找不到这张图'
+const REASON_FEISHU = '飞书临时图片（有时效），配置图床可自动转存'
+const REASON_FEISHU_FAIL = '飞书临时图片转存失败，请重新从飞书复制后再试'
 
 const indexOf = image => Number.parseInt(image.url.split('/').pop(), 10)
 const hasCloudinary = c => Boolean(c?.cloudName?.trim() && c.apiKey?.trim() && c.apiSecret?.trim())
-// 占位地址按带引号的完整属性值替换：/1 不会误改 /10
-const replaceSrc = (html, from, to) => html.split(`"${from}"`).join(`"${to}"`)
+const feishuKey = url => createHash('sha256').update(`feishu:${url}`).digest('hex')
+// 占位地址按带引号的完整属性值替换：/1 不会误改 /10；同时兼容 HTML 转义后的 &amp;
+function replaceSrc(html, from, to) {
+  const escaped = from.replace(/&/g, '&amp;')
+  let out = html.split(`"${from}"`).join(`"${to}"`)
+  if (escaped !== from) out = out.split(`"${escaped}"`).join(`"${to}"`)
+  return out
+}
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' }
 function htmlToText(html) {
@@ -32,6 +41,7 @@ const render = async (markdown, prefs, brand) =>
 export function imageSummary(images) {
   return {
     local: images.filter(i => i.kind === 'local'),
+    feishu: images.filter(i => i.kind === 'feishu'),
     missing: images.filter(i => i.kind === 'missing'),
     remote: images.filter(i => i.kind === 'remote'),
   }
@@ -44,7 +54,7 @@ export function imageSummary(images) {
  */
 export async function prepareCopy({ markdown, images, prefs, brand, settings, readLocal, fetchImpl, cache }) {
   let html = await render(markdown, prefs, brand)
-  const { local, missing } = imageSummary(images)
+  const { local, feishu, missing } = imageSummary(images)
   const unresolved = []
   if (hasCloudinary(settings?.cloudinary)) {
     for (const image of local) {
@@ -59,11 +69,51 @@ export async function prepareCopy({ markdown, images, prefs, brand, settings, re
         unresolved.push({ link: image.link, reason: err.message })
       }
     }
+    if (feishu.length) {
+      const pending = feishu.map(i => i.url).filter(url => !cache[feishuKey(url)])
+      const feishuError = pending.length
+        ? await transferFeishuImages(pending, settings.cloudinary, (url, result) => { if (result) cache[feishuKey(url)] = result }, fetchImpl)
+        : null
+      for (const image of feishu) {
+        const mapped = cache[feishuKey(image.url)]
+        if (mapped) html = replaceSrc(html, image.url, mapped)
+        else unresolved.push({ link: image.link, reason: feishuError || REASON_FEISHU_FAIL })
+      }
+    }
   } else {
     for (const image of local) unresolved.push({ link: image.link, reason: REASON_LOCAL })
+    for (const image of feishu) unresolved.push({ link: image.link, reason: REASON_FEISHU })
   }
   for (const image of missing) unresolved.push({ link: image.link, reason: REASON_MISSING })
   return { html, text: htmlToText(html), unresolved }
+}
+
+/** 批量转存笔记原文中的飞书临时图片链接到 Cloudinary，并返回替换映射与更新后的 Markdown（不碰代码块）。 */
+export async function transferNoteFeishuImages({ source, settings, fetchImpl, cache }) {
+  const text = String(source ?? '')
+  const urls = feishuImageUrls([{ text }])
+  if (!urls.length) return { markdown: text, replacements: new Map(), total: 0, transferred: 0, cached: 0, failed: 0, error: null }
+  if (!hasCloudinary(settings?.cloudinary)) throw new Error('请先在设置中配置 Cloudinary 图床，再转存飞书图片。')
+  const cachedUrls = urls.filter(url => Boolean(cache[feishuKey(url)]))
+  const pending = urls.filter(url => !cache[feishuKey(url)])
+  const error = pending.length
+    ? await transferFeishuImages(pending, settings.cloudinary, (url, result) => { if (result) cache[feishuKey(url)] = result }, fetchImpl)
+    : null
+  const replacements = new Map()
+  for (const url of urls) {
+    const mapped = cache[feishuKey(url)]
+    if (mapped) replacements.set(url, mapped)
+  }
+  const markdown = replacements.size ? replaceFeishuImages(text, replacements) : text
+  return {
+    markdown,
+    replacements,
+    total: urls.length,
+    transferred: replacements.size,
+    cached: cachedUrls.length,
+    failed: urls.length - replacements.size,
+    error,
+  }
 }
 
 /** 封面字节 → pushWechatDraft 的 cover 参数；不是 PNG/JPG 就退回占位图并给警告。 */

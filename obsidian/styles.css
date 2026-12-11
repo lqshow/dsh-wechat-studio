@@ -4,7 +4,9 @@
 .wechat-studio-bar input[type="color"] { width: 32px; height: 28px; padding: 0; border: none; background: none; }
 .wechat-studio-hint { font-size: var(--font-ui-small); color: var(--text-muted); }
 .wechat-studio-frame { flex: 1; min-height: 240px; width: 100%; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: #f4f4f2; }
-.wechat-studio-status { font-size: var(--font-ui-smaller); color: var(--text-muted); display: flex; flex-direction: column; gap: 2px; }
+.wechat-studio-status { font-size: var(--font-ui-smaller); color: var(--text-muted); display: flex; flex-direction: column; gap: 4px; }
+.wechat-studio-status-actions { display: flex; gap: 6px; padding-top: 2px; }
+.wechat-studio-status-btn { font-size: var(--font-ui-smaller); padding: 3px 10px; height: auto; }
 .wechat-studio-actions { display: flex; gap: 8px; }
 .wechat-studio-actions button { flex: 1; }
 .wechat-studio-warning { padding: 10px 14px; border-radius: 8px; border-left: 3px solid #d97706; background: color-mix(in srgb, #d97706 10%, var(--background-secondary)); color: var(--text-normal); font-size: 13px; line-height: 1.55; }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { placeholderPng } from '../src/wechat.js'
 import { convertNote } from '../obsidian/convert.js'
-import { coverFrom, imageSummary, prepareCopy, pushDraft } from '../obsidian/publish.js'
+import { coverFrom, imageSummary, prepareCopy, pushDraft, transferNoteFeishuImages } from '../obsidian/publish.js'
 
 const PNG = new Uint8Array(placeholderPng(4, 4))
 const PREFS = { style: 'std', theme: 'orange', color: null }
@@ -166,4 +166,56 @@ test('push 11 张本机图：每张都换成各自的公众号地址（占位地
   assert.equal(srcs.length, 11)
   assert.ok(srcs.every(s => /^http:\/\/mmbiz\.qpic\.cn\/img\d+x$/.test(s)), srcs.join(' '))
   assert.equal(new Set(srcs).size, 11)
+})
+
+const FEISHU_1 = 'https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=AAA111&extra=1'
+const FEISHU_2 = 'https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=BBB222'
+
+test('prepareCopy：配了图床时自动转存飞书临时图（含 & 参数）并命中缓存', async () => {
+  const net = fakeNet()
+  const cache = {}
+  const n = note(`段落\n\n![图一](${FEISHU_1})\n\n![图二](${FEISHU_2})`)
+  const out1 = await copy(n, { settings: { cloudinary: CLOUD }, fetchImpl: net.fetchImpl, cache })
+  assert.deepEqual(out1.unresolved, [])
+  assert.ok(!out1.html.includes('feishu.cn'))
+  assert.equal(out1.html.match(/res\.cloudinary\.com/g).length, 2)
+  assert.equal(net.cloudinaryCalls().length, 2)
+
+  // 第二次复制直接命中缓存，不重复联网
+  const out2 = await copy(n, { settings: { cloudinary: CLOUD }, fetchImpl: net.fetchImpl, cache })
+  assert.deepEqual(out2.unresolved, [])
+  assert.equal(net.cloudinaryCalls().length, 2)
+})
+
+test('prepareCopy：未配图床时飞书临时图进入 unresolved 提醒', async () => {
+  const n = note(`![](${FEISHU_1})`)
+  const out = await copy(n, { settings: {}, fetchImpl: async () => { throw new Error('不应联网') } })
+  assert.equal(out.unresolved.length, 1)
+  assert.match(out.unresolved[0].reason, /飞书临时图片/)
+})
+
+test('transferNoteFeishuImages：批量转存并写回笔记，保留代码块且支持部分失败与缓存', async () => {
+  const net = fakeNet({ failCloudinaryAt: 1 })
+  const cache = {}
+  const source = [
+    '# 标题',
+    '',
+    `![图一](${FEISHU_1})`,
+    '',
+    '```md',
+    `![示例](${FEISHU_1})`,
+    '```',
+    '',
+    `![图二](${FEISHU_2})`,
+  ].join('\n')
+
+  const res = await transferNoteFeishuImages({ source, settings: { cloudinary: CLOUD }, fetchImpl: net.fetchImpl, cache })
+  assert.equal(res.total, 2)
+  assert.equal(res.transferred, 1)
+  assert.equal(res.failed, 1)
+  assert.ok(res.error)
+  // 正文图一已替换、图二失败保留原链、代码块内的飞书链接原样保留
+  assert.match(res.markdown, /!\[图一\]\(https:\/\/res\.cloudinary\.com\/demo\/image\/upload\/v1\/feishu-/)
+  assert.ok(res.markdown.includes(`![图二](${FEISHU_2})`))
+  assert.ok(res.markdown.includes(`\`\`\`md\n![示例](${FEISHU_1})\n\`\`\``))
 })

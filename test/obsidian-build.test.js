@@ -68,15 +68,16 @@ test('（接上一条构建产物）打包后的 main.js 能加载并完成 onlo
     secrets.set('wechat-studio-mp-secret', 'from-keychain')
     await plugin.onload()
 
-    assert.deepEqual(plugin.commands.map(c => c.id), ['open-preview', 'copy', 'push-draft'])
+    assert.deepEqual(plugin.commands.map(c => c.id), ['open-preview', 'copy', 'push-draft', 'transfer-feishu'])
     assert.ok(plugin.views['wechat-studio-preview'])
     assert.equal(plugin.ribbons[0].icon, 'newspaper')
     assert.equal(plugin.tabs.length, 1)
     assert.equal(plugin.settings.style, 'neo')
     assert.equal(plugin.settings.mp.appSecret, 'from-keychain')
-    // 没有打开的 Markdown 笔记时，复制和推送命令不可用
+    // 没有打开的 Markdown 笔记时，复制、推送和转存命令不可用
     assert.equal(plugin.commands[1].checkCallback(true), false)
     assert.equal(plugin.commands[2].checkCallback(true), false)
+    assert.equal(plugin.commands[3].checkCallback(true), false)
     await plugin.saveSettings()
     assert.ok(!JSON.stringify(plugin.data).includes('from-keychain'))
   } finally {

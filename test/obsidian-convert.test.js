@@ -119,3 +119,13 @@ test('convert comment wrapping a code fence：整段注释连同代码块一起�
   assert.equal(convert('```\n%%\n```\n正文').markdown, '```\n%%\n```\n正文')
   assert.equal(convert('用 `%%` 表示注释\n正文').markdown, '用 `%%` 表示注释\n正文')
 })
+
+test('convert feishu image：识别飞书临时链接并区分普通网络图', () => {
+  const feishu = 'https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=ABC123'
+  const normal = 'https://example.com/a.png'
+  const { images } = convert(`![](${feishu})\n\n![](${feishu})\n\n![](${normal})`)
+  assert.deepEqual(images, [
+    { kind: 'feishu', url: feishu, link: feishu },
+    { kind: 'remote', url: normal, link: normal },
+  ])
+})

@@ -1,5 +1,5 @@
 import { MarkdownView, Plugin, requestUrl } from 'obsidian'
-import { copyToWechat, pushToDraft } from './actions.js'
+import { copyToWechat, pushToDraft, transferFeishuInNote } from './actions.js'
 import { PreviewView, VIEW_TYPE } from './preview-view.js'
 import { createRequestFetch } from './request-adapter.js'
 import { createSecretStore, hasMp, normalizeSettings, toPersisted } from './settings.js'
@@ -25,6 +25,11 @@ export default class WechatStudioPlugin extends Plugin {
       id: 'push-draft',
       name: '推送到公众号草稿箱',
       checkCallback: checking => hasMp(this.settings) && this.withMarkdownFile(checking, file => pushToDraft(this, file)),
+    })
+    this.addCommand({
+      id: 'transfer-feishu',
+      name: '转存当前笔记的飞书图片到图床',
+      checkCallback: checking => this.withMarkdownFile(checking, file => transferFeishuInNote(this, file)),
     })
     this.addSettingTab(new WechatStudioSettingTab(this.app, this))
   }
