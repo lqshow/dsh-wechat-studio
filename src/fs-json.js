@@ -1,6 +1,28 @@
 // JSON 文件的可靠读写：先 fsync 临时文件再替换，并保留上一版；读坏文件时回退备份或隔离，绝不当成空文件。
 import { randomBytes } from 'node:crypto'
-import { access, open, readFile, rename } from 'node:fs/promises'
+import { access, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
+import { dirname } from 'node:path'
+
+/**
+ * Atomically replace a file via temp write + fsync + single rename (zero ENOENT gap on POSIX).
+ */
+export async function writeFileAtomicReplace(file, data, { mode = 0o600 } = {}) {
+  await mkdir(dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  const handle = await open(tmp, 'w', mode)
+  try {
+    await handle.writeFile(data)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  try {
+    await rename(tmp, file)
+  } catch (err) {
+    await unlink(tmp).catch(() => {})
+    throw err
+  }
+}
 
 export async function writeJsonAtomic(file, value, { indent = 1 } = {}) {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`

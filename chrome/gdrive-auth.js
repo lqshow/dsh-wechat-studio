@@ -2,6 +2,7 @@
 // - mode 'official': chrome.identity.getAuthToken({ interactive, scopes: [drive.file] })
 // - mode 'custom': chrome.identity.launchWebAuthFlow + PKCE + refresh_token
 import { CLOUD_ERROR_CODES, CloudError } from '../src/cloud-backend.js'
+import { readSyncConfig, writeSyncConfig } from '../src/cloud-config.js'
 import {
   GDRIVE_SCOPE,
   buildGDriveAuthUrl,
@@ -309,5 +310,59 @@ export async function disconnectChromeGDrive({
     if (token) {
       await identityApi.removeCachedAuthToken({ token }).catch(() => {})
     }
+  }
+}
+
+/**
+ * Create a VFS lock-safe token persister for Chrome custom OAuth refreshes,
+ * deferring `.sync-config.json` writes if invoked while `vfs.withLock` holds `workspace-write`.
+ */
+export function createChromeGDriveTokenPersister({ vfs } = {}) {
+  let lockDepth = 0
+  let pendingUpdate = null
+
+  const writeTokens = async ({ accountSub, tokens }) => {
+    if (!vfs || !tokens?.accessToken) return
+    const current = await readSyncConfig(vfs).catch(() => null)
+    if (!current || current.backendKind !== 'gdrive' || !current.gdrive) return
+    if (accountSub && current.gdrive.accountSub && current.gdrive.accountSub !== accountSub) return
+    await writeSyncConfig(vfs, {
+      ...current,
+      gdrive: {
+        ...current.gdrive,
+        accessToken: tokens.accessToken,
+        accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+        ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
+      },
+    })
+  }
+
+  return {
+    wrappedVfs: vfs
+      ? {
+          ...vfs,
+          async withLock(name, fn) {
+            lockDepth += 1
+            try {
+              return await vfs.withLock(name, fn)
+            } finally {
+              lockDepth -= 1
+              if (lockDepth === 0 && pendingUpdate) {
+                const next = pendingUpdate
+                pendingUpdate = null
+                await writeTokens(next).catch(() => {})
+              }
+            }
+          },
+        }
+      : vfs,
+    async onTokenRefreshed(config, tokens) {
+      const payload = { accountSub: config?.gdrive?.accountSub || '', tokens }
+      if (lockDepth > 0) {
+        pendingUpdate = payload
+        return
+      }
+      await writeTokens(payload).catch(() => {})
+    },
   }
 }

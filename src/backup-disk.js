@@ -2,9 +2,12 @@
 // Virtual '/workspace/<rel>' maps to '<root>/<rel>'.
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeFileAtomicReplace } from './fs-json.js'
 import { withFileLock } from './store.js'
 
 const WS = '/workspace'
+const SYNC_CONFIG_VFS_PATH = `${WS}/.sync-config.json`
+const SYNC_CONFIG_LOCK_OPTIONS = { timeoutMs: 30_000, staleMs: 35_000 }
 const STAGING = '.restore-staging'
 // Stays in place across a swap: per-machine state (see isHostLocal in backup.js) and lock files other processes hold.
 const keepInPlace = name => /^\.(?:jobs|restore-|antigravity-|sync-)/.test(name) || name.endsWith('.lock')
@@ -27,7 +30,13 @@ export function createDiskVfs(root) {
   const diskVfs = {
     listFiles: dir => walk(dir, []),
     readFile: p => readFile(real(p)),
-    writeFile: (p, data) => writeFile(real(p), data),
+    writeFile: (p, data) => {
+      if (p === SYNC_CONFIG_VFS_PATH) {
+        const target = real(p)
+        return withFileLock(`${target}.lock`, () => writeFileAtomicReplace(target, data, { mode: 0o600 }), SYNC_CONFIG_LOCK_OPTIONS)
+      }
+      return writeFile(real(p), data)
+    },
     mkdir: (p, opts) => mkdir(real(p), opts),
     rm: (p, opts) => rm(real(p), opts),
     // One restore at a time in this process; cross-process safety is the store lock taken around the swap.

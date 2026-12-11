@@ -874,6 +874,14 @@ export function createCloudSyncController({
             await checkUpdates({ config: latest }, { silent: true })
             return
           }
+          if (latest?.gdriveAuthStatus?.state === 'error') {
+            stopGDrivePolling()
+            setGDriveAuthState(null)
+            const errMsg = latest.gdriveAuthStatus.error || 'Google Drive 授权失败，请重试。'
+            setSyncError(errMsg)
+            toast(errMsg, true)
+            return
+          }
         } catch {
           // ignore transient poll error while user completes browser OAuth
         }

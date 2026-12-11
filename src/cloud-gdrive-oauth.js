@@ -15,7 +15,7 @@ import {
   fetchGDriveUserProfile,
   refreshGDriveToken,
 } from './cloud-gdrive.js'
-import { writeJsonAtomic } from './fs-json.js'
+import { writeFileAtomicReplace } from './fs-json.js'
 import { withFileLock } from './store.js'
 
 export {
@@ -259,15 +259,18 @@ export async function startDesktopGDriveOAuth({
       if (settled) return
       settled = true
       if (activeLoopback?.server === server) activeLoopback = null
-      void closeServer(server).then(() => resolveDone({ ok: false, error: 'Google Drive 授权等待超时，请重试。' }))
+      void closeServer(server).then(() => resolveDone({ ok: false, cancelled: false, error: 'Google Drive 授权等待超时，请重试。' }))
     }, timeoutMs)
     timer.unref?.()
 
     const close = async () => {
+      const wasSettled = settled
       if (!settled) settled = true
       if (activeLoopback?.server === server) activeLoopback = null
       await closeServer(server)
-      resolveDone({ ok: false, error: '已取消 Google Drive 授权。' })
+      if (!wasSettled) {
+        resolveDone({ ok: false, cancelled: true, error: '已取消 Google Drive 授权。' })
+      }
     }
 
     activeLoopback = { server, close }
@@ -363,7 +366,7 @@ export async function ensureDesktopGDriveAccessToken(
           ...(refreshed.refreshToken ? { refreshToken: refreshed.refreshToken } : {}),
         },
       }
-      await writeJsonAtomic(configFile, updated)
+      await writeFileAtomicReplace(configFile, JSON.stringify(updated, null, 2), { mode: 0o600 })
       return refreshed.accessToken
     }, CONFIG_LOCK_OPTIONS)
   })().finally(() => {

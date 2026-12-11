@@ -14,7 +14,12 @@ import { createCloudApi } from '../src/cloud-api.js'
 import { readSettings } from '../src/settings.js'
 import { createChromeEngine } from './engine.js'
 import { createChromeFetch } from './fetch-adapter.js'
-import { connectChromeGDrive, disconnectChromeGDrive, getChromeGDriveAccessToken } from './gdrive-auth.js'
+import {
+  connectChromeGDrive,
+  createChromeGDriveTokenPersister,
+  disconnectChromeGDrive,
+  getChromeGDriveAccessToken,
+} from './gdrive-auth.js'
 import { transformLayoutHtmlForChrome } from './layout-csp.js'
 import { IMAGE_RESULT_ORIGINS } from './manifest.js'
 import { prepareMediaDownload, resolveMediaDownloadUrl } from './media-proxy.js'
@@ -69,8 +74,9 @@ async function boot() {
       status: 403,
     })
   }
+  const gdrivePersister = createChromeGDriveTokenPersister({ vfs })
   const cloudApi = createCloudApi({
-    vfs,
+    vfs: gdrivePersister.wrappedVfs,
     readSettings: () => readSettings('/workspace'),
     host: 'chrome',
     version: APP_VERSION,
@@ -84,6 +90,7 @@ async function boot() {
       forceRefresh: Boolean(opts?.forceRefresh),
       interactive: Boolean(opts?.interactive),
       fetchImpl: opts?.fetchImpl || globalThis.fetch,
+      onTokenRefreshed: tokens => gdrivePersister.onTokenRefreshed(config, tokens),
     }),
     onConnectGDrive: (payload, { existing, fetchImpl }) => {
       const prevGd = existing?.gdrive ?? {}

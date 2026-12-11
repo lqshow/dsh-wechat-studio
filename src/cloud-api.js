@@ -371,7 +371,11 @@ export function createCloudApi({
         loadConfigAndSettings(),
         loadSyncMeta(),
       ])
-      return { ...toPublicCloudConfig(config, settings, { host }), sync }
+      return {
+        ...toPublicCloudConfig(config, settings, { host }),
+        sync,
+        gdriveAuthStatus: { state: 'idle', error: '' },
+      }
     },
 
     async saveConfig(payload) {

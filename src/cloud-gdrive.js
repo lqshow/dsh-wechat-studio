@@ -17,6 +17,7 @@ const DEFAULT_TIMEOUT_MS = 30_000
 const GET_TIMEOUT_MS = 120_000
 const PART_TIMEOUT_MS = 60_000
 const DEFAULT_PART_SIZE = 8 * 1024 * 1024
+export const GDRIVE_RESUMABLE_CHUNK_GRANULARITY = 256 * 1024
 
 const FILE_FIELDS = 'id,name,size,createdTime,modifiedTime,headRevisionId,version,appProperties,trashed'
 const FOLDER_FIELDS = 'id,name,createdTime,parents,trashed'
@@ -496,7 +497,11 @@ export async function createGDriveBackend(
     return refreshPromise
   }
 
-  async function requestDrive(url, init = {}, { retryAuth = true, timeoutMs = DEFAULT_TIMEOUT_MS, skipAuth = false } = {}) {
+  async function requestDrive(
+    url,
+    init = {},
+    { retryAuth = true, timeoutMs = DEFAULT_TIMEOUT_MS, skipAuth = false, redirect = 'error' } = {},
+  ) {
     const sendOnce = async forceRefresh => {
       const headers = new Headers(init.headers || {})
       if (!skipAuth) {
@@ -508,7 +513,7 @@ export async function createGDriveBackend(
           ...init,
           headers,
           signal: init.signal ?? AbortSignal.timeout(timeoutMs),
-          redirect: 'error',
+          redirect: init.redirect ?? redirect,
         })
       } catch (err) {
         throw toNetworkCloudError(err)
@@ -623,6 +628,23 @@ export async function createGDriveBackend(
     const file = await readBodyJson(res)
     if (!file || file.trashed) return null
     return { file, httpEtag }
+  }
+
+  async function verifyPostUpdateSyncEtag(fileId, newTag, key) {
+    const res = await requestDrive(
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?fields=${encodeURIComponent('id,headRevisionId,version,appProperties')}`,
+      { method: 'GET' },
+    )
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => {})
+      throw new CloudError(CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR, `Google Drive 并发写入冲突（${key}）。`, 412)
+    }
+    if (!res.ok) await throwDriveHttpError(res)
+    const verified = await readBodyJson(res)
+    if (!verified || verified.appProperties?.syncEtag !== newTag) {
+      throw new CloudError(CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR, `Google Drive 并发写入冲突（${key}）。`, 412)
+    }
+    return verified
   }
 
   async function verifyFolderAccessible(folderId, label) {
@@ -828,8 +850,12 @@ export async function createGDriveBackend(
       )
       if (!res.ok) await throwDriveHttpError(res)
       const updated = await readBodyJson(res)
-      if (hasIfMatch && updated?.appProperties?.syncEtag !== newTag) {
-        throw new CloudError(CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR, `Google Drive 并发写入冲突（${key}）。`, 412)
+      if (hasIfMatch) {
+        if (updated?.appProperties?.syncEtag !== newTag) {
+          throw new CloudError(CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR, `Google Drive 并发写入冲突（${key}）。`, 412)
+        }
+        const verified = await verifyPostUpdateSyncEtag(prep.target.id, newTag, key)
+        return { etag: computeDriveEtag({ ...updated, ...verified }) }
       }
       return { etag: computeDriveEtag(updated) }
     },
@@ -843,6 +869,11 @@ export async function createGDriveBackend(
         throw new Error(`Invalid multipart partSize: ${partSize}`)
       }
       const total = bodyBytes.byteLength
+      if (total > partSize && partSize % GDRIVE_RESUMABLE_CHUNK_GRANULARITY !== 0) {
+        throw new Error(
+          `Invalid Google Drive putMultipart partSize (${partSize}): multi-chunk uploads require a multiple of ${GDRIVE_RESUMABLE_CHUNK_GRANULARITY} bytes (256 KiB)`,
+        )
+      }
       if (total === 0) {
         const res = await backend.put(key, bodyBytes, opts)
         opts.onProgress?.(0, 0)
@@ -878,17 +909,26 @@ export async function createGDriveBackend(
         body: initBody,
       })
       if (!initRes.ok) await throwDriveHttpError(initRes)
-      const sessionUri = initRes.headers.get('location')
+      const rawLocation = initRes.headers.get('location')
       await initRes.body?.cancel().catch(() => {})
-      if (!sessionUri) {
+      if (!rawLocation) {
         throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, 'Google Drive 未返回 Resumable Upload 会话地址。', 502)
+      }
+      let sessionUri
+      try {
+        const parsedSession = new URL(rawLocation, initUrl)
+        if (parsedSession.protocol !== 'https:' && parsedSession.protocol !== 'http:') {
+          throw new Error('Invalid scheme')
+        }
+        sessionUri = parsedSession.toString()
+      } catch {
+        throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, 'Google Drive 返回了无效的 Resumable Upload 会话地址。', 502)
       }
 
       let finalFile = null
       for (let offset = 0; offset < total;) {
         const end = Math.min(offset + partSize, total)
         const chunk = bodyBytes.subarray(offset, end)
-        const isLast = end === total
         const chunkRes = await requestDrive(
           sessionUri,
           {
@@ -899,20 +939,49 @@ export async function createGDriveBackend(
             },
             body: chunk,
           },
-          { skipAuth: true, retryAuth: false, timeoutMs: PART_TIMEOUT_MS },
+          { skipAuth: true, retryAuth: false, timeoutMs: PART_TIMEOUT_MS, redirect: 'manual' },
         )
 
-        if (!isLast && chunkRes.status === 308) {
+        if (chunkRes.status === 308) {
+          const rangeHeader = chunkRes.headers.get('range') || ''
+          const rangeMatch = /^bytes=0-(\d+)$/i.exec(rangeHeader.trim())
+          const nextLocHeader = chunkRes.headers.get('location')
           await chunkRes.body?.cancel().catch(() => {})
-          offset = end
-          opts.onProgress?.(end, total)
+          if (!rangeMatch) {
+            throw new CloudError(
+              CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+              'Google Drive Resumable Upload 308 响应缺少有效的 Range 头。',
+              502,
+            )
+          }
+          const ackEnd = Number(rangeMatch[1])
+          const nextOffset = ackEnd + 1
+          if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset || nextOffset > end || nextOffset >= total) {
+            throw new CloudError(
+              CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+              `Google Drive Resumable Upload 308 Range 异常：${rangeHeader}`,
+              502,
+            )
+          }
+          if (nextLocHeader) {
+            try {
+              const parsedNext = new URL(nextLocHeader, sessionUri)
+              if (parsedNext.protocol === 'https:' || parsedNext.protocol === 'http:') {
+                sessionUri = parsedNext.toString()
+              }
+            } catch {
+              // ignore invalid location header and keep current sessionUri
+            }
+          }
+          offset = nextOffset
+          opts.onProgress?.(offset, total)
           continue
         }
 
-        if (isLast && chunkRes.ok) {
+        if (chunkRes.ok) {
           finalFile = await readBodyJson(chunkRes)
-          offset = end
-          opts.onProgress?.(end, total)
+          offset = total
+          opts.onProgress?.(total, total)
           break
         }
 
@@ -929,8 +998,12 @@ export async function createGDriveBackend(
         return { etag: computeDriveEtag(canonical) }
       }
 
-      if (hasIfMatch && finalFile?.appProperties?.syncEtag !== newTag) {
-        throw new CloudError(CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR, `Google Drive 并发写入冲突（${key}）。`, 412)
+      if (hasIfMatch) {
+        if (finalFile?.appProperties?.syncEtag !== newTag) {
+          throw new CloudError(CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR, `Google Drive 并发写入冲突（${key}）。`, 412)
+        }
+        const verified = await verifyPostUpdateSyncEtag(prep.target.id, newTag, key)
+        return { etag: computeDriveEtag({ ...finalFile, ...verified }) }
       }
       return { etag: computeDriveEtag(finalFile) }
     },

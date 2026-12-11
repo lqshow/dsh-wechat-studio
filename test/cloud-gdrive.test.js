@@ -2,11 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import {
   connectChromeGDrive,
+  createChromeGDriveTokenPersister,
   disconnectChromeGDrive,
   getChromeGDriveAccessToken,
 } from '../chrome/gdrive-auth.js'
@@ -16,13 +18,16 @@ import {
   formFromConfig,
 } from '../client/cloud-sync-model.js'
 import { createArticle } from '../src/article.js'
+import { createDiskVfs } from '../src/backup-disk.js'
 import { CLOUD_ERROR_CODES } from '../src/cloud-backend.js'
 import { createCloudApi } from '../src/cloud-api.js'
+import { readSyncConfig, writeSyncConfig } from '../src/cloud-config.js'
 import { runCloudGc } from '../src/cloud-gc.js'
-import { GDRIVE_SCOPE, createGDriveBackend } from '../src/cloud-gdrive.js'
+import { GDRIVE_RESUMABLE_CHUNK_GRANULARITY, GDRIVE_SCOPE, createGDriveBackend } from '../src/cloud-gdrive.js'
 import {
   buildGDriveAuthUrl,
   createPkcePair,
+  ensureDesktopGDriveAccessToken,
   exchangeGDriveCode,
   refreshGDriveToken,
   startDesktopGDriveOAuth,
@@ -664,20 +669,32 @@ test('Google Drive backend enforces ifNoneMatch duplicate-creation race guard, i
     err => err.code === CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR,
   )
 
-  // 3. Resumable Upload (putMultipart) with 308 Resume Incomplete + onProgress
-  const bigBytes = new Uint8Array(2500)
+  // 3. Resumable Upload (putMultipart) with 308 Resume Incomplete + 256 KiB chunks + onProgress
+  const chunkSize = GDRIVE_RESUMABLE_CHUNK_GRANULARITY // 256 KiB
+  const totalSize = chunkSize * 2 + 12345
+  const bigBytes = new Uint8Array(totalSize)
   for (let i = 0; i < bigBytes.length; i++) bigBytes[i] = i % 251
   const progress = []
   const mpRes = await backend.putMultipart('snapshots/snap1.zip', bigBytes, {
     contentType: 'application/zip',
-    partSize: 1000,
+    partSize: chunkSize,
     onProgress: (sent, total) => progress.push([sent, total]),
   })
   assert.ok(mpRes.etag)
-  assert.deepEqual(progress, [[1000, 2500], [2000, 2500], [2500, 2500]])
+  assert.deepEqual(progress, [
+    [chunkSize, totalSize],
+    [chunkSize * 2, totalSize],
+    [totalSize, totalSize],
+  ])
   assert.equal(drive.calls.some(c => c.url.includes('uploadType=resumable')), true)
   const downloaded = await backend.get('snapshots/snap1.zip')
   assert.deepEqual(downloaded.bytes, bigBytes)
+
+  // Multi-chunk unaligned partSize rejected
+  await assert.rejects(
+    () => backend.putMultipart('snapshots/bad-part.zip', bigBytes, { partSize: 1000 }),
+    /262144|256 KiB/,
+  )
 })
 
 test('Google Drive backend runs end-to-end with cloud-snapshots, 2-device cloud-sync, cloud-secrets, and cloud-gc', async () => {
@@ -1012,13 +1029,13 @@ test('Google Drive backend covers checkCloudUpdates, recoverSyncJournal, post-up
   const raceBackend = await createGDriveBackend({ getAccessToken: async () => 'valid-token' }, noHttpEtagFetch)
   const created = await raceBackend.putMultipart('sync/manifest.json', enc({ revision: 1 }), {
     contentType: 'application/json',
-    partSize: 8,
+    partSize: GDRIVE_RESUMABLE_CHUNK_GRANULARITY,
     ifNoneMatch: '*',
   })
   await assert.rejects(
     () => raceBackend.putMultipart('sync/manifest.json', enc({ revision: 2 }), {
       contentType: 'application/json',
-      partSize: 8,
+      partSize: GDRIVE_RESUMABLE_CHUNK_GRANULARITY,
       ifNoneMatch: '*',
     }),
     err => err.code === CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR,
@@ -1026,7 +1043,7 @@ test('Google Drive backend covers checkCloudUpdates, recoverSyncJournal, post-up
   await assert.rejects(
     () => raceBackend.putMultipart('sync/manifest.json', enc({ revision: 2 }), {
       contentType: 'application/json',
-      partSize: 8,
+      partSize: GDRIVE_RESUMABLE_CHUNK_GRANULARITY,
       ifMatch: 'wrong-etag',
     }),
     err => err.code === CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR,
@@ -1099,4 +1116,459 @@ test('Google Drive backend covers checkCloudUpdates, recoverSyncJournal, post-up
   })
   assert.deepEqual(removed, ['tok-cached'])
 })
+
+test('Fix Round 1 (1 & 2): real node:http + real globalThis.fetch handles 308 Resume Incomplete, partial Range, Location update, and rejects missing Range', async t => {
+  const drive = createMockGoogleDriveServer({ emailAddress: 'http308@example.com' })
+  let omitRangeOn308 = false
+  let usePartialRangeOnce = true
+  const seenPutRanges = []
+  let uploadedBytes = null
+  const totalExpected = GDRIVE_RESUMABLE_CHUNK_GRANULARITY * 2 + 5000
+  const payload = new Uint8Array(totalExpected)
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 7) % 251
+
+  let serverPort = 0
+  const server = http.createServer(async (req, res) => {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    const bodyBuf = Buffer.concat(chunks)
+    const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${serverPort}`)
+
+    if (reqUrl.pathname === '/upload/drive/v3/files' && req.method === 'POST' && reqUrl.searchParams.get('uploadType') === 'resumable') {
+      uploadedBytes = Buffer.alloc(totalExpected)
+      res.writeHead(200, {
+        location: `http://127.0.0.1:${serverPort}/resumable-session/s1`,
+      })
+      res.end()
+      return
+    }
+
+    if (reqUrl.pathname.startsWith('/resumable-session/') && req.method === 'PUT') {
+      const cr = String(req.headers['content-range'] || '')
+      seenPutRanges.push({ path: reqUrl.pathname, contentRange: cr })
+      const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(cr)
+      const start = Number(m[1])
+      const end = Number(m[2])
+      const total = Number(m[3])
+
+      if (omitRangeOn308) {
+        res.writeHead(308)
+        res.end()
+        return
+      }
+
+      if (usePartialRangeOnce && start === 0) {
+        usePartialRangeOnce = false
+        const partialEnd = 131071 // Server persisted only first 128 KiB of the 256 KiB chunk
+        bodyBuf.copy(uploadedBytes, start, 0, partialEnd + 1)
+        res.writeHead(308, {
+          range: `bytes=0-${partialEnd}`,
+          location: `http://127.0.0.1:${serverPort}/resumable-session/s2`,
+        })
+        res.end()
+        return
+      }
+
+      bodyBuf.copy(uploadedBytes, start, 0, end - start + 1)
+      if (end + 1 < total) {
+        res.writeHead(308, { range: `bytes=0-${end}` })
+        res.end()
+        return
+      }
+
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({
+        id: 'gd_real_308_file',
+        name: 'real308.zip',
+        size: String(total),
+        createdTime: new Date().toISOString(),
+        modifiedTime: new Date().toISOString(),
+        headRevisionId: 'rev_real_1',
+        version: '1',
+        appProperties: { syncEtag: 'real-308-etag' },
+      }))
+      return
+    }
+
+    // Forward metadata / folder setup calls to mock Drive fetchImpl and pipe real HTTP response back
+    const upstreamUrl = `https://www.googleapis.com${reqUrl.pathname}${reqUrl.search}`
+    const upstreamRes = await drive.fetchImpl(upstreamUrl, {
+      method: req.method,
+      headers: req.headers,
+      ...(req.method !== 'GET' && req.method !== 'HEAD' ? { body: bodyBuf } : {}),
+    })
+    const outBuf = Buffer.from(await upstreamRes.arrayBuffer())
+    const outHeaders = {}
+    upstreamRes.headers.forEach((v, k) => { outHeaders[k] = v })
+    res.writeHead(upstreamRes.status, outHeaders)
+    res.end(outBuf)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  serverPort = server.address().port
+  t.after(() => new Promise(r => server.close(r)))
+
+  // Use REAL globalThis.fetch (Node undici) against the real node:http server!
+  const wireFetch = (input, init) => {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const rewritten = raw.replace('https://www.googleapis.com', `http://127.0.0.1:${serverPort}`)
+    return globalThis.fetch(rewritten, init)
+  }
+
+  const backend = await createGDriveBackend({ getAccessToken: async () => 'valid-token' }, wireFetch)
+  const progress = []
+  const putRes = await backend.putMultipart('snapshots/real308.zip', payload, {
+    contentType: 'application/zip',
+    partSize: GDRIVE_RESUMABLE_CHUNK_GRANULARITY,
+    onProgress: (sent, total) => progress.push([sent, total]),
+  })
+  assert.ok(putRes.etag)
+  assert.deepEqual(Buffer.from(uploadedBytes), Buffer.from(payload))
+  assert.deepEqual(seenPutRanges, [
+    { path: '/resumable-session/s1', contentRange: `bytes 0-262143/${totalExpected}` },
+    { path: '/resumable-session/s2', contentRange: `bytes 131072-393215/${totalExpected}` },
+    { path: '/resumable-session/s2', contentRange: `bytes 393216-${totalExpected - 1}/${totalExpected}` },
+  ])
+  assert.deepEqual(progress, [
+    [131072, totalExpected],
+    [393216, totalExpected],
+    [totalExpected, totalExpected],
+  ])
+
+  // Missing Range header on 308 throws CLOUD_NETWORK_ERROR instead of advancing blindly
+  omitRangeOn308 = true
+  await assert.rejects(
+    () => backend.putMultipart('snapshots/real308-missing-range.zip', payload, {
+      contentType: 'application/zip',
+      partSize: GDRIVE_RESUMABLE_CHUNK_GRANULARITY,
+    }),
+    err => err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR && /Range/.test(err.message),
+  )
+})
+
+test('Fix Round 1 (3): post-update GET verification catches concurrent overwrite even if PATCH returned stale syncEtag or ignored If-Match', async () => {
+  const drive = createMockGoogleDriveServer({ emailAddress: 'postget@example.com' })
+  let tamperNextGet = false
+  let getMetaCount = 0
+  const wrappedFetch = async (input, init) => {
+    const u = new URL(typeof input === 'string' ? input : input.url)
+    const method = (init?.method || 'GET').toUpperCase()
+    const res = await drive.fetchImpl(input, init)
+    if (u.pathname.startsWith('/drive/v3/files/') && method === 'GET' && !u.searchParams.get('alt')) {
+      getMetaCount += 1
+      if (tamperNextGet) {
+        tamperNextGet = false
+        const body = await res.json()
+        body.appProperties = { syncEtag: 'overwritten-right-after-patch' }
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+    }
+    return res
+  }
+  const backend = await createGDriveBackend({ getAccessToken: async () => 'valid-token' }, wrappedFetch)
+  const r1 = await backend.put('sync/manifest.json', enc({ revision: 1 }), { ifNoneMatch: '*' })
+
+  // Next update passes pre-check GET, executes PATCH, then post-update GET sees overwritten syncEtag -> throws 412!
+  const originalImpl = wrappedFetch
+  let armed = true
+  const twoPhaseFetch = async (input, init) => {
+    const u = new URL(typeof input === 'string' ? input : input.url)
+    const method = (init?.method || 'GET').toUpperCase()
+    if (armed && u.pathname.startsWith('/upload/drive/v3/files/') && method === 'PATCH') {
+      armed = false
+      tamperNextGet = true
+    }
+    return originalImpl(input, init)
+  }
+  const backend2 = await createGDriveBackend({ getAccessToken: async () => 'valid-token' }, twoPhaseFetch)
+  getMetaCount = 0
+  await assert.rejects(
+    () => backend2.put('sync/manifest.json', enc({ revision: 2 }), { ifMatch: r1.etag }),
+    err => err.code === CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR && err.status === 412,
+  )
+  assert.ok(getMetaCount >= 2, 'must perform both pre-check GET and post-update GET')
+})
+
+test('Fix Round 1 (4 & 6): desktop OAuth callback error stops polling immediately and cross-account re-auth never carries over old refreshToken', async t => {
+  const drive = createMockGoogleDriveServer({
+    permissionId: 'perm_acct_a',
+    emailAddress: 'a@example.com',
+    expectedClientId: 'desk-client-fix',
+    expectedClientSecret: 'desk-secret-fix',
+  })
+  const root = mkdtempSync(join(tmpdir(), 'ws-gdrive-fix-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const store = new Store(root)
+  const prepStore = new JsonStore(root, { file: 'prep.json', empty: PREP_EMPTY })
+  const insightsStore = new JsonStore(root, { file: 'insights.json', empty: { v: 1 } })
+  let currentSub = 'perm_acct_a'
+  let currentEmail = 'a@example.com'
+  let omitRefreshOnce = false
+
+  const customFetch = async (input, init) => {
+    const u = new URL(typeof input === 'string' ? input : input.url)
+    const res = await drive.fetchImpl(input, init)
+    if (u.pathname === '/drive/v3/about') {
+      const data = await res.json()
+      data.user.permissionId = currentSub
+      data.user.emailAddress = currentEmail
+      return new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (u.origin === 'https://oauth2.googleapis.com' && u.pathname === '/token' && omitRefreshOnce) {
+      omitRefreshOnce = false
+      const data = await res.json()
+      delete data.refresh_token
+      return new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return res
+  }
+
+  const deps = {
+    ctx: { get: () => null },
+    store,
+    prepStore,
+    insightsStore,
+    pipeline: { job: () => null, jobs: new Map() },
+    hostLabel: 'dsh',
+    fetchImpl: customFetch,
+  }
+  const request = async (path, { method, body } = {}) => {
+    const req = {
+      url: `/wechat-studio/${path}`,
+      method: method ?? (body !== undefined ? 'POST' : 'GET'),
+      headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+      async *[Symbol.asyncIterator]() {
+        if (body !== undefined) yield Buffer.from(JSON.stringify(body))
+      },
+    }
+    let ended
+    const res = {
+      statusCode: 200,
+      headers: {},
+      setHeader(k, v) { this.headers[k.toLowerCase()] = v },
+      end(v) { ended = JSON.parse(String(v ?? 'null')) },
+    }
+    await route(deps, req, res)
+    return { status: res.statusCode, body: ended }
+  }
+
+  // 1. Callback error surfaces immediately via gdriveAuthStatus and stops controller polling
+  const toasts = []
+  let syncErr = ''
+  let authState = { waiting: false }
+  const desktopApi = {
+    getConfig: async () => (await request('cloud/config')).body,
+    startGDriveAuth: async payload => (await request('cloud/gdrive/auth/start', { body: payload })).body,
+  }
+  const ctrl = createCloudSyncController({
+    cloudApi: desktopApi,
+    hostKind: 'dsh',
+    toast: (msg, err) => toasts.push({ msg, err: Boolean(err) }),
+    setSyncError: msg => { syncErr = msg },
+    setGDriveAuthState: s => { authState = s },
+  })
+
+  const startedErr = await ctrl.connectGDrive({
+    form: { gdriveCustomClientId: 'desk-client-fix', gdriveCustomClientSecret: 'desk-secret-fix' },
+    config: {},
+  })
+  assert.ok(startedErr.authUrl)
+  assert.equal(authState.waiting, true)
+
+  const errCb = new URL(new URL(startedErr.authUrl).searchParams.get('redirect_uri'))
+  errCb.searchParams.set('error', 'access_denied')
+  const cbFailRes = await fetch(errCb.toString())
+  assert.equal(cbFailRes.status, 400)
+
+  const cfgDuringErr = await desktopApi.getConfig()
+  assert.equal(cfgDuringErr.gdriveAuthStatus.state, 'error')
+  assert.match(cfgDuringErr.gdriveAuthStatus.error, /access_denied/)
+
+  // Wait up to 2.5s for the 1.5s polling loop to observe state==='error' and stop immediately
+  const deadline = Date.now() + 2500
+  while (authState !== null && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 100))
+  }
+  assert.equal(authState, null, 'polling must stop immediately on gdriveAuthStatus error')
+  assert.match(syncErr, /access_denied/)
+  assert.equal(toasts.some(x => x.err && /access_denied/.test(x.msg)), true)
+
+  // 2. Connect Account A -> receives refresh_A
+  const s1 = await request('cloud/gdrive/auth/start', {
+    body: { customClientId: 'desk-client-fix', customClientSecret: 'desk-secret-fix' },
+  })
+  const u1 = new URL(s1.body.authUrl)
+  const cb1 = new URL(u1.searchParams.get('redirect_uri'))
+  cb1.searchParams.set('code', drive.issueAuthCode({
+    clientId: 'desk-client-fix',
+    clientSecret: 'desk-secret-fix',
+    redirectUri: cb1.toString(),
+    codeChallenge: u1.searchParams.get('code_challenge'),
+  }))
+  cb1.searchParams.set('state', u1.searchParams.get('state'))
+  assert.equal((await fetch(cb1.toString())).status, 200)
+  const diskA = JSON.parse(readFileSync(join(root, '.sync-config.json'), 'utf8'))
+  assert.equal(diskA.gdrive.accountSub, 'perm_acct_a')
+  assert.ok(diskA.gdrive.refreshToken)
+
+  // 3. Re-auth as Account B without refresh_token in token response -> must NOT carry over Account A's refreshToken!
+  currentSub = 'perm_acct_b'
+  currentEmail = 'b@example.com'
+  omitRefreshOnce = true
+  const s2 = await request('cloud/gdrive/auth/start', {
+    body: { customClientId: 'desk-client-fix', customClientSecret: 'desk-secret-fix' },
+  })
+  const u2 = new URL(s2.body.authUrl)
+  const cb2 = new URL(u2.searchParams.get('redirect_uri'))
+  cb2.searchParams.set('code', drive.issueAuthCode({
+    clientId: 'desk-client-fix',
+    clientSecret: 'desk-secret-fix',
+    redirectUri: cb2.toString(),
+    codeChallenge: u2.searchParams.get('code_challenge'),
+  }))
+  cb2.searchParams.set('state', u2.searchParams.get('state'))
+  assert.equal((await fetch(cb2.toString())).status, 200)
+  const diskB = JSON.parse(readFileSync(join(root, '.sync-config.json'), 'utf8'))
+  assert.equal(diskB.gdrive.accountSub, 'perm_acct_b')
+  assert.equal(diskB.gdrive.refreshToken, '')
+})
+
+test('Fix Round 1 (5 & 7): Chrome custom onTokenRefreshed persists tokens (lock-safe) & atomic .sync-config.json has zero ENOENT gap under concurrency', async t => {
+  // 1. Chrome custom OAuth persister persists refreshed & rotated tokens both outside and deferred inside withLock
+  const vfs = memVfs()
+  const drive = createMockGoogleDriveServer({
+    expectedClientId: 'test-client-id',
+    expectedClientSecret: '',
+  })
+  // Override token endpoint to rotate refresh_token on first refresh and accept rotated token on second refresh
+  const validRotated = new Set()
+  let rotSeq = 0
+  const rotatingFetch = async (input, init) => {
+    const u = new URL(typeof input === 'string' ? input : input.url)
+    if (u.origin === 'https://oauth2.googleapis.com' && u.pathname === '/token') {
+      const form = new URLSearchParams(typeof init?.body === 'string' ? init.body : dec(init?.body || new Uint8Array()))
+      const rt = form.get('refresh_token')
+      if (rt && validRotated.has(rt)) {
+        const nextTok = `rot-access-${++rotSeq}`
+        const nextRt = `rotated-rt-${rotSeq}`
+        validRotated.add(nextRt)
+        drive.validTokens.add(nextTok)
+        return new Response(JSON.stringify({
+          access_token: nextTok,
+          refresh_token: nextRt,
+          expires_in: 3600,
+          scope: GDRIVE_SCOPE,
+          token_type: 'Bearer',
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+    }
+    const res = await drive.fetchImpl(input, init)
+    if (u.origin === 'https://oauth2.googleapis.com' && u.pathname === '/token' && res.ok) {
+      const data = await res.json()
+      data.refresh_token = 'rotated-rt-999'
+      validRotated.add('rotated-rt-999')
+      return new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return res
+  }
+  const persister = createChromeGDriveTokenPersister({ vfs })
+  await writeSyncConfig(vfs, {
+    backendKind: 'gdrive',
+    encryptSecrets: false,
+    gdrive: {
+      mode: 'custom',
+      customClientId: 'test-client-id',
+      accountSub: 'sub_chrome_p',
+      accountEmail: 'cp@example.com',
+      rootFolderId: 'rf_cp',
+      refreshToken: 'refresh-tok-1',
+      accessToken: 'old-access',
+      accessTokenExpiresAt: Date.now() - 10_000,
+    },
+  })
+
+  // Force refresh outside lock -> immediately persisted to .sync-config.json
+  const cfg1 = await readSyncConfig(vfs)
+  const newTok = await getChromeGDriveAccessToken({
+    config: cfg1,
+    forceRefresh: true,
+    fetchImpl: rotatingFetch,
+    onTokenRefreshed: tokens => persister.onTokenRefreshed(cfg1, tokens),
+  })
+  assert.notEqual(newTok, 'old-access')
+  const savedAfterOutside = await readSyncConfig(vfs)
+  assert.equal(savedAfterOutside.gdrive.accessToken, newTok)
+  assert.equal(savedAfterOutside.gdrive.refreshToken, 'rotated-rt-999')
+
+  // Force refresh inside persister.wrappedVfs.withLock -> no deadlock, flushes immediately on lock exit
+  await persister.wrappedVfs.withLock('workspace-write', async () => {
+    const cfgInside = await readSyncConfig(vfs)
+    const tok2 = await getChromeGDriveAccessToken({
+      config: cfgInside,
+      forceRefresh: true,
+      fetchImpl: rotatingFetch,
+      onTokenRefreshed: tokens => persister.onTokenRefreshed(cfgInside, tokens),
+    })
+    assert.notEqual(tok2, newTok)
+  })
+  const savedAfterLock = await readSyncConfig(vfs)
+  assert.notEqual(savedAfterLock.gdrive.accessToken, newTok)
+
+  // 2. Concurrent desktop writeSyncConfig + ensureDesktopGDriveAccessToken + continuous readSyncConfig -> ZERO ENOENT gap or corrupt JSON
+  const root = mkdtempSync(join(tmpdir(), 'ws-sync-cfg-race-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const diskVfs = createDiskVfs(root)
+  const raceDrive = createMockGoogleDriveServer({
+    expectedClientId: 'test-client-id',
+    expectedClientSecret: '',
+  })
+  await writeSyncConfig(diskVfs, {
+    backendKind: 'gdrive',
+    encryptSecrets: false,
+    gdrive: {
+      mode: 'custom',
+      customClientId: 'test-client-id',
+      accountSub: 'sub_race',
+      accountEmail: 'race@example.com',
+      rootFolderId: 'rf_race',
+      refreshToken: 'refresh-tok-1',
+      accessToken: 'expired-tok',
+      accessTokenExpiresAt: 1,
+    },
+  })
+
+  let stopReading = false
+  let readCount = 0
+  const readerPromise = (async () => {
+    while (!stopReading) {
+      const cfg = await readSyncConfig(diskVfs)
+      assert.ok(cfg && cfg.backendKind === 'gdrive', 'readSyncConfig must NEVER observe ENOENT gap or null during atomic replace')
+      readCount += 1
+    }
+  })()
+
+  await Promise.all([
+    ensureDesktopGDriveAccessToken(root, { forceRefresh: true, fetchImpl: raceDrive.fetchImpl }),
+    writeSyncConfig(diskVfs, {
+      backendKind: 'gdrive',
+      encryptSecrets: true,
+      gdrive: {
+        mode: 'custom',
+        customClientId: 'test-client-id',
+        accountSub: 'sub_race',
+        accountEmail: 'race@example.com',
+        rootFolderId: 'rf_race',
+        refreshToken: 'refresh-tok-1',
+        accessToken: 'expired-tok',
+        accessTokenExpiresAt: 1,
+      },
+    }),
+    ensureDesktopGDriveAccessToken(root, { forceRefresh: true, fetchImpl: raceDrive.fetchImpl }),
+  ])
+  stopReading = true
+  await readerPromise
+  assert.ok(readCount > 0)
+  const finalDiskCfg = await readSyncConfig(diskVfs)
+  assert.equal(finalDiskCfg.backendKind, 'gdrive')
+})
+
 

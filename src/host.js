@@ -159,6 +159,7 @@ async function insightsView(deps, range = 'all') {
 
 const prepStores = new WeakMap()
 const diskVfsMap = new WeakMap()
+const gdriveAuthSessions = new Map()
 const getDiskVfs = store => {
   let vfs = diskVfsMap.get(store)
   if (!vfs) {
@@ -1254,7 +1255,14 @@ export async function route(deps, req, res) {
           if (deps.insightsStore) deps.insightsStore.cache = null
         },
       })
-      if (get && cloudPath === 'config') return json(res, 200, await cloudApi.getConfig())
+      if (get && cloudPath === 'config') {
+        const rootKey = resolve(store.root)
+        const authStatus = gdriveAuthSessions.get(rootKey) ?? { state: 'idle', error: '' }
+        return json(res, 200, {
+          ...(await cloudApi.getConfig()),
+          gdriveAuthStatus: { state: authStatus.state, error: authStatus.error || '' },
+        })
+      }
       if (get && cloudPath === 'snapshots') return json(res, 200, await cloudApi.listSnapshots())
       if (get && cloudPath === 'check') {
         const silentParam = url.searchParams.get('silent')
@@ -1274,8 +1282,12 @@ export async function route(deps, req, res) {
       if (cloudPath === 'snapshot/inspect') return json(res, 200, await cloudApi.inspectSnapshot(body))
       if (cloudPath === 'snapshot/restore') return json(res, 200, await cloudApi.restoreSnapshot(body))
       if (cloudPath === 'snapshot/delete') return json(res, 200, await cloudApi.deleteSnapshot(body))
-      if (cloudPath === 'gdrive/disconnect') return json(res, 200, await cloudApi.disconnectGDrive())
+      if (cloudPath === 'gdrive/disconnect') {
+        gdriveAuthSessions.delete(resolve(store.root))
+        return json(res, 200, await cloudApi.disconnectGDrive())
+      }
       if (cloudPath === 'gdrive/auth/start') {
+        const rootKey = resolve(store.root)
         const existing = await readSyncConfig(diskVfs).catch(() => null)
         const prevGd = existing?.gdrive ?? {}
         const wantCustom = body?.mode === 'custom' || (typeof body?.customClientId === 'string' && body.customClientId.trim())
@@ -1291,33 +1303,74 @@ export async function route(deps, req, res) {
           ? body.rootFolderName.trim()
           : (prevGd.rootFolderName || 'WeChat Studio Sync')
         const startOAuth = deps.startDesktopGDriveOAuth ?? startDesktopGDriveOAuth
-        const session = await startOAuth({
-          clientId: resolved.clientId,
-          clientSecret: resolved.clientSecret,
-          rootFolderName,
-          fetchImpl: cloudFetch,
-          onSuccess: async authData => {
-            const latestExisting = await readSyncConfig(diskVfs).catch(() => null)
-            await cloudApi.saveConfig({
-              backendKind: 'gdrive',
-              encryptSecrets: body?.encryptSecrets !== undefined
-                ? Boolean(body.encryptSecrets)
-                : Boolean(latestExisting?.encryptSecrets),
-              gdrive: {
-                mode: resolved.mode,
-                customClientId: resolved.mode === 'custom' ? resolved.clientId : '',
-                customClientSecret: resolved.mode === 'custom' ? resolved.clientSecret : '',
-                accountEmail: authData.accountEmail,
-                accountSub: authData.accountSub,
-                rootFolderId: authData.rootFolderId,
-                rootFolderName: authData.rootFolderName || rootFolderName,
-                refreshToken: authData.refreshToken || latestExisting?.gdrive?.refreshToken || '',
-                accessToken: authData.accessToken,
-                accessTokenExpiresAt: authData.accessTokenExpiresAt,
-              },
-            })
-          },
-        })
+        const sessionToken = Symbol('gdrive-auth')
+        gdriveAuthSessions.set(rootKey, { token: sessionToken, state: 'pending', error: '', startedAt: Date.now() })
+        let session
+        try {
+          session = await startOAuth({
+            clientId: resolved.clientId,
+            clientSecret: resolved.clientSecret,
+            rootFolderName,
+            fetchImpl: cloudFetch,
+            onSuccess: async authData => {
+              const latestExisting = await readSyncConfig(diskVfs).catch(() => null)
+              const sameAccount = Boolean(
+                authData.accountSub
+                && latestExisting?.gdrive?.accountSub
+                && authData.accountSub === latestExisting.gdrive.accountSub,
+              )
+              await cloudApi.saveConfig({
+                backendKind: 'gdrive',
+                encryptSecrets: body?.encryptSecrets !== undefined
+                  ? Boolean(body.encryptSecrets)
+                  : Boolean(latestExisting?.encryptSecrets),
+                gdrive: {
+                  mode: resolved.mode,
+                  customClientId: resolved.mode === 'custom' ? resolved.clientId : '',
+                  customClientSecret: resolved.mode === 'custom' ? resolved.clientSecret : '',
+                  accountEmail: authData.accountEmail,
+                  accountSub: authData.accountSub,
+                  rootFolderId: authData.rootFolderId,
+                  rootFolderName: authData.rootFolderName || rootFolderName,
+                  refreshToken: authData.refreshToken || (sameAccount ? latestExisting?.gdrive?.refreshToken || '' : ''),
+                  accessToken: authData.accessToken,
+                  accessTokenExpiresAt: authData.accessTokenExpiresAt,
+                },
+              })
+            },
+          })
+        } catch (startErr) {
+          gdriveAuthSessions.delete(rootKey)
+          throw startErr
+        }
+        if (session?.waitForCompletion && typeof session.waitForCompletion.then === 'function') {
+          void session.waitForCompletion.then(
+            result => {
+              const current = gdriveAuthSessions.get(rootKey)
+              if (!current || current.token !== sessionToken) return
+              if (result?.ok) {
+                gdriveAuthSessions.set(rootKey, { token: sessionToken, state: 'succeeded', error: '' })
+              } else if (result?.cancelled) {
+                gdriveAuthSessions.delete(rootKey)
+              } else {
+                gdriveAuthSessions.set(rootKey, {
+                  token: sessionToken,
+                  state: 'error',
+                  error: result?.error || 'Google Drive 授权失败，请重试。',
+                })
+              }
+            },
+            err => {
+              const current = gdriveAuthSessions.get(rootKey)
+              if (!current || current.token !== sessionToken) return
+              gdriveAuthSessions.set(rootKey, {
+                token: sessionToken,
+                state: 'error',
+                error: err?.message || 'Google Drive 授权失败，请重试。',
+              })
+            },
+          )
+        }
         return json(res, 200, {
           ok: true,
           status: 'pending',
@@ -3327,6 +3380,7 @@ export function createHandler(ctx, {
   }
   handler.dispose = () => {
     disposeJobOwner(ownerId)
+    gdriveAuthSessions.delete(resolve(store.root))
     void disposeChatGPTSubLogin().catch(() => {})
     void disposeDesktopGDriveOAuth().catch(() => {})
   }
