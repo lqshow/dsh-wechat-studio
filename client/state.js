@@ -1206,7 +1206,7 @@ export async function runCloudBannerAction() {
           : opts?.focusSecrets
             ? { type: 'secrets' }
             : opts?.error
-              ? { type: 'error', error: opts.error }
+              ? { type: 'error', error: opts.error, actionKind: opts.actionKind || 'update' }
               : null,
       })
     },

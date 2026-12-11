@@ -246,12 +246,19 @@ export async function executeCloudBannerAction({
   } catch (err) {
     toast(err?.message || String(err || '同步失败'), true)
     if (err?.code === 'HOST_PERMISSION_REQUIRED' || err?.code === 'MISSING_REMOTE_BLOB') {
-      onNeedsSettings({ error: err })
+      onNeedsSettings({ error: err, actionKind: info.kind })
     }
     return null
   } finally {
     setBannerBusy(false)
   }
+}
+
+export function resolveBannerPermissionRetry(actionKind, { controller, config }) {
+  if (actionKind === 'journal') {
+    return () => controller.recoverJournal({ config }, { skipPermissionRequest: true })
+  }
+  return () => controller.runSync({ config }, { skipPermissionRequest: true })
 }
 
 export function createCloudSyncController({
@@ -281,6 +288,15 @@ export function createCloudSyncController({
   setSecretsResult = () => {},
   setMaintenanceResult = () => {},
 }) {
+  let currentSyncStatus = null
+  const updateSyncStatus = nextOrUpdater => {
+    currentSyncStatus = typeof nextOrUpdater === 'function'
+      ? nextOrUpdater(currentSyncStatus)
+      : nextOrUpdater
+    setSyncStatus(currentSyncStatus)
+    return currentSyncStatus
+  }
+
   const captureError = (err, retryFn = null, target = 'toast') => {
     const hit = hostKind === 'chrome' ? parsePermissionError(err) : null
     if (hit) {
@@ -346,7 +362,7 @@ export function createCloudSyncController({
       }
       const res = await checkFn({ silent, ...(skipPermissionRequest ? { skipPermissionRequest: true } : {}) })
       if (!isMounted()) return null
-      setSyncStatus(res)
+      updateSyncStatus(res)
       onSyncStateChange?.(res)
       if (!silent && !res?.offline) {
         if (res?.hasPendingJournal) toast('检测到上次同步中断，请先完成恢复')
@@ -368,7 +384,7 @@ export function createCloudSyncController({
   const handleSyncCompletion = async (res, { isRecover = false } = {}) => {
     if (!isMounted()) return res
     if (res?.needsFirstSync) {
-      setFirstSyncPrompt(isRecover ? { ...res, fromRecover: true } : res)
+      setFirstSyncPrompt(res)
       return res
     }
     setFirstSyncPrompt(null)
@@ -377,18 +393,19 @@ export function createCloudSyncController({
     await refreshWorkspace()
     await onWorkspaceRestored?.()
     const latestCfg = await refreshConfigOnly()
-    const nextStatus = {
+    const nextStatus = updateSyncStatus(prev => ({
+      ...(prev || {}),
       hasPendingJournal: false,
-      hasUpdate: false,
+      hasUpdate: Boolean(prev?.hasSecretsUpdate),
       needsFirstSync: false,
       localBaseRevision: res?.revision ?? latestCfg?.sync?.baseRevision ?? null,
+      baseRevision: res?.revision ?? latestCfg?.sync?.baseRevision ?? null,
       remoteRevision: res?.remoteRevision ?? res?.revision ?? null,
       remoteUpdatedBy: res?.remoteUpdatedBy ?? null,
       lastSyncedAt: latestCfg?.sync?.lastSyncedAt ?? new Date().toISOString(),
       deviceName: latestCfg?.sync?.deviceName ?? '',
-    }
-    setSyncStatus(prev => ({ ...(prev || {}), ...nextStatus }))
-    onSyncStateChange?.(null, res)
+    }))
+    onSyncStateChange?.(nextStatus, res)
     if (isRecover) {
       if (res?.conflictCount > 0) {
         toast(`已完成中断同步恢复，产生 ${res.conflictCount} 项冲突副本`)
@@ -491,12 +508,18 @@ export function createCloudSyncController({
       await refreshWorkspace()
       await onWorkspaceRestored?.()
       await refreshConfigOnly()
-      setSyncStatus(prev => ({
-        ...(prev || {}),
-        hasSecretsUpdate: false,
-        lastSecretsGenerationId: res?.generationId ?? prev?.lastSecretsGenerationId ?? null,
-        lastSecretsRevision: res?.revision ?? prev?.lastSecretsRevision ?? 0,
-      }))
+      const nextStatus = updateSyncStatus(prev => {
+        const hasRemoteNewer = prev?.remoteRevision != null
+          && (prev?.localBaseRevision == null || prev.remoteRevision > prev.localBaseRevision)
+        return {
+          ...(prev || {}),
+          hasSecretsUpdate: false,
+          hasUpdate: Boolean(hasRemoteNewer),
+          lastSecretsGenerationId: res?.generationId ?? prev?.lastSecretsGenerationId ?? null,
+          lastSecretsRevision: res?.revision ?? prev?.lastSecretsRevision ?? 0,
+        }
+      })
+      onSyncStateChange?.(nextStatus)
       if (res?.conflictCount > 0) {
         toast(`密钥已同步，${res.conflictCount} 项冲突已保留云端最新值`)
       } else if (res?.pushed || res?.pulled) {
@@ -540,12 +563,18 @@ export function createCloudSyncController({
       if (!isMounted()) return null
       setSecretsResult(res)
       await refreshConfigOnly()
-      setSyncStatus(prev => ({
-        ...(prev || {}),
-        hasSecretsUpdate: false,
-        lastSecretsGenerationId: res?.generationId ?? null,
-        lastSecretsRevision: res?.revision ?? 1,
-      }))
+      const nextStatus = updateSyncStatus(prev => {
+        const hasRemoteNewer = prev?.remoteRevision != null
+          && (prev?.localBaseRevision == null || prev.remoteRevision > prev.localBaseRevision)
+        return {
+          ...(prev || {}),
+          hasSecretsUpdate: false,
+          hasUpdate: Boolean(hasRemoteNewer),
+          lastSecretsGenerationId: res?.generationId ?? null,
+          lastSecretsRevision: res?.revision ?? 1,
+        }
+      })
+      onSyncStateChange?.(nextStatus)
       toast('已重置云端加密密钥（新世代第 1 版）')
       return res
     } catch (err) {
@@ -705,7 +734,7 @@ export function createCloudSyncController({
       } else {
         setSnapshots([])
         setSnapError('')
-        setSyncStatus(null)
+        updateSyncStatus(null)
         setSyncResult(null)
         setSyncError('')
         setMissingBlobError(null)
@@ -754,7 +783,7 @@ export function createCloudSyncController({
     let hasConfirmed = confirmed
     let resolvedPublishLatest = publishLatest
     const permPromise = !skipPermissionRequest ? requestR2PermSync(config?.r2?.accountId) : null
-    setBusy(`restore:${snap.key}`)
+    setBusy(hasConfirmed ? `restore:${snap.key}` : `inspect:${snap.key}`)
     setSnapError('')
     setPermPrompt(null)
     try {
@@ -779,6 +808,7 @@ export function createCloudSyncController({
           || config?.sync?.baseRevision != null,
         )
         const defaultPublishLatest = publishLatest !== undefined ? Boolean(publishLatest) : syncActive
+        if (isMounted()) setBusy(null)
         if (typeof promptRestoreConfirm === 'function') {
           const decision = await promptRestoreConfirm({ snap, info, lines, defaultPublishLatest })
           if (!decision?.confirmed) return false
@@ -790,6 +820,7 @@ export function createCloudSyncController({
           resolvedPublishLatest = Boolean(publishLatest)
         }
         hasConfirmed = true
+        if (isMounted()) setBusy(`restore:${snap.key}`)
       }
       const out = await cloudApi.restoreSnapshot(
         { key: snap.key, publishLatest: Boolean(resolvedPublishLatest) },
@@ -798,25 +829,37 @@ export function createCloudSyncController({
       if (!isMounted()) return false
       await refreshWorkspace()
       await onWorkspaceRestored?.()
-      await refreshConfigOnly()
-      if (out.publishLatest) {
-        setSyncStatus(prev => ({
-          ...(prev || {}),
-          hasPendingJournal: false,
-          hasUpdate: false,
-          needsFirstSync: false,
-          localBaseRevision: out.syncResult?.revision ?? prev?.localBaseRevision ?? null,
-          remoteRevision: out.syncResult?.revision ?? prev?.remoteRevision ?? null,
-        }))
-        onSyncStateChange?.(null, out.syncResult ?? null)
-      } else {
-        setSyncStatus(prev => ({
-          ...(prev || {}),
-          hasPendingJournal: false,
-          localBaseRevision: null,
-          needsFirstSync: prev?.remoteRevision != null,
-        }))
-      }
+      const latestCfg = await refreshConfigOnly()
+      const prevStatus = syncStatus ?? currentSyncStatus ?? null
+      const nextStatus = out.publishLatest
+        ? updateSyncStatus({
+            ...(prevStatus || {}),
+            hasPendingJournal: false,
+            hasUpdate: Boolean(prevStatus?.hasSecretsUpdate),
+            needsFirstSync: false,
+            localBaseRevision: out.syncResult?.revision ?? latestCfg?.sync?.baseRevision ?? prevStatus?.localBaseRevision ?? null,
+            baseRevision: out.syncResult?.revision ?? latestCfg?.sync?.baseRevision ?? prevStatus?.baseRevision ?? null,
+            remoteRevision: out.syncResult?.revision ?? latestCfg?.sync?.baseRevision ?? prevStatus?.remoteRevision ?? null,
+            remoteUpdatedBy: out.syncResult?.remoteUpdatedBy ?? prevStatus?.remoteUpdatedBy ?? null,
+            lastSyncedAt: latestCfg?.sync?.lastSyncedAt ?? new Date().toISOString(),
+            deviceName: latestCfg?.sync?.deviceName ?? prevStatus?.deviceName ?? '',
+            lastSecretsGenerationId: latestCfg?.sync?.lastSecretsGenerationId ?? prevStatus?.lastSecretsGenerationId ?? null,
+            lastSecretsRevision: latestCfg?.sync?.lastSecretsRevision ?? prevStatus?.lastSecretsRevision ?? 0,
+          })
+        : updateSyncStatus({
+            ...(prevStatus || {}),
+            hasPendingJournal: false,
+            localBaseRevision: null,
+            baseRevision: null,
+            needsFirstSync: prevStatus?.remoteRevision != null,
+            hasUpdate: Boolean(prevStatus?.remoteRevision != null || prevStatus?.hasSecretsUpdate),
+            lastSyncedAt: latestCfg?.sync?.lastSyncedAt ?? prevStatus?.lastSyncedAt ?? null,
+            deviceName: latestCfg?.sync?.deviceName ?? prevStatus?.deviceName ?? '',
+            lastSecretsGenerationId: null,
+            lastSecretsRevision: 0,
+          })
+      onSyncStateChange?.(nextStatus, out.publishLatest ? (out.syncResult ?? null) : null)
+      setSyncResult(out.publishLatest ? (out.syncResult ?? null) : null)
       toast(
         out.publishLatest
           ? `已从云端快照恢复 ${out.restoredFiles} 个文件，并已发布为云端最新状态`

@@ -10,13 +10,14 @@ import {
   formFromConfig,
   formatBytes,
   formatSnapshotTime,
+  resolveBannerPermissionRetry,
 } from './cloud-sync-model.js'
 import { DialogIcon } from './model-dialog.jsx'
 import { SlidingTabs } from './motion.jsx'
 import { getHostBridge, getHostKind } from './runtime.js'
 import { confirmAction, refresh, setState, toast, useStudio } from './state.js'
 
-function CloudSecretInput({ value, placeholder, onChange, disabled, inputRef, minLength, autoComplete = 'off' }) {
+function CloudSecretInput({ value, placeholder, onChange, onEnter, disabled, inputRef, autoComplete = 'off' }) {
   const [revealed, setRevealed] = React.useState(false)
   const canToggle = Boolean(value)
   return (
@@ -26,11 +27,17 @@ function CloudSecretInput({ value, placeholder, onChange, disabled, inputRef, mi
         type={revealed && canToggle ? 'text' : 'password'}
         autoComplete={autoComplete}
         spellCheck={false}
-        minLength={minLength}
         value={value}
         placeholder={placeholder}
         disabled={disabled}
         onChange={onChange}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            e.stopPropagation()
+            onEnter?.()
+          }
+        }}
       />
       {canToggle ? (
         <button
@@ -257,24 +264,25 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
     refreshWorkspace: refresh,
     onWorkspaceRestored: () => onWorkspaceRestoredRef.current?.(),
     onSyncStateChange: (nextCheck, syncRes) => {
-      if (syncRes !== undefined) {
-        setState({ cloudSyncResult: syncRes, cloudBanner: null })
-        setConflictsDismissed(false)
-        return
-      }
-      if (!nextCheck) {
+      if (nextCheck === null && syncRes === null) {
         setState({ cloudBanner: null, cloudStatus: null, cloudSyncResult: null })
         return
       }
-      const needsBanner = Boolean(
-        nextCheck.hasPendingJournal
-        || (!nextCheck.offline && !nextCheck.permissionRequired && (nextCheck.hasUpdate || nextCheck.needsFirstSync || nextCheck.hasSecretsUpdate)),
-      )
-      setState({
-        cloudStatus: nextCheck,
-        cloudBanner: needsBanner ? nextCheck : null,
-        ...(needsBanner ? { cloudBannerDismissed: false } : {}),
-      })
+      const patch = {}
+      if (syncRes !== undefined) {
+        patch.cloudSyncResult = syncRes
+        setConflictsDismissed(false)
+      }
+      if (nextCheck) {
+        const needsBanner = Boolean(
+          nextCheck.hasPendingJournal
+          || (!nextCheck.offline && !nextCheck.permissionRequired && (nextCheck.hasUpdate || nextCheck.needsFirstSync || nextCheck.hasSecretsUpdate)),
+        )
+        patch.cloudStatus = nextCheck
+        patch.cloudBanner = needsBanner ? nextCheck : null
+        if (needsBanner) patch.cloudBannerDismissed = false
+      }
+      if (Object.keys(patch).length > 0) setState(patch)
     },
     toast,
     isMounted: () => mountedRef.current,
@@ -345,7 +353,10 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
       if (err?.code === 'MISSING_REMOTE_BLOB') {
         setMissingBlobError({ message: err.message, affectedPaths: err.affectedPaths || [] })
       } else if (err?.code === 'HOST_PERMISSION_REQUIRED') {
-        setPermPrompt({ origin: err.origin, retry: () => controller.runSync({ config }) })
+        setPermPrompt({
+          origin: err.origin,
+          retry: resolveBannerPermissionRetry(cloudPendingAction.actionKind, { controller, config }),
+        })
       }
       setState({ cloudPendingAction: null })
     }
@@ -764,10 +775,10 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
                         inputRef={passphraseRef}
                         value={passphrase}
                         disabled={Boolean(busy)}
-                        minLength={8}
                         autoComplete="new-password"
                         placeholder="输入至少 8 位同步口令（仅驻留内存，关闭页面即清除）"
                         onChange={e => setPassphrase(e.target.value)}
+                        onEnter={() => void controller.syncSecrets({ passphrase, config })}
                       />
                     </div>
 
@@ -806,7 +817,6 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
                         <CloudSecretInput
                           value={newPassphrase}
                           disabled={Boolean(busy)}
-                          minLength={8}
                           autoComplete="new-password"
                           placeholder="输入新的同步口令（至少 8 位）"
                           onChange={e => setNewPassphrase(e.target.value)}
@@ -881,7 +891,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
                       const deviceInfo = snap.deviceName && snap.deviceName !== hostLabel && snap.deviceName !== snap.host
                         ? `${hostLabel} · ${snap.deviceName}`
                         : hostLabel
-                      const isRestoringThis = busy === `restore:${snap.key}`
+                      const isRestoringThis = busy === `restore:${snap.key}` || busy === `inspect:${snap.key}`
                       const isDeletingThis = busy === `delete:${snap.key}`
                       return (
                         <div key={snap.key} className="ws-cloud-snap-row" role="listitem">
@@ -967,11 +977,7 @@ export function CloudSyncCard({ onWorkspaceRestored } = {}) {
         busy={busy === 'sync' || busy === 'recover'}
         onCancel={() => setFirstSyncPrompt(null)}
         onConfirm={strategy => {
-          if (firstSyncPrompt?.fromRecover) {
-            void controller.recoverJournal({ config, firstSyncStrategy: strategy })
-          } else {
-            void controller.runSync({ config, firstSyncStrategy: strategy })
-          }
+          void controller.runSync({ config, firstSyncStrategy: strategy })
         }}
       />
 

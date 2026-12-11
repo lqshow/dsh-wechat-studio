@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { buildTransportError } from '../antigravity/rewrite.mjs'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import { createProviderStore } from '../chrome/providers.js'
 import { hasOriginPermission, originPatternFor, requestOriginPermission } from '../chrome/permissions.js'
@@ -12,6 +13,7 @@ import {
   describeCloudBanner,
   executeCloudBannerAction,
   formFromConfig,
+  resolveBannerPermissionRetry,
 } from '../client/cloud-sync-model.js'
 import { createArticle } from '../src/article.js'
 import { CLOUD_ERROR_CODES, CloudError, createMemoryBackend } from '../src/cloud-backend.js'
@@ -796,4 +798,222 @@ test('cloud-api & client cloud-sync modules have zero node: or localStorage pass
   })
   await inactiveCtrl.restoreSnapshot({ key: 'snapshots/a.zip', bytes: 10 }, { config: { backendKind: 'r2', sync: { baseRevision: null } }, syncStatus: null })
   assert.equal(seenInactiveDefault, false)
+})
+
+test('Fix Round 1 regressions: restore busy unlock + syncStatus reset, recover->needsFirstSync->runSync, Chrome authorizeAndRetry across all M2 ops + banner, Antigravity affectedPaths, no minLength on passphrase', async () => {
+  // 1. Antigravity buildTransportError preserves affectedPaths, and CloudSyncCard omits native minLength on passphrase inputs
+  const agyErr = buildTransportError(
+    { error: '缺失对象', code: 'MISSING_REMOTE_BLOB', affectedPaths: ['articles/a1/article.json', 'images/x.png'] },
+    404,
+  )
+  assert.equal(agyErr.status, 404)
+  assert.equal(agyErr.code, 'MISSING_REMOTE_BLOB')
+  assert.deepEqual(agyErr.affectedPaths, ['articles/a1/article.json', 'images/x.png'])
+  const cardSrc = readFileSync(new URL('../client/cloud-sync-card.jsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(cardSrc, /\bminLength\b/)
+
+  // 2. Shared strict Chrome user-gesture mock setup
+  const vfs = createVfs({ channel: null, backend: createMemoryIdbBackend() })
+  await vfs.init()
+  await vfs.writeFile('/workspace/index.json', JSON.stringify({ format: 2, order: ['a1'], currentId: 'a1' }))
+  await vfs.mkdir('/workspace/articles/a1', { recursive: true })
+  await vfs.writeFile('/workspace/articles/a1/article.json', JSON.stringify(createArticle({ id: 'a1', markdown: '# Fix1\n\n本地正文。' })))
+
+  const mem = createMemoryBackend('mem:fix-round-1')
+  const grantedOrigins = new Set()
+  let gestureActive = false
+  let requestCalls = 0
+  let grantNextRequest = true
+  const permsApi = {
+    async contains({ origins }) { return origins.every(o => grantedOrigins.has(o)) },
+    request({ origins }) {
+      requestCalls += 1
+      if (!gestureActive) return Promise.reject(new Error('must be inside user gesture'))
+      if (grantNextRequest) {
+        for (const o of origins) grantedOrigins.add(o)
+        return Promise.resolve(true)
+      }
+      return Promise.resolve(false)
+    },
+  }
+  const bridge = {
+    requestHostPermission(target) {
+      const origins = [].concat(target).map(t => (/\/\*$/.test(t) ? t : originPatternFor(t))).filter(Boolean)
+      return origins.length ? permsApi.request({ origins }) : Promise.resolve(true)
+    },
+  }
+  const cloudApi = createCloudApi({
+    vfs,
+    readSettings: async () => ({ r2: {} }),
+    host: 'chrome',
+    version: '0.4.10',
+    createCloudBackend: () => mem,
+    ensurePermission: async (accountId, { interactive = false } = {}) => {
+      const url = `https://${accountId}.r2.cloudflarestorage.com/`
+      const origin = originPatternFor(url)
+      if (await hasOriginPermission(url, permsApi)) return true
+      if (interactive) {
+        let granted = false
+        try { granted = await requestOriginPermission(url, permsApi) } catch { granted = false }
+        if (granted) return true
+      }
+      throw Object.assign(new Error(`需要授权访问 ${origin}`), { code: 'HOST_PERMISSION_REQUIRED', origin, status: 403 })
+    },
+  })
+  const runInClickGesture = fn => {
+    gestureActive = true
+    try { return fn() } finally { gestureActive = false }
+  }
+
+  let currentConfig = await runInClickGesture(() => cloudApi.saveConfig({
+    backendKind: 'r2',
+    encryptSecrets: true,
+    r2: { accountId: 'accfix1', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'fix1-b', privateConfirmed: true },
+  }))
+
+  const busyHistory = []
+  let currentBusy = null
+  let syncStatus = null
+  let firstSyncPrompt = null
+  let syncResult = null
+  let permPrompt = null
+  const stateChanges = []
+
+  const controller = createCloudSyncController({
+    cloudApi,
+    bridge,
+    hostKind: 'chrome',
+    confirmAction: async () => true,
+    promptRestoreConfirm: async () => {
+      // Critical #1: busy MUST be null while modal awaits user confirmation!
+      assert.equal(currentBusy, null, 'busy must be cleared while restore confirmation modal is open')
+      return { confirmed: true, publishLatest: false }
+    },
+    onSyncStateChange: (nextCheck, syncRes) => stateChanges.push({ nextCheck, syncRes }),
+    setBusy: b => {
+      currentBusy = b
+      busyHistory.push(b)
+    },
+    setConfig: c => { currentConfig = c },
+    setSyncStatus: next => {
+      syncStatus = typeof next === 'function' ? next(syncStatus) : next
+    },
+    setFirstSyncPrompt: p => { firstSyncPrompt = p },
+    setSyncResult: r => { syncResult = r },
+    setPermPrompt: fn => { permPrompt = typeof fn === 'function' ? fn(permPrompt) : fn },
+  })
+
+  // Initial sync + secrets sync + snapshot creation
+  grantNextRequest = true
+  await runInClickGesture(() => controller.runSync({ config: currentConfig }))
+  await runInClickGesture(() => controller.syncSecrets({ passphrase: 'fix1-passphrase-abc', config: currentConfig }))
+  const createdSnap = await runInClickGesture(() => controller.createSnapshot({ config: currentConfig }))
+  assert.equal(syncStatus.lastSecretsRevision, 1)
+  assert.ok(syncStatus.lastSecretsGenerationId)
+
+  // Critical #1 & Important #6: restoreSnapshot with publishLatest: false unlocks modal (busy=null during prompt, 'restore:...' after),
+  // AND resets lastSecretsRevision / lastSecretsGenerationId / localBaseRevision + fires onSyncStateChange
+  busyHistory.length = 0
+  stateChanges.length = 0
+  const okRestore = await runInClickGesture(() => controller.restoreSnapshot(createdSnap.snapshot, {
+    config: currentConfig,
+    syncStatus,
+  }))
+  assert.equal(okRestore, true)
+  const inspectIdx = busyHistory.indexOf(`inspect:${createdSnap.snapshot.key}`)
+  const nullIdx = busyHistory.indexOf(null)
+  const restoreIdx = busyHistory.indexOf(`restore:${createdSnap.snapshot.key}`)
+  assert.ok(inspectIdx >= 0 && nullIdx > inspectIdx && restoreIdx > nullIdx, `unexpected busy transitions: ${JSON.stringify(busyHistory)}`)
+  assert.equal(syncStatus.localBaseRevision, null)
+  assert.equal(syncStatus.baseRevision, null)
+  assert.equal(syncStatus.lastSecretsRevision, 0)
+  assert.equal(syncStatus.lastSecretsGenerationId, null)
+  assert.equal(syncStatus.needsFirstSync, true)
+  assert.equal(stateChanges.at(-1).nextCheck.lastSecretsRevision, 0)
+  assert.equal(stateChanges.at(-1).syncRes, null)
+
+  // Critical #3: recoverJournal returning needsFirstSync sets firstSyncPrompt without blocking follow-up runSync
+  // Write a mismatched-identity journal while remote has rev 1 and local has files
+  await vfs.writeFile('/workspace/.sync-journal.json', JSON.stringify({
+    backendIdentity: 'r2:old:bucket:prefix',
+    remoteCommit: false,
+    targetRevision: 1,
+    targetManifest: {},
+    preApplyLocalHashes: {},
+    stage: 'applying_local',
+  }))
+  const recOut = await runInClickGesture(() => controller.recoverJournal({ config: currentConfig }))
+  assert.equal(recOut?.needsFirstSync, true)
+  assert.equal(firstSyncPrompt?.needsFirstSync, true)
+  assert.equal(firstSyncPrompt?.fromRecover, undefined)
+  // Follow-up strategy selection executes runSync (not a no-op recoverJournal)
+  await vfs.writeFile('/workspace/articles/a1/article.json', JSON.stringify(createArticle({ id: 'a1', markdown: '# Fix1\n\n本地新修改。' })))
+  const applied = await runInClickGesture(() => controller.runSync({ config: currentConfig, firstSyncStrategy: 'merge' }))
+  assert.equal(applied?.status, 'synced')
+  assert.equal(applied?.needsFirstSync, false)
+  assert.equal(firstSyncPrompt, null)
+
+  // Critical #2 & Important #7: authorizeAndRetry succeeds in 1 request call (no infinite loop) across ALL M2 operations + banner pending action
+  const m2Ops = [
+    ['runSync', () => controller.runSync({ config: currentConfig })],
+    ['recoverJournal', async () => {
+      await vfs.writeFile('/workspace/.sync-journal.json', JSON.stringify({
+        backendIdentity: mem.identity,
+        remoteCommit: false,
+        targetRevision: applied.revision,
+        targetManifestHash: await canonicalManifestHash(JSON.parse(dec((await mem.get('sync/manifest.json')).bytes))),
+        targetManifest: JSON.parse(dec((await mem.get('sync/manifest.json')).bytes)),
+        preApplyLocalHashes: {},
+        stage: 'applying_local',
+      }))
+      return controller.recoverJournal({ config: currentConfig })
+    }],
+    ['runGc', () => controller.runGc({ config: currentConfig })],
+    ['repairBlobs', () => controller.repairBlobs({ config: currentConfig })],
+    ['syncSecrets', () => controller.syncSecrets({ passphrase: 'fix1-passphrase-abc', config: currentConfig })],
+    ['resetSecrets', () => controller.resetSecrets({ newPassphrase: 'fix1-newpass-xyz', config: currentConfig })],
+  ]
+
+  for (const [label, op] of m2Ops) {
+    grantedOrigins.clear()
+    grantNextRequest = false
+    requestCalls = 0
+    await runInClickGesture(op)
+    assert.equal(permPrompt?.origin, 'https://accfix1.r2.cloudflarestorage.com/*', `${label} must trigger permPrompt`)
+
+    grantNextRequest = true
+    requestCalls = 0
+    const retried = await runInClickGesture(() => controller.authorizeAndRetry(permPrompt))
+    assert.equal(retried, true, `${label} retry must succeed`)
+    assert.equal(requestCalls, 1, `${label} authorizeAndRetry must call permissions.request exactly once`)
+    assert.equal(permPrompt, null, `${label} retry must clear permPrompt`)
+  }
+
+  // Top-banner permission retry path (`cloudPendingAction` for both 'update' and 'journal')
+  for (const [actionKind, banner] of [
+    ['update', { hasUpdate: true, localBaseRevision: 1, remoteRevision: 2 }],
+    ['journal', { hasPendingJournal: true }],
+  ]) {
+    grantedOrigins.clear()
+    grantNextRequest = false
+    let capturedNeedsSettings = null
+    await runInClickGesture(() => executeCloudBannerAction({
+      banner,
+      cloudApi,
+      onNeedsSettings: opts => { capturedNeedsSettings = opts },
+    }))
+    assert.equal(capturedNeedsSettings?.error?.code, 'HOST_PERMISSION_REQUIRED')
+    assert.equal(capturedNeedsSettings?.actionKind, actionKind)
+
+    const bannerPermPrompt = {
+      origin: capturedNeedsSettings.error.origin,
+      retry: resolveBannerPermissionRetry(capturedNeedsSettings.actionKind, { controller, config: currentConfig }),
+    }
+    grantNextRequest = true
+    requestCalls = 0
+    const bannerRetried = await runInClickGesture(() => controller.authorizeAndRetry(bannerPermPrompt))
+    assert.equal(bannerRetried, true, `banner ${actionKind} retry must succeed`)
+    assert.equal(requestCalls, 1, `banner ${actionKind} retry must call permissions.request once without looping`)
+    assert.equal(permPrompt, null, `banner ${actionKind} retry must not re-set permPrompt`)
+  }
 })
