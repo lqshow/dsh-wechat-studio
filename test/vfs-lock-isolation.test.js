@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
@@ -16,6 +16,7 @@ import {
   stripSecrets,
 } from '../src/backup.js'
 import { createDiskVfs } from '../src/backup-disk.js'
+import { withFileLock } from '../src/store.js'
 
 test('isHostLocal matches .DS_Store, nested .DS_Store, and .sync-* but not ..DS_Store', () => {
   assert.equal(isHostLocal('.DS_Store'), true)
@@ -162,3 +163,63 @@ test('Disk createDiskVfs passes diskVfs to withLock and preserves .sync-* on res
   assert.equal(await readFile(join(dstRoot, '.sync-staging', 'tmp'), 'utf8'), 'keep')
   assert.equal(await readFile(join(dstRoot, 'index.json'), 'utf8'), '{"format":2,"order":["a1"]}')
 })
+
+test('Final Fix Wave (2): diskVfs withLock(workspace-write / sync-config) enforces cross-process locks, atomic JSON writes, and zero self-deadlock', async () => {
+  const freshBase = await mkdtemp(join(tmpdir(), 'ws-disk-lock-'))
+  const freshRoot = join(freshBase, 'nested-root')
+  const diskVfs = createDiskVfs(freshRoot)
+
+  // 1. workspace-write creates root if missing, holds .sync-workspace.lock, and allows replaceTree (.store.lock) without self-deadlock
+  let releaseWsLock
+  let wsLockEntered
+  const wsEntered = new Promise(r => { wsLockEntered = r })
+  const wsTask = diskVfs.withLock('workspace-write', async txVfs => {
+    assert.equal(txVfs, diskVfs)
+    wsLockEntered()
+    await new Promise(r => { releaseWsLock = r })
+    await txVfs.mkdir('/workspace/.restore-staging', { recursive: true })
+    await txVfs.writeFile('/workspace/.restore-staging/index.json', '{"format":2,"order":["restored"]}')
+    await txVfs.replaceTree('/workspace/.restore-staging', '/workspace')
+  })
+  await wsEntered
+  let externalWsEntered = false
+  const externalWsLock = withFileLock(join(freshRoot, '.sync-workspace.lock'), async () => {
+    externalWsEntered = true
+  })
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(externalWsEntered, false, '.sync-workspace.lock must block competing cross-process lock holders')
+  releaseWsLock()
+  await Promise.all([wsTask, externalWsLock])
+  assert.equal(externalWsEntered, true)
+  assert.equal(await readFile(join(freshRoot, 'index.json'), 'utf8'), '{"format":2,"order":["restored"]}')
+
+  // 2. sync-config holds .sync-config.json.lock and passes unlocked txVfs so writing .sync-config.json inside lock never self-deadlocks
+  let releaseCfgLock
+  let cfgLockEntered
+  const cfgEntered = new Promise(r => { cfgLockEntered = r })
+  const cfgTask = diskVfs.withLock('sync-config', async txVfs => {
+    assert.notEqual(txVfs, diskVfs)
+    cfgLockEntered()
+    await new Promise(r => { releaseCfgLock = r })
+    await txVfs.writeFile('/workspace/.sync-config.json', '{"backendKind":"r2"}')
+  })
+  await cfgEntered
+  let externalCfgEntered = false
+  const externalCfgLock = withFileLock(join(freshRoot, '.sync-config.json.lock'), async () => {
+    externalCfgEntered = true
+  })
+  await new Promise(r => setTimeout(r, 40))
+  assert.equal(externalCfgEntered, false, '.sync-config.json.lock must block competing config writers')
+  releaseCfgLock()
+  await Promise.all([cfgTask, externalCfgLock])
+  assert.equal(externalCfgEntered, true)
+  assert.equal(await readFile(join(freshRoot, '.sync-config.json'), 'utf8'), '{"backendKind":"r2"}')
+
+  // 3. writeFile on workspace JSON files uses atomic temp+rename (inode changes, zero ENOENT/corrupt gap)
+  const idxPath = join(freshRoot, 'index.json')
+  const stBefore = await stat(idxPath)
+  await diskVfs.writeFile('/workspace/index.json', '{"format":2,"order":["restored"]}')
+  const stAfter = await stat(idxPath)
+  assert.notEqual(stAfter.ino, stBefore.ino, 'atomic replace must create a new inode')
+})
+

@@ -719,6 +719,15 @@ async function applyLocalFileWritesAndDeletes({
       await onStage?.('mid_applying_local', { applied: i + 1, total: ops.length, txVfs })
     }
   }
+  // Sibling desktop Store instances cache on fileSig(index.json); rewrite index.json if article files mutated without updating index.json.
+  const touchedArticle = ops.some(op => op.path.startsWith('articles/'))
+  const wroteIndex = ops.some(op => op.path === 'index.json' && op.type !== 'delete')
+  if (touchedArticle && !wroteIndex) {
+    const existingIndex = await readOptionalFile(txVfs, `${WS}/index.json`)
+    if (existingIndex !== null) {
+      await writeVfsBytes(txVfs, `${WS}/index.json`, existingIndex)
+    }
+  }
   if (ops.length === 0) {
     await onStage?.('mid_applying_local', { applied: 0, total: 0, txVfs })
   }
@@ -1216,8 +1225,9 @@ async function executeSyncRound({
       ? await computeProviderHashMap(nextProviders)
       : (syncState?.baseProviders ?? {})
 
+    const latestState = (await readSyncState(txVfs).catch(() => null)) ?? syncState
     await writeSyncState(txVfs, {
-      ...(syncState || {}),
+      ...(latestState || {}),
       deviceId,
       deviceName,
       backendKind: backend.kind,
@@ -1534,6 +1544,9 @@ export async function recoverSyncJournal({
       refuseIfBusy(isBusy)
       const { snapshot: lNow } = await scanWorkspace(txVfs)
 
+      let touchedArticle = false
+      let wroteIndex = false
+
       // Apply or preserve files one-by-one from .sync-staging/blobs/ based on preApplyLocalHashes vs targetManifest vs L_now
       for (const [rel, tMeta] of Object.entries(targetManifest.files)) {
         const lMeta = lNow[rel] ?? null
@@ -1564,6 +1577,8 @@ export async function recoverSyncJournal({
         if ((lMeta?.sha256 ?? null) === (preMeta?.sha256 ?? null)) {
           const bytes = await readStagedBlobVerified(txVfs, tMeta.sha256, rel)
           await writeVfsBytes(txVfs, `${WS}/${rel}`, bytes)
+          if (rel === 'index.json') wroteIndex = true
+          if (rel.startsWith('articles/')) touchedArticle = true
         } else {
           hasPostCrashEdits = true
         }
@@ -1578,8 +1593,21 @@ export async function recoverSyncJournal({
           const absPath = `${WS}/${rel}`
           await txVfs.rm(absPath, { force: true })
           await cleanupEmptyParents(txVfs, absPath)
+          if (rel.startsWith('articles/')) touchedArticle = true
         } else {
           hasPostCrashEdits = true
+        }
+      }
+
+      const articleMutatedInJournal = Object.entries(targetManifest.files).some(([rel, tMeta]) => (
+        rel.startsWith('articles/') && preApply[rel]?.sha256 !== tMeta.sha256
+      )) || Object.keys(preApply).some(rel => (
+        rel.startsWith('articles/') && !Object.hasOwn(targetManifest.files, rel)
+      ))
+      if ((touchedArticle || articleMutatedInJournal) && !wroteIndex) {
+        const existingIndex = await readOptionalFile(txVfs, `${WS}/index.json`)
+        if (existingIndex !== null) {
+          await writeVfsBytes(txVfs, `${WS}/index.json`, existingIndex)
         }
       }
 
@@ -1637,8 +1665,9 @@ export async function recoverSyncJournal({
         providersList: targetProvidersList ?? [],
       })
 
+      const latestState = (await readSyncState(txVfs).catch(() => null)) ?? syncState
       await writeSyncState(txVfs, {
-        ...(syncState || {}),
+        ...(latestState || {}),
         deviceId: deviceMeta.deviceId,
         deviceName: deviceMeta.deviceName,
         backendKind: backend.kind,

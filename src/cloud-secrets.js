@@ -162,11 +162,11 @@ function isSafeSegment(seg) {
   return typeof seg === 'string' && seg.length > 0 && !UNSAFE_SEGMENTS.has(seg)
 }
 
-function resolveSecretPath(dotKey) {
+export function resolveSecretPath(dotKey) {
   if (typeof dotKey !== 'string' || !dotKey) return null
   if (FIXED_SECRET_PATHS.has(dotKey)) return FIXED_SECRET_PATHS.get(dotKey)
   const parts = dotKey.split('.')
-  if (parts.length === 3 && parts[0] === 'image' && parts[2] === 'key' && isSafeSegment(parts[1])) {
+  if (parts.length === 3 && parts[0] === 'image' && parts[1] !== 'provider' && parts[2] === 'key' && isSafeSegment(parts[1])) {
     return parts
   }
   return null

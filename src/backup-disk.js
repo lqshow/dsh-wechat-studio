@@ -7,6 +7,7 @@ import { withFileLock } from './store.js'
 
 const WS = '/workspace'
 const SYNC_CONFIG_VFS_PATH = `${WS}/.sync-config.json`
+const WORKSPACE_LOCK_OPTIONS = { timeoutMs: 30_000, staleMs: 35_000 }
 const SYNC_CONFIG_LOCK_OPTIONS = { timeoutMs: 30_000, staleMs: 35_000 }
 const STAGING = '.restore-staging'
 // Stays in place across a swap: per-machine state (see isHostLocal in backup.js) and lock files other processes hold.
@@ -26,24 +27,48 @@ export function createDiskVfs(root) {
     }
     return out
   }
-  let queue = Promise.resolve()
+  const queues = new Map()
+  const serializeInProcess = (key, fn) => {
+    const prev = queues.get(key) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    const tail = run.catch(() => {}).then(() => {
+      if (queues.get(key) === tail) queues.delete(key)
+    })
+    queues.set(key, tail)
+    return run
+  }
+  const writeFileDirect = (p, data) => {
+    const target = real(p)
+    if (p === SYNC_CONFIG_VFS_PATH || p.endsWith('.json')) {
+      return writeFileAtomicReplace(target, data, { mode: 0o600 })
+    }
+    return writeFile(target, data)
+  }
+  let configTxVfs
   const diskVfs = {
     listFiles: dir => walk(dir, []),
     readFile: p => readFile(real(p)),
     writeFile: (p, data) => {
       if (p === SYNC_CONFIG_VFS_PATH) {
-        const target = real(p)
-        return withFileLock(`${target}.lock`, () => writeFileAtomicReplace(target, data, { mode: 0o600 }), SYNC_CONFIG_LOCK_OPTIONS)
+        return diskVfs.withLock('sync-config', txVfs => txVfs.writeFile(p, data))
       }
-      return writeFile(real(p), data)
+      return writeFileDirect(p, data)
     },
     mkdir: (p, opts) => mkdir(real(p), opts),
     rm: (p, opts) => rm(real(p), opts),
-    // One restore at a time in this process; cross-process safety is the store lock taken around the swap.
-    withLock(_key, fn) {
-      const next = queue.then(() => fn(diskVfs), () => fn(diskVfs))
-      queue = next.catch(() => {})
-      return next
+    // Serialize in-process per lock key, and enforce cross-process file locks for workspace-write and sync-config.
+    withLock(key, fn) {
+      return serializeInProcess(key, async () => {
+        if (key === 'workspace-write') {
+          await mkdir(root, { recursive: true })
+          return withFileLock(join(root, '.sync-workspace.lock'), () => fn(diskVfs), WORKSPACE_LOCK_OPTIONS)
+        }
+        if (key === 'sync-config') {
+          await mkdir(root, { recursive: true })
+          return withFileLock(join(root, '.sync-config.json.lock'), () => fn(configTxVfs), SYNC_CONFIG_LOCK_OPTIONS)
+        }
+        return fn(diskVfs)
+      })
     },
     // Swap '<root>/.restore-staging' in for the workspace with renames only, under the store lock.
     // Any failure moves everything back; a leftover .restore-old-* dir is never exported or touched again.
@@ -76,5 +101,6 @@ export function createDiskVfs(root) {
     },
     notifyChange() {},
   }
+  configTxVfs = { ...diskVfs, writeFile: writeFileDirect }
   return diskVfs
 }

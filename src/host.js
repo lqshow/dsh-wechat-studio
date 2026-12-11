@@ -1313,17 +1313,9 @@ export async function route(deps, req, res) {
             rootFolderName,
             fetchImpl: cloudFetch,
             onSuccess: async authData => {
-              const latestExisting = await readSyncConfig(diskVfs).catch(() => null)
-              const sameAccount = Boolean(
-                authData.accountSub
-                && latestExisting?.gdrive?.accountSub
-                && authData.accountSub === latestExisting.gdrive.accountSub,
-              )
               await cloudApi.saveConfig({
                 backendKind: 'gdrive',
-                encryptSecrets: body?.encryptSecrets !== undefined
-                  ? Boolean(body.encryptSecrets)
-                  : Boolean(latestExisting?.encryptSecrets),
+                ...(body?.encryptSecrets !== undefined ? { encryptSecrets: Boolean(body.encryptSecrets) } : {}),
                 gdrive: {
                   mode: resolved.mode,
                   customClientId: resolved.mode === 'custom' ? resolved.clientId : '',
@@ -1332,7 +1324,7 @@ export async function route(deps, req, res) {
                   accountSub: authData.accountSub,
                   rootFolderId: authData.rootFolderId,
                   rootFolderName: authData.rootFolderName || rootFolderName,
-                  refreshToken: authData.refreshToken || (sameAccount ? latestExisting?.gdrive?.refreshToken || '' : ''),
+                  ...(authData.refreshToken ? { refreshToken: authData.refreshToken } : {}),
                   accessToken: authData.accessToken,
                   accessTokenExpiresAt: authData.accessTokenExpiresAt,
                 },

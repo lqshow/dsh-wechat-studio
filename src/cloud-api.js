@@ -124,6 +124,7 @@ function resolveNextConfig(payload, { existing, settings, forTest = false } = {}
     return existing
   }
   const backendKind = body.backendKind !== undefined ? (body.backendKind ?? null) : (existing?.backendKind ?? null)
+  const encryptSecrets = Boolean(body.encryptSecrets ?? existing?.encryptSecrets ?? false)
   if (backendKind === 'gdrive') {
     const inGd = body.gdrive && typeof body.gdrive === 'object' ? body.gdrive : {}
     const prevGd = existing?.gdrive ?? {}
@@ -143,15 +144,20 @@ function resolveNextConfig(payload, { existing, settings, forTest = false } = {}
     const rootFolderName = typeof inGd.rootFolderName === 'string' && inGd.rootFolderName.trim()
       ? inGd.rootFolderName.trim()
       : (prevGd.rootFolderName || 'WeChat Studio Sync')
-    const refreshToken = typeof inGd.refreshToken === 'string' ? inGd.refreshToken.trim() : String(prevGd.refreshToken ?? '').trim()
-    const accessToken = typeof inGd.accessToken === 'string' ? inGd.accessToken.trim() : String(prevGd.accessToken ?? '').trim()
+    const sameAccount = !prevGd.accountSub || prevGd.accountSub === accountSub
+    const refreshToken = typeof inGd.refreshToken === 'string'
+      ? inGd.refreshToken.trim()
+      : (sameAccount ? String(prevGd.refreshToken ?? '').trim() : '')
+    const accessToken = typeof inGd.accessToken === 'string'
+      ? inGd.accessToken.trim()
+      : (sameAccount ? String(prevGd.accessToken ?? '').trim() : '')
     const accessTokenExpiresAt = inGd.accessTokenExpiresAt !== undefined
       ? (Number(inGd.accessTokenExpiresAt) || 0)
-      : (Number(prevGd.accessTokenExpiresAt) || 0)
+      : (sameAccount ? (Number(prevGd.accessTokenExpiresAt) || 0) : 0)
     return {
       ...(existing?.r2 ? { r2: existing.r2 } : {}),
       backendKind: 'gdrive',
-      encryptSecrets: body.encryptSecrets !== undefined ? Boolean(body.encryptSecrets) : Boolean(existing?.encryptSecrets),
+      encryptSecrets,
       gdrive: {
         mode,
         customClientId: mode === 'custom' ? customClientId : '',
@@ -168,9 +174,10 @@ function resolveNextConfig(payload, { existing, settings, forTest = false } = {}
   }
   if (backendKind === null) {
     return {
+      ...(existing?.r2 ? { r2: existing.r2 } : {}),
       ...(existing?.gdrive ? { gdrive: existing.gdrive } : {}),
       backendKind: null,
-      encryptSecrets: Boolean(body.encryptSecrets),
+      encryptSecrets,
     }
   }
   if (backendKind !== 'r2') {
@@ -211,8 +218,9 @@ function resolveNextConfig(payload, { existing, settings, forTest = false } = {}
   const privateConfirmed = inR2.privateConfirmed !== undefined ? inR2.privateConfirmed === true : Boolean(prevR2.privateConfirmed)
 
   return {
+    ...(existing?.gdrive ? { gdrive: existing.gdrive } : {}),
     backendKind: 'r2',
-    encryptSecrets: body.encryptSecrets !== undefined ? Boolean(body.encryptSecrets) : Boolean(existing?.encryptSecrets),
+    encryptSecrets,
     r2: {
       accountId,
       accessKeyId,
@@ -379,19 +387,30 @@ export function createCloudApi({
     },
 
     async saveConfig(payload) {
-      const { config: existing, settings } = await loadConfigAndSettings()
-      const nextConfig = resolveNextConfig(payload, { existing, settings, forTest: false })
-      const saved = await writeSyncConfig(vfs, nextConfig, { imageR2Bucket: settings?.r2?.bucket })
+      const { saved, settings } = await vfs.withLock('sync-config', async (txVfs = vfs) => {
+        const [existing, currentSettings] = await Promise.all([
+          readSyncConfig(txVfs),
+          Promise.resolve(readSettings()).catch(() => ({})),
+        ])
+        const nextConfig = resolveNextConfig(payload, { existing, settings: currentSettings, forTest: false })
+        const nextSaved = await writeSyncConfig(txVfs, nextConfig, { imageR2Bucket: currentSettings?.r2?.bucket })
+        return { saved: nextSaved, settings: currentSettings }
+      })
 
       const nextIdentity = computeConfigIdentity(saved)
-      let syncState = null
+      let initialSyncState = null
       try {
-        syncState = await readSyncState(vfs)
+        initialSyncState = await readSyncState(vfs)
       } catch {
-        syncState = null
+        initialSyncState = null
       }
-      if (syncState && syncState.backendIdentity && syncState.backendIdentity !== nextIdentity) {
-        await resetSyncBase(vfs, syncState, nextIdentity)
+      if (initialSyncState && initialSyncState.backendIdentity && initialSyncState.backendIdentity !== nextIdentity) {
+        await vfs.withLock('workspace-write', async (txVfs = vfs) => {
+          const syncState = await readSyncState(txVfs).catch(() => null)
+          if (syncState && syncState.backendIdentity && syncState.backendIdentity !== nextIdentity) {
+            await resetSyncBase(txVfs, syncState, nextIdentity)
+          }
+        })
       }
 
       if (saved.backendKind === 'r2' && saved.r2?.accountId && typeof ensurePermission === 'function') {
@@ -410,33 +429,40 @@ export function createCloudApi({
       const result = await onConnectGDrive(payload, { existing, settings, vfs, fetchImpl })
       return api.saveConfig({
         backendKind: 'gdrive',
-        encryptSecrets: payload?.encryptSecrets !== undefined ? Boolean(payload.encryptSecrets) : Boolean(existing?.encryptSecrets),
+        ...(payload?.encryptSecrets !== undefined ? { encryptSecrets: Boolean(payload.encryptSecrets) } : {}),
         gdrive: result?.gdrive ?? result,
       })
     },
 
     async disconnectGDrive() {
-      const { config: existing, settings } = await loadConfigAndSettings()
-      await onDisconnectGDrive?.(existing)
-      const prevGd = existing?.gdrive ?? {}
-      const next = {
-        ...(existing?.r2 ? { r2: existing.r2 } : {}),
-        backendKind: null,
-        encryptSecrets: Boolean(existing?.encryptSecrets),
-        gdrive: {
-          mode: prevGd.mode === 'custom' ? 'custom' : 'official',
-          customClientId: String(prevGd.customClientId ?? ''),
-          customClientSecret: String(prevGd.customClientSecret ?? ''),
-          accountEmail: '',
-          accountSub: '',
-          rootFolderId: '',
-          rootFolderName: String(prevGd.rootFolderName || 'WeChat Studio Sync'),
-          refreshToken: '',
-          accessToken: '',
-          accessTokenExpiresAt: 0,
-        },
-      }
-      const saved = await writeSyncConfig(vfs, next, { imageR2Bucket: settings?.r2?.bucket })
+      const preExisting = await readSyncConfig(vfs).catch(() => null)
+      await onDisconnectGDrive?.(preExisting)
+      const { saved, settings } = await vfs.withLock('sync-config', async (txVfs = vfs) => {
+        const [existing, currentSettings] = await Promise.all([
+          readSyncConfig(txVfs),
+          Promise.resolve(readSettings()).catch(() => ({})),
+        ])
+        const prevGd = existing?.gdrive ?? {}
+        const next = {
+          ...(existing?.r2 ? { r2: existing.r2 } : {}),
+          backendKind: null,
+          encryptSecrets: Boolean(existing?.encryptSecrets),
+          gdrive: {
+            mode: prevGd.mode === 'custom' ? 'custom' : 'official',
+            customClientId: String(prevGd.customClientId ?? ''),
+            customClientSecret: String(prevGd.customClientSecret ?? ''),
+            accountEmail: '',
+            accountSub: '',
+            rootFolderId: '',
+            rootFolderName: String(prevGd.rootFolderName || 'WeChat Studio Sync'),
+            refreshToken: '',
+            accessToken: '',
+            accessTokenExpiresAt: 0,
+          },
+        }
+        const nextSaved = await writeSyncConfig(txVfs, next, { imageR2Bucket: currentSettings?.r2?.bucket })
+        return { saved: nextSaved, settings: currentSettings }
+      })
       const sync = await loadSyncMeta()
       return { ...toPublicCloudConfig(saved, settings, { host }), sync }
     },
@@ -651,6 +677,12 @@ export function createCloudApi({
       const config = await readSyncConfig(vfs)
       const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
       const out = await restoreCloudSnapshot({ vfs, backend, key, providerStore, isBusy })
+      await vfs.withLock('workspace-write', async (txVfs = vfs) => {
+        const currentState = await readSyncState(txVfs).catch(() => null)
+        await txVfs.rm(SYNC_JOURNAL_PATH, { force: true })
+        await txVfs.rm(SYNC_STAGING_DIR, { recursive: true, force: true })
+        await resetSyncBase(txVfs, currentState, backend.identity)
+      })
       await onRestored?.()
       if (publishLatest) {
         const device = await resolveDeviceInfo(vfs, { host, deviceName })
@@ -665,12 +697,6 @@ export function createCloudApi({
         await onRestored?.()
         return { key, ...out, publishLatest: true, syncResult }
       }
-      await vfs.withLock('workspace-write', async (txVfs = vfs) => {
-        const currentState = await readSyncState(txVfs).catch(() => null)
-        await txVfs.rm(SYNC_JOURNAL_PATH, { force: true })
-        await txVfs.rm(SYNC_STAGING_DIR, { recursive: true, force: true })
-        await resetSyncBase(txVfs, currentState, backend.identity)
-      })
       return { key, ...out, publishLatest: false }
     },
 

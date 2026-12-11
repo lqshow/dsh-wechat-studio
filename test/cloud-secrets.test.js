@@ -19,6 +19,7 @@ import {
   decryptSecretsEnvelope,
   encryptSecretsEnvelope,
   resetEncryptedSecrets,
+  resolveSecretPath,
   syncEncryptedSecrets,
 } from '../src/cloud-secrets.js'
 
@@ -729,5 +730,39 @@ test('applySettingsEntry deletes stale local endpoints when remote entry omits t
   assert.deepEqual(secondB.conflicts, [])
   assert.equal((await readRemoteEnvelope(backend)).envelope.revision, 1)
 })
+
+test('Final Fix Wave (5): resolveSecretPath rejects image.provider.key so settings.image.provider string is never corrupted', async () => {
+  assert.equal(resolveSecretPath('image.provider.key'), null)
+  assert.notEqual(resolveSecretPath('image.custom1.key'), null)
+
+  const vfs = memVfs()
+  const backend = createMemoryBackend('mem:evil-image-provider')
+  const pass = 'provider-guard-pass-123'
+  await writeWsJson(vfs, 'settings.json', {
+    image: {
+      provider: 'custom1',
+      custom1: { key: 'real-img-key', baseUrl: 'https://img.example/v1' },
+    },
+  })
+
+  const craftedEnv = await encryptSecretsEnvelope({
+    v: 1,
+    settingsSecrets: {
+      'image.provider.key': { value: 'corrupt-provider-key' },
+    },
+    secretFiles: {},
+  }, pass, { generationId: 'gen-evil-img', revision: 1 })
+  await backend.put('sync/secrets.enc.json', enc(craftedEnv))
+
+  await assert.rejects(
+    () => syncEncryptedSecrets({ vfs, backend, passphrase: pass }),
+    err => err.status === 400 && /image\.provider\.key/.test(err.message),
+  )
+
+  const settingsAfter = await readWsJson(vfs, 'settings.json')
+  assert.equal(settingsAfter.image.provider, 'custom1', 'settings.image.provider must remain a string')
+  assert.equal(settingsAfter.image.custom1.key, 'real-img-key')
+})
+
 
 

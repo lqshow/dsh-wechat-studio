@@ -44,7 +44,8 @@ export function createChromeFetch(nativeFetch, permsApi, { responseUrl = res => 
   const guarded = createPermissionAwareFetch(nativeFetch, permsApi)
   return async (input, init) => {
     if (!externalUrl(input)) return nativeFetch(input, init)
-    if (init?.redirect !== 'manual') return guarded(input, init)
+    const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase()
+    if (init?.redirect !== 'manual' || (method !== 'GET' && method !== 'HEAD')) return guarded(input, init)
     let res
     try {
       res = await guarded(input, { ...init, redirect: 'follow' })

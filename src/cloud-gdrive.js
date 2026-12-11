@@ -942,6 +942,15 @@ export async function createGDriveBackend(
           { skipAuth: true, retryAuth: false, timeoutMs: PART_TIMEOUT_MS, redirect: 'manual' },
         )
 
+        if (chunkRes.type === 'opaqueredirect' || chunkRes.status === 0) {
+          await chunkRes.body?.cancel().catch(() => {})
+          throw new CloudError(
+            CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR,
+            'Google Drive Resumable Upload 收到未预期的重定向（opaqueredirect / HTTP 0），无法读取分片上传进度。',
+            502,
+          )
+        }
+
         if (chunkRes.status === 308) {
           const rangeHeader = chunkRes.headers.get('range') || ''
           const rangeMatch = /^bytes=0-(\d+)$/i.exec(rangeHeader.trim())

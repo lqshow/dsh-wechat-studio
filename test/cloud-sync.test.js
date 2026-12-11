@@ -6,7 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import { createProviderStore } from '../chrome/providers.js'
+import { createArticle } from '../src/article.js'
 import { createDiskVfs } from '../src/backup-disk.js'
+import { syncEncryptedSecrets } from '../src/cloud-secrets.js'
+import { Store } from '../src/store.js'
 import { CLOUD_ERROR_CODES, CloudError, createMemoryBackend } from '../src/cloud-backend.js'
 import {
   SYNC_BASE_DIR,
@@ -1196,3 +1199,77 @@ test('malformed remote providers.json baseUrl fails cleanly with 400 BEFORE remo
   assert.equal(lockCalls, 0, 'Branch A recovery must reject malformed providers before acquiring withLock')
   assert.equal((await readWsJson(vfs, 'articles/a1/article.json')).title, 'KeepUntouched')
 })
+
+test('Final Fix Wave (2 & 6): sibling Store invalidates cache via index.json touch when only article.json mutates or deletes, and runCloudSync preserves mid-sync secrets baseline updates', async t => {
+  // 2. Sibling Store cache invalidation when index.json content is unchanged
+  const diskRoot = mkdtempSync(join(tmpdir(), 'ws-sibling-store-'))
+  t.after(() => rmSync(diskRoot, { recursive: true, force: true }))
+  const diskB = createDiskVfs(diskRoot)
+  const devA = memVfs()
+  const backend = createMemoryBackend('mem:sibling-store')
+
+  await writeWsJson(devA, 'index.json', { format: 2, order: ['a1', 'a2'], currentId: 'a1' })
+  await writeWsJson(devA, 'articles/a1/article.json', createArticle({ id: 'a1', markdown: '# 标题V1\n\n第一版内容。' }))
+  await writeWsJson(devA, 'articles/a1/history.json', [])
+  await writeWsJson(devA, 'articles/a2/article.json', createArticle({ id: 'a2', markdown: '# 第二篇\n\n待删除。' }))
+  await writeWsJson(devA, 'articles/a2/history.json', [])
+  await runCloudSync({ vfs: devA, backend, host: 'chrome', deviceName: 'DevA' })
+
+  await runCloudSync({ vfs: diskB, backend, host: 'dsh', deviceName: 'DiskB' })
+  const siblingStore = new Store(diskRoot)
+  const warm1 = await siblingStore.read()
+  assert.equal(warm1.articles.find(a => a.id === 'a1').title, '标题V1')
+
+  // DevA modifies ONLY articles/a1/article.json (index.json untouched!)
+  await writeWsJson(devA, 'articles/a1/article.json', createArticle({ id: 'a1', markdown: '# 标题V2\n\n远端已更新。' }))
+  await runCloudSync({ vfs: devA, backend, host: 'chrome', deviceName: 'DevA' })
+
+  const pullUpdate = await runCloudSync({ vfs: diskB, backend, host: 'dsh', deviceName: 'DiskB' })
+  assert.equal(pullUpdate.pulledCount, 1)
+  const afterUpdate = await siblingStore.read()
+  assert.equal(afterUpdate.articles.find(a => a.id === 'a1').title, '标题V2', 'sibling Store must invalidate cache even when index.json bytes did not change')
+
+  // DevA deletes articles/a2/article.json without touching index.json
+  await devA.rm('/workspace/articles/a2', { recursive: true, force: true })
+  await runCloudSync({ vfs: devA, backend, host: 'chrome', deviceName: 'DevA' })
+  const pullDelete = await runCloudSync({ vfs: diskB, backend, host: 'dsh', deviceName: 'DiskB' })
+  assert.equal(pullDelete.pullDeletedCount, 2)
+  const afterDelete = await siblingStore.read()
+  assert.equal(afterDelete.articles.find(a => a.id === 'a2'), undefined, 'sibling Store must invalidate cache when article is deleted')
+
+  // 6. runCloudSync re-reads syncState inside withLock so concurrent syncEncryptedSecrets updates are never clobbered
+  const vfsSec = memVfs()
+  const secBackend = createMemoryBackend('mem:mid-sync-secrets')
+  await writeWsJson(vfsSec, 'index.json', { format: 2, order: ['s1'], currentId: 's1' })
+  await writeWsJson(vfsSec, 'articles/s1/article.json', createArticle({ id: 's1', markdown: '# 密钥基线测试\n\n初始。' }))
+  await writeWsJson(vfsSec, 'articles/s1/history.json', [])
+  await writeWsJson(vfsSec, 'settings.json', { zhuque: { key: 'zq-secret-sync' } })
+  await runCloudSync({ vfs: vfsSec, backend: secBackend, host: 'chrome', deviceName: 'SecDev' })
+
+  // Trigger another sync after modifying article, and inject a concurrent syncEncryptedSecrets during blob upload (before withLock)
+  await writeWsJson(vfsSec, 'articles/s1/article.json', createArticle({ id: 's1', markdown: '# 密钥基线测试\n\n第二次同步。' }))
+  let injectedSecrets = false
+  let secResult = null
+  const raceBackend = {
+    ...secBackend,
+    async put(key, bytes, opts) {
+      if (!injectedSecrets && key.startsWith('blobs/')) {
+        injectedSecrets = true
+        secResult = await syncEncryptedSecrets({
+          vfs: vfsSec,
+          backend: secBackend,
+          passphrase: 'mid-sync-passphrase-123',
+        })
+      }
+      return secBackend.put(key, bytes, opts)
+    },
+  }
+  const syncAfterSec = await runCloudSync({ vfs: vfsSec, backend: raceBackend, host: 'chrome', deviceName: 'SecDev' })
+  assert.equal(syncAfterSec.status, 'synced')
+  assert.ok(secResult?.generationId)
+  const finalState = await readSyncState(vfsSec)
+  assert.equal(finalState.lastSecretsGenerationId, secResult.generationId)
+  assert.equal(finalState.lastSecretsRevision, secResult.revision)
+  assert.deepEqual(finalState.lastSecretsFieldHashes, secResult.fieldHashes)
+})
+

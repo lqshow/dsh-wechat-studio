@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createChromeFetch } from '../chrome/fetch-adapter.js'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import {
   connectChromeGDrive,
@@ -1570,5 +1571,217 @@ test('Fix Round 1 (5 & 7): Chrome custom onTokenRefreshed persists tokens (lock-
   const finalDiskCfg = await readSyncConfig(diskVfs)
   assert.equal(finalDiskCfg.backendKind, 'gdrive')
 })
+
+test('Final Fix Wave (1 & 4): createChromeFetch keeps redirect: manual on PUT, guards opaqueredirect/status 0, sync-config lock prevents token/saveConfig race, and double refresh preserves rotated refreshToken', async t => {
+  // 1a. createChromeFetch does NOT rewrite redirect: 'manual' to 'follow' on PUT (while GET still follows & checks SSRF)
+  const seenCalls = []
+  const permsApi = { contains: async () => true }
+  const wrappedFetch = createChromeFetch(async (input, init) => {
+    const url = typeof input === 'string' ? input : input.url
+    const method = (init?.method || 'GET').toUpperCase()
+    seenCalls.push({ url, method, redirect: init?.redirect })
+    if (method === 'PUT') {
+      return new Response(null, { status: 308, headers: { range: 'bytes=0-262143' } })
+    }
+    return Object.assign(new Response('ok', { status: 200 }), { _url: 'https://cdn.example.com/final.png' })
+  }, permsApi, { responseUrl: res => res._url, redirected: () => true })
+
+  const putRes = await wrappedFetch('https://www.googleapis.com/upload/drive/v3/files/s1', {
+    method: 'PUT',
+    redirect: 'manual',
+    body: new Uint8Array([1, 2, 3]),
+  })
+  assert.equal(putRes.status, 308)
+  assert.deepEqual(seenCalls[0], {
+    url: 'https://www.googleapis.com/upload/drive/v3/files/s1',
+    method: 'PUT',
+    redirect: 'manual',
+  })
+
+  const getRes = await wrappedFetch('https://short.example.com/img', { redirect: 'manual' })
+  assert.equal(getRes.status, 200)
+  assert.deepEqual(seenCalls[1], {
+    url: 'https://short.example.com/img',
+    method: 'GET',
+    redirect: 'follow',
+  })
+
+  // 1b. createChromeFetch + createGDriveBackend putMultipart over real HTTP 308 server
+  const drive = createMockGoogleDriveServer({ emailAddress: 'chrome308@example.com' })
+  const totalBytes = GDRIVE_RESUMABLE_CHUNK_GRANULARITY + 123
+  const uploadPayload = new Uint8Array(totalBytes)
+  for (let i = 0; i < uploadPayload.length; i++) uploadPayload[i] = (i * 11) % 253
+  let receivedBuf = Buffer.alloc(totalBytes)
+  let serverPort = 0
+  const server = http.createServer(async (req, res) => {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    const bodyBuf = Buffer.concat(chunks)
+    const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${serverPort}`)
+    if (reqUrl.pathname === '/upload/drive/v3/files' && req.method === 'POST' && reqUrl.searchParams.get('uploadType') === 'resumable') {
+      res.writeHead(200, { location: `http://127.0.0.1:${serverPort}/resumable/s1` })
+      res.end()
+      return
+    }
+    if (reqUrl.pathname === '/resumable/s1' && req.method === 'PUT') {
+      const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(req.headers['content-range'] || ''))
+      const start = Number(m[1])
+      const end = Number(m[2])
+      const total = Number(m[3])
+      bodyBuf.copy(receivedBuf, start, 0, end - start + 1)
+      if (end + 1 < total) {
+        res.writeHead(308, { range: `bytes=0-${end}` })
+        res.end()
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({
+        id: 'gd_chrome_308',
+        name: 'chrome308.zip',
+        size: String(total),
+        headRevisionId: 'rev1',
+        version: '1',
+        appProperties: { syncEtag: 'chrome-308-etag' },
+      }))
+      return
+    }
+    const upstreamRes = await drive.fetchImpl(`https://www.googleapis.com${reqUrl.pathname}${reqUrl.search}`, {
+      method: req.method,
+      headers: req.headers,
+      ...(req.method !== 'GET' && req.method !== 'HEAD' ? { body: bodyBuf } : {}),
+    })
+    const outBuf = Buffer.from(await upstreamRes.arrayBuffer())
+    const outHeaders = {}
+    upstreamRes.headers.forEach((v, k) => { outHeaders[k] = v })
+    res.writeHead(upstreamRes.status, outHeaders)
+    res.end(outBuf)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  serverPort = server.address().port
+  t.after(() => new Promise(r => server.close(r)))
+
+  const chromeAdapterOverLocalHttp = createChromeFetch(
+    (input, init) => {
+      const raw = typeof input === 'string' ? input : input.url
+      return globalThis.fetch(raw.replace('https://www.googleapis.com', `http://127.0.0.1:${serverPort}`), init)
+    },
+    { contains: async () => true },
+  )
+  const backendHttp = await createGDriveBackend({ getAccessToken: async () => 'valid-token' }, chromeAdapterOverLocalHttp)
+  const mpRes = await backendHttp.putMultipart('snapshots/chrome308.zip', uploadPayload, {
+    partSize: GDRIVE_RESUMABLE_CHUNK_GRANULARITY,
+  })
+  assert.ok(mpRes.etag)
+  assert.deepEqual(receivedBuf, Buffer.from(uploadPayload))
+
+  // 1c. opaqueredirect / status 0 on PUT chunk throws clear CLOUD_NETWORK_ERROR (502)
+  const opaqueFetch = async (input, init) => {
+    const raw = typeof input === 'string' ? input : input.url
+    if (init?.method === 'PUT' && raw.includes('upload_id=')) {
+      return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers(), body: { cancel: async () => {} } }
+    }
+    return drive.fetchImpl(input, init)
+  }
+  const backendOpaque = await createGDriveBackend({ getAccessToken: async () => 'valid-token' }, opaqueFetch)
+  await assert.rejects(
+    () => backendOpaque.putMultipart('snapshots/opaque.zip', uploadPayload, {
+      partSize: GDRIVE_RESUMABLE_CHUNK_GRANULARITY,
+    }),
+    err => err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR && err.status === 502 && /opaqueredirect|重定向/.test(err.message),
+  )
+
+  // 4a. Chrome createChromeGDriveTokenPersister double refresh inside withLock preserves rotated refreshToken
+  const vfs = memVfs()
+  const persister = createChromeGDriveTokenPersister({ vfs })
+  const cfgInit = {
+    backendKind: 'gdrive',
+    encryptSecrets: false,
+    gdrive: {
+      mode: 'custom',
+      customClientId: 'cid-double',
+      accountSub: 'sub_double',
+      accountEmail: 'double@example.com',
+      rootFolderId: 'rf_double',
+      refreshToken: 'rt-initial',
+      accessToken: 'at-old',
+      accessTokenExpiresAt: 1,
+    },
+  }
+  await writeSyncConfig(vfs, cfgInit)
+  await persister.wrappedVfs.withLock('workspace-write', async () => {
+    await persister.onTokenRefreshed(cfgInit, {
+      accessToken: 'at-1',
+      accessTokenExpiresAt: Date.now() + 3600_000,
+      refreshToken: 'rt-rotated-first',
+    })
+    await persister.onTokenRefreshed(cfgInit, {
+      accessToken: 'at-2',
+      accessTokenExpiresAt: Date.now() + 7200_000,
+      refreshToken: '',
+    })
+  })
+  const afterDouble = await readSyncConfig(vfs)
+  assert.equal(afterDouble.gdrive.accessToken, 'at-2')
+  assert.equal(afterDouble.gdrive.refreshToken, 'rt-rotated-first')
+
+  // 4b. Desktop saveConfig + ensureDesktopGDriveAccessToken coordinate under shared sync-config lock
+  const diskRoot = mkdtempSync(join(tmpdir(), 'ws-sync-cfg-lock-'))
+  t.after(() => rmSync(diskRoot, { recursive: true, force: true }))
+  const diskVfs = createDiskVfs(diskRoot)
+  await writeSyncConfig(diskVfs, {
+    backendKind: 'gdrive',
+    encryptSecrets: false,
+    gdrive: {
+      mode: 'custom',
+      customClientId: 'test-client-id',
+      accountSub: 'sub_lock_race',
+      accountEmail: 'race@example.com',
+      rootFolderId: 'rf_lock',
+      rootFolderName: 'InitialFolder',
+      refreshToken: 'rt-base',
+      accessToken: 'at-expired',
+      accessTokenExpiresAt: 1,
+    },
+  })
+  let releaseTokenEndpoint
+  let tokenEndpointEntered
+  const tokenEnteredPromise = new Promise(r => { tokenEndpointEntered = r })
+  const slowDrive = createMockGoogleDriveServer({ expectedClientId: 'test-client-id', expectedClientSecret: '' })
+  const slowTokenFetch = async (input, init) => {
+    const u = new URL(typeof input === 'string' ? input : input.url)
+    if (u.origin === 'https://oauth2.googleapis.com' && u.pathname === '/token') {
+      tokenEndpointEntered()
+      await new Promise(r => { releaseTokenEndpoint = r })
+      return new Response(JSON.stringify({
+        access_token: 'at-fresh-from-lock',
+        refresh_token: 'rt-rotated-under-lock',
+        expires_in: 3600,
+        scope: GDRIVE_SCOPE,
+        token_type: 'Bearer',
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return slowDrive.fetchImpl(input, init)
+  }
+  const cloudApi = createCloudApi({ vfs: diskVfs, readSettings: async () => ({}), host: 'dsh' })
+  const refreshPromise = ensureDesktopGDriveAccessToken(diskRoot, { forceRefresh: true, fetchImpl: slowTokenFetch })
+  await tokenEnteredPromise
+  const savePromise = cloudApi.saveConfig({
+    backendKind: 'gdrive',
+    encryptSecrets: true,
+    gdrive: { rootFolderName: 'UpdatedFolder' },
+  })
+  await new Promise(r => setTimeout(r, 25))
+  releaseTokenEndpoint()
+  const [freshTok, savedPublic] = await Promise.all([refreshPromise, savePromise])
+  assert.equal(freshTok, 'at-fresh-from-lock')
+  assert.equal(savedPublic.encryptSecrets, true)
+  assert.equal(savedPublic.gdrive.rootFolderName, 'UpdatedFolder')
+  const finalLockedCfg = await readSyncConfig(diskVfs)
+  assert.equal(finalLockedCfg.encryptSecrets, true)
+  assert.equal(finalLockedCfg.gdrive.rootFolderName, 'UpdatedFolder')
+  assert.equal(finalLockedCfg.gdrive.accessToken, 'at-fresh-from-lock')
+  assert.equal(finalLockedCfg.gdrive.refreshToken, 'rt-rotated-under-lock')
+})
+
 
 

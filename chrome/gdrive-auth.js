@@ -321,19 +321,23 @@ export function createChromeGDriveTokenPersister({ vfs } = {}) {
   let lockDepth = 0
   let pendingUpdate = null
 
+  const withConfigLock = fn => (typeof vfs?.withLock === 'function' ? vfs.withLock('sync-config', fn) : fn(vfs))
+
   const writeTokens = async ({ accountSub, tokens }) => {
     if (!vfs || !tokens?.accessToken) return
-    const current = await readSyncConfig(vfs).catch(() => null)
-    if (!current || current.backendKind !== 'gdrive' || !current.gdrive) return
-    if (accountSub && current.gdrive.accountSub && current.gdrive.accountSub !== accountSub) return
-    await writeSyncConfig(vfs, {
-      ...current,
-      gdrive: {
-        ...current.gdrive,
-        accessToken: tokens.accessToken,
-        accessTokenExpiresAt: tokens.accessTokenExpiresAt,
-        ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
-      },
+    await withConfigLock(async (txVfs = vfs) => {
+      const current = await readSyncConfig(txVfs).catch(() => null)
+      if (!current || current.backendKind !== 'gdrive' || !current.gdrive) return
+      if (accountSub && current.gdrive.accountSub && current.gdrive.accountSub !== accountSub) return
+      await writeSyncConfig(txVfs, {
+        ...current,
+        gdrive: {
+          ...current.gdrive,
+          accessToken: tokens.accessToken,
+          accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+          ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
+        },
+      })
     })
   }
 
@@ -357,12 +361,19 @@ export function createChromeGDriveTokenPersister({ vfs } = {}) {
         }
       : vfs,
     async onTokenRefreshed(config, tokens) {
-      const payload = { accountSub: config?.gdrive?.accountSub || '', tokens }
+      const accountSub = config?.gdrive?.accountSub || ''
       if (lockDepth > 0) {
-        pendingUpdate = payload
+        const samePendingAccount = !accountSub || !pendingUpdate?.accountSub || accountSub === pendingUpdate.accountSub
+        pendingUpdate = {
+          accountSub,
+          tokens: {
+            ...tokens,
+            refreshToken: tokens?.refreshToken || (samePendingAccount ? pendingUpdate?.tokens?.refreshToken : '') || '',
+          },
+        }
         return
       }
-      await writeTokens(payload).catch(() => {})
+      await writeTokens({ accountSub, tokens }).catch(() => {})
     },
   }
 }

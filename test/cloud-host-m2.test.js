@@ -18,6 +18,7 @@ import {
 import { createArticle } from '../src/article.js'
 import { CLOUD_ERROR_CODES, CloudError, createMemoryBackend } from '../src/cloud-backend.js'
 import { createCloudApi } from '../src/cloud-api.js'
+import { SYNC_JOURNAL_PATH, readSyncBaseJson, readSyncConfig, readSyncState } from '../src/cloud-config.js'
 import { canonicalManifestHash, MANIFEST_FORMAT, MANIFEST_SCHEMA_VERSION, sha256Hex } from '../src/cloud-manifest.js'
 import { decryptSecretsEnvelope } from '../src/cloud-secrets.js'
 import { route } from '../src/host.js'
@@ -1017,3 +1018,141 @@ test('Fix Round 1 regressions: restore busy unlock + syncStatus reset, recover->
     assert.equal(permPrompt, null, `banner ${actionKind} retry must not re-set permPrompt`)
   }
 })
+
+test('Final Fix Wave (3 & 4): restoreSnapshot resets stale Base even when publishLatest fails, and saveConfig preserves both r2 & gdrive & encryptSecrets across switches', async () => {
+  // 3. restoreSnapshot({ key, publishLatest: true }) when publishWorkspaceAsLatest fails MUST clear pre-restore Base & journal
+  const vfs = createVfs({ channel: null, backend: createMemoryIdbBackend() })
+  await vfs.init()
+  const mem = createMemoryBackend('mem:restore-fail-pub')
+  let failManifestPublish = false
+  const flakeyBackend = {
+    ...mem,
+    async put(key, bytes, opts) {
+      if (failManifestPublish && key === 'sync/manifest.json') {
+        throw new CloudError(CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR, 'simulated 412 publish failure', 412)
+      }
+      return mem.put(key, bytes, opts)
+    },
+  }
+
+  await vfs.writeFile('/workspace/index.json', JSON.stringify({ format: 2, order: ['a1'], currentId: 'a1' }))
+  await vfs.mkdir('/workspace/articles/a1', { recursive: true })
+  await vfs.writeFile('/workspace/articles/a1/article.json', JSON.stringify(createArticle({ id: 'a1', markdown: '# 快照V1\n\n第一版。' })))
+
+  const cloud = createCloudApi({
+    vfs,
+    readSettings: async () => ({ r2: {} }),
+    host: 'chrome',
+    version: '0.4.10',
+    createCloudBackend: () => flakeyBackend,
+  })
+  await cloud.saveConfig({
+    backendKind: 'r2',
+    encryptSecrets: true,
+    r2: { accountId: 'acc-res', accessKeyId: 'ak-res', secretAccessKey: 'sk-res', bucket: 'res-b', privateConfirmed: true },
+  })
+  const snap = await cloud.createSnapshot()
+  await cloud.sync({})
+
+  // Advance to rev 2 with a post-snapshot article a2
+  await vfs.writeFile('/workspace/index.json', JSON.stringify({ format: 2, order: ['a1', 'a2'], currentId: 'a2' }))
+  await vfs.mkdir('/workspace/articles/a2', { recursive: true })
+  await vfs.writeFile('/workspace/articles/a2/article.json', JSON.stringify(createArticle({ id: 'a2', markdown: '# 快照后新稿\n\n第二版。' })))
+  await cloud.sync({})
+
+  // Plant a stale journal & staging artifact and fail publishWorkspaceAsLatest during restoreSnapshot(publishLatest: true)
+  await vfs.writeFile(SYNC_JOURNAL_PATH, JSON.stringify({ backendIdentity: mem.identity, stage: 'committing' }))
+  await vfs.mkdir('/workspace/.sync-staging', { recursive: true })
+  await vfs.writeFile('/workspace/.sync-staging/stale.bin', 'old')
+
+  failManifestPublish = true
+  await assert.rejects(
+    () => cloud.restoreSnapshot({ key: snap.snapshot.key, publishLatest: true }),
+    err => err.code === CLOUD_ERROR_CODES.CLOUD_CONFLICT_ERROR && err.status === 412,
+  )
+  failManifestPublish = false
+
+  // Local workspace must hold rev 1 AND have NO stale pre-restore Base / journal / staging!
+  await assert.rejects(() => vfs.readFile('/workspace/articles/a2/article.json'), { code: 'ENOENT' })
+  await assert.rejects(() => vfs.readFile(SYNC_JOURNAL_PATH), { code: 'ENOENT' })
+  assert.equal((await vfs.listFiles('/workspace')).some(p => p.startsWith('/workspace/.sync-staging')), false)
+  assert.equal(await readSyncBaseJson(vfs, 'index.json'), null)
+  const stateAfterFailedPub = await readSyncState(vfs)
+  assert.equal(stateAfterFailedPub.baseRevision, null)
+  assert.deepEqual(stateAfterFailedPub.baseFiles, {})
+
+  // Subsequent sync must ask needsFirstSync instead of silently deleting post-snapshot remote a2!
+  const nextSync = await cloud.sync({})
+  assert.equal(nextSync.needsFirstSync, true)
+  const remoteManifest = JSON.parse(dec((await mem.get('sync/manifest.json')).bytes))
+  assert.ok(remoteManifest.files['articles/a2/article.json'], 'post-snapshot remote article must NOT be silently deleted')
+
+  // 4. Symmetric backend credential & encryptSecrets preservation across r2 <-> gdrive <-> null switches
+  await cloud.saveConfig({
+    backendKind: 'r2',
+    encryptSecrets: true,
+    r2: {
+      accountId: 'acc-sym-1',
+      accessKeyId: 'ak-sym-1',
+      secretAccessKey: 'sk-sym-1',
+      bucket: 'sym-bucket',
+      prefix: 'sym-prefix',
+      privateConfirmed: true,
+    },
+  })
+  await cloud.saveConfig({
+    backendKind: 'gdrive',
+    gdrive: {
+      mode: 'custom',
+      customClientId: 'gd-cid-1',
+      customClientSecret: 'gd-csec-1',
+      accountEmail: 'sym@example.com',
+      accountSub: 'sub_sym_1',
+      rootFolderId: 'rf_sym_1',
+      rootFolderName: 'SymFolder',
+      refreshToken: 'gd-rt-1',
+      accessToken: 'gd-at-1',
+      accessTokenExpiresAt: 9999999999999,
+    },
+  })
+  let rawCfg = await readSyncConfig(vfs)
+  assert.equal(rawCfg.encryptSecrets, true)
+  assert.equal(rawCfg.r2.secretAccessKey, 'sk-sym-1')
+  assert.equal(rawCfg.gdrive.refreshToken, 'gd-rt-1')
+
+  // Pause sync (backendKind: null, omitting encryptSecrets) -> preserves BOTH r2 and gdrive AND encryptSecrets!
+  const paused = await cloud.saveConfig({ backendKind: null })
+  assert.equal(paused.backendKind, null)
+  assert.equal(paused.encryptSecrets, true)
+  rawCfg = await readSyncConfig(vfs)
+  assert.equal(rawCfg.encryptSecrets, true)
+  assert.equal(rawCfg.r2.secretAccessKey, 'sk-sym-1')
+  assert.equal(rawCfg.gdrive.refreshToken, 'gd-rt-1')
+
+  // Switch back to r2 (without retyping secrets, omitting encryptSecrets) -> keeps gdrive + r2 + encryptSecrets
+  const backToR2 = await cloud.saveConfig({ backendKind: 'r2' })
+  assert.equal(backToR2.backendKind, 'r2')
+  assert.equal(backToR2.encryptSecrets, true)
+  assert.equal(backToR2.r2.bucket, 'sym-bucket')
+  rawCfg = await readSyncConfig(vfs)
+  assert.equal(rawCfg.r2.secretAccessKey, 'sk-sym-1')
+  assert.equal(rawCfg.gdrive.refreshToken, 'gd-rt-1')
+
+  // Switch to gdrive (omitting gdrive fields and encryptSecrets) -> keeps r2 + gdrive + encryptSecrets
+  const backToGd = await cloud.saveConfig({ backendKind: 'gdrive' })
+  assert.equal(backToGd.backendKind, 'gdrive')
+  assert.equal(backToGd.encryptSecrets, true)
+  assert.equal(backToGd.gdrive.accountSub, 'sub_sym_1')
+  rawCfg = await readSyncConfig(vfs)
+  assert.equal(rawCfg.r2.secretAccessKey, 'sk-sym-1')
+  assert.equal(rawCfg.gdrive.refreshToken, 'gd-rt-1')
+
+  // Explicit encryptSecrets: false turns it off even when switching to null
+  const disabledEnc = await cloud.saveConfig({ backendKind: null, encryptSecrets: false })
+  assert.equal(disabledEnc.encryptSecrets, false)
+  rawCfg = await readSyncConfig(vfs)
+  assert.equal(rawCfg.encryptSecrets, false)
+  assert.equal(rawCfg.r2.secretAccessKey, 'sk-sym-1')
+  assert.equal(rawCfg.gdrive.refreshToken, 'gd-rt-1')
+})
+
