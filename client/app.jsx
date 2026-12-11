@@ -16,6 +16,7 @@ import { ColophonSlipModal } from './colophon-slip.jsx'
 import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadRevisions, loadSettings, loadVersion, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
 import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
+import { SponsorDialog } from './sponsor-dialog.jsx'
 import { AgyModelDialog } from './agy-model-dialog.jsx'
 import { ChromeModelDialog } from './chrome-model-dialog.jsx'
 import { parseJobPermissionError, parsePermissionError } from './chrome-model-dialog-model.js'
@@ -83,6 +84,7 @@ const ICONS = {
   info: 'M8 14a6 6 0 100-12 6 6 0 000 12zM8 7.5v3.5M8 5.2h.01',
   globe: 'M8 14a6 6 0 100-12 6 6 0 000 12zM2.2 8h11.6M8 2a9 9 0 010 12M8 2a9 9 0 000 12',
   model: 'M8 2L13.5 8 8 14 2.5 8zM8 5.2L10.8 8 8 10.8 5.2 8z',
+  coffee: 'M2.8 6.5h8.2v3.6a3.4 3.4 0 01-3.4 3.4H6.2a3.4 3.4 0 01-3.4-3.4V6.5zM11 7.5h1.2a1.6 1.6 0 010 3.2H11M5 3.6v1.3M7.4 3v1.9M9.8 3.6v1.3',
   openTab: 'M2.5 3.5h11v10h-11zM6.5 10.5l4-4M7.5 6.5h3v3',
 }
 
@@ -4579,6 +4581,9 @@ function Rail({ module }) {
           <Icon name="openTab" size={19} /><span>新标签页打开</span>
         </button>
       ) : null}
+      <button type="button" title="请作者喝杯咖啡（支持开源）" aria-label="请作者喝杯咖啡" onClick={() => setState({ dialog: 'sponsor' })}>
+        <Icon name="coffee" size={19} /><span>咖啡</span>
+      </button>
       <button type="button" title={update ? `发现新版本 v${update.latest}` : '设置'} onClick={() => setState({ dialog: 'settings' })}>
         <Icon name="gear" size={20} /><span>设置</span>{update ? <i className="ws-update-dot" aria-hidden="true" /> : null}
       </button>
@@ -5477,6 +5482,7 @@ export function Studio({ onOpenPlugin }) {
       {customInlineWizard?.open ? <CustomInlineStyleWizard /> : null}
       {videoCardModal ? <VideoCardInsert {...videoCardModal} Icon={Icon} /> : null}
       {dialog === 'settings' ? <SettingsDialog onOpenPlugin={onOpenPlugin} /> : null}
+      {dialog === 'sponsor' ? <SponsorDialog /> : null}
       {dialog === 'model' || dialog?.type === 'model' ? <ModelDialog initialSlot={dialog?.slot ?? 'default'} /> : null}
       {collabDialog ? <AntigravityCollabDialog req={collabDialog} /> : null}
       {collabWatch ? <CollabWatchBar watch={collabWatch} /> : null}
