@@ -88,6 +88,8 @@ import { cacheMpHeadImg, hasImageProviderAuth, imageProviderConfig, readPublicSe
 import { scheduleTime as parseScheduleTime } from './schedule-time.js'
 import { JsonStore, Store } from './store.js'
 import { createVersionChecker } from './version.js'
+import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from './backup.js'
+import { createDiskVfs } from './backup-disk.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
 import { latestCover, pushWechatDraft, verifyCredentials } from './wechat.js'
@@ -1155,6 +1157,37 @@ export async function route(deps, req, res) {
         isDiagramBusy: articleId => Boolean(activeDiagramJob(store, articleId, ownerId)),
       },
     })
+  }
+
+  // Workspace backup (DSH / Antigravity; the Chrome extension runs it in-page over its VFS instead).
+  if (path.startsWith('backup/') && hostLabel !== 'chrome' && req.method === 'POST') {
+    try {
+      const vfs = createDiskVfs(store.root)
+      if (path === 'backup/export') {
+        const { includeSecrets = false } = await readJson(req)
+        const out = await exportWorkspaceBackup({ vfs, includeSecrets: includeSecrets === true, version: VERSION, host: hostLabel })
+        const buffer = Buffer.from(out.bytes.buffer, out.bytes.byteOffset, out.bytes.byteLength)
+        // Antigravity: write straight to Downloads; its iframe download path caps far below backup size.
+        if (deps.saveDownload) return json(res, 200, { saved: await deps.saveDownload(buffer, out.filename) })
+        res.statusCode = 200
+        res.setHeader('content-type', 'application/zip')
+        res.setHeader('cache-control', 'no-store')
+        res.setHeader('content-disposition', `attachment; filename="${out.filename}"`)
+        return res.end(buffer)
+      }
+      const zip = await readBuffer(req, BACKUP_LIMITS.maxTotalBytes + 64 * 1024 * 1024)
+      if (path === 'backup/inspect') return json(res, 200, await inspectWorkspaceBackup(zip))
+      if (path === 'backup/restore') {
+        const out = await restoreWorkspaceBackup(zip, {
+          vfs, allowSecrets: url.searchParams.get('secrets') === '1', isBusy: () => hasAnyActiveJobLeaseSync(store.root),
+        })
+        store.cache = null
+        prepStore.cache = null
+        return json(res, 200, out)
+      }
+    } catch (err) {
+      return json(res, err.status || 500, { error: err.message || '备份操作失败' })
+    }
   }
 
   if (get) {
@@ -3100,13 +3133,14 @@ export function createHandler(ctx, {
   selectionFile = null,
   isolateModel = false,
   hostLabel = 'dsh',
+  saveDownload = null,
 } = {}) {
   const ownerId = createJobOwner()
   const selection = createSelectionController({ isolateSelection, selectionFile })
   const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl, hostLabel, ownerId })
   const insightsStore = new JsonStore(store.root, { file: 'insights.json', empty: INSIGHTS_EMPTY })
   const versionChecker = createVersionChecker({ currentVersion: VERSION, fetchImpl })
-  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel }
+  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload }
   const startupReady = (async () => {
     const [state] = await Promise.all([store.read(), prepStore.read()])
     for (const problem of [...store.problems, ...prepStore.problems]) {

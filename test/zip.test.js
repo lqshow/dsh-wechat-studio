@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { crc32, createZip } from '../client/zip.js'
+import { crc32, createZip } from '../src/zip.js'
 
 test('zip.js 纯函数且不含 node:* 或 DOM 全局对象', async () => {
-  const src = await readFile(new URL('../client/zip.js', import.meta.url), 'utf8')
+  const src = await readFile(new URL('../src/zip.js', import.meta.url), 'utf8')
   assert.doesNotMatch(src, /from\s+['"]node:/)
   assert.doesNotMatch(src, /\b(?:document|window)\b/)
 })

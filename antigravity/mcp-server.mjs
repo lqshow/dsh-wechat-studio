@@ -624,6 +624,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
         selectionFile,
         isolateModel: true,
         hostLabel: 'antigravity',
+        saveDownload: (buffer, filename) => saveDownloadBuffer(buffer, filename, { downloadsDir: resolvedDownloadsDir }),
       })
     }
     return handler

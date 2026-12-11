@@ -1,4 +1,4 @@
-import { crc32 } from '../client/zip.js'
+import { crc32 } from './zip.js'
 
 const MAX_FILE = 50 * 1024 * 1024
 const MAX_TOTAL = 100 * 1024 * 1024
