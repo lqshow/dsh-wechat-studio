@@ -18,7 +18,8 @@
     <a href="#六大工坊">六大工坊</a> &nbsp;·&nbsp;
     <a href="#外部-agent-与-cli">外部 Agent 与 CLI</a> &nbsp;·&nbsp;
     <a href="#配置与架构">配置与架构</a> &nbsp;·&nbsp;
-    <a href="#作者与交流">作者与交流</a>
+    <a href="#作者与交流">作者与交流</a> &nbsp;·&nbsp;
+    <a href="SPONSOR.md">赞赏支持</a>
   </p>
 </div>
 
@@ -43,6 +44,7 @@
 | **DeepSeek Harness 插件** | DSH 桌面版 / 网页版用户 | 复用 DSH 宿主模型（支持按场景分槽位） | `dsh plugin --profile desktop add dsh-wechat-studio` |
 | **Antigravity 原生 MCP App** | Antigravity 侧边栏 / 全屏画布 | **免额外文本 Key**，直用订阅模型；亦可直连自有 API | `agy plugin install https://github.com/lqshow/dsh-wechat-studio` |
 | **独立 CLI（`wechat-studio`）** | Claude Code / Cursor / Codex / 自动化脚本 | 零依赖直跑排版、体检、推草稿与小红书导出 | `npm install -g dsh-wechat-studio` |
+| **Obsidian 插件（v1 排版复制）** | 在 Obsidian 里写稿的作者 | 不需要文本模型：当前笔记直接排版、复制或推草稿 | 见 [obsidian/README.md](obsidian/README.md) |
 
 ### 方式一：DeepSeek Harness 插件
 
@@ -466,12 +468,22 @@ Host 接口通过宿主鉴权，页面仅读取凭证配置状态，密钥仅由
 
 我是**林月半子**，平时在公众号和小红书分享 AI 工程实践与内容工具。这个「公众号成稿台」最初就是为我自己每天写稿做的——备稿灵感散落、改稿来回搬运、生图精修与小红书一稿多发太耗时间，踩过的坑都一点点做进了这套工作台里。
 
-用得顺手或不顺手，欢迎提 [Issue](https://github.com/lqshow/dsh-wechat-studio/issues) 或 PR，也欢迎加微信一起交流玩法与需求（备注「**成稿台**」）：
+用得顺手或不顺手，欢迎提 [Issue](https://github.com/lqshow/dsh-wechat-studio/issues) 或 PR，也欢迎加微信交流玩法与需求（备注「**成稿台**」）；如果这套工具确实帮你省下了时间，也欢迎通过 [赞赏页](SPONSOR.md) 请作者喝杯咖啡：
 
-<p align="center">
+<div align="center">
+<table>
+<tr>
+<td align="center" width="220">
   <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/wechat-author.jpg" width="172" alt="作者微信：林月半子"><br>
   <sub><b>林月半子</b> · 加好友请备注「成稿台」</sub>
-</p>
+</td>
+<td align="center" width="220">
+  <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/wechat-sponsor.jpg" width="172" alt="微信赞赏码：林月半子"><br>
+  <sub><b>请作者喝杯咖啡</b> · <a href="SPONSOR.md">自愿赞赏支持</a></sub>
+</td>
+</tr>
+</table>
+</div>
 
 <br>
 

@@ -939,7 +939,7 @@ test('articles/delete：封面清理失败时保留待清理记录、区分提�
     { get: () => null },
     {
       store: new Store(root),
-      getAuthCtx: () => ({ get: name => (name === 'connection' ? { admit: () => true } : null) }),
+      getAuthCtx: () => ({ get: name => (name === 'connection' ? { admit: () => ({ peer: { principal: { kind: 'owner' } } }) } : null) }),
     },
   )
   let stateBody = null

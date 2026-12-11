@@ -9,5 +9,6 @@ __pycache__/
 /content/
 dist-chrome/
 dist-chrome.zip
+dist-obsidian/
 .worktrees/
 .superpowers/

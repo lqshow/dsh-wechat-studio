@@ -3289,24 +3289,46 @@ export function admissionFacts(req) {
   return { method: req?.method ?? 'GET', headers, socket: req?.socket, url }
 }
 
+function validRejectionStatus(status) {
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403
+}
+
+function isAuthorizedPeer(peer) {
+  if (!peer || typeof peer !== 'object') return false
+  if (peer.signal?.aborted === true) return false
+  return peer.principal?.kind === 'owner'
+}
+
 /**
  * Web 服务不会替插件路由鉴权，每个请求都要自己过一遍 Host/Origin 和登录凭证检查。
- * 兼容 DSH < 0.2.3 的 `connection.requestRejection` 和 DSH 0.2.3+ 的 `connection.admit`。
- * 拿不到鉴权服务或鉴权调用抛错时一律拒绝。
+ * 兼容 DSH 0.2.2+ 的 `connection.admit` 和旧版 DSH 的 `connection.requestRejection`。
+ * 新版 Connection 分支仅在取得有效的 owner 会话身份时放行；空判定、无权身份、服务缺失或鉴权异常一律拒绝。
  */
 export function requestRejection(ctx, req) {
-  const connection = ctx.get('connection')
-  if (typeof connection?.requestRejection === 'function') {
-    try {
-      return connection.requestRejection({ headers: req?.headers ?? {} })
-    } catch {
-      return 403
-    }
+  let connection
+  try {
+    connection = ctx?.get?.('connection')
+  } catch {
+    return 403
   }
   if (typeof connection?.admit === 'function') {
     try {
       const answer = connection.admit(admissionFacts(req))
-      return typeof answer?.rejection === 'number' ? answer.rejection : answer ? undefined : 403
+      if (!answer || typeof answer !== 'object') return 403
+      if ('rejection' in answer && answer.rejection !== undefined) {
+        return validRejectionStatus(answer.rejection)
+      }
+      if (isAuthorizedPeer(answer.peer)) return undefined
+      return 403
+    } catch {
+      return 403
+    }
+  }
+  if (typeof connection?.requestRejection === 'function') {
+    try {
+      const status = connection.requestRejection({ headers: req?.headers ?? {} })
+      if (status === undefined || status === null) return undefined
+      return validRejectionStatus(status)
     } catch {
       return 403
     }
