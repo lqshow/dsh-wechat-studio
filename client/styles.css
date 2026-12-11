@@ -10732,6 +10732,13 @@ body[data-ds-dark-theme] .ws-root .ws-st-seg > .ws-seg-thumb {
   font-weight: 600;
   background: var(--card);
 }
+.ws-st-seg > button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.ws-st-seg > button:disabled:hover:not(.is-on) {
+  color: var(--ink2);
+}
 
 /* 生图模型工坊：一级接入范式切页 + 二级活页索引卡 + 温润内嵌清册 */
 .ws-st-cover-pane {
@@ -22965,6 +22972,82 @@ body[data-ds-dark-theme] .ws-svg-wb-frame-wrap {
   font-size: 12px;
   line-height: 1.55;
   color: var(--ink2);
+}
+
+/* 云端快照备份区块 */
+.ws-cloud-sync {
+  gap: 14px;
+}
+.ws-cloud-head,
+.ws-cloud-snap-head,
+.ws-cloud-reuse-bar,
+.ws-cloud-perm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ws-cloud-head p,
+.ws-cloud-snap-head p {
+  margin: 4px 0 0;
+}
+.ws-cloud-reuse-bar,
+.ws-cloud-perm {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 2.2%, var(--card));
+  font-size: 12.5px;
+}
+.ws-cloud-perm code {
+  font-size: 12px;
+  word-break: break-all;
+}
+.ws-cloud-risk .ws-chrome-backup-check {
+  margin-top: 4px;
+}
+.ws-cloud-snapshots {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.ws-cloud-snap-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--card);
+  overflow: hidden;
+}
+.ws-cloud-snap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+}
+.ws-cloud-snap-row + .ws-cloud-snap-row {
+  border-top: 1px solid var(--line);
+}
+.ws-cloud-snap-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ws-cloud-snap-meta strong {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+}
+.ws-cloud-snap-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

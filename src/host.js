@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 import { COVER_PROVIDER_META, COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT, providerFormats, providerMeta } from './cover-options.js'
 // dsh-wechat-studio host 半片：/wechat-studio/* 接口。
 import { dirname, join, resolve, sep } from 'node:path'
@@ -90,6 +91,7 @@ import { JsonStore, Store } from './store.js'
 import { createVersionChecker } from './version.js'
 import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from './backup.js'
 import { createDiskVfs } from './backup-disk.js'
+import { createCloudApi } from './cloud-api.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
 import { latestCover, pushWechatDraft, verifyCredentials } from './wechat.js'
@@ -154,6 +156,15 @@ async function insightsView(deps, range = 'all') {
 }
 
 const prepStores = new WeakMap()
+const diskVfsMap = new WeakMap()
+const getDiskVfs = store => {
+  let vfs = diskVfsMap.get(store)
+  if (!vfs) {
+    vfs = createDiskVfs(store.root)
+    diskVfsMap.set(store, vfs)
+  }
+  return vfs
+}
 const PREP_ASSET_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PREP_ASSET_EXT_SET = new Set(['png', 'jpg', 'gif', 'webp'])
 
@@ -1162,7 +1173,7 @@ export async function route(deps, req, res) {
   // Workspace backup (DSH / Antigravity; the Chrome extension runs it in-page over its VFS instead).
   if (path.startsWith('backup/') && hostLabel !== 'chrome' && req.method === 'POST') {
     try {
-      const vfs = createDiskVfs(store.root)
+      const vfs = getDiskVfs(store)
       if (path === 'backup/export') {
         const { includeSecrets = false } = await readJson(req)
         const out = await exportWorkspaceBackup({ vfs, includeSecrets: includeSecrets === true, version: VERSION, host: hostLabel })
@@ -1187,6 +1198,50 @@ export async function route(deps, req, res) {
       }
     } catch (err) {
       return json(res, err.status || 500, { error: err.message || '备份操作失败' })
+    }
+  }
+
+  // Cloud sync & snapshots (DSH / Antigravity; the Chrome extension uses hostBridge.cloud instead).
+  if (path.startsWith('cloud/') && hostLabel !== 'chrome') {
+    const cloudPath = path.slice('cloud/'.length)
+    const knownCloudGet = cloudPath === 'config' || cloudPath === 'snapshots'
+    const knownCloudPost = cloudPath === 'config'
+      || cloudPath === 'test'
+      || cloudPath === 'snapshot/create'
+      || cloudPath === 'snapshot/inspect'
+      || cloudPath === 'snapshot/restore'
+      || cloudPath === 'snapshot/delete'
+    if (!knownCloudGet && !knownCloudPost) return json(res, 404, { error: '没有这个接口' })
+    if ((get && !knownCloudGet) || (!get && (req.method !== 'POST' || !knownCloudPost))) {
+      return json(res, 405, { error: '不支持的请求方法' })
+    }
+    try {
+      const cloudApi = createCloudApi({
+        vfs: getDiskVfs(store),
+        readSettings: () => readSettings(store.root),
+        host: hostLabel,
+        version: VERSION,
+        deviceName: hostname() || hostLabel,
+        isBusy: () => hasAnyActiveJobLeaseSync(store.root) || Boolean(pipeline?.jobs?.size),
+        fetchImpl: deps.fetchImpl ?? fetch,
+        createCloudBackend: deps.createCloudBackend,
+        onRestored: () => {
+          store.cache = null
+          prepStore.cache = null
+          if (deps.insightsStore) deps.insightsStore.cache = null
+        },
+      })
+      if (get && cloudPath === 'config') return json(res, 200, await cloudApi.getConfig())
+      if (get && cloudPath === 'snapshots') return json(res, 200, await cloudApi.listSnapshots())
+      const body = await readJson(req)
+      if (cloudPath === 'config') return json(res, 200, await cloudApi.saveConfig(body))
+      if (cloudPath === 'test') return json(res, 200, await cloudApi.testConnection(body))
+      if (cloudPath === 'snapshot/create') return json(res, 200, await cloudApi.createSnapshot())
+      if (cloudPath === 'snapshot/inspect') return json(res, 200, await cloudApi.inspectSnapshot(body))
+      if (cloudPath === 'snapshot/restore') return json(res, 200, await cloudApi.restoreSnapshot(body))
+      if (cloudPath === 'snapshot/delete') return json(res, 200, await cloudApi.deleteSnapshot(body))
+    } catch (err) {
+      return json(res, err.status || 500, { error: err.message || '云端同步操作失败', ...(err.code ? { code: err.code } : {}) })
     }
   }
 
@@ -3134,13 +3189,14 @@ export function createHandler(ctx, {
   isolateModel = false,
   hostLabel = 'dsh',
   saveDownload = null,
+  createCloudBackend = null,
 } = {}) {
   const ownerId = createJobOwner()
   const selection = createSelectionController({ isolateSelection, selectionFile })
   const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl, hostLabel, ownerId })
   const insightsStore = new JsonStore(store.root, { file: 'insights.json', empty: INSIGHTS_EMPTY })
   const versionChecker = createVersionChecker({ currentVersion: VERSION, fetchImpl })
-  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload }
+  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload, createCloudBackend }
   const startupReady = (async () => {
     const [state] = await Promise.all([store.read(), prepStore.read()])
     for (const problem of [...store.problems, ...prepStore.problems]) {

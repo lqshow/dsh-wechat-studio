@@ -1,6 +1,7 @@
 // 「设置 → 工作区备份与恢复」：.zip 导出（默认不含密钥）、导入前预检与确认，三端通用、备份可跨端恢复。
 // Chrome 走 chrome/app-entry.jsx 注入的 hostBridge（页内 VFS）；DSH / Antigravity 走 /wechat-studio/backup/* 接口。
 import React from 'react'
+import { CloudSyncCard } from './cloud-sync-card.jsx'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
 import { confirmAction, refresh, toast } from './state.js'
 
@@ -122,6 +123,12 @@ export function BackupCard() {
         <button type="button" className="ws-btn ws-st-btn" disabled={Boolean(busy)} onClick={() => fileRef.current?.click()}>{busy === 'import' ? '正在恢复…' : '选择 .zip'}</button>
         <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={e => void importZip(e.target.files?.[0])} />
       </div>
+      <div className="ws-st-divider" />
+      <CloudSyncCard
+        onWorkspaceRestored={() => {
+          bridge?.getStorageEstimate?.().then(setEstimate, () => {})
+        }}
+      />
     </div>
   )
 }

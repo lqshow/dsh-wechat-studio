@@ -10,12 +10,14 @@ import { setApiBase, setApiTransport, setHostBridge, setHostKind } from '../clie
 import { downloadBlob, refresh, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../src/backup.js'
+import { createCloudApi } from '../src/cloud-api.js'
+import { readSettings } from '../src/settings.js'
 import { createChromeEngine } from './engine.js'
 import { createChromeFetch } from './fetch-adapter.js'
 import { transformLayoutHtmlForChrome } from './layout-csp.js'
 import { IMAGE_RESULT_ORIGINS } from './manifest.js'
 import { prepareMediaDownload, resolveMediaDownloadUrl } from './media-proxy.js'
-import { originPatternFor } from './permissions.js'
+import { hasOriginPermission, originPatternFor, requestOriginPermission } from './permissions.js'
 import { CHROME_PROVIDER_PRESETS, createProviderStore } from './providers.js'
 import { hasAnyActiveJobLeaseSync, holdsActiveJobLease } from './shims/job-lease.js'
 import { openStudioTab } from './studio-tab.js'
@@ -44,6 +46,43 @@ async function boot() {
 
   const { providers } = engine.hostBridge
   let restoring = 0 // drives the beforeunload prompt while a backup restore runs
+  const ensureR2Permission = async (accountId, { interactive = false } = {}) => {
+    const clean = String(accountId ?? '').trim()
+    if (!clean) return true
+    const url = `https://${clean}.r2.cloudflarestorage.com/`
+    const origin = originPatternFor(url)
+    if (!origin) return true
+    if (await hasOriginPermission(url, chrome.permissions)) return true
+    if (interactive) {
+      let granted = false
+      try {
+        granted = await requestOriginPermission(url, chrome.permissions)
+      } catch {
+        granted = false
+      }
+      if (granted) return true
+    }
+    throw Object.assign(new Error(`需要授权访问 ${origin} 才能继续，请点击「授权访问该域名并重试」。`), {
+      code: 'HOST_PERMISSION_REQUIRED',
+      origin,
+      status: 403,
+    })
+  }
+  const cloudApi = createCloudApi({
+    vfs,
+    readSettings: () => readSettings('/workspace'),
+    host: 'chrome',
+    version: APP_VERSION,
+    deviceName: 'Chrome 扩展',
+    providerStore,
+    isBusy: () => hasAnyActiveJobLeaseSync('/workspace'),
+    fetchImpl: globalThis.fetch,
+    ensurePermission: ensureR2Permission,
+    onRestored: async () => {
+      engine.invalidateCaches()
+      await engine.ctx.refresh()
+    },
+  })
   setHostKind('chrome')
   setApiBase('wechat-studio/')
   setApiTransport(transport)
@@ -78,6 +117,23 @@ async function boot() {
       }
     },
     getStorageEstimate: () => navigator.storage.estimate(),
+    cloud: {
+      getConfig: () => cloudApi.getConfig(),
+      saveConfig: payload => cloudApi.saveConfig(payload),
+      testConnection: payload => cloudApi.testConnection(payload),
+      listSnapshots: () => cloudApi.listSnapshots(),
+      createSnapshot: () => cloudApi.createSnapshot(),
+      inspectSnapshot: payload => cloudApi.inspectSnapshot(payload),
+      async restoreSnapshot(payload) {
+        restoring += 1
+        try {
+          return await cloudApi.restoreSnapshot(payload)
+        } finally {
+          restoring -= 1
+        }
+      },
+      deleteSnapshot: payload => cloudApi.deleteSnapshot(payload),
+    },
   })
 
   // 另一个窗口（标签页 / 侧边栏）改了工作区或服务商：丢掉本页缓存并刷新
