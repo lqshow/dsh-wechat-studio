@@ -19,6 +19,19 @@ export function applyLayoutPrefs(frontmatter, { style, theme, color }) {
   else delete frontmatter['wechat-color']
 }
 
+/** 笔记是否单独设置了 wechat-style / wechat-theme / wechat-color。 */
+export function hasLayoutOverride(frontmatter) {
+  const fm = frontmatter ?? {}
+  return Boolean(fm['wechat-style'] || fm['wechat-theme'] || fm['wechat-color'])
+}
+
+/** 清除单篇覆盖，恢复跟随全局默认设置。 */
+export function clearLayoutPrefs(frontmatter) {
+  delete frontmatter['wechat-style']
+  delete frontmatter['wechat-theme']
+  delete frontmatter['wechat-color']
+}
+
 function firstH1(markdown) {
   let fence = null
   for (const line of String(markdown).split('\n')) {

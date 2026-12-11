@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { deriveDigest } from '../src/wechat-meta.js'
-import { applyLayoutPrefs, readLayoutPrefs, resolveTitle, toArticle } from '../obsidian/meta.js'
+import { applyLayoutPrefs, clearLayoutPrefs, hasLayoutOverride, readLayoutPrefs, resolveTitle, toArticle } from '../obsidian/meta.js'
 
 const DEFAULTS = { style: 'mag', theme: 'blue' }
 
@@ -24,6 +24,15 @@ test('applyLayoutPrefs writes fields and drops stale color, leaves others alone'
   assert.deepEqual(fm, { title: '标题', tags: ['a'], 'wechat-style': 'neo', 'wechat-theme': 'blue' })
   applyLayoutPrefs(fm, { style: 'neo', theme: 'custom', color: '#ABCDEF' })
   assert.equal(fm['wechat-color'], '#ABCDEF')
+})
+
+test('hasLayoutOverride / clearLayoutPrefs：检测并清除单篇版式覆盖，保留其他属性', () => {
+  assert.equal(hasLayoutOverride({}), false)
+  assert.equal(hasLayoutOverride({ 'wechat-style': 'min' }), true)
+  const fm = { title: '标题', 'wechat-style': 'min', 'wechat-theme': 'blue', 'wechat-color': '#123456' }
+  clearLayoutPrefs(fm)
+  assert.deepEqual(fm, { title: '标题' })
+  assert.equal(hasLayoutOverride(fm), false)
 })
 
 test('resolveTitle order: frontmatter > first H1 outside code > basename', () => {

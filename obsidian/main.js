@@ -54,4 +54,10 @@ export default class WechatStudioPlugin extends Plugin {
   saveSettings() {
     return this.saveData(toPersisted(this.settings))
   }
+
+  refreshPreviews() {
+    for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) ?? []) {
+      leaf.view?.render?.()
+    }
+  }
 }

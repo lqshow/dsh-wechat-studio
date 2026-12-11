@@ -79,7 +79,10 @@ export class WechatStudioSettingTab extends PluginSettingTab {
   display() {
     const { containerEl, plugin } = this
     const s = plugin.settings
-    const save = () => plugin.saveSettings()
+    const save = () => {
+      plugin.saveSettings()
+      plugin.refreshPreviews?.()
+    }
     containerEl.empty()
 
     const root = el(containerEl, 'div', 'ws-set')
@@ -332,6 +335,7 @@ export class WechatStudioSettingTab extends PluginSettingTab {
         s.cloudinary.apiSecret = trimmed
         updateLedger()
         await plugin.secrets.set('cloudinary.apiSecret', trimmed)
+        plugin.refreshPreviews?.()
       },
     })
     const cloudFeedback = el(cloudSec, 'div', 'ws-feedback')
@@ -391,6 +395,7 @@ export class WechatStudioSettingTab extends PluginSettingTab {
         s.mp.appSecret = trimmed
         updateLedger()
         await plugin.secrets.set('mp.appSecret', trimmed)
+        plugin.refreshPreviews?.()
       },
     })
     const mpFeedback = el(mpSec, 'div', 'ws-feedback')
