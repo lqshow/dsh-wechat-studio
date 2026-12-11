@@ -41,17 +41,20 @@ test('requestRejection: supports legacy DSH < 0.2.3 connection.requestRejection'
   const denyCtx = { get: () => ({ requestRejection: () => 401 }) }
   assert.equal(requestRejection(denyCtx, req), 401)
 
+  const invalidStatusCtx = { get: () => ({ requestRejection: () => 0 }) }
+  assert.equal(requestRejection(invalidStatusCtx, req), 403)
+
   const throwCtx = { get: () => ({ requestRejection() { throw new Error('boom') } }) }
   assert.equal(requestRejection(throwCtx, req), 403)
 })
 
-test('requestRejection: supports DSH 0.2.3+ connection.admit', () => {
+test('requestRejection: supports DSH 0.2.3+ connection.admit and allows only active owner peer', () => {
   let received = null
   const allowCtx = {
     get: name => name === 'connection' ? {
       admit(facts) {
         received = facts
-        return { peer: { principal: { kind: 'owner' } } }
+        return { peer: { principal: { kind: 'owner' }, signal: { aborted: false } } }
       },
     } : undefined,
   }
@@ -71,8 +74,32 @@ test('requestRejection: supports DSH 0.2.3+ connection.admit', () => {
   const deny403 = { get: () => ({ admit: () => ({ rejection: 403 }) }) }
   assert.equal(requestRejection(deny403, req), 403)
 
-  const undefinedAnswer = { get: () => ({ admit: () => undefined }) }
-  assert.equal(requestRejection(undefinedAnswer, req), 403)
+  const deny503 = { get: () => ({ admit: () => ({ rejection: 503 }) }) }
+  assert.equal(requestRejection(deny503, req), 503)
+
+  // Empty, malformed, async, unauthorized, aborted, or non-4xx/5xx decisions must all fail closed with 403
+  for (const answer of [
+    undefined,
+    null,
+    true,
+    {},
+    { peer: null },
+    { peer: {} },
+    { peer: { principal: null } },
+    { peer: { principal: {} } },
+    { peer: { principal: { kind: 'guest' } } },
+    { peer: { principal: { kind: 'readonly' } } },
+    { peer: { principal: { kind: 'owner' }, signal: { aborted: true } } },
+    { rejection: 0 },
+    { rejection: 200 },
+    { rejection: '401' },
+    { rejection: null, peer: { principal: { kind: 'owner' } } },
+    { rejection: 0, peer: { principal: { kind: 'owner' } } },
+    Promise.resolve({ peer: { principal: { kind: 'owner' } } }),
+  ]) {
+    const ctx = { get: () => ({ admit: () => answer }) }
+    assert.equal(requestRejection(ctx, req), 403)
+  }
 
   const throwCtx = {
     get: () => ({
@@ -82,11 +109,22 @@ test('requestRejection: supports DSH 0.2.3+ connection.admit', () => {
     }),
   }
   assert.equal(requestRejection(throwCtx, req), 403)
+
+  // Prefer admit over legacy requestRejection when both exist (e.g. DSH 0.2.2-rc.5)
+  const bothCtx = {
+    get: () => ({
+      requestRejection: () => undefined,
+      admit: () => ({ peer: { principal: { kind: 'guest' } } }),
+    }),
+  }
+  assert.equal(requestRejection(bothCtx, req), 403)
 })
 
-test('requestRejection: fails closed when connection service is missing or has no gate', () => {
+test('requestRejection: fails closed when connection service is missing, throws, or has no gate', () => {
+  assert.equal(requestRejection(null, { headers: {} }), 403)
   assert.equal(requestRejection({ get: () => undefined }, { headers: {} }), 403)
   assert.equal(requestRejection({ get: () => ({}) }, { headers: {} }), 403)
+  assert.equal(requestRejection({ get() { throw new Error('service lookup failed') } }, { headers: {} }), 403)
 })
 
 test('plugin.apply: uses optional connection.authentication scope when available on DSH 0.2.3+', async () => {

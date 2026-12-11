@@ -26,6 +26,6 @@ export function createChromeCtx({ providerStore, fetchImpl } = {}) {
       return provider ? { provider: provider.id, model: provider.models[0].id } : null
     },
   }
-  const services = { llm, agentDefaultModel, connection: { admit: () => true }, logger: console }
+  const services = { llm, agentDefaultModel, connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) }, logger: console }
   return { get: name => services[name] ?? null, refresh }
 }
