@@ -68,6 +68,10 @@ async function readJsonFile(vfs, path, label, { objectOnly = true } = {}) {
 }
 
 async function writeJsonFile(vfs, path, value) {
+  const slash = path.lastIndexOf('/')
+  if (slash > 0) {
+    await vfs.mkdir(path.slice(0, slash), { recursive: true })
+  }
   await vfs.writeFile(path, enc.encode(JSON.stringify(value, null, 2)))
   return value
 }
@@ -156,10 +160,7 @@ export async function readSyncBaseJson(vfs, relPath) {
  */
 export async function writeSyncBaseJson(vfs, relPath, value) {
   const safeRel = validateSafeRelPath(relPath, 'Base 快照路径')
-  const target = `${SYNC_BASE_DIR}/${safeRel}`
-  const parent = target.slice(0, target.lastIndexOf('/'))
-  await vfs.mkdir(parent, { recursive: true })
-  return writeJsonFile(vfs, target, value)
+  return writeJsonFile(vfs, `${SYNC_BASE_DIR}/${safeRel}`, value)
 }
 
 /**

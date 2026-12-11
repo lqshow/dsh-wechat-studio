@@ -120,19 +120,19 @@ async function boot() {
     cloud: {
       getConfig: () => cloudApi.getConfig(),
       saveConfig: payload => cloudApi.saveConfig(payload),
-      testConnection: payload => cloudApi.testConnection(payload),
+      testConnection: (payload, opts) => cloudApi.testConnection(payload, opts),
       listSnapshots: () => cloudApi.listSnapshots(),
-      createSnapshot: () => cloudApi.createSnapshot(),
-      inspectSnapshot: payload => cloudApi.inspectSnapshot(payload),
-      async restoreSnapshot(payload) {
+      createSnapshot: opts => cloudApi.createSnapshot(opts),
+      inspectSnapshot: (payload, opts) => cloudApi.inspectSnapshot(payload, opts),
+      async restoreSnapshot(payload, opts) {
         restoring += 1
         try {
-          return await cloudApi.restoreSnapshot(payload)
+          return await cloudApi.restoreSnapshot(payload, opts)
         } finally {
           restoring -= 1
         }
       },
-      deleteSnapshot: payload => cloudApi.deleteSnapshot(payload),
+      deleteSnapshot: (payload, opts) => cloudApi.deleteSnapshot(payload, opts),
     },
   })
 

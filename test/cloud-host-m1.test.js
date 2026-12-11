@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { hasOriginPermission, originPatternFor, requestOriginPermission } from '../chrome/permissions.js'
 import { createMemoryIdbBackend, createVfs } from '../chrome/vfs.js'
 import { createProviderStore } from '../chrome/providers.js'
+import { createCloudSyncController, formFromConfig } from '../client/cloud-sync-model.js'
 import { createArticle } from '../src/article.js'
 import { CLOUD_ERROR_CODES, CloudError, createMemoryBackend } from '../src/cloud-backend.js'
 import { createCloudApi } from '../src/cloud-api.js'
@@ -466,4 +468,242 @@ test('desktop cloud routes validate HTTP methods, missing keys, and antigravity 
   const created = await request('cloud/snapshot/create', { body: {} })
   assert.equal(created.status, 200)
   assert.equal(created.body.snapshot.host, 'antigravity')
+})
+
+test('fresh non-existent store.root succeeds on POST cloud/config and POST cloud/snapshot/create', async t => {
+  const baseDir = mkdtempSync(join(tmpdir(), 'ws-cloud-fresh-parent-'))
+  t.after(() => rmSync(baseDir, { recursive: true, force: true }))
+  const nonExistentRoot = join(baseDir, 'nested', 'wechat-studio')
+  assert.equal(existsSync(nonExistentRoot), false)
+
+  const mem = createMemoryBackend('mem:fresh')
+  const store = new Store(nonExistentRoot)
+  const deps = {
+    ctx: { get: () => null },
+    store,
+    prepStore: new JsonStore(nonExistentRoot, { file: 'prep.json', empty: PREP_EMPTY }),
+    insightsStore: new JsonStore(nonExistentRoot, { file: 'insights.json', empty: { v: 1 } }),
+    pipeline: { job: () => null, jobs: new Map() },
+    hostLabel: 'dsh',
+    createCloudBackend: () => mem,
+  }
+  const reqPost = async (path, body) => {
+    const req = {
+      url: `/wechat-studio/${path}`,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) },
+    }
+    let ended
+    const res = {
+      statusCode: 200,
+      headers: {},
+      setHeader(name, value) { this.headers[name.toLowerCase()] = value },
+      end(value) { ended = JSON.parse(String(value ?? 'null')) },
+    }
+    await route(deps, req, res)
+    return { status: res.statusCode, body: ended }
+  }
+
+  const saved = await reqPost('cloud/config', {
+    backendKind: 'r2',
+    r2: {
+      accountId: 'e'.repeat(32),
+      accessKeyId: 'ak-fresh',
+      secretAccessKey: 'sk-fresh',
+      bucket: 'fresh-sync-bucket',
+      privateConfirmed: true,
+    },
+  })
+  assert.equal(saved.status, 200)
+  assert.equal(existsSync(join(nonExistentRoot, '.sync-config.json')), true)
+
+  const snap = await reqPost('cloud/snapshot/create', {})
+  assert.equal(snap.status, 200)
+  assert.equal(existsSync(join(nonExistentRoot, '.sync-state.json')), true)
+})
+
+test('Chrome authorizeAndRetry skips permissions.request after await and avoids infinite loops or duplicate delete/restore confirms', async () => {
+  const vfs = createVfs({ channel: null, backend: createMemoryIdbBackend() })
+  await vfs.init()
+  await vfs.writeFile('/workspace/index.json', JSON.stringify({ format: 2, order: ['a1'] }))
+  await vfs.mkdir('/workspace/articles/a1', { recursive: true })
+  await vfs.writeFile('/workspace/articles/a1/article.json', JSON.stringify({ id: 'a1', title: '权限测试稿' }))
+
+  const mem = createMemoryBackend('mem:perm-retry')
+  const grantedOrigins = new Set()
+  let gestureActive = false
+  let requestCalls = 0
+  let grantNextRequest = false
+
+  // Strict Chrome chrome.permissions mock: rejects any permissions.request() called outside synchronous user gesture.
+  const permsApi = {
+    async contains({ origins }) {
+      return origins.every(o => grantedOrigins.has(o))
+    },
+    request({ origins }) {
+      requestCalls += 1
+      if (!gestureActive) {
+        return Promise.reject(new Error('This function must be called during a user gesture.'))
+      }
+      if (grantNextRequest) {
+        for (const o of origins) grantedOrigins.add(o)
+        return Promise.resolve(true)
+      }
+      return Promise.resolve(false)
+    },
+  }
+
+  const bridge = {
+    requestHostPermission(target) {
+      const origins = [].concat(target).map(t => (/\/\*$/.test(t) ? t : originPatternFor(t))).filter(Boolean)
+      return origins.length ? permsApi.request({ origins }) : Promise.resolve(true)
+    },
+  }
+
+  const ensureR2Permission = async (accountId, { interactive = false } = {}) => {
+    const url = `https://${accountId}.r2.cloudflarestorage.com/`
+    const origin = originPatternFor(url)
+    if (await hasOriginPermission(url, permsApi)) return true
+    if (interactive) {
+      let granted = false
+      try {
+        granted = await requestOriginPermission(url, permsApi)
+      } catch {
+        granted = false
+      }
+      if (granted) return true
+    }
+    throw Object.assign(new Error(`需要授权访问 ${origin} 才能继续，请点击「授权访问该域名并重试」。`), {
+      code: 'HOST_PERMISSION_REQUIRED',
+      origin,
+      status: 403,
+    })
+  }
+
+  const cloudApi = createCloudApi({
+    vfs,
+    readSettings: async () => ({ r2: {} }),
+    host: 'chrome',
+    version: '0.4.9',
+    deviceName: 'Chrome 扩展',
+    createCloudBackend: () => mem,
+    ensurePermission: ensureR2Permission,
+  })
+
+  // Helper simulating a browser click turn (gestureActive = true only before the first await).
+  const runInClickGesture = fn => {
+    gestureActive = true
+    try {
+      return fn()
+    } finally {
+      gestureActive = false
+    }
+  }
+
+  let currentConfig = await cloudApi.saveConfig({
+    backendKind: 'r2',
+    r2: {
+      accountId: 'accperm1',
+      accessKeyId: 'ak',
+      secretAccessKey: 'sk',
+      bucket: 'perm-bucket',
+      privateConfirmed: true,
+    },
+  })
+  let currentForm = formFromConfig(currentConfig)
+  let snapshots = []
+  let testState = null
+  let snapError = ''
+  let permPrompt = null
+  let confirmCalls = 0
+  let confirmResult = true
+
+  const controller = createCloudSyncController({
+    cloudApi,
+    bridge,
+    hostKind: 'chrome',
+    confirmAction: async () => {
+      confirmCalls += 1
+      return confirmResult
+    },
+    setConfig: c => { currentConfig = c },
+    setForm: f => { currentForm = f },
+    setSnapshots: s => { snapshots = s },
+    setTestState: s => { testState = s },
+    setSnapError: e => { snapError = e },
+    setPermPrompt: fn => { permPrompt = typeof fn === 'function' ? fn(permPrompt) : fn },
+  })
+
+  // 1. runTest denied -> prompts -> authorizeAndRetry grants synchronously & retries WITHOUT re-calling permissions.request
+  requestCalls = 0
+  grantNextRequest = false
+  const ok1 = await runInClickGesture(() => controller.runTest({ form: currentForm, config: currentConfig }))
+  assert.equal(ok1, false)
+  assert.equal(permPrompt?.origin, 'https://accperm1.r2.cloudflarestorage.com/*')
+
+  requestCalls = 0
+  grantNextRequest = true
+  const retriedTest = await runInClickGesture(() => controller.authorizeAndRetry(permPrompt))
+  assert.equal(retriedTest, true)
+  assert.equal(requestCalls, 1, 'authorizeAndRetry must call permissions.request exactly once (not again after await)')
+  assert.equal(testState?.ok, true)
+  assert.equal(permPrompt, null)
+
+  // 2. Revoke permission, then createSnapshot -> authorizeAndRetry succeeds without looping
+  grantedOrigins.clear()
+  requestCalls = 0
+  grantNextRequest = false
+  await runInClickGesture(() => controller.createSnapshot({ config: currentConfig }))
+  assert.equal(permPrompt?.origin, 'https://accperm1.r2.cloudflarestorage.com/*')
+
+  requestCalls = 0
+  grantNextRequest = true
+  await runInClickGesture(() => controller.authorizeAndRetry(permPrompt))
+  assert.equal(requestCalls, 1)
+  assert.equal(snapshots.length, 1)
+  assert.equal(snapError, '')
+  assert.equal(permPrompt, null)
+  const snap = snapshots[0]
+
+  // 3. Revoke permission after inspect/confirm: simulate permission loss right before restore call -> retry skips re-confirm!
+  confirmCalls = 0
+  const origRestore = cloudApi.restoreSnapshot.bind(cloudApi)
+  let dropPermOnceOnRestore = true
+  cloudApi.restoreSnapshot = async (payload, opts) => {
+    if (dropPermOnceOnRestore) {
+      dropPermOnceOnRestore = false
+      grantedOrigins.clear()
+    }
+    return origRestore(payload, opts)
+  }
+  requestCalls = 0
+  await runInClickGesture(() => controller.restoreSnapshot(snap, { config: currentConfig }))
+  assert.equal(confirmCalls, 1)
+  assert.equal(permPrompt?.origin, 'https://accperm1.r2.cloudflarestorage.com/*')
+
+  requestCalls = 0
+  grantNextRequest = true
+  await runInClickGesture(() => controller.authorizeAndRetry(permPrompt))
+  assert.equal(requestCalls, 1)
+  assert.equal(confirmCalls, 1, 'restore retry after confirmation must not re-open confirmAction')
+  assert.equal(permPrompt, null)
+  cloudApi.restoreSnapshot = origRestore
+
+  // 4. Revoke permission before deleteSnapshot -> user confirms once -> authorizeAndRetry deletes without re-confirm or gesture error
+  grantedOrigins.clear()
+  confirmCalls = 0
+  requestCalls = 0
+  await runInClickGesture(() => controller.deleteSnapshot(snap, { config: currentConfig }))
+  assert.equal(confirmCalls, 1)
+  assert.equal(requestCalls, 0, 'deleteSnapshot after async confirmAction must not call permissions.request outside gesture')
+  assert.equal(permPrompt?.origin, 'https://accperm1.r2.cloudflarestorage.com/*')
+
+  requestCalls = 0
+  grantNextRequest = true
+  await runInClickGesture(() => controller.authorizeAndRetry(permPrompt))
+  assert.equal(requestCalls, 1)
+  assert.equal(confirmCalls, 1, 'deleteSnapshot retry must not re-open confirmAction')
+  assert.equal(snapshots.length, 0)
+  assert.equal(permPrompt, null)
 })

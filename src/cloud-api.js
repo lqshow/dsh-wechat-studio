@@ -254,14 +254,14 @@ export function createCloudApi({
       return toPublicCloudConfig(saved, settings, { host })
     },
 
-    async testConnection(payload) {
+    async testConnection(payload, opts = {}) {
       const { config: existing, settings } = await loadConfigAndSettings()
       const candidate = resolveNextConfig(payload, { existing, settings, forTest: true })
       const imageBucket = typeof settings?.r2?.bucket === 'string' ? settings.r2.bucket.trim() : ''
       if (candidate.backendKind === 'r2' && imageBucket && candidate.r2?.bucket === imageBucket) {
         throw badRequest('同步桶不能与公网图床 R2 Bucket 同名，请使用独立的私有 Bucket。')
       }
-      const backend = await buildBackend(candidate, { interactive: true })
+      const backend = await buildBackend(candidate, { interactive: !opts?.skipPermissionRequest })
       const result = await backend.test()
       return { ok: true, identity: backend.identity, ...(result && typeof result === 'object' ? result : {}) }
     },
@@ -276,9 +276,9 @@ export function createCloudApi({
       return { configured: true, identity: backend.identity, snapshots }
     },
 
-    async createSnapshot() {
+    async createSnapshot(opts = {}) {
       const config = await readSyncConfig(vfs)
-      const backend = await buildBackend(config, { interactive: true })
+      const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
       const device = await resolveDeviceInfo(vfs, { host, deviceName })
       const snapshot = await createCloudSnapshot({
         vfs,
@@ -293,27 +293,27 @@ export function createCloudApi({
       return { snapshot }
     },
 
-    async inspectSnapshot(payload) {
+    async inspectSnapshot(payload, opts = {}) {
       const key = requireSnapshotKey(payload)
       const config = await readSyncConfig(vfs)
-      const backend = await buildBackend(config, { interactive: true })
+      const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
       const info = await inspectCloudSnapshot({ backend, key, providerStore })
       return { key, ...info }
     },
 
-    async restoreSnapshot(payload) {
+    async restoreSnapshot(payload, opts = {}) {
       const key = requireSnapshotKey(payload)
       const config = await readSyncConfig(vfs)
-      const backend = await buildBackend(config, { interactive: true })
+      const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
       const out = await restoreCloudSnapshot({ vfs, backend, key, providerStore, isBusy })
       await onRestored?.()
       return { key, ...out }
     },
 
-    async deleteSnapshot(payload) {
+    async deleteSnapshot(payload, opts = {}) {
       const key = requireSnapshotKey(payload)
       const config = await readSyncConfig(vfs)
-      const backend = await buildBackend(config, { interactive: true })
+      const backend = await buildBackend(config, { interactive: !opts?.skipPermissionRequest })
       return deleteCloudSnapshot({ backend, key })
     },
   }
