@@ -52,7 +52,8 @@
     "version": "node scripts/sync-version.mjs && npm run build:antigravity && git add .antigravity-plugin/plugin.json antigravity/studio-app.html",
     "prepack": "npm run build",
     "check:package": "node scripts/check-package.mjs",
-    "smoke:package": "node scripts/smoke-package.mjs"
+    "smoke:package": "node scripts/smoke-package.mjs",
+    "build:obsidian": "node scripts/build-obsidian.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4",
@@ -62,6 +63,7 @@
     "fflate": "^0.8.4",
     "gifenc": "^1.0.3",
     "jpeg-js": "^0.4.4",
+    "obsidian": "^1.16.0",
     "pngjs": "^7.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
