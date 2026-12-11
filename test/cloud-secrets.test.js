@@ -685,3 +685,49 @@ test('cross-host DiskVFS <-> Chrome VFS secrets sync and checkCloudUpdates integ
   }
 })
 
+test('applySettingsEntry deletes stale local endpoints when remote entry omits them and next sync is a clean no-op', async () => {
+  const devA = memVfs()
+  const devB = memVfs()
+  const backend = createMemoryBackend('mem:stale-endpoint')
+  const pass = 'stale-endpoint-pass-1'
+
+  // Device A has zhuque.key without custom endpoint, plus r2.secretAccessKey with only r2.accountId
+  await writeWsJson(devA, 'settings.json', {
+    brand: { author: 'DevA' },
+    zhuque: { key: 'zq-A' },
+    r2: { accountId: 'acc-A', secretAccessKey: 'r2-sec-A' },
+  })
+  // Device B has no zhuque.key yet, but has a stale zhuque.endpoint and stale r2.accessKeyId
+  await writeWsJson(devB, 'settings.json', {
+    brand: { author: 'DevB' },
+    zhuque: { key: '', endpoint: 'https://old-zq.local' },
+    r2: { accountId: 'acc-old', accessKeyId: 'ak-stale', secretAccessKey: '' },
+  })
+
+  const pushA = await syncEncryptedSecrets({ vfs: devA, backend, passphrase: pass })
+  assert.equal(pushA.revision, 1)
+
+  const pullB = await syncEncryptedSecrets({ vfs: devB, backend, passphrase: pass })
+  assert.equal(pullB.pulled, true)
+  assert.equal(pullB.pushed, false)
+  assert.deepEqual(pullB.conflicts, [])
+
+  const bSettings = await readWsJson(devB, 'settings.json')
+  assert.equal(bSettings.brand.author, 'DevB')
+  assert.equal(bSettings.zhuque.key, 'zq-A')
+  assert.equal(Object.hasOwn(bSettings.zhuque, 'endpoint'), false)
+  assert.equal(bSettings.r2.secretAccessKey, 'r2-sec-A')
+  assert.equal(bSettings.r2.accountId, 'acc-A')
+  assert.equal(Object.hasOwn(bSettings.r2, 'accessKeyId'), false)
+
+  // Subsequent sync on Device B must be a clean no-op (no stale endpoint pushed back, revision stays 1)
+  const secondB = await syncEncryptedSecrets({ vfs: devB, backend, passphrase: pass })
+  assert.equal(secondB.status, 'up-to-date')
+  assert.equal(secondB.pushed, false)
+  assert.equal(secondB.pulled, false)
+  assert.equal(secondB.revision, 1)
+  assert.deepEqual(secondB.conflicts, [])
+  assert.equal((await readRemoteEnvelope(backend)).envelope.revision, 1)
+})
+
+

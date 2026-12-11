@@ -617,16 +617,18 @@ function applySettingsEntry(targetSettings, dotKey, entry) {
     return
   }
   setAt(targetSettings, path, entry.value)
-  if (isPlainObject(entry.endpoints)) {
-    for (const ep of endpointsOf(path)) {
-      const epDot = ep.join('.')
-      if (!Object.hasOwn(entry.endpoints, epDot)) continue
-      const epVal = entry.endpoints[epDot]
-      if (epVal === null || epVal === undefined) {
-        deleteAt(targetSettings, ep)
-      } else {
-        setAt(targetSettings, ep, epVal)
-      }
+  const incomingEndpoints = isPlainObject(entry.endpoints) ? entry.endpoints : null
+  for (const ep of endpointsOf(path)) {
+    const epDot = ep.join('.')
+    if (!incomingEndpoints || !Object.hasOwn(incomingEndpoints, epDot)) {
+      deleteAt(targetSettings, ep)
+      continue
+    }
+    const epVal = incomingEndpoints[epDot]
+    if (epVal === null || epVal === undefined) {
+      deleteAt(targetSettings, ep)
+    } else {
+      setAt(targetSettings, ep, epVal)
     }
   }
 }
