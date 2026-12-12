@@ -1,4 +1,5 @@
 import React from 'react'
+import { SlidingTabs } from './motion.jsx'
 import { DEFAULT_UI_SKIN, RECOMMENDED_UI_PALETTES, UI_PALETTES, UI_SKINS } from '../src/ui-skin-shared.js'
 import { mastheadArt } from './desk-art.jsx'
 import { DialogIcon } from './model-dialog.jsx'
@@ -44,13 +45,13 @@ export function AppearancePane({ skin, palette, busy, onSkin, onPalette }) {
   return (
     <fieldset className="ws-st-pane ws-look" disabled={busy} aria-label="工作台外观">
       <div className="ws-look-preview">
-        <Specimen skin={skin} title={title} />
-        <div className="ws-look-modules" role="group" aria-label="预览模块">
+        <Specimen key={skin + title} skin={skin} title={title} />
+        <SlidingTabs activeKey={title} className="ws-look-modules" role="group" aria-label="预览模块">
           {modules.map(item => (
             <button type="button" key={item} aria-pressed={title === item}
               onClick={() => setTitle(item)}>{item}</button>
           ))}
-        </div>
+        </SlidingTabs>
       </div>
       <fieldset className="ws-look-field">
         <legend>界面风格</legend>

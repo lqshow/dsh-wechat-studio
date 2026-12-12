@@ -2594,7 +2594,9 @@ body[data-ds-dark-theme] .ws-ch-item.is-on {
 .ws-seg-thumb.ws-home-tab-ink { border-radius: 2px; background: var(--accent); box-shadow: none; }
 .ws-shelf-density { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .ws-shelf-density button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; color: var(--ink2); font-size: 12px; }
-.ws-shelf-density button[aria-pressed="true"] { color: var(--accent); background: var(--card); box-shadow: var(--shadow-pill); }
+.ws-shelf-density button[aria-pressed="true"] { color: var(--accent); }
+.ws-shelf-density:not(.has-thumb) button[aria-pressed="true"] { background: var(--card); box-shadow: var(--shadow-pill); }
+.ws-shelf-density > .ws-seg-thumb { border-radius: 6px; }
 .ws-home-group, .ws-home-month { padding-top: 15px; }
 .ws-home-group-label, .ws-home-month-head { min-height: 40px; }
 .ws-home-group-label h3 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -4867,6 +4869,14 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
    ========================================================================== */
 
 /* ---------- 1. 按下、悬停与微交互（快速、克制、高频操作更轻快） ---------- */
+:is(.ws-ed-actions, .ws-lib-tools) :is(.ws-prep-btn, .ws-lib-btn, .ws-review-btn, .ws-sk-btn, .ws-sched-navbtn),
+.ws-look-choice,
+.ws-look-link,
+.ws-look-modules button,
+.ws-shelf-density button,
+.ws-home-tab,
+.ws-home-tab span,
+.ws-home-row-menu .ws-sk-more,
 .ws-btn,
 .ws-icon-btn,
 .ws-link,
@@ -4913,17 +4923,21 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
     color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out),
     opacity var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out),
     transform var(--dur-instant) var(--ease-press);
 }
 
 .ws-btn.is-primary:hover:not(:disabled) {
   opacity: 1;
-  filter: brightness(1.14);
+  filter: brightness(1.07);
 }
 body[data-ds-dark-theme] .ws-btn.is-primary:hover:not(:disabled) {
   filter: brightness(.92);
 }
 
+:is(.ws-ed-actions, .ws-lib-tools) :is(.ws-prep-btn, .ws-lib-btn, .ws-review-btn, .ws-sk-btn, .ws-sched-navbtn):active:enabled,
+.ws-look-modules button:active:not(:disabled),
+.ws-shelf-density button:active:not(:disabled),
 .ws-btn:active:not(:disabled),
 .ws-chips button:active:not(:disabled),
 .ws-switch-btn:active:not(:disabled),
@@ -4932,7 +4946,7 @@ body[data-ds-dark-theme] .ws-btn.is-primary:hover:not(:disabled) {
 .ws-sched-slots button:active:not(:disabled),
 .ws-cover-style-add:active:not(:disabled),
 .ws-ref-add:active:not(:disabled) {
-  transform: scale(.975);
+  transform: scale(.982);
 }
 
 .ws-icon-btn:active:not(:disabled),
@@ -4970,6 +4984,7 @@ body[data-ds-dark-theme] .ws-send:hover:not(:disabled) {
 /* 输入框聚焦平滑过渡 */
 .ws-composer,
 .ws-field :is(input, textarea),
+.ws-root :is(.ws-prep-search, .ws-lib-search),
 .ws-dh-search input,
 .ws-draft-search input,
 .ws-card-insert :is(input, textarea),
@@ -5026,7 +5041,8 @@ body[data-ds-dark-theme] .ws-send:hover:not(:disabled) {
     transform var(--dur-base) var(--ease-out),
     width var(--dur-base) var(--ease-out),
     height var(--dur-base) var(--ease-out),
-    opacity var(--dur-fast) var(--ease-out);
+    opacity var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 
 /* 当滑动胶囊接管背景时，清除按钮自身底色，让胶囊在按钮下方丝滑滑行 */
@@ -5107,7 +5123,7 @@ body[data-ds-dark-theme] .ws-send:hover:not(:disabled) {
 }
 .ws-scrim .ws-dialog {
   box-shadow: var(--shadow-dialog);
-  animation: ws-dialog-in var(--dur-slow) var(--ease-in-out) both;
+  animation: ws-dialog-in var(--dur-base) var(--ease-out) backwards;
 }
 .ws-scrim.is-closing {
   pointer-events: none;
@@ -5120,7 +5136,7 @@ body[data-ds-dark-theme] .ws-send:hover:not(:disabled) {
 /* 原生 <dialog> 共享同一套入场与退场曲线 */
 dialog.ws-dialog[open] {
   box-shadow: var(--shadow-dialog);
-  animation: ws-dialog-in var(--dur-slow) var(--ease-in-out) both;
+  animation: ws-dialog-in var(--dur-base) var(--ease-out) backwards;
 }
 dialog.ws-dialog[open]::backdrop {
   backdrop-filter: blur(2.5px);
@@ -5144,12 +5160,12 @@ dialog.ws-dialog.is-closing::backdrop {
   to { opacity: 0; }
 }
 @keyframes ws-dialog-in {
-  from { opacity: 0; transform: translateY(10px) scale(.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(5px) scale(.99); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes ws-dialog-out {
   from { opacity: 1; transform: translateY(0) scale(1); }
-  to { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 0; transform: translateY(3px) scale(.994); }
 }
 
 /* 顶部锚定下拉菜单 / 搜索列表 */
@@ -5273,6 +5289,19 @@ dialog.ws-dialog.is-closing::backdrop {
 .ws-view-enter {
   animation: ws-view-in var(--dur-base) var(--ease-out) both;
 }
+/* 整个工作区只淡入，避免变换改写浮层的定位参照。刊头标题单独落位。 */
+.ws-col.ws-view-enter { animation: ws-surface-in var(--dur-fast) var(--ease-out); }
+@keyframes ws-surface-in { from { opacity: .72; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ws-col.ws-view-enter :is(.ws-ed-masthead, .ws-lib-mast) h1 {
+    animation: ws-heading-in var(--dur-base) var(--ease-out);
+  }
+  /* 以整组为单位，搜索期间不因匹配条目增减重播。 */
+  .ws-home-shelf[data-searching="false"] :is(.ws-home-list, .ws-home-empty) {
+    animation: ws-surface-in var(--dur-fast) var(--ease-out);
+  }
+}
+@keyframes ws-heading-in { from { translate: 0 3px; } to { translate: none; } }
 .ws-slide-next {
   animation: ws-slide-from-right var(--dur-base) var(--ease-out) both;
 }
@@ -5581,6 +5610,7 @@ dialog.ws-dialog.is-closing::backdrop {
   dialog.ws-dialog,
   dialog.ws-dialog::backdrop {
     animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
     transition-delay: 0ms !important;
@@ -24596,6 +24626,10 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
 .ws-look-link:hover:not(:disabled) { color: var(--accent); text-decoration: underline; }
 .ws-look-link:disabled { opacity: 1; color: var(--ink3); }
 .ws-st-page-meta .ws-look-link:disabled { opacity: .6; cursor: default; }
+/* 配色预览只过渡固定界面区域，避免给正文与每个 SVG 节点附加动效。 */
+.ws-root, .ws-rail, .ws-st-dialog, .ws-st-nav, .ws-look-preview, .ws-look-stage, .ws-look-mini {
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
 .ws-look-preview { border: 1px solid var(--line); border-radius: 13px; background: var(--card); }
 .ws-look-stage, .ws-look-mini {
   position: relative; isolation: isolate; display: flex; flex-direction: column;
@@ -24621,7 +24655,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
 .ws-look-options label { position: relative; cursor: pointer; }
 .ws-look-choice {
   display: block; padding: 5px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--card); color: var(--ink2); transition: border-color .15s;
+  background: var(--card); color: var(--ink2);
 }
 .ws-look-options label:hover .ws-look-choice { border-color: var(--accent); }
 .ws-look-options input:checked + .ws-look-choice {
@@ -24630,9 +24664,17 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
 }
 .ws-look-options input:focus-visible + .ws-look-choice { outline: 2px solid var(--ink); outline-offset: 2px; }
 .ws-look-name small { font-size: 10px; color: var(--ink2); font-weight: 400; margin-left: 5px; }
-.ws-look-name svg { margin-left: auto; }
+.ws-look-name svg { margin-left: auto; transition: opacity var(--dur-fast) var(--ease-out); }
 .ws-look-name { display: flex; align-items: center; white-space: nowrap; padding: 4px 3px 0; font-size: 13px; line-height: 20px; }
-.ws-look-options input:not(:checked) + span .ws-look-name svg { visibility: hidden; }
+.ws-look-options input:not(:checked) + span .ws-look-name svg { opacity: 0; }
+.ws-look-modules.has-thumb button[aria-pressed="true"] { background: transparent; }
+.ws-look-modules > .ws-seg-thumb { background: var(--accent-soft); border-radius: 7px; box-shadow: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .ws-look-stage { animation: ws-surface-in var(--dur-base) var(--ease-out); }
+  .ws-look-options label:active input:enabled + .ws-look-choice { transform: scale(.985); }
+  .ws-look-options input:checked + span .ws-look-name svg { animation: ws-check-in var(--dur-base) var(--ease-out); }
+}
+@keyframes ws-check-in { from { scale: .72; } to { scale: 1; } }
 .ws-look-mini { height: 46px; padding: 0 10px; border-radius: 5px; gap: 4px; box-shadow: inset 0 0 0 1px var(--line); }
 .ws-look-mini :is(.ws-land-caption, .ws-orbit-caption) { display: none; }
 .ws-look-mini .ws-land-art, .ws-look-mini .ws-orbit-sky svg { mask-image: none; }

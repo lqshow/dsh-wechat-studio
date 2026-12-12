@@ -5325,7 +5325,7 @@ function DraftHome({ data }) {
           </section>
         ) : null}
 
-        <section className="ws-home-shelf" data-compact={compact} aria-label={HOME_TABS.find(([id]) => id === tab)?.[1]}>
+        <section className="ws-home-shelf" data-compact={compact} data-searching={home.hasQuery} aria-label={HOME_TABS.find(([id]) => id === tab)?.[1]}>
           <div className="ws-shelf-tools">
           <SlidingTabs activeKey={tab} mode="underline" underlineOffset={-1} thumbClassName="ws-home-tab-ink" className="ws-home-tabs" role="tablist" aria-label="稿件分类">
             {HOME_TABS.map(([id, label]) => (
@@ -5335,7 +5335,7 @@ function DraftHome({ data }) {
               </button>
             ))}
           </SlidingTabs>
-          <div className="ws-shelf-density" role="group" aria-label="列表密度">
+          <SlidingTabs activeKey={compact} className="ws-shelf-density" role="group" aria-label="列表密度">
             {[['images', '封面'], ['list', '紧凑']].map(([icon, label]) => {
               const dense = icon === 'list'
               return <button type="button" key={icon} aria-label={label} aria-pressed={compact === dense} title={label + '视图'}
@@ -5344,7 +5344,7 @@ function DraftHome({ data }) {
                   try { localStorage.setItem('wechat-studio:compact-shelf', dense ? '1' : '0') } catch {}
                 }}><Icon name={icon} size={15} /><span>{label}</span></button>
             })}
-          </div>
+          </SlidingTabs>
           </div>
           {data.pendingAssetCleanupCount > 0 ? (
             <div className="ws-dh-cleanup-banner" role="status">

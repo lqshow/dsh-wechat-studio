@@ -35,3 +35,15 @@ test('小红书设计想法浮层：自适应画布可用高度、头部底部�
   assert.ok(deriveSrc.includes('promptPopoverRef.current?.contains(target)'), '点击浮层外部应关闭设计想法浮层')
   assert.ok(deriveSrc.includes('promptTriggerRef.current?.contains(target)'), '点击底部触发按钮时应交由按钮自身切换状态，避免重开闪烁')
 })
+
+test('工作区切换不移动浮层定位参照，搜索期间不触发列表入场', async () => {
+  const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  const app = await readFile(new URL('../client/app.jsx', import.meta.url), 'utf8')
+  const surface = css.match(/@keyframes ws-surface-in\s*\{((?:[^{}]|\{[^{}]*\})*)\}/)?.[1]
+  assert.match(css, /\.ws-col\.ws-view-enter\s*\{\s*animation: ws-surface-in/)
+  assert.match(surface, /opacity:/)
+  assert.doesNotMatch(surface, /transform|translate|scale|filter/)
+  assert.match(app, /data-searching=\{home\.hasQuery\}/)
+  assert.match(css, /\.ws-home-shelf\[data-searching="false"\][^{]*\.ws-home-list[^}]*animation: ws-surface-in/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^{]*\{[^}]*animation-delay: 0ms !important/)
+})
