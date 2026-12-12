@@ -26784,10 +26784,27 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
   background-color: var(--bg);
   background-image: var(--ws-paper-grain);
 }
+/* \u6309\u5BBF\u4E3B\u5206\u914D\u7ED9\u5DE5\u4F5C\u53F0\u7684\u9AD8\u5EA6\u9009\u6863\u3002\u6A21\u5757\u5185\u90E8\u7684\u5BBD\u5EA6\u67E5\u8BE2\u4ECD\u6309\u5404\u81EA\u7684\u53EF\u7528\u5BBD\u5EA6\u8BA1\u7B97\u3002 */
+.ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]):has(.ws-ed-masthead, .ws-lib-mast-row) {
+  container: studio / size;
+}
+@container studio (height < 1000px) {
+  .ws-col { --mast-target: 164px; }
+}
+@container studio (height < 850px) {
+  .ws-col { --mast-target: 148px; }
+}
+@container studio (height < 720px) {
+  .ws-col { --mast-target: 132px; }
+}
 .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-ed-masthead, .ws-lib-mast-row) {
   position: relative; isolation: isolate; flex: none;
   display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
-  min-height: 180px; padding: 24px 30px; gap: 16px;
+  /* \u53EA\u8BBE\u4E0B\u9650\uFF0C\u5DE5\u5177\u6216\u65E5\u671F\u6362\u884C\u65F6\u5141\u8BB8\u520A\u5934\u589E\u9AD8\u3002 */
+  --mast-height: var(--mast-target, 180px);
+  min-height: var(--mast-height);
+  padding: calc(var(--mast-height) / 4 - 23px) 30px;
+  gap: calc(var(--mast-height) / 6 - 14px);
   background: var(--ws-paper-grain), var(--land-sky);
   border: 0; border-radius: 18px;
 }
@@ -26810,7 +26827,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
   color: var(--land-stamp); letter-spacing: 0; font-size: 12px;
 }
 .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-ed-masthead, .ws-lib-mast) h1 {
-  font: 700 clamp(30px, 3.8cqw, 40px)/1.25 var(--dh-serif); letter-spacing: .1em;
+  font: 700 clamp(30px, 3.8cqw, min(40px, var(--mast-height) / 4 - 3px))/1.25 var(--dh-serif); letter-spacing: .1em;
 }
 .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-ed-meta, .ws-lib-date) {
   color: var(--ink2); line-height: 1.6; font-size: 13px; font-variant-numeric: tabular-nums;
@@ -26970,8 +26987,16 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
 @container skills (max-width: 760px) {
   .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) .ws-sk-list { grid-template-columns: minmax(0, 1fr); }
 }
+/* \u9650\u5236\u63D2\u753B\u5BBD\u5EA6\uFF0C\u77ED\u7A97\u53E3\u4E0B\u4FDD\u7559\u5C71\u6C34\u7684\u6C34\u7EBF\u548C\u661F\u8F68\u4E3B\u4F53\u3002 */
+@container (width > 680px) {
+  :is(.ws-ed-masthead, .ws-lib-mast-row) .ws-land-art { max-width: calc(var(--mast-height) * 3.8); }
+  :is(.ws-ed-masthead, .ws-lib-mast-row) .ws-orbit-sky svg { max-width: calc(var(--mast-height) * 3.65); }
+}
 @container (max-width: 900px) {
-  .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-ed-masthead, .ws-lib-mast-row) { padding: 20px; min-height: 154px; }
+  .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-ed-masthead, .ws-lib-mast-row) {
+    --mast-height: min(154px, var(--mast-target, 180px));
+    padding-inline: 20px;
+  }
   .ws-land-art { mask-image: linear-gradient(90deg, transparent 20%, #000 65%); }
 }
 @container (max-width: 680px) {
