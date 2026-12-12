@@ -1,5 +1,6 @@
 // 排版：vendor/layout 里的排版引擎（移植自 lqshow/wechat-article-skills 的 layout.py / banner.py，输出逐字节一致）。
 // 产物是一个自带风格、配色切换和复制按钮的完整 HTML 页面，前端放进 iframe 里用。
+import { SVG_CARD_KINDS } from './svg-card-catalog.js'
 import * as engine from '../vendor/layout/layout.js'
 import * as bannerEngine from '../vendor/layout/banner.js'
 import { deriveCustomTheme, normalizeHex } from './custom-theme.js'
@@ -84,7 +85,7 @@ export async function renderWechatHtml(markdown, { style, theme, color, banner, 
   })
 }
 
-export const SVG_CARD_KINDS = ['svg-table', 'svg-bars', 'svg-steps', 'svg-timeline', 'svg-breakdown', 'svg-compare', 'svg-concept', 'svg-phone']
+export { SVG_CARD_KINDS }
 const SVG_ELEMENTS = new Set(['section', 'svg', 'g', 'rect', 'circle', 'line', 'path', 'text', 'animate', 'animateTransform', 'set'])
 const SVG_ATTRIBUTES = new Set([
   'xmlns', 'viewBox', 'width', 'height', 'style', 'opacity', 'x', 'y', 'rx', 'ry', 'fill', 'stroke',

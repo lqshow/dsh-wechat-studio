@@ -3117,13 +3117,23 @@ button.ws-review-line:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--in
 .ws-svg-type-plate:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 30%, var(--line)); box-shadow: 0 6px 18px rgb(0 0 0 / .06); }
 .ws-svg-type-plate:focus-visible { outline: 0; border-color: var(--dh-terracotta, var(--ink)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dh-terracotta, var(--ink)) 14%, transparent); }
 .ws-svg-type-plate:disabled { opacity: .6; cursor: default; }
-.ws-svg-type-stage { position: relative; display: grid; place-items: center; padding: 14px 16px; background-color: color-mix(in srgb, var(--ink) 2.6%, var(--card)); background-image: radial-gradient(color-mix(in srgb, var(--ink) 13%, transparent) 1px, transparent 1px); background-size: 12px 12px; background-position: -1px -1px; }
-.ws-svg-type-stage > img { display: block; width: 100%; height: 96px; object-fit: contain; border-radius: 6px; filter: drop-shadow(0 5px 12px rgb(0 0 0 / .08)); transition: transform var(--dur-base) var(--ease-out); }
-.ws-svg-type-plate:hover:not(:disabled) .ws-svg-type-stage > img { transform: translateY(-2px); }
 .ws-svg-type-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--hair, var(--line)); background: var(--card); }
 .ws-svg-type-copy { display: grid; gap: 2px; min-width: 0; }
 .ws-svg-type-copy > strong { font-family: var(--dh-serif, Georgia, serif); font-size: 13.5px; font-weight: 600; color: var(--ink); letter-spacing: .01em; }
-.ws-svg-type-copy > small { color: var(--ink2); font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-svg-type-copy > small { color: var(--ink2); font-size: 11.5px; line-height: 17px; white-space: normal; overflow-wrap: anywhere; }
+.ws-svg-fit-switch {
+  appearance: none; border: 0; background: transparent; padding: 3px 0; cursor: pointer;
+  font: inherit; font-size: 11.5px; line-height: 16px; color: var(--dh-terracotta, var(--accent));
+}
+.ws-svg-fit-switch:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.ws-svg-fit-switch:disabled { cursor: default; opacity: .55; }
+.ws-svg-fit-note:empty { display: none; }
+.ws-svg-fit-note > p:not(.ws-svg-notice) { margin: 0; color: var(--ink2); font-size: 11.5px; line-height: 18px; }
+.ws-svg-fit-badge {
+  display: inline-block; margin-left: 8px; padding: 1px 6px; border-radius: 5px;
+  font: 500 10.5px/16px -apple-system, 'PingFang SC', sans-serif; vertical-align: 1px;
+  color: var(--dh-terracotta, var(--accent)); background: color-mix(in srgb, currentColor 9%, transparent);
+}
 .ws-svg-type-switch { display: inline-flex; align-items: center; gap: 2px; flex: none; color: var(--ink3); font-size: 11px; transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .ws-svg-type-switch svg { width: 11px; height: 11px; }
 .ws-svg-type-plate:hover:not(:disabled) .ws-svg-type-switch { color: var(--dh-terracotta, var(--ink)); transform: translateX(1px); }
@@ -3139,6 +3149,58 @@ button.ws-review-line:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--in
 /* 段落选择弹窗 & 版式图鉴弹窗共用头部 */
 .ws-svg-dialog-head { flex: none; align-items: flex-start; }
 .ws-svg-dialog-head .ws-dialog-title { font-family: var(--dh-serif, Georgia, serif); font-size: 18px; font-weight: 600; letter-spacing: .01em; }
+
+/* 生成素材：侧栏显示范围，弹窗里先试选，确认后再更新推荐。 */
+.ws-svg-source-trigger {
+  display: grid; gap: 4px; width: 100%; padding: 10px 12px; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 11px; background: var(--card); color: var(--ink);
+}
+.ws-svg-source-trigger:hover { border-color: color-mix(in srgb, var(--ink) 35%, var(--line)); }
+.ws-svg-source-trigger > span, .ws-svg-source-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ws-svg-source-trigger > span { font-size: 11.5px; line-height: 18px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-svg-source-trigger strong { font-size: 12.5px; color: var(--ink); }
+.ws-svg-source-trigger em, .ws-svg-source-row b {
+  color: var(--dh-terracotta, var(--accent)); background: color-mix(in srgb, currentColor 8%, transparent);
+  padding: 0 6px; border-radius: 5px; font-size: 10.5px; font-style: normal; font-weight: 500;
+}
+.ws-svg-source-trigger b { color: var(--dh-terracotta, var(--accent)); font-weight: 500; white-space: nowrap; }
+.ws-svg-source-modes {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px;
+  flex: none; padding: 4px; border-radius: 12px; container-type: inline-size;
+  background: color-mix(in srgb, var(--ink) 5.5%, var(--card));
+}
+.ws-svg-source-modes > button {
+  appearance: none; display: flex; align-items: center; justify-content: center; gap: 7px;
+  min-width: 0; min-height: 34px; padding: 6px 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink2); font: inherit; font-size: 12.5px;
+  line-height: 18px; text-align: center; white-space: nowrap; cursor: pointer;
+  transition: color var(--dur-fast), background-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.ws-svg-source-modes > button > svg { flex: none; }
+.ws-svg-source-modes > button[aria-pressed=false]:hover {
+  color: var(--ink); background: color-mix(in srgb, var(--card) 55%, transparent);
+}
+.ws-svg-source-modes > button[aria-pressed=true] {
+  background: var(--card); color: var(--dh-terracotta, var(--accent)); font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / .08), inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+}
+.ws-svg-source-modes > button:focus-visible { outline: 2px solid var(--dh-terracotta, var(--accent)); outline-offset: 1px; }
+@container (max-width: 315px) {
+  .ws-svg-source-modes > button > svg { display: none; }
+  .ws-svg-source-modes > button { font-size: 12px; }
+}
+.ws-svg-source-tip, .ws-svg-source-actions > span { margin: 0; font-size: 12px; line-height: 18px; color: var(--ink2); }
+.ws-svg-source-list { min-height: 0; height: min(40dvh, 345px); overflow: auto; overscroll-behavior: contain; border-block: 1px solid var(--line); padding-block: 6px; }
+.ws-svg-source-row { display: flex; align-items: flex-start; gap: 12px; margin-block: 3px; padding: 11px 12px; border-radius: 9px; font-size: 13px; line-height: 1.65; color: var(--ink); }
+label.ws-svg-source-row { cursor: pointer; }
+label.ws-svg-source-row:hover { background: var(--hover); }
+.ws-svg-source-row.is-selected { background: color-mix(in srgb, var(--dh-terracotta, var(--accent)) 5%, transparent); }
+.ws-svg-source-row[data-anchor] { box-shadow: inset 3px 0 var(--dh-terracotta, var(--accent)); }
+.ws-svg-source-row small { display: flex; align-items: center; gap: 9px; color: var(--ink2); margin-bottom: 3px; font-size: 11px; }
+.ws-svg-source-row > span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ws-svg-source-row input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 2px 0; accent-color: var(--dh-terracotta, var(--accent)); }
+.ws-svg-source-actions { flex-wrap: wrap; }
+.ws-svg-source-actions > span { margin-right: auto; }
 
 /* 段落选择弹窗 */
 .ws-svg-picker-dialog { width: min(560px, calc(100% - 32px)); max-width: none; max-height: min(80dvh, 660px); margin: auto; padding: 20px 22px; gap: 14px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 64px rgb(0 0 0 / .18); }
@@ -3168,22 +3230,38 @@ button.ws-review-line:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--in
 .ws-svg-picker-empty { padding: 28px 12px; text-align: center; color: var(--ink3); font-size: 12.5px; }
 
 /* 版式图鉴弹窗 */
-.ws-svg-type-dialog { width: min(760px, calc(100% - 32px)); max-width: none; max-height: min(84dvh, 760px); margin: auto; padding: 20px 22px; gap: 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 64px rgb(0 0 0 / .18); }
+.ws-svg-type-dialog { width: min(1100px, calc(100% - 32px)); max-width: none; max-height: min(90dvh, 980px); margin: auto; padding: 20px 22px; gap: 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 64px rgb(0 0 0 / .18); }
 .ws-svg-type-dialog:not([open]) { display: none; }
 .ws-svg-type-dialog::backdrop { background: rgb(14 20 37 / .42); backdrop-filter: blur(3px); }
-.ws-svg-type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-height: 0; padding: 2px; overflow: auto; overscroll-behavior: contain; }
-.ws-svg-type-option { display: grid; grid-template-rows: auto 1fr; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); text-align: left; overflow: hidden; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.ws-svg-type-grid { display: grid; grid-auto-rows: max-content; align-content: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-height: 0; padding: 2px; overflow: auto; overscroll-behavior: contain; }
+.ws-svg-type-option { display: grid; grid-template-rows: auto auto; height: auto; white-space: normal; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); text-align: left; overflow: hidden; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .ws-svg-type-option:hover { border-color: color-mix(in srgb, var(--ink) 32%, var(--line)); box-shadow: 0 6px 18px rgb(0 0 0 / .06); }
 .ws-svg-type-option:focus-visible { outline: 0; border-color: var(--dh-terracotta, var(--ink)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dh-terracotta, var(--ink)) 16%, transparent); }
 .ws-svg-type-option.is-on { border-color: var(--dh-terracotta, var(--accent)); box-shadow: 0 0 0 1px var(--dh-terracotta, var(--accent)), 0 8px 20px rgb(0 0 0 / .07); }
-.ws-svg-type-option-stage { position: relative; display: grid; place-items: center; padding: 14px 16px; background-color: color-mix(in srgb, var(--ink) 2.6%, var(--card)); background-image: radial-gradient(color-mix(in srgb, var(--ink) 13%, transparent) 1px, transparent 1px); background-size: 12px 12px; background-position: -1px -1px; }
-.ws-svg-type-option-stage > img { display: block; width: 100%; height: 112px; object-fit: contain; border-radius: 6px; filter: drop-shadow(0 5px 12px rgb(0 0 0 / .08)); transition: transform var(--dur-base) var(--ease-out); }
-.ws-svg-type-option:hover .ws-svg-type-option-stage > img { transform: translateY(-2px); }
-.ws-svg-type-num { position: absolute; top: 9px; left: 10px; color: var(--ink3); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
-.ws-svg-type-check { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: var(--dh-terracotta, var(--accent)); color: var(--bg); font-size: 11px; font-weight: 700; box-shadow: 0 2px 6px rgb(0 0 0 / .16); }
-.ws-svg-type-option-meta { display: grid; gap: 3px; padding: 10px 12px 12px; border-top: 1px solid var(--hair, var(--line)); background: var(--card); }
-.ws-svg-type-option-meta > strong { font-family: var(--dh-serif, Georgia, serif); font-size: 14px; font-weight: 600; color: var(--ink); }
-.ws-svg-type-option-meta > span { color: var(--ink2); font-size: 11.5px; line-height: 17px; }
+.ws-svg-type-option-stage, .ws-svg-type-stage {
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-width: 0; padding: 14px;
+  background: color-mix(in srgb, var(--ink) 4.5%, var(--card)); pointer-events: none;
+}
+.ws-svg-type-option-stage { height: clamp(156px, 22vh, 208px); box-sizing: border-box; }
+.ws-svg-type-stage { height: 144px; box-sizing: border-box; }
+.ws-svg-type-option-stage > svg, .ws-svg-type-stage > svg {
+  width: 100%; height: 100% !important; min-height: 0; max-height: 100%;
+  filter: drop-shadow(0 3px 5px rgb(13 29 27 / .07));
+}
+.ws-svg-type-option-meta {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 3px 9px;
+  padding: 12px 15px 14px; border-top: 1px solid var(--hair, var(--line)); background: var(--card);
+}
+.ws-svg-type-num { font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; letter-spacing: .05em; }
+.ws-svg-type-option-meta > strong { font-family: var(--dh-serif, Georgia, serif); font-size: 15px; font-weight: 600; color: var(--ink); line-height: 21px; }
+.ws-svg-type-desc { grid-column: 2 / -1; color: var(--ink2); font-size: 12px; line-height: 18px; }
+.ws-svg-type-check { grid-area: 1 / 3; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--dh-terracotta, var(--accent)); color: var(--bg); }
+.ws-svg-type-check > svg { width: 12px; height: 12px; }
+.ws-svg-type-option.is-on strong { color: var(--dh-terracotta, var(--accent)); }
+@media (min-width: 960px) {
+  .ws-svg-type-dialog .ws-svg-type-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 
 /* 候选印样工作台 */
 .ws-svg-candidate { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 2px 10px rgb(0 0 0 / .035); }
@@ -3241,19 +3319,16 @@ button.ws-review-line:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--in
 .ws-svg-block:hover { background: transparent; }
 
 body[data-ds-dark-theme] .ws-svg-picker-dialog, body[data-ds-dark-theme] .ws-svg-type-dialog { box-shadow: 0 28px 72px rgb(0 0 0 / .5); }
-body[data-ds-dark-theme] .ws-svg-type-stage > img, body[data-ds-dark-theme] .ws-svg-type-option-stage > img { filter: drop-shadow(0 6px 14px rgb(0 0 0 / .32)); }
 
 @media (max-width: 560px) {
   .ws-svg-picker-dialog, .ws-svg-type-dialog { width: calc(100% - 20px); max-height: calc(100dvh - 24px); padding: 16px; border-radius: 14px; }
   .ws-svg-type-grid { grid-template-columns: minmax(0, 1fr); }
-  .ws-svg-type-option-stage > img { height: 104px; }
 }
 @media (max-height: 680px) {
   .ws-svg-picker-dialog, .ws-svg-type-dialog { max-height: calc(100dvh - 24px); padding: 16px 18px; }
-  .ws-svg-type-option-stage > img { height: 96px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ws-svg-anchor, .ws-svg-anchor-cue, .ws-svg-anchor-excerpt, .ws-svg-type-plate, .ws-svg-type-stage > img, .ws-svg-type-switch, .ws-svg-type-option, .ws-svg-type-option-stage > img, .ws-svg-picker-row, .ws-svg-pips > i { transition: none; }
+  .ws-svg-anchor, .ws-svg-anchor-cue, .ws-svg-anchor-excerpt, .ws-svg-type-plate, .ws-svg-type-switch, .ws-svg-type-option, .ws-svg-picker-row, .ws-svg-pips > i { transition: none; }
 }
 
 /* 排期 */

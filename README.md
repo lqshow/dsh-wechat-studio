@@ -236,8 +236,8 @@ agy plugin uninstall wechat-studio
   <h4>纯内联 SVG 动画卡</h4>
   <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/svg-cards.webp" alt="正文中的 SMIL 动画 SVG 卡片" width="100%">
   <p>
-    覆盖概念、步骤、拆解、对比、表格、柱状图、时间线、手机演示 <strong>8 种卡型</strong>。<br>
-    100% 公众号白名单内联 SMIL 动画，无外链、无脚本；选中段落即可生成候选，条目与标题现场微调，确认后落入正文。
+    <a href="docs/assets/svg-card-layouts.png"><strong>12 种版式</strong></a>，支持悬停或方向键预览动画。除概念、步骤、拆解、对比、表格、柱状图、时间线和手机演示外，还能做环形关系、筛选漏斗、金句海报和问答手记。<br>
+    100% 公众号白名单内联 SMIL 动画，无外链、无脚本；选择插入段落后，短段落默认在同一节内向前后各扩展最多 3 段。点击「生成素材」可查看原文、改为仅用当前段落或手动勾选，插入位置保持不变。
   </p>
 </td>
 </tr>

@@ -39,7 +39,7 @@ function degradeSvgCard(card) {
 
   if (card.kind === 'svg-table') {
     body = lines.join('\n')
-  } else if (card.kind === 'svg-steps' || card.kind === 'svg-timeline') {
+  } else if (card.kind === 'svg-steps' || card.kind === 'svg-timeline' || card.kind === 'svg-funnel') {
     body = lines.map((line, i) => {
       const [left, right] = splitCells(line)
       return `${i + 1}. ${left}：${right ?? ''}`
@@ -50,7 +50,9 @@ function degradeSvgCard(card) {
       return `| ${left} | ${right ?? ''} |`
     })
     body = ['| 对比项 | 说明 |', '| --- | --- |', ...rows].join('\n')
-  } else if (card.kind === 'svg-breakdown') {
+  } else if (card.kind === 'svg-quote') {
+    body = '> ' + lines[0]
+  } else if (['svg-breakdown', 'svg-orbit', 'svg-faq'].includes(card.kind)) {
     body = lines.map(line => {
       const [left, right] = splitCells(line)
       return `- ${left}：${right ?? ''}`

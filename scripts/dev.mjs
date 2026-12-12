@@ -1,6 +1,7 @@
 // 不装 DSH 也能看界面：起一个本地服务，用假的宿主和假的模型把插件跑起来。
 // 用法：npm run build && npm run dev，然后打开 http://127.0.0.1:4173
 // 数据存在 .dev/ 里，不碰 ~/.dsh。模型回复全是写死的，只用来看流程。
+import { CARD_SAMPLES } from '../client/svg-card-samples.js'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -49,13 +50,17 @@ const replies = {
     return JSON.stringify({ overall: { human: 62, suspect: 31, ai: 7 }, segments: [{ block: blocks[1], score: 0.93 }, { block: blocks.at(-2), score: 0.56 }].filter(row => row.block) })
   },
   'svg-card-draft': user => {
-    const { kind } = JSON.parse(user)
-    const card = kind === 'svg-phone'
-      ? { title: '按规则演示提醒', lines: ['按写作流程演示', '到点提醒 | 09:00 | 该写稿了', '没回就催 | 14:30 | 还没打卡，再提醒一次', '打卡 | 我 | 已完成'] }
-      : kind === 'svg-concept'
-        ? { title: '什么是 Personal Agent', lines: ['一个记得你、会主动找你的 AI', '以前的 AI | 你问一句 | 它答一句', 'Personal Agent | 记住你的习惯 | 替你盯着事 | 到点主动找你', '! 关键差别：不用每次重新交代'] }
-        : { title: '三步完成初剪', lines: ['打开首页 | 点「口播剪辑」', '引用素材 | 用 @ 选上一个项目', '直接发送 | 预填的要求不用改'] }
-    return JSON.stringify(card)
+    const { kind, target } = JSON.parse(user)
+    const [, title, ...lines] = CARD_SAMPLES[kind]
+    if (kind === 'svg-quote') {
+      const excerpt = target.split(/[\n|<>]/).map(s => s.trim()).sort((a, b) => b.length - a.length)[0]
+      return JSON.stringify({ title, lines: [excerpt.slice(0, 48)] })
+    }
+    if (kind === 'svg-bars') {
+      const values = target.match(/\d[\d,]*(?:\.\d+)?%?/g) ?? []
+      return JSON.stringify({ title: '原文数据', lines: values.slice(0, 6).map((v, i) => `数据 ${i + 1} | ${v}`) })
+    }
+    return JSON.stringify({ title, lines })
   },
   'inline-diagrams': user => {
     const article = JSON.parse(user)

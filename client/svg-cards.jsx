@@ -7,42 +7,72 @@ import {
   nextPickerKeyAction,
   resolvePickerActiveId,
   resolveSvgPreviewStatus,
+  svgCardError,
 } from './svg-cards-model.js'
 import { act, copyRichText, dispatchAntigravityCollab, getState, postJson, setState, toast, useStudio } from './state.js'
 import { getHostKind } from './runtime.js'
 import { useDialogClose } from './motion.jsx'
-import conceptPreview from './assets/svg-card-types/concept.webp'
-import stepsPreview from './assets/svg-card-types/steps.webp'
-import breakdownPreview from './assets/svg-card-types/breakdown.webp'
-import comparePreview from './assets/svg-card-types/compare.webp'
-import tablePreview from './assets/svg-card-types/table.webp'
-import barsPreview from './assets/svg-card-types/bars.webp'
-import timelinePreview from './assets/svg-card-types/timeline.webp'
-import phonePreview from './assets/svg-card-types/phone.webp'
+import { SVG_CARD_KINDS, SVG_CARD_NAMES } from '../src/svg-card-catalog.js'
+import { SVG_SCOPE_MODES, svgCardScope, sameSvgSources } from '../src/svg-card-scope.js'
+import { svgCardFit } from '../src/svg-card-fit.js'
+import { drawStudioCard } from '../src/svg-card-art.js'
+import { deriveCustomTheme } from '../src/custom-theme.js'
+import { CARD_SAMPLES } from './svg-card-samples.js'
 
-export const SVG_CARD_KINDS = ['svg-concept', 'svg-steps', 'svg-breakdown', 'svg-compare', 'svg-table', 'svg-bars', 'svg-timeline', 'svg-phone']
-export const SVG_CARD_NAMES = {
-  'svg-concept': '概念关系', 'svg-steps': '步骤流程', 'svg-breakdown': '句子拆解', 'svg-compare': '前后对比',
-  'svg-table': '信息表格', 'svg-bars': '数值柱状图', 'svg-timeline': '时间线', 'svg-phone': '手机演示',
-}
-const SVG_CARD_PREVIEWS = {
-  'svg-concept': conceptPreview, 'svg-steps': stepsPreview, 'svg-breakdown': breakdownPreview, 'svg-compare': comparePreview,
-  'svg-table': tablePreview, 'svg-bars': barsPreview, 'svg-timeline': timelinePreview, 'svg-phone': phonePreview,
-}
+export { SVG_CARD_KINDS, SVG_CARD_NAMES }
+
 const SVG_CARD_DESCRIPTIONS = {
-  'svg-concept': '看清新旧概念和节点关系',
-  'svg-steps': '把流程拆成 3–5 个步骤',
-  'svg-breakdown': '逐项拆解提示词或句子',
-  'svg-compare': '左右对照以前与现在',
-  'svg-table': '整理多行多列的信息',
-  'svg-bars': '呈现原文已有的数值对比',
+  'svg-concept': '对照两条路径，讲清概念差异',
+  'svg-steps': '分步讲解，读者可逐项打勾',
+  'svg-breakdown': '拆解句子，标出关键条件',
+  'svg-compare': '逐行对照两种表达或做法',
+  'svg-table': '按列整理多项信息',
+  'svg-bars': '比较原文中已有的数值',
   'svg-timeline': '按时间串起关键节点',
-  'svg-phone': '演示随时间变化的流程',
+  'svg-phone': '用消息气泡演示操作过程',
+  'svg-orbit': '围绕一个主题展开并列要素',
+  'svg-funnel': '展示条件如何逐层收窄',
+  'svg-quote': '从原文中摘出一句话',
+  'svg-faq': '把常见问题和回答放在一起',
 }
 
 export function isSvgCardText(text) {
-  return /^```(?:svg-concept|svg-steps|svg-breakdown|svg-compare|svg-table|svg-bars|svg-timeline|svg-phone)(?:\s|$)/.test(String(text ?? '').trim())
+  return SVG_CARD_KINDS.includes(/^```(svg-[a-z]+)(?:\s|$)/.exec(String(text ?? '').trim())?.[1])
 }
+
+// Only the local examples enter this inline SVG. Drafts stay sandboxed.
+const SvgCardSample = React.memo(function SvgCardSample({ kind, playing, className }) {
+  const stage = React.useRef(null)
+  const markup = React.useMemo(() => {
+    const [color, title, ...lines] = CARD_SAMPLES[kind]
+    return { __html: drawStudioCard(kind, title, lines, deriveCustomTheme(color)) }
+  }, [kind])
+  React.useLayoutEffect(() => {
+    const svg = stage.current.querySelector('svg')
+    if (!svg?.pauseAnimations) return
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let timer
+    const sync = () => {
+      clearInterval(timer)
+      svg.pauseAnimations()
+      svg.setCurrentTime(10)
+      if (playing && !reduced.matches && !document.hidden) {
+        svg.setCurrentTime(0)
+        svg.unpauseAnimations()
+        timer = setInterval(() => svg.setCurrentTime(0), 5500)
+      }
+    }
+    sync()
+    reduced.addEventListener('change', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      clearInterval(timer)
+      reduced.removeEventListener('change', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [kind, playing])
+  return <span ref={stage} className={className} aria-hidden="true" dangerouslySetInnerHTML={markup} />
+})
 
 function previewDocument(html) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;padding:0;background:transparent}section{margin:0!important}</style></head><body>${html}</body></html>`
@@ -97,7 +127,7 @@ function SvgDraftProgress({ phase, kindName, blockIndex }) {
         </li>
         <li className={`ws-svg-gen-connector${isPreviewPhase ? ' is-done' : ''}`} />
         <li className={`ws-svg-gen-step ${isPreviewPhase ? 'is-active' : 'is-pending'}`}>
-          <span className="ws-svg-gen-node">{isPreviewPhase ? <i /> : '02'}</span>
+          <span className="ws-svg-gen-node">{isPreviewPhase ? <i /> : null}</span>
           <span>02 排版渲染</span>
         </li>
       </ol>
@@ -272,7 +302,81 @@ function SvgBlockPickerDialog({ article, targets, value, onChange, onClose }) {
   </dialog>
 }
 
-function SvgCardTypeDialog({ value, onChange, onClose }) {
+function SvgSourceModeIcon({ mode }) {
+  return <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor"
+    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {mode === 'auto' && <path d="M3 10h14M7 5l3-3 3 3M7 15l3 3 3-3" />}
+    {mode === 'single' && <><rect x="3" y="3" width="14" height="14" rx="3" /><path d="M7 8h6M7 12h4" /></>}
+    {mode === 'manual' && <path d="M2 6l2 2 3-4M10 6h7M2 14l2 2 3-4M10 14h7" />}
+  </svg>
+}
+
+function SvgSourceDialog({ blocks, blockId, value, onApply, onClose }) {
+  const modal = React.useRef(null)
+  const [selection, setSelection] = React.useState(value)
+  const { closing, requestClose } = useDialogClose(onClose)
+  const source = React.useMemo(() => svgCardScope(blocks, blockId, selection), [blocks, blockId, selection])
+  const manual = selection.mode === 'manual'
+  React.useLayoutEffect(() => {
+    const previous = document.activeElement
+    const dialog = modal.current
+    dialog.showModal()
+    dialog.querySelector('[aria-pressed="true"]')?.focus()
+    return () => {
+      dialog.close()
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+  React.useLayoutEffect(() => {
+    modal.current.querySelector('[data-anchor]')?.scrollIntoView({ block: 'center' })
+  }, [selection.mode])
+  const setMode = mode => setSelection(mode === 'manual' ? { mode, ids: source?.scope.ids ?? [blockId] } : { mode })
+  const toggle = id => {
+    const ids = source.scope.ids
+    setSelection({ mode: 'manual', ids: ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id] })
+  }
+  return <dialog ref={modal} className={`ws-dialog ws-svg-picker-dialog ws-svg-source-dialog${closing ? ' is-closing' : ''}`}
+    aria-label="生成素材" onCancel={event => { event.preventDefault(); requestClose() }}>
+    <div className="ws-dialog-head ws-svg-dialog-head">
+      <h2 className="ws-dialog-title">生成素材</h2>
+      <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={requestClose}>×</button>
+    </div>
+    <div className="ws-svg-source-modes" role="group" aria-label="素材范围">
+      {Object.entries(SVG_SCOPE_MODES).map(([mode, label]) =>
+        <button key={mode} type="button" aria-pressed={selection.mode === mode} onClick={() => setMode(mode)}>
+          <SvgSourceModeIcon mode={mode} />
+          <span>{label}</span>
+        </button>)}
+    </div>
+    <p className="ws-svg-source-tip">{manual ? '勾选同一节内的段落，可跳选。插入位置始终保留。'
+      : selection.mode === 'single' ? '只使用当前段落，前后段落不会发给模型。'
+      : '短段落会向前后各补充最多 3 段，遇到小节标题或分隔线就停。'}</p>
+    <div className="ws-svg-source-list">
+      {source ? (manual ? source.items : source.selected).map(item => {
+        const anchor = item.id === blockId
+        const checked = source.scope.ids.includes(item.id)
+        const Row = manual ? 'label' : 'div'
+        return <Row key={item.id} className={`ws-svg-source-row${checked ? ' is-selected' : ''}`} data-anchor={anchor || undefined}>
+          {manual ? <input type="checkbox" checked={checked} disabled={anchor} onChange={() => toggle(item.id)} /> : null}
+          <span>
+            <small>第 {item.index + 1} 段 {anchor ? <b>在此段后插入</b> : null}</small>
+            <span>{source.truncated && anchor ? source.text : item.text}</span>
+          </span>
+        </Row>
+      }) : <p role="alert">原文范围已变化，请重新选择素材。</p>}
+    </div>
+    <div className="ws-svg-source-actions">
+      <span aria-live="polite">{!source ? '' : source.overflow ? '超过 5000 个字符，请减少段落' : source.truncated
+        ? '仅读取前 5000 个字符' : `${source.selected.length} 段 · ${source.count} 字`}</span>
+      <button type="button" className="ws-btn" onClick={requestClose}>取消</button>
+      <button type="button" className="ws-btn is-primary" disabled={!source || source.overflow}
+        onClick={() => { onApply(source.scope); requestClose() }}>使用所选素材</button>
+    </div>
+  </dialog>
+}
+
+function SvgCardTypeDialog({ value, fit, onChange, onClose }) {
+  const [playing, setPlaying] = React.useState(value)
   const modal = React.useRef(null)
   const { closing, requestClose } = useDialogClose(onClose)
   React.useEffect(() => {
@@ -292,7 +396,7 @@ function SvgCardTypeDialog({ value, onChange, onClose }) {
       if (kind) { event.preventDefault(); choose(kind) }
       return
     }
-    const columns = matchMedia('(max-width: 560px)').matches ? 1 : 2
+    const columns = getComputedStyle(event.currentTarget).gridTemplateColumns.split(' ').length
     const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }
     if (!(event.key in offsets) && !['Home', 'End'].includes(event.key)) return
     event.preventDefault()
@@ -311,24 +415,25 @@ function SvgCardTypeDialog({ value, onChange, onClose }) {
     <div className="ws-dialog-head ws-svg-dialog-head">
       <div>
         <h2 className="ws-dialog-title">选择动画卡版式</h2>
-        <p className="ws-muted ws-small">示意图只展示视觉结构，实际内容将依据所选段落自动提炼。</p>
+        <p className="ws-muted ws-small">悬停或用方向键预览动效，选定后按原文提炼内容。</p>
       </div>
       <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={requestClose}>×</button>
     </div>
-    <div className="ws-svg-type-grid" role="radiogroup" aria-label="动画卡类型" onKeyDown={navigate}>
+    <div className="ws-svg-type-grid" role="radiogroup" aria-label="动画卡类型" onKeyDown={navigate} onPointerLeave={() => setPlaying(document.activeElement?.dataset.kind || value)}>
       {SVG_CARD_KINDS.map((kind, idx) => {
         const active = value === kind
+        const match = fit.choices.find(item => item.kind === kind)
+        const blocked = fit.blocked(kind)
         return <button type="button" key={kind} data-kind={kind} role="radio" aria-checked={active} tabIndex={active ? 0 : -1}
+          onPointerEnter={() => setPlaying(kind)} onFocus={() => setPlaying(kind)}
           className={`ws-svg-type-option${active ? ' is-on' : ''}`} onClick={() => choose(kind)}>
-          <div className="ws-svg-type-option-stage">
-            <img src={SVG_CARD_PREVIEWS[kind]} alt={`${SVG_CARD_NAMES[kind]}版式预览`} loading="lazy" />
+          <SvgCardSample className="ws-svg-type-option-stage" kind={kind} playing={playing === kind} />
+          <span className="ws-svg-type-option-meta">
             <span className="ws-svg-type-num" aria-hidden="true">{String(idx + 1).padStart(2, '0')}</span>
-            {active ? <span className="ws-svg-type-check" aria-hidden="true">✓</span> : null}
-          </div>
-          <div className="ws-svg-type-option-meta">
-            <strong>{SVG_CARD_NAMES[kind]}</strong>
-            <span>{SVG_CARD_DESCRIPTIONS[kind]}</span>
-          </div>
+            <strong>{SVG_CARD_NAMES[kind]}{match ? <em className="ws-svg-fit-badge">{fit.tentative ? '可以试试' : match === fit.choices[0] ? '素材推荐' : '也适合'}</em> : null}</strong>
+            <span className="ws-svg-type-desc">{blocked || match?.reason || SVG_CARD_DESCRIPTIONS[kind]}</span>
+            {active ? <span className="ws-svg-type-check" aria-hidden="true"><SvgStepCheck /></span> : null}
+          </span>
         </button>
       })}
     </div>
@@ -340,6 +445,7 @@ function SvgCardWorkbenchDialog({
   candidateTarget,
   candidateIndex,
   candidatePreview,
+  sourceCount,
   currentIndex,
   kind,
   selectionChanged,
@@ -354,6 +460,7 @@ function SvgCardWorkbenchDialog({
   onRefreshPreview,
   onCopy,
   onRegenerate,
+  blocked,
   onRestoreSelection,
   onInsert,
   onLocateTarget,
@@ -457,7 +564,7 @@ function SvgCardWorkbenchDialog({
               <button type="button" className="ws-svg-wb-tool" disabled={!preview?.html || isEditingLocked} onClick={onReplay}>重播动画</button>
               <button type="button" className="ws-svg-wb-tool" disabled={isEditingLocked || !card} onClick={onRefreshPreview}>{isPreviewError ? '重试渲染' : '重刷排版'}</button>
               <button type="button" className="ws-svg-wb-tool" disabled={isEditingLocked || !card} onClick={onCopy}>复制这张卡</button>
-              <button type="button" className="ws-svg-wb-tool" disabled={isEditingLocked || Boolean(pending)} onClick={onRegenerate}>重新生成</button>
+              <button type="button" className="ws-svg-wb-tool" disabled={isEditingLocked || Boolean(pending) || Boolean(blocked)} title={blocked || undefined} onClick={onRegenerate}>重新生成</button>
             </div>
           </div>
         </section>
@@ -468,7 +575,7 @@ function SvgCardWorkbenchDialog({
               <div className="ws-svg-wb-target-head">
                 <span className="ws-svg-wb-target-pos">
                   {candidateTarget ? `将插入第 ${candidateIndex + 1} 段后` : '原目标段落已删除'}
-                  {candidatePreview.kindLabel ? <em>{candidatePreview.kindLabel}</em> : null}
+                  {sourceCount > 1 ? <em>{sourceCount} 段素材</em> : candidatePreview.kindLabel ? <em>{candidatePreview.kindLabel}</em> : null}
                 </span>
                 {candidateTarget && onLocateTarget ? (
                   <button
@@ -488,10 +595,10 @@ function SvgCardWorkbenchDialog({
 
             {selectionChanged || !candidateTarget ? (
               <div className="ws-svg-candidate-mismatch" role="alert">
-                <p>{!candidateTarget ? '原目标段落已不存在，请重新选择段落并生成。' : `侧栏已切到第 ${currentIndex + 1} 段 · ${SVG_CARD_NAMES[kind]}，与当前候选绑定不同。`}</p>
+                <p>{!candidateTarget ? '原目标段落已不存在，请重新选择段落并生成。' : `素材范围、版式或插入位置已更改，请重新生成或恢复原选择。`}</p>
                 <div>
                   <button type="button" className="ws-btn" disabled={!candidateTarget || Boolean(busy)} onClick={onRestoreSelection}>恢复原选择</button>
-                  <button type="button" className="ws-btn" disabled={Boolean(busy)} onClick={onRegenerate}>按新选择重生成</button>
+                  <button type="button" className="ws-btn" disabled={Boolean(busy) || Boolean(blocked)} title={blocked || undefined} onClick={onRegenerate}>按新选择重生成</button>
                 </div>
               </div>
             ) : null}
@@ -527,6 +634,7 @@ function SvgCardWorkbenchDialog({
               ))}
             </div>
 
+            {card.kind === 'svg-quote' ? <p className="ws-svg-numeric-note">金句须与素材中某一段的原文完全一致。</p> : null}
             {card.kind === 'svg-bars' ? (
               <p className="ws-svg-numeric-note">第 2 列控制柱长，第 3 列为显示文案，请核对两者数值一致。</p>
             ) : null}
@@ -568,8 +676,10 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
   const targets = article.blocks.filter(block => !isSvgCardText(block.text))
   const preferred = reviewTarget ?? editing
   const [blockId, setBlockId] = React.useState(targets.some(block => block.id === preferred) ? preferred : targets[0]?.id ?? '')
-  const [kind, setKind] = React.useState('svg-steps')
+  const [manual, setManual] = React.useState(null)
   const [pickerOpen, setPickerOpen] = React.useState(false)
+  const [sourceOpen, setSourceOpen] = React.useState(false)
+  const [scope, setScope] = React.useState({ mode: 'auto' })
   const [typeOpen, setTypeOpen] = React.useState(false)
   const [workbenchOpen, setWorkbenchOpen] = React.useState(false)
   const [busy, setBusy] = React.useState(null)
@@ -590,9 +700,35 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
   const candidateTarget = candidateIndex >= 0 ? article.blocks[candidateIndex] : null
   const currentIndex = article.blocks.findIndex(block => block.id === blockId)
   const currentTarget = currentIndex >= 0 ? article.blocks[currentIndex] : null
+  const source = React.useMemo(() => svgCardScope(article.blocks, blockId, scope), [article.blocks, blockId, scope])
+  const fit = React.useMemo(() => svgCardFit(source?.text ?? currentTarget?.text), [source?.text, currentTarget?.text])
+  const best = fit.choices[0]
+  const kind = manual?.blockId === blockId ? manual.kind : best?.kind || 'svg-steps'
+  const blocked = !source ? '原文范围已变化，请调整素材。' : source.overflow ? '素材过长，请减少段落。' : fit.blocked(kind)
+  const match = fit.choices.find(item => item.kind === kind)
+  const alternative = fit.choices.find(item => item.kind !== kind)
+  const selectKind = (next, id = blockId) => {
+    setManual({ blockId: id, kind: next })
+    setError(null)
+  }
+  const selectBlock = id => {
+    if (id === blockId) return
+    setBlockId(id)
+    setScope({ mode: scope.mode === 'single' ? 'single' : 'auto' })
+    setManual(null)
+    setError(null)
+  }
   const currentPreview = formatBlockPreview(currentTarget)
   const candidatePreview = formatBlockPreview(candidateTarget)
+  const originalScope = candidate?.scope ?? { mode: 'single', ids: [candidate?.blockId] }
   const selectionChanged = isCandidateSelectionChanged(candidate, blockId, kind)
+    || Boolean(candidate && !sameSvgSources(source?.scope, originalScope))
+  const restoreSelection = () => {
+    setBlockId(candidate.blockId)
+    const restored = svgCardScope(article.blocks, candidate.blockId, originalScope)
+    setScope(sameSvgSources(restored?.scope, originalScope) ? originalScope : { mode: 'manual', ids: originalScope.ids })
+    selectKind(card.kind, candidate.blockId)
+  }
   const targetKey = targets.map(block => block.id).join('\u0001')
 
   const clearPendingPreviewTimer = React.useCallback(() => {
@@ -603,7 +739,7 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
   }, [])
 
   React.useEffect(() => {
-    if (!targets.some(block => block.id === blockId)) setBlockId(targets[0]?.id ?? '')
+    if (!targets.some(block => block.id === blockId)) selectBlock(targets[0]?.id ?? '')
   }, [targetKey, blockId])
 
   React.useEffect(() => {
@@ -616,8 +752,7 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
       setPreviewError(null)
       return
     }
-    if (targets.some(block => block.id === candidate.blockId)) setBlockId(candidate.blockId)
-    if (SVG_CARD_KINDS.includes(candidate.card?.kind)) setKind(candidate.card.kind)
+    if (candidateTarget && SVG_CARD_KINDS.includes(card?.kind)) restoreSelection()
     if (lastDraftIdRef.current !== candidate.draftId) {
       clearPendingPreviewTimer()
       inFlightPreviewRef.current = null
@@ -651,8 +786,9 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
         return result.html
       } catch (reason) {
         if (previewVersion.current === version) {
-          setError(reason.message)
-          setPreviewError(reason.message)
+          const message = svgCardError(reason.message, SVG_CARD_NAMES[card.kind])
+          setError(message)
+          setPreviewError(message)
         }
         return null
       } finally {
@@ -680,13 +816,14 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
 
   const generate = async () => {
     if (!blockId || busy) return
+    if (blocked) { setError(blocked); return }
     if (getHostKind() === 'antigravity' && !getState().data?.model) {
       setError(null)
       await dispatchAntigravityCollab({
         task: 'svg_card',
         label: `生成动画卡片（${SVG_CARD_NAMES[kind] || kind}）`,
         articleId: article.id,
-        params: { blockId, kind },
+        params: { blockId, kind, scope: source.scope },
         summary: `使用你当前的 Antigravity 订阅模型为所选段落生成「${SVG_CARD_NAMES[kind] || kind}」动画卡片候选，写回后可在面板直接预览、微调并插入正文。`,
       })
       return
@@ -697,10 +834,11 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
     setError(null)
     setPreviewError(null)
     try {
-      const result = await postJson('svg-cards/draft', { id: article.id, blockId, kind })
-      setState({ svgCardCandidate: { ...result, operationId: crypto.randomUUID() } })
+      const result = await postJson('svg-cards/draft', { id: article.id, blockId, kind, scope: source.scope })
+      if (!result.scope && source.selected.length > 1) throw new Error('当前服务尚未支持多段素材，请更新并重启服务后重新生成。')
+      setState({ svgCardCandidate: { ...result, draftId: crypto.randomUUID(), operationId: crypto.randomUUID() } })
       setPreview(null)
-    } catch (reason) { setError(reason.message) }
+    } catch (reason) { setError(svgCardError(reason.message, SVG_CARD_NAMES[kind])) }
     finally { setBusy(null) }
   }
 
@@ -758,11 +896,11 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
         <span className="ws-svg-count">{cardCount}/3</span>
       </div>
     </div>
-    <p className="ws-svg-colophon">纯 Markdown 渲染，不调用生图接口</p>
+    <p className="ws-svg-colophon">选段后自动推荐版式，生成后可编辑再插入。</p>
 
     {unsavedCount ? <p className="ws-svg-notice">有 {unsavedCount} 段未保存修改，生成将读取已保存正文。</p> : null}
     {cardCount >= 3 ? <p className="ws-svg-notice is-warn">这篇已有 {cardCount} 张动画卡，超过全篇 3 张的节奏建议，仍可由你决定是否继续。</p> : null}
-    {sectionCount ? <p className="ws-svg-notice">这一节已有动画卡，建议同一节最多一张；生成后不会自动插入。</p> : null}
+    {sectionCount ? <p className="ws-svg-notice">本节已有动画卡，建议换一节插入。</p> : null}
 
     <div className="ws-svg-group">
       <div className="ws-svg-label-row">
@@ -785,19 +923,31 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
       </button>
     </div>
 
-    <div className="ws-svg-group">
+    {currentTarget && !fit.needsText ? <button type="button" className="ws-svg-source-trigger"
+      aria-haspopup="dialog" aria-expanded={sourceOpen} disabled={Boolean(busy)} onClick={() => setSourceOpen(true)}>
+      <span><strong>生成素材</strong><em>{SVG_SCOPE_MODES[scope.mode]}</em></span>
+      <span><span>{source ? `${source.label} · ${source.truncated ? '前 5000 个字符' : source.count + ' 字'}` : '请重新选择素材'}</span><b>查看 / 调整 ›</b></span>
+    </button> : null}
+    {sourceOpen && currentTarget ? <SvgSourceDialog blocks={article.blocks} blockId={blockId} value={source?.scope ?? { mode: 'single' }}
+      onApply={next => { setScope(next); setError(null) }} onClose={() => setSourceOpen(false)} /> : null}
+
+    {fit.needsText ? <p className="ws-svg-notice" role="status">
+      {currentTarget ? fit.needsText : '添加正文后，就能选择段落生成动画卡。'}
+      {targets.length > 1 ? <button type="button" className="ws-link" disabled={Boolean(busy)} onClick={() => setPickerOpen(true)}>换段落</button> : null}
+    </p> : <div className="ws-svg-group">
       <div className="ws-svg-label-row">
-        <span className="ws-svg-label">版式印样</span>
-        <span className="ws-svg-label-sub">{SVG_CARD_KINDS.indexOf(kind) + 1}/{SVG_CARD_KINDS.length}</span>
+        <span className="ws-svg-label">{best && match === best ? (fit.tentative ? '可以试试' : '素材推荐') : '当前版式'}</span>
+        {alternative ? <button type="button" className="ws-svg-fit-switch" disabled={Boolean(busy)}
+          onClick={() => selectKind(alternative.kind)}>
+          {alternative === best && !fit.tentative ? '采用推荐' : '也可试试'} · {SVG_CARD_NAMES[alternative.kind]} ↗
+        </button> : <span className="ws-svg-label-sub">{SVG_CARD_KINDS.length} 种版式</span>}
       </div>
-      <button type="button" className="ws-svg-type-plate" disabled={Boolean(busy)} onClick={() => setTypeOpen(true)}>
-        <div className="ws-svg-type-stage">
-          <img src={SVG_CARD_PREVIEWS[kind]} alt="" />
-        </div>
+      <button type="button" className="ws-svg-type-plate" aria-haspopup="dialog" aria-expanded={typeOpen} disabled={Boolean(busy)} onClick={() => setTypeOpen(true)}>
+        <SvgCardSample className="ws-svg-type-stage" kind={kind} playing={!typeOpen && !sourceOpen && !pickerOpen && !workbenchOpen} />
         <div className="ws-svg-type-foot">
           <div className="ws-svg-type-copy">
             <strong>{SVG_CARD_NAMES[kind]}</strong>
-            <small>{SVG_CARD_DESCRIPTIONS[kind]}</small>
+            <small>{match ? match.reason : SVG_CARD_DESCRIPTIONS[kind]}</small>
           </div>
           <span className="ws-svg-type-switch" aria-hidden="true">
             <span>换版式</span>
@@ -805,14 +955,19 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
           </span>
         </div>
       </button>
-    </div>
+      <div aria-live="polite" className="ws-svg-fit-note">
+        {blocked || fit.note ? <p className="ws-svg-notice is-warn">{blocked || fit.note}
+          <button type="button" className="ws-link" disabled={Boolean(busy) || !targets.length} onClick={() => setSourceOpen(true)}>调整素材</button>
+        </p> : !match && best ? <p>{best.reason} 也可以继续用「{SVG_CARD_NAMES[kind]}」。</p> : null}
+      </div>
+    </div>}
 
-    {pickerOpen ? <SvgBlockPickerDialog article={article} targets={targets} value={blockId} onChange={setBlockId} onClose={() => setPickerOpen(false)} /> : null}
-    {typeOpen ? <SvgCardTypeDialog value={kind} onChange={setKind} onClose={() => setTypeOpen(false)} /> : null}
+    {pickerOpen ? <SvgBlockPickerDialog article={article} targets={targets} value={blockId} onChange={selectBlock} onClose={() => setPickerOpen(false)} /> : null}
+    {typeOpen && !fit.needsText ? <SvgCardTypeDialog value={kind} fit={fit} onChange={selectKind} onClose={() => setTypeOpen(false)} /> : null}
 
-    <button type="button" className="ws-btn is-primary ws-svg-gen-btn" disabled={!blockId || Boolean(busy) || Boolean(pending)} onClick={generate}>
+    {!fit.needsText && <button type="button" className="ws-btn is-primary ws-svg-gen-btn" disabled={!blockId || Boolean(blocked) || Boolean(busy) || Boolean(pending)} onClick={generate}>
       {busy === 'draft' ? '正在提炼文案…' : card ? '重新生成候选' : '生成一张卡片'}
-    </button>
+    </button>}
 
     {busy === 'draft' ? <SvgDraftProgress phase="draft" kindName={SVG_CARD_NAMES[kind] || kind} blockIndex={currentIndex} /> : null}
 
@@ -836,15 +991,15 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
       <div className="ws-svg-ticket-summary">
         <p className="ws-svg-ticket-title" title={card.title}>{card.title || '未命名动画卡'}</p>
         <span className="ws-svg-ticket-meta">
-          {candidateTarget ? `将插入第 ${candidateIndex + 1} 段后 · ${card.lines.length} 项条目` : '原目标段落已删除'}
+          {candidateTarget ? `${originalScope.ids.length} 段素材 · 插入第 ${candidateIndex + 1} 段后` : '原目标段落已删除'}
         </span>
       </div>
 
       {selectionChanged || !candidateTarget ? <div className="ws-svg-candidate-mismatch" role="alert">
-        <p>{!candidateTarget ? '原目标段落已不存在，请重新选择段落并生成。' : `当前已切到第 ${currentIndex + 1} 段 · ${SVG_CARD_NAMES[kind]}，与候选绑定不同。`}</p>
+        <p>{!candidateTarget ? '原目标段落已不存在，请重新选择段落并生成。' : `素材范围、版式或插入位置已更改，请重新生成或恢复原选择。`}</p>
         <div>
-          <button type="button" className="ws-btn" disabled={!candidateTarget || Boolean(busy)} onClick={() => { setBlockId(candidate.blockId); setKind(card.kind) }}>恢复原选择</button>
-          <button type="button" className="ws-btn" disabled={!blockId || Boolean(busy)} onClick={generate}>按当前重生成</button>
+          <button type="button" className="ws-btn" disabled={!candidateTarget || Boolean(busy)} onClick={restoreSelection}>恢复原选择</button>
+          <button type="button" className="ws-btn" disabled={!blockId || Boolean(blocked) || Boolean(busy)} onClick={generate}>按当前重生成</button>
         </div>
       </div> : null}
 
@@ -887,6 +1042,7 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
         candidateTarget={candidateTarget}
         candidateIndex={candidateIndex}
         candidatePreview={candidatePreview}
+        sourceCount={originalScope.ids.length}
         currentIndex={currentIndex}
         kind={kind}
         selectionChanged={selectionChanged}
@@ -901,7 +1057,8 @@ export function SvgCardsPane({ article, reviewTarget, unsavedCount, onReviewJump
         onRefreshPreview={() => { void renderPreview() }}
         onCopy={copy}
         onRegenerate={generate}
-        onRestoreSelection={() => { setBlockId(candidate.blockId); setKind(card.kind) }}
+        blocked={blocked}
+        onRestoreSelection={restoreSelection}
         onInsert={insert}
         onLocateTarget={candidateTarget && onReviewJump ? () => onReviewJump(candidate.blockId) : null}
         onClose={() => setWorkbenchOpen(false)}

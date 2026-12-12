@@ -60,7 +60,7 @@ import { captureDiagramAnalysis, MAX_DIAGRAM_SUGGESTIONS, mergeDiagramSuggestion
 import { inlineAnalysisSkill } from '../src/inline-skill.js'
 import { busyLeaseMessage, readActiveJobLeaseSync } from '../src/job-lease.js'
 import { checkBanner } from '../src/layout.js'
-import { buildSvgCardPrompt, normalizeSvgCard, serializeSvgCard, SVG_CARD_KINDS, svgCardSourceHash } from '../src/svg-cards.js'
+import { buildSvgCardPrompt, normalizeSvgCard, serializeSvgCard, SVG_CARD_KINDS, resolveSvgSource } from '../src/svg-cards.js'
 import {
   buildClusterFreeNotesPrompt,
   buildExtractBriefPrompt,
@@ -1016,16 +1016,18 @@ export async function getCollabPrompt({ store, prepStore = null, root, skillsDir
     const fallbackBlock = article.blocks.find(b => !/^```svg-[a-z]+(?:\s|$)/.test(String(b?.text ?? '').trim()))
     const resolvedBlockId = requestedBlockId || fallbackBlock?.id || ''
     if (!resolvedBlockId) throw fail('文章还没有可用的目标段落。', 400)
-    const built = await buildSvgCardPrompt(article, { blockId: resolvedBlockId, kind })
+    const built = await buildSvgCardPrompt(article, { blockId: resolvedBlockId, kind, scope: params.scope })
     rememberPromptSnapshot(store, snapshotKey(article.id, 'svg_card'), {
       blockId: built.blockId,
       kind: built.kind,
       sourceHash: built.sourceHash,
+      scope: built.scope,
     })
     const applyParams = {
       blockId: built.blockId,
       kind: built.kind,
       sourceHash: built.sourceHash,
+      scope: built.scope,
     }
     return {
       task,
@@ -1035,6 +1037,7 @@ export async function getCollabPrompt({ store, prepStore = null, root, skillsDir
       blockNumber: built.blockNumber,
       kind: built.kind,
       sourceHash: built.sourceHash,
+      scope: built.scope,
       system: built.system,
       user: built.user,
       applyHint: `生成 JSON（{"title":"单行标题","lines":["按所选卡型语法逐行填写"]}）后，调用 studio_apply_result({ task: "svg_card", articleId: ${JSON.stringify(article.id)}, params: ${JSON.stringify(applyParams)}, result }) 写回动画卡片候选；工作台会自动加载候选卡片，支持实时预览、微调与一键插入正文。`,
@@ -2046,12 +2049,14 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       if (!SVG_CARD_KINDS.includes(kind)) throw fail('请选择有效的动画卡类型。', 400)
       const block = target.blocks.find(b => b.id === blockId)
       if (!block) throw fail('目标段落不存在或已删除，请重新选择。', 409)
-      const currentHash = svgCardSourceHash(block.text)
+      const scope = params.scope ?? (snap?.blockId === blockId ? snap.scope : undefined)
+      const source = resolveSvgSource(target, blockId, scope)
+      const currentHash = source.sourceHash
       const expectedHash = explicitSourceHash || snap?.sourceHash || ''
       if (expectedHash && currentHash !== expectedHash) {
         throw fail('目标段落在生成期间发生变化，请重新调用 studio_get_prompt 读取最新段落后再生成动画卡片。', 409, { code: 'ARTICLE_CONFLICT' })
       }
-      const card = normalizeSvgCard({ kind, title: parsed.title, lines: parsed.lines }, { sourceText: block.text, status: 400 })
+      const card = normalizeSvgCard({ kind, title: parsed.title, lines: parsed.lines }, { sourceText: source.targetText, status: 400 })
       const markdown = serializeSvgCard(card)
       const now = new Date().toISOString()
       let insertedBlockId = null
@@ -2071,6 +2076,7 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
           articleId: target.id,
           blockId: block.id,
           sourceHash: currentHash,
+          scope: source.scope,
           card,
           markdown,
           createdAt: now,
