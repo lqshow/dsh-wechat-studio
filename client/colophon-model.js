@@ -149,6 +149,11 @@ function tokenizeEditorialText(text) {
     if (/[A-Za-z0-9]/.test(ch)) {
       let j = i + 1
       while (j < raw.length && /[A-Za-z0-9._+-]/.test(raw[j])) j += 1
+      // 型号中的版本号与名称同行，例如 Step 5、GPT 5.2。
+      if (/[A-Za-z]/.test(ch) && raw[j] === ' ' && /[0-9]/.test(raw[j + 1])) {
+        j += 2
+        while (j < raw.length && /[A-Za-z0-9._+-]/.test(raw[j])) j += 1
+      }
       tokens.push(raw.slice(i, j))
       i = j
     } else {
@@ -266,6 +271,28 @@ export function wrapEditorialLines(text, measureWidth, maxWidth, maxLines = 2) {
   return lines.slice(0, maxLines)
 }
 
+// 先保证标题完整，再在相同行数内收窄行宽，让末行不只剩几个字。
+export function fitSlipTitle(title, measure, width, wide) {
+  const maxLines = wide ? 3 : 4
+  for (let size = wide ? 29 : 33; size >= 22; size--) {
+    const wrap = (limit, count) => wrapEditorialLines(title, str => measure(str, size), limit, count)
+    let lines = wrap(width, maxLines + 1)
+    if (lines.length > maxLines || lines.some(line => measure(line, size) > width * 1.01)) {
+      if (size > 22) continue
+      lines = wrap(width, maxLines)
+    }
+    if (lines.length > 1 && !lines.at(-1).endsWith('…')) {
+      const count = lines.length
+      for (let limit = width - 6; limit > width / 2; limit -= 6) {
+        const candidate = wrap(limit, count + 1)
+        if (candidate.length !== count) break
+        if (candidate.every(line => measure(line, size) <= width)) lines = candidate
+      }
+    }
+    return { lines, size }
+  }
+}
+
 function extractCleanExcerpt(meta, article) {
   const fromMeta = String(meta?.excerpt || '').replace(/\s+/g, ' ').trim()
   if (fromMeta) return fromMeta
@@ -321,7 +348,7 @@ export function buildColophonSlipData({
   let subline = excerpt || seal.defaultSubline
   if (resolvedMode === 'draft' && (styleName || paletteName)) {
     const spec = [styleName, paletteName].filter(Boolean).join(' · ')
-    subline = `已推送至微信公众号草稿箱，版式选用 ${spec}。`
+    subline = `已入公众号草稿箱  /  ${spec}`
   }
 
   return {

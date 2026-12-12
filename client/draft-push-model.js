@@ -298,13 +298,10 @@ export function resolveDraftPushView(rawJob, { pending = null } = {}) {
 
   if (job.status === 'succeeded') {
     headline = job.updated ? '已更新公众号草稿' : '已入公众号草稿箱'
-    if (hasImages) {
-      detail = imageStats.failed > 0
-        ? `草稿已保存至微信后台；${imageStats.done}/${imageStats.total} 张正文素材转存成功，${imageStats.failed} 张保留原链。`
-        : `全部 ${imageStats.total} 张正文素材已转存至微信图床，去后台「草稿箱」即可校定发出。`
-    } else {
-      detail = '封面与正文已归档至微信后台「草稿箱」，随时可校定发出。'
-    }
+    const coverLabel = job.cover.usingPlaceholder ? '占位封面' : '头条封面'
+    detail = imageStats.failed > 0
+      ? `已使用${coverLabel}，${imageStats.failed} 张正文图片仍为原链，请补传。`
+      : `${coverLabel}与正文已同步，可前往后台校对。`
     buttonLabel = '推送草稿箱'
     counterText = durationMs != null ? formatDurationCompact(durationMs) : '已完成'
   } else if (job.status === 'failed') {

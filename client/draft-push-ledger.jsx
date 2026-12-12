@@ -90,11 +90,7 @@ function ProofTile({ image }) {
         <span className="ws-dp-tile-fallback" aria-hidden="true">{num}</span>
       )}
       {isActive ? <span className="ws-dp-tile-scan" aria-hidden="true" /> : null}
-      {image.status === 'done' ? (
-        <span className="ws-dp-tile-mark is-done" aria-hidden="true">
-          <CheckGlyph size={8} />
-        </span>
-      ) : image.status === 'failed' ? (
+      {image.status === 'failed' ? (
         <span className="ws-dp-tile-mark is-failed" aria-hidden="true">!</span>
       ) : isActive && meta.badge ? (
         <span className="ws-dp-tile-mark is-live" aria-hidden="true">{meta.badge}</span>
@@ -114,14 +110,14 @@ export function DraftPushLedger({
   canOpenColophon = false,
 }) {
   const [copiedIp, setCopiedIp] = React.useState(false)
-  const [sheetExpanded, setSheetExpanded] = React.useState(() => Boolean(view?.isRunning || view?.imageStats?.failed > 0))
+  const [sheetExpanded, setSheetExpanded] = React.useState(false)
   const copiedTimer = React.useRef(0)
 
   React.useEffect(() => () => clearTimeout(copiedTimer.current), [])
   React.useEffect(() => {
     setCopiedIp(false)
-    if (view?.isRunning || view?.imageStats?.failed > 0) setSheetExpanded(true)
-  }, [view?.job?.id, view?.isRunning, view?.imageStats?.failed])
+    setSheetExpanded(false)
+  }, [view?.job?.id, view?.status])
 
   if (!view) return null
 
@@ -138,14 +134,16 @@ export function DraftPushLedger({
     detail,
     counterText,
     imageStats,
-    receiptTags,
     recoveryHint,
     whitelistIp,
     srText,
   } = view
 
   const compactGrid = imageStats.total > 12
-  const showSheet = hasImages && (isRunning || sheetExpanded)
+  const canToggle = isSucceeded && imageStats.total > 0 && !imageStats.failed
+  const showSheet = imageStats.total > 0 && (!canToggle || sheetExpanded)
+  const showProof = isSucceeded && canOpenColophon && onOpenColophon
+  const showRetry = isSucceeded && imageStats.failed > 0 && (onRetryFailed || onRetry)
   const failedImages = job.images.filter(item => item.status === 'failed')
   const visibleWarnings = showSheet && failedImages.length
     ? job.warnings.filter(w => !/^第 \d+ 张图没能转存/.test(w))
@@ -168,9 +166,11 @@ export function DraftPushLedger({
     >
       <span className="ws-sr">{srText}</span>
 
-      <div className="ws-dp-rail" aria-hidden="true">
-        <span className="ws-dp-rail-fill" style={{ width: `${percent}%` }} />
-      </div>
+      {isRunning && (
+        <div className="ws-dp-rail" aria-hidden="true">
+          <span className="ws-dp-rail-fill" style={{ width: `${percent}%` }} />
+        </div>
+      )}
 
       <div className="ws-dp-head">
         <div className="ws-dp-head-main">
@@ -178,7 +178,7 @@ export function DraftPushLedger({
             <span className="ws-dp-beacon" aria-hidden="true" />
           ) : isSucceeded ? (
             <span className="ws-dp-seal is-ok" aria-hidden="true">
-              <CheckGlyph size={9} />
+              <CheckGlyph size={13} />
             </span>
           ) : (
             <span className="ws-dp-seal is-bad" aria-hidden="true">
@@ -200,39 +200,41 @@ export function DraftPushLedger({
               title="收起"
               onClick={onDismiss}
             >
-              <CrossGlyph size={9} />
+              <CrossGlyph size={12} />
             </button>
           ) : null}
         </div>
       </div>
 
-      <ol
-        className={`ws-dp-steps is-c${steps.length}`}
-        aria-label="推送草稿箱工序"
-      >
-        {steps.map((step, idx) => (
-          <li key={step.id} className={`ws-dp-step is-${step.state}`}>
-            <span className="ws-dp-node" aria-hidden="true">
-              {step.state === 'done' ? (
-                <CheckGlyph size={9} />
-              ) : step.state === 'failed' ? (
-                <CrossGlyph size={8} />
-              ) : step.state === 'active' ? (
-                <i className="ws-dp-node-core" />
-              ) : (
-                <span className="ws-dp-node-num">{step.num}</span>
-              )}
-            </span>
-            <span className="ws-dp-step-label">{step.shortLabel}</span>
-            {idx < steps.length - 1 ? (
-              <span
-                className={`ws-dp-connector${step.state === 'done' ? ' is-done' : ''}`}
-                aria-hidden="true"
-              />
-            ) : null}
-          </li>
-        ))}
-      </ol>
+      {!isSucceeded && (
+        <ol
+          className={`ws-dp-steps is-c${steps.length}`}
+          aria-label="推送草稿箱工序"
+        >
+          {steps.map((step, idx) => (
+            <li key={step.id} className={`ws-dp-step is-${step.state}`}>
+              <span className="ws-dp-node" aria-hidden="true">
+                {step.state === 'done' ? (
+                  <CheckGlyph size={9} />
+                ) : step.state === 'failed' ? (
+                  <CrossGlyph size={8} />
+                ) : step.state === 'active' ? (
+                  <i className="ws-dp-node-core" />
+                ) : (
+                  <span className="ws-dp-node-num">{step.num}</span>
+                )}
+              </span>
+              <span className="ws-dp-step-label">{step.shortLabel}</span>
+              {idx < steps.length - 1 ? (
+                <span
+                  className={`ws-dp-connector${step.state === 'done' ? ' is-done' : ''}`}
+                  aria-hidden="true"
+                />
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      )}
 
       {isFailed ? (
         <div className="ws-dp-error">
@@ -254,44 +256,26 @@ export function DraftPushLedger({
         <p className="ws-dp-detail">{detail}</p>
       )}
 
-      {isSucceeded && receiptTags.length ? (
-        <div className="ws-dp-tags" aria-label="本次送印摘要">
-          {receiptTags.map(tag => (
-            <span key={tag} className="ws-dp-tag">{tag}</span>
-          ))}
-          {hasImages && !showSheet ? (
-            <button
-              type="button"
-              className="ws-dp-tag-btn"
-              onClick={() => setSheetExpanded(true)}
-            >
-              看底片
-            </button>
-          ) : null}
-        </div>
+      {isSucceeded && imageStats.total > 0 ? (
+        <dl className="ws-dp-stats" aria-label="正文图片统计">
+          <div><dt>转存成功</dt><dd>{imageStats.done}<small> / {imageStats.total}</small></dd></div>
+          <div><dt>复用</dt><dd>{imageStats.cached}</dd></div>
+          <div><dt>压缩</dt><dd>{imageStats.compressed}</dd></div>
+          {imageStats.retried > 0 && <div><dt>重试恢复</dt><dd>{imageStats.retried}</dd></div>}
+        </dl>
       ) : null}
 
       {showSheet ? (
         <div className="ws-dp-sheet">
-          <div className="ws-dp-sheet-head">
-            <span className="ws-dp-sheet-label">正文素材底片</span>
-            <span className="ws-dp-sheet-meta">
-              {imageStats.settled}/{imageStats.total}
-              {imageStats.compressed > 0 ? ` · 压图 ${imageStats.compressed}` : ''}
-              {imageStats.failed > 0 ? (
-                <span className="is-warn"> · 异常 {imageStats.failed}</span>
-              ) : null}
-              {!isRunning ? (
-                <button
-                  type="button"
-                  className="ws-dp-sheet-toggle"
-                  onClick={() => setSheetExpanded(false)}
-                >
-                  收起
-                </button>
-              ) : null}
-            </span>
-          </div>
+          {!canToggle && (
+            <div className="ws-dp-sheet-head">
+              <span className="ws-dp-sheet-label">正文图片</span>
+              <span className="ws-dp-sheet-meta">
+                {imageStats.failed > 0 && <span className="is-warn">{imageStats.failed} 张失败</span>}
+                {!isSucceeded && `${imageStats.settled} / ${imageStats.total}`}
+              </span>
+            </div>
+          )}
           <div
             className={`ws-dp-grid${compactGrid ? ' is-compact' : ''}`}
             aria-label="正文素材同步明细"
@@ -325,14 +309,25 @@ export function DraftPushLedger({
         <p className="ws-dp-tip">{recoveryHint}</p>
       ) : null}
 
-      {isSucceeded && (canOpenColophon || (imageStats.failed > 0 && (onRetryFailed || onRetry))) ? (
+      {canToggle || showProof || showRetry ? (
         <div className="ws-dp-foot">
-          {canOpenColophon && onOpenColophon ? (
+          {showProof && (
             <button type="button" className="ws-dp-colophon-btn" onClick={onOpenColophon}>
-              打开付梓校样单
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 2.5h12V18l-3-2-3 2-3-2-3 2zM7 7h6M7 10.5h4" />
+              </svg>
+              查看校样单
             </button>
-          ) : <span />}
-          {imageStats.failed > 0 && (onRetryFailed || onRetry) ? (
+          )}
+          {canToggle && (
+            <button type="button" className="ws-dp-sheet-toggle" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(open => !open)}>
+              {sheetExpanded ? '收起图片' : '图片明细'}
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m2.5 4.5 3.5 3.5 3.5-3.5" />
+              </svg>
+            </button>
+          )}
+          {showRetry ? (
             <button
               type="button"
               className="ws-dp-retry-link"

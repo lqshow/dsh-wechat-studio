@@ -445,7 +445,12 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, draftV
               <span className="ws-lp-push-timer" aria-hidden="true">{draftElapsed}</span>
             </span>
           ) : (
-            draftView?.isFailed ? '重新推送' : '推送草稿箱'
+            <span className="ws-lp-push-label">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true">
+                <path d="M10 2v10m-4-4 4 4 4-4M3 11v4.5A1.5 1.5 0 0 0 4.5 17h11a1.5 1.5 0 0 0 1.5-1.5V11" />
+              </svg>
+              {draftView?.isFailed ? '重新推送' : '推送草稿箱'}
+            </span>
           )}
         </button>
         <MoreMenu label="其他复制方式" title="其他复制方式" disabled={!ready} items={[
