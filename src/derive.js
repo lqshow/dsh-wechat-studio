@@ -322,6 +322,13 @@ const MEDIUM_DRIVEN_STYLE_IDS = new Set(['alpine', 'notebook', 'manual', 'tech',
 
 function buildXhsLayoutRule(styleKit = null) {
   const kitId = styleKit?.id || ''
+  if (kitId === 'monocle') {
+    return [
+      '1080×1440 竖版。使用 .cd-header + .cd-main + .cd-footer。标题 64–82px，正文 32–36px、行高 1.5，注脚 22–24px。保留原文事实，不虚构刊号、日期、指标。',
+      '全页只有一条阅读主轴。眉批外的正文净宽至少 780px，禁止左右栏内再分栏。列表按内容自然排列，条目间距 24–40px，禁止用 flex:1、space-between、space-evenly 或 1fr 行高撑开条目。短页整组居中。',
+      '真实图片单独占一整行，宽度 100%，高度自适应，object-fit:contain。不要将截图塞进侧栏。禁止把竖排眉批和页码套在内容上方。尾页沿用浅色纸面。',
+    ].join('\n')
+  }
   const skeletonLine = MEDIUM_DRIVEN_STYLE_IDS.has(kitId)
     ? `- 媒介骨相优先铁律（最高排版优先级）：严格执行上方「${styleKit.name}」原语包的物理容器与边框语言（如手账必须用 .nb-paper 横线稿纸与微倾便利贴、工业说明书必须用 .ind-frame 硬框与规格格、工程报告必须用 .tc-term 终端窗与指标条、报纸必须用双线报头与竖线分栏），切勿退化成千篇一律的“开放式 1px 细线 + 01/02/03 列表 + 竖排侧栏”；严禁臆造 ACTIVE / 100% 就绪 / SUMMARY / 效率拉满 等原文没有的假水词。`
     : '- 反“框套框”与编辑部呼吸感铁律：不要把每段文字都机械塞进圆角白盒子里！优先采用开放式杂志排版（直接排在画布底色上，用细分割线、大幅呼吸留白、非对称栏宽如 0.34fr 0.66fr 或内联 SVG 轻图表来划分层级；若使用大号装饰水印数字，必须加 opacity: 0.12 且避开主标题字区），严禁臆造 ACTIVE / 100% 就绪 / SUMMARY / 效率拉满 等原文没有的假仪表盘水词。'

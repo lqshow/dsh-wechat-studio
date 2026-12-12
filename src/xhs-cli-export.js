@@ -135,7 +135,7 @@ function buildCardDocumentHtml(card, {
     designPrompt,
     artDirection,
   })
-  const className = resolveArtboardClassName(card)
+  const className = resolveArtboardClassName(card, { designPrompt, artDirection })
   const cssVars = themeVarsToCssText(themeVars)
   return `<!doctype html>
 <html lang="zh-CN">

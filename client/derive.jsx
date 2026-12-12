@@ -540,161 +540,153 @@ function StyleTemplateThumbnail({ id }) {
     case 'swiss':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FAF9F5" />
-          <rect x="8" y="10" width="74" height="2.2" fill="#18181B" />
-          <text x="8" y="34" fontSize="20" fontWeight="900" fill="#18181B" fontFamily="system-ui">03</text>
-          <rect x="38" y="21" width="38" height="7" rx="1" fill="#FACC15" opacity="0.6" />
-          <rect x="38" y="19" width="42" height="4" rx="1" fill="#18181B" />
-          <ellipse cx="21" cy="27" rx="14" ry="10" fill="none" stroke="#C9643E" strokeWidth="1.6" />
-          <line x1="8" y1="43" x2="82" y2="43" stroke="#E4E1D8" strokeWidth="1" />
-          <rect x="8" y="50" width="33" height="3.5" fill="#18181B" />
-          <rect x="8" y="57" width="30" height="2.2" fill="#9A968E" />
-          <rect x="8" y="62" width="26" height="2.2" fill="#9A968E" />
-          <rect x="49" y="50" width="33" height="3.5" fill="#18181B" />
-          <rect x="49" y="57" width="28" height="2.2" fill="#9A968E" />
-          <rect x="49" y="62" width="31" height="2.2" fill="#9A968E" />
-          <line x1="8" y1="73" x2="82" y2="73" stroke="#E4E1D8" strokeWidth="1" />
-          <rect x="8" y="80" width="74" height="20" fill="#F7EFE4" />
-          <rect x="8" y="80" width="3" height="20" fill="#C9643E" />
-          <rect x="16" y="86" width="52" height="3" fill="#18181B" />
-          <rect x="16" y="92" width="38" height="2.2" fill="#78716C" />
-          <line x1="8" y1="109" x2="82" y2="109" stroke="#E4E1D8" strokeWidth="0.8" />
+          <rect width="90" height="120" fill="#FAFAFA" />
+          <path d="M6 6h78v1.5H6z M6 57h78v1H6z" fill="#141414" />
+          <text x="6" y="14" fontSize="4" fontWeight="800" letterSpacing=".5">SWISS GRID</text>
+          <text x="76" y="14" fontSize="5" fontWeight="900" textAnchor="middle">03</text>
+          <path d="M80 9C74 7 66 11 69 15S86 15 83 11Q81 8 74 10" fill="none" stroke="#E03131" strokeWidth=".85" />
+          <path d="M6 34l63-4 1 10-64 3z" fill="#FFDF42" />
+          <text x="5" y="40" fontFamily="Arial, sans-serif" fontWeight="900" letterSpacing="-1.6" fontSize="25" fill="#131313">3.5×</text>
+          <path d="M6 47h69v5H6z" fill="#131313" />
+          {[6, 47].map(x => (
+            <g key={x} transform={`translate(${x} 70)`}>
+              <path d="M0 0h37" stroke="#181818" strokeWidth=".5" />
+              <path d="M0 4h25v3H0z" fill="#131313" />
+              <path d="M0 12h35M0 16h29" stroke="#646464" strokeWidth="2" />
+            </g>
+          ))}
+          <path d="M7 97v9" stroke="#E03131" strokeWidth="2" />
+          <path d="M11 99h55v2H11z M11 103h36v2H11z" fill="#181818" />
+          <path d="M6 113h78" stroke="#181818" strokeWidth=".5" />
         </svg>
       )
     case 'newyorker':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
           <rect width="90" height="120" fill="#FBF9F4" />
-          <rect x="8" y="9" width="74" height="2" fill="#1C1917" />
-          <rect x="8" y="16" width="74" height="0.8" fill="#1C1917" />
-          <rect x="8" y="12.2" width="24" height="2" fill="#78716C" />
-          <rect x="64" y="12.2" width="18" height="2" fill="#78716C" />
-          <rect x="8" y="22" width="22" height="2.2" fill="#C9643E" />
-          <rect x="8" y="27" width="66" height="5.5" fill="#1C1917" />
-          <rect x="8" y="35" width="48" height="4.5" fill="#1C1917" />
-          <line x1="8" y1="44" x2="82" y2="44" stroke="#1C1917" strokeWidth="1" />
-          <rect x="8" y="50" width="11" height="13" fill="#1C1917" />
-          <rect x="22" y="51" width="19" height="2.2" fill="#78716C" />
-          <rect x="22" y="56" width="17" height="2.2" fill="#78716C" />
-          <rect x="22" y="61" width="18" height="2.2" fill="#78716C" />
-          <rect x="8" y="67" width="33" height="2.2" fill="#78716C" />
-          <rect x="8" y="72" width="29" height="2.2" fill="#78716C" />
-          <line x1="45" y1="49" x2="45" y2="103" stroke="#DDD6C7" strokeWidth="1" />
-          <rect x="50" y="50" width="32" height="24" fill="#EFECE4" stroke="#D6CFC2" strokeWidth="0.8" />
-          <rect x="54" y="55" width="24" height="12" fill="#C9643E" opacity="0.22" />
-          <rect x="50" y="79" width="30" height="2.8" fill="#1C1917" />
-          <line x1="50" y1="84" x2="80" y2="84" stroke="#C9643E" strokeWidth="1.4" />
-          <rect x="50" y="89" width="32" height="4" fill="#EAE4D7" />
-          <rect x="50" y="89" width="24" height="4" fill="#C9643E" />
-          <line x1="8" y1="108" x2="82" y2="108" stroke="#DDD6C7" strokeWidth="0.8" />
-          <rect x="78" y="111" width="4" height="4" fill="#1C1917" />
+          <path d="M6 6h78M6 19h78M6 55h78M6 110h78" stroke="#25201C" strokeWidth=".7" />
+          <text x="45" y="16" textAnchor="middle" fontSize="8.4" fontWeight="900" fontFamily="Georgia, serif" fill="#211F1A">THE DISPATCH</text>
+          <path d="M6 25h18" stroke="#AF442B" strokeWidth="2" />
+          <path d="M6 30h77v7H6z M6 40h60v7H6z" fill="#211F1A" />
+          <path d="M45 55v37M6 97h78M6 99h78" stroke="#938A7D" strokeWidth=".45" />
+          <text x="5" y="73" fontSize="18" fontFamily="Georgia, serif" fontWeight="900" fill="#211F1A">T</text>
+          {[61, 66, 71, 76, 81, 86, 91].map((y, i) => (
+            <path key={y} d={`M${i < 3 ? 20 : 6} ${y}H${i === 6 ? 31 : 41} M49 ${y}H${i === 5 ? 73 : 84}`} stroke="#504A43" strokeWidth="1.8" />
+          ))}
+          <path d="M6 104h46" stroke="#AF442B" strokeWidth="2.4" />
+          <rect x="80" y="112" width="4" height="4" fill="#211F1A" />
         </svg>
       )
     case 'monocle':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FBF7F0" />
-          <line x1="8" y1="14" x2="82" y2="14" stroke="#E5DDD0" strokeWidth="0.9" />
-          <text x="60" y="38" fontSize="22" fontFamily="Georgia, serif" fill="#E3D9C8">02</text>
-          <rect x="8" y="21" width="40" height="4.5" fill="#1C1917" />
-          <rect x="8" y="28" width="32" height="4" fill="#1C1917" />
-          <line x1="18" y1="44" x2="18" y2="104" stroke="#E5DDD0" strokeWidth="0.9" />
-          <rect x="11" y="48" width="2.2" height="24" fill="#B5AA99" />
-          <rect x="25" y="47" width="57" height="0.9" fill="#E5DDD0" />
-          <rect x="25" y="53" width="16" height="2.4" fill="#C9643E" />
-          <rect x="46" y="53" width="34" height="2.8" fill="#1C1917" />
-          <rect x="46" y="59" width="30" height="2" fill="#8C8376" />
-          <rect x="25" y="69" width="57" height="0.9" fill="#E5DDD0" />
-          <rect x="25" y="75" width="16" height="2.4" fill="#C9643E" />
-          <rect x="46" y="75" width="32" height="2.8" fill="#1C1917" />
-          <rect x="46" y="81" width="28" height="2" fill="#8C8376" />
-          <rect x="25" y="91" width="57" height="14" fill="#FFFFFF" stroke="#E5DDD0" strokeWidth="0.8" />
-          <rect x="30" y="96" width="44" height="2.4" fill="#1C1917" />
+          <rect width="90" height="120" fill="#FAF6EE" />
+          <text x="6" y="9" fontFamily="Georgia, serif" fontSize="4.6" letterSpacing="1" fill="#42362C">JOURNAL</text>
+          <path d="M6 12H84M6 111H84" stroke="#887760" strokeWidth=".4" />
+          <text x="84" y="35" textAnchor="end" fontFamily="Georgia, serif" fontSize="21" fill="#D8CFC3">02</text>
+          <g fill="#282219" fontSize="10" fontWeight="700" fontFamily="Songti SC, serif">
+            <text x="6" y="28">日常的</text>
+            <text x="6" y="41">小观察</text>
+          </g>
+          <path d="M6 47h32" stroke="#8C5A2B" strokeWidth="1.6" />
+          <path d="M12 60v29" stroke="#D8CFC3" strokeWidth=".6" />
+          <text transform="translate(7 60) rotate(90)" fontSize="4" letterSpacing=".7" fill="#8C5A2B">NOTES</text>
+          {[60, 78].map(y => (
+            <g key={y} transform={`translate(16 ${y})`}>
+              <path d="M0 0h68" stroke="#C4B5A5" strokeWidth=".45" />
+              <path d="M0 5h14" stroke="#8C5A2B" strokeWidth="2" />
+              <path d="M21 5h47M21 9h41M21 13h33" stroke="#504A42" strokeWidth="1.6" />
+            </g>
+          ))}
+          <path d="M16 102h43" stroke="#282219" strokeWidth="2.2" />
         </svg>
       )
     case 'manual':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#F8FAFC" />
-          <rect x="8" y="9" width="28" height="8" fill="#0F172A" />
-          <rect x="12" y="12" width="18" height="2" fill="#FFFFFF" />
-          <rect x="64" y="11" width="18" height="3" fill="#94A3B8" />
-          <line x1="8" y1="21" x2="82" y2="21" stroke="#0F172A" strokeWidth="1.6" />
-          <text x="8" y="45" fontSize="22" fontWeight="900" fill="#2563EB" fontFamily="monospace">01</text>
-          <rect x="39" y="29" width="42" height="4.5" fill="#0F172A" />
-          <rect x="39" y="36" width="32" height="3" fill="#64748B" />
-          <rect x="8" y="53" width="74" height="16" fill="#0F172A" />
-          <rect x="12" y="57" width="18" height="2.4" fill="#60A5FA" />
-          <rect x="36" y="57" width="18" height="2.4" fill="#60A5FA" />
-          <rect x="60" y="57" width="18" height="2.4" fill="#60A5FA" />
-          <rect x="12" y="62" width="15" height="2" fill="#CBD5E1" />
-          <rect x="36" y="62" width="16" height="2" fill="#CBD5E1" />
-          <rect x="60" y="62" width="15" height="2" fill="#CBD5E1" />
-          <line x1="8" y1="77" x2="82" y2="77" stroke="#CBD5E1" strokeWidth="0.9" />
-          <rect x="8" y="81" width="20" height="2.5" fill="#2563EB" />
-          <rect x="33" y="81" width="46" height="2.5" fill="#334155" />
-          <line x1="8" y1="89" x2="82" y2="89" stroke="#CBD5E1" strokeWidth="0.9" />
-          <rect x="8" y="96" width="74" height="15" fill="#0F172A" />
-          <line x1="8" y1="96" x2="82" y2="96" stroke="#FFFFFF" strokeWidth="1" strokeDasharray="3 2" />
-          <rect x="14" y="102" width="44" height="2.6" fill="#FFFFFF" />
+          <rect width="90" height="120" fill="#F1F0EB" />
+          <rect x="6" y="6" width="18" height="7" fill="#14181D" />
+          <text x="15" y="11" fontSize="4.5" textAnchor="middle" fill="white" fontWeight="700" fontFamily="monospace">UNIT</text>
+          <path d="M28 9h19" stroke="#14181D" strokeWidth="2" />
+          {[66, 71, 76, 81].map(x => <path key={x} d={`M${x} 6l-3 7`} stroke="#EA580C" strokeWidth="2.7" />)}
+          <path d="M6 16H84M6 111H84" stroke="#14181D" strokeWidth=".7" />
+          <text x="5" y="38" fill="#EA580C" fontFamily="monospace" letterSpacing="-1" fontSize="22" fontWeight="900">01</text>
+          <path d="M34 23h50v5H34z M34 31h38v5H34z" fill="#14181D" />
+          <rect x="6" y="50" width="78" height="40" fill="none" stroke="#14181D" strokeWidth=".8" />
+          <path d="M27 50v40M6 63h78M6 76h78" stroke="#14181D" strokeWidth=".55" />
+          {[56, 69, 82].map(y => (
+            <g key={y} transform={`translate(10 ${y})`}>
+              <path d="M0 0h12" stroke="#14181D" strokeWidth="2.6" />
+              <path d="M21 -1h46M21 3h35" stroke="#52555A" strokeWidth="1.7" />
+            </g>
+          ))}
+          <path d="M6 97h78" stroke="#14181D" strokeDasharray="2 1.4" strokeWidth=".7" />
+          <path d="M6 101h4v4H6z" fill="#EA580C" />
+          <path d="M13 103h54" stroke="#14181D" strokeWidth="2.5" />
         </svg>
       )
     case 'notebook':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FDFBF7" />
-          {[22, 34, 46, 58, 70, 82, 94, 106].map(y => (
-            <line key={y} x1="0" y1={y} x2="90" y2={y} stroke="#ECE7DC" strokeWidth="0.8" />
+          <rect width="90" height="120" fill="#FCF9F0" />
+          {Array.from({ length: 12 }, (_, i) => <path key={i} d={`M0 ${11 + 9*i}h90`} stroke="#DCD6C9" strokeWidth=".5" />)}
+          <path d="M14 0v120" stroke="#D99181" strokeWidth=".9" />
+          {[14, 37, 60, 83, 106].map(y => <circle key={y} cx="6" cy={y} r="2.2" fill="#DFD9CF" />)}
+          <text x="20" y="10" fontSize="4" fontWeight="700" fontFamily="monospace" fill="#605A50">FIELD NOTES</text>
+          <path d="M19 31l43-1" stroke="#F7DB7B" strokeWidth="6" />
+          <path d="M20 16h61v6H20z M20 26h43v6H20z" fill="#282627" />
+          <path d="M59 24C41 22 35 36 53 35S74 22 54 23" fill="none" stroke="#C83E31" strokeWidth="1.1" />
+          {[45, 54, 63].map(y => (
+            <g key={y} transform={`translate(20 ${y})`}>
+              <path d="M0 -2l2 2 4-5" stroke="#C83E31" fill="none" strokeWidth="1.2" />
+              <path d="M10 -2h45" stroke="#42403D" strokeWidth="2.2" />
+            </g>
           ))}
-          <line x1="16" y1="0" x2="16" y2="120" stroke="#E09A84" strokeWidth="1.2" />
-          <rect x="22" y="13" width="42" height="5" fill="#1C1917" />
-          <rect x="22" y="21" width="32" height="4" fill="#2563EB" opacity="0.22" />
-          <rect x="62" y="10" width="20" height="9" fill="#FFFFFF" stroke="#2563EB" strokeWidth="1" transform="rotate(-3 72 14)" />
-          <rect x="22" y="38" width="54" height="3" fill="#44403C" />
-          <rect x="22" y="50" width="48" height="3" fill="#44403C" />
-          <g transform="rotate(-2 50 76)">
-            <rect x="24" y="64" width="54" height="24" fill="#EEF4FF" stroke="#93C5FD" strokeWidth="0.9" />
-            <rect x="30" y="70" width="36" height="3" fill="#1E3A8A" />
-            <rect x="30" y="77" width="28" height="2.4" fill="#475569" />
+          <g transform="rotate(-3 51 87)">
+            <rect x="20" y="75" width="61" height="25" fill="#F6E5DD" />
+            <rect x="39" y="72" width="22" height="6" fill="#E4D4AD" opacity=".8" />
+            <path d="M25 84h30" stroke="#AE382B" strokeWidth="3" />
+            <path d="M25 90h48M25 95h37" stroke="#594641" strokeWidth="2" />
           </g>
-          <rect x="22" y="98" width="6" height="6" rx="1" fill="#2563EB" />
-          <rect x="32" y="99.5" width="40" height="3" fill="#1C1917" />
         </svg>
       )
     case 'tech':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#F8FAFC" />
-          <rect x="8" y="12" width="24" height="3" fill="#2563EB" />
-          <rect x="8" y="19" width="58" height="5.5" fill="#0F172A" />
-          <rect x="8" y="31" width="74" height="40" rx="4" fill="#111827" />
-          <circle cx="15" cy="37" r="1.8" fill="#EF4444" />
-          <circle cx="21" cy="37" r="1.8" fill="#F59E0B" />
-          <circle cx="27" cy="37" r="1.8" fill="#22C55E" />
-          <rect x="14" y="45" width="46" height="2.5" fill="#93C5FD" />
-          <rect x="14" y="52" width="58" height="2.2" fill="#94A3B8" />
-          <rect x="14" y="58" width="40" height="2.2" fill="#94A3B8" />
-          <rect x="8" y="79" width="74" height="5" rx="2" fill="#E2E8F0" />
-          <rect x="8" y="79" width="56" height="5" rx="2" fill="#2563EB" />
-          <rect x="8" y="89" width="74" height="5" rx="2" fill="#E2E8F0" />
-          <rect x="8" y="89" width="42" height="5" rx="2" fill="#0F172A" />
-          <line x1="8" y1="106" x2="82" y2="106" stroke="#E2E8F0" strokeWidth="1" />
+          <rect width="90" height="120" fill="#F3F6FB" />
+          <path d="M7 6h5l-1 2H6z M14 6h13v2H14z" fill="#2563EB" />
+          <path d="M6 10H84M6 112H84" stroke="#0F172A" strokeWidth=".55" />
+          <text x="84" y="8" textAnchor="end" fontFamily="monospace" fontSize="4">01 / 08</text>
+          <path d="M6 18h71v8H6z M6 29h51v8H6z" fill="#0F172A" />
+          <path d="M6 42h38v3H6z" fill="#2563EB" />
+          <rect x="6" y="53" width="78" height="41" rx=".6" fill="#0F172A" />
+          <text x="10" y="61" fill="#BCD6FF" fontFamily="monospace" fontSize="5">›_ NOTES</text>
+          <path d="M64 59h16" stroke="#93C5FD" strokeWidth="2" strokeDasharray=".5 1.5" />
+          {[66,75,84].map(y => (
+            <g key={y} transform={`translate(10 ${y})`}>
+              <path d="M0 0h70" stroke="#334155" strokeWidth=".5" />
+              <path d="M0 4h13" stroke="#93C5FD" strokeWidth="2.4" />
+              <path d={y === 75 ? 'M19 4h38' : 'M19 4h50'} stroke="#F8FAFC" strokeWidth="2.4" />
+            </g>
+          ))}
+          <path d="M7 101v6" stroke="#2563EB" strokeWidth="2" />
+          <path d="M11 104h53" stroke="#0F172A" strokeWidth="3" />
         </svg>
       )
     case 'editorial':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FAF8F5" />
-          <rect x="8" y="14" width="24" height="2.4" fill="#C9643E" />
-          <text x="12" y="48" fontSize="28" fontFamily="Georgia, serif" fill="#C9643E" opacity="0.35">“</text>
-          <rect x="14" y="46" width="62" height="5" fill="#18181B" />
-          <rect x="14" y="55" width="54" height="5" fill="#18181B" />
-          <rect x="14" y="64" width="38" height="5" fill="#C9643E" />
-          <line x1="14" y1="80" x2="76" y2="80" stroke="#E4DDD3" strokeWidth="1" />
-          <rect x="14" y="87" width="26" height="2.6" fill="#18181B" />
-          <rect x="14" y="93" width="24" height="2" fill="#8C8376" />
-          <rect x="48" y="87" width="28" height="2.6" fill="#18181B" />
-          <rect x="48" y="93" width="24" height="2" fill="#8C8376" />
+          <rect width="90" height="120" fill="#FAF7F2" />
+          <path d="M6 10H84M6 110H84" stroke="#35291F" strokeWidth=".5" />
+          <text x="6" y="8" fontFamily="Georgia, serif" fontSize="5" letterSpacing=".75" fill="#AD4726">FEATURE</text>
+          <text x="84" y="8" textAnchor="end" fontFamily="Georgia, serif" fontSize="4">01 / 08</text>
+          <text x="5" y="47" fontSize="35" fontFamily="Georgia, serif" fill="#C85A32">“</text>
+          <path d="M6 39h75v7H6z M6 49h54v7H6z" fill="#2A221D" />
+          <path d="M6 62h36v3H6z" fill="#C85A32" />
+          <path d="M6 75H84M6 87H84" stroke="#BBAFA3" strokeWidth=".45" />
+          <path d="M6 80h16M6 92h12" stroke="#35291F" strokeWidth="2.8" />
+          <path d="M34 80h48M34 84h33M34 92h43M34 96h36" stroke="#83756B" strokeWidth="1.8" />
+          <path d="M34 103h50" stroke="#C85A32" />
         </svg>
       )
     case 'alpine':
@@ -712,22 +704,24 @@ function StyleTemplateThumbnail({ id }) {
     case 'vinyl':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FAF8FA" />
-          <rect width="90" height="58" fill="#141118" />
-          <circle cx="72" cy="36" r="24" fill="#1E1B24" stroke="#FFFFFF" strokeOpacity="0.24" strokeWidth="1" />
-          <circle cx="72" cy="36" r="16" fill="none" stroke="#FFFFFF" strokeOpacity="0.18" strokeWidth="0.8" />
-          <circle cx="72" cy="36" r="8" fill="#E11D48" />
-          <circle cx="72" cy="36" r="2" fill="#141118" />
-          <rect x="9" y="13" width="24" height="7" fill="#E11D48" transform="rotate(-3 9 13)" />
-          <rect x="9" y="28" width="38" height="5" fill="#FFFFFF" />
-          <rect x="9" y="37" width="28" height="5" fill="#FFFFFF" />
-          <rect x="9" y="67" width="72" height="11" fill="#E11D48" transform="skewY(-2)" />
-          <line x1="9" y1="88" x2="81" y2="88" stroke="#E5E3EC" strokeWidth="1" />
-          <rect x="9" y="93" width="10" height="3" fill="#E11D48" />
-          <rect x="23" y="93" width="46" height="3" fill="#18181B" />
-          <line x1="9" y1="101" x2="81" y2="101" stroke="#E5E3EC" strokeWidth="1" />
-          <rect x="9" y="106" width="10" height="3" fill="#E11D48" />
-          <rect x="23" y="106" width="38" height="3" fill="#52505B" />
+          <rect width="90" height="120" fill="#111015" />
+          <circle cx="82" cy="33" r="30" fill="#1B191E" stroke="#67616C" />
+          {[12,15,18,21,24,27].map(r => <circle key={r} cx="82" cy="33" r={r} fill="none" stroke="#49434F" strokeWidth=".55" />)}
+          <circle cx="82" cy="33" r="10" fill="#E11D48" />
+          <circle cx="82" cy="33" r="2.4" fill="#111015" />
+          <g transform="rotate(-4 20 13)">
+            <rect x="6" y="8" width="26" height="9" fill="#E11D48" />
+            <text x="9" y="14" fontSize="5" fontWeight="900" fill="#FFF">SIDE A</text>
+          </g>
+          <path d="M6 26h42v8H6z M6 38h34v8H6z M6 50h24v8H6z" fill="#FFF" />
+          <path d="M6 73l78-4" stroke="#E11D48" strokeWidth="9" />
+          {[87,98,109].map((y,i) => (
+            <g key={y} transform={`translate(6 ${y})`}>
+              <path d="M0 -4h78" stroke="#544D5A" strokeWidth=".5" />
+              <text y="3" fontSize="5" fontFamily="monospace" fontWeight="900" fill="#FF466A">0{i+1}</text>
+              <path d={i === 1 ? 'M12 1h61' : 'M12 1h45'} stroke="#F2EEF5" strokeWidth="2.6" />
+            </g>
+          ))}
         </svg>
       )
     default:
@@ -1075,7 +1069,7 @@ const HistoryCover = React.memo(function HistoryCover({ payload, styleId, author
             preset: tweaks.decor || 'auto', scope: tweaks.decorScope || 'smart',
             cardKind: card.kind, deckStyle, designPrompt, artDirection,
           })}
-          className={resolveArtboardClassName(card)}
+          className={resolveArtboardClassName(card, options)}
           themeVars={resolveXhsThemeVars({ deckStyle, palette, tweaks })}
           styleText={buildCardStyleText({ customCss, pageCss: card.pageCss || '' })}
           fallbackStyleText={buildCardStyleText({ customCss, pageCss: '' })}
@@ -3438,7 +3432,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                             designPrompt: runPayload.designPrompt || '',
                                             artDirection: runPayload.artDirection || null,
                                           })}
-                                          className={resolveArtboardClassName(card)}
+                                          className={resolveArtboardClassName(card, runPayload)}
                                           themeVars={runThemeVars}
                                           styleText={cardStyleText}
                                           fallbackStyleText={buildCardStyleText({ customCss: runPayload.customCss || '', pageCss: '' })}
@@ -3622,7 +3616,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       designPrompt: draft?.designPrompt || '',
                                       artDirection: draft?.artDirection || null,
                                     })}
-                                    className={resolveArtboardClassName(card)}
+                                    className={resolveArtboardClassName(card, draft)}
                                     themeVars={themeVars}
                                     styleText={cardStyleText}
                                     fallbackStyleText={buildCardStyleText({ customCss: draft?.customCss || '', pageCss: '' })}
@@ -4850,7 +4844,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                           designPrompt: lightboxPayload.designPrompt || '',
                           artDirection: lightboxPayload.artDirection || null,
                         })}
-                        className={resolveArtboardClassName(lightboxCard)}
+                        className={resolveArtboardClassName(lightboxCard, lightboxPayload)}
                         themeVars={lbThemeVars}
                         styleText={buildCardStyleText({
                           customCss: lightboxPayload.customCss || '',

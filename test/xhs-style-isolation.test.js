@@ -644,3 +644,29 @@ test('黑胶风纵向沉底与防裁边：单层 *-wrap 包裹自动沉底消灭
     fs.rmSync(tmpFile, { force: true })
   }
 })
+
+test('Monocle 旧稿修复只处理撑开的条目与过窄正文，保留正常双栏和竖排眉批', () => {
+  // Exercise the same standalone script embedded in CLI exports with measured boxes.
+  const flow = new Function('getComputedStyle', BALANCE_SRC + '\nreturn journalFlowRules')(el => el.style)
+  function measure({ widths, direction = 'row', spacing = 'normal', rail = false, grow = '0' }) {
+    const children = widths.map((width, i) => ({
+      clientWidth: width, clientHeight: 160, offsetHeight: 160, offsetTop: i * 170,
+      textContent: '这是一段需要完整显示、不能排成逐字折行的中文说明。',
+      children: [], matches: sel => rail && !i && sel.includes('.mo-rail'),
+      style: { writingMode: rail && !i ? 'vertical-rl' : 'horizontal-tb', flexGrow: grow },
+    }))
+    const main = {
+      children, clientHeight: 960, clientWidth: 840, closest: () => null, querySelectorAll: () => [],
+      style: { display: 'flex', flexDirection: direction, justifyContent: spacing, writingMode: 'horizontal-tb' },
+    }
+    return flow(main, new Map([main, ...children].map((el, i) => [el, '.box' + i])))
+  }
+  assert.match(measure({ widths: [820, 820, 820], direction: 'column', spacing: 'space-between' }), /row-gap:32px/)
+  assert.match(measure({ widths: [820, 820, 820], direction: 'column', grow: '1' }), /flex:0 0 auto/)
+  assert.match(measure({ widths: [140, 160] }), /flex-direction:column/)
+  assert.equal(measure({ widths: [390, 390] }), '')
+  assert.equal(measure({ widths: [44, 760], rail: true }), '')
+  const preview = designPrompt => buildXhsDeckPreviewHtml({ designPrompt, cards: [{ kind: 'list', html: '<div class="cd-main">保留原文</div>' }] })
+  assert.match(preview('Monocle 日系杂志'), /xhs-artboard is-monocle/)
+  assert.doesNotMatch(preview('编辑部杂志画报'), /xhs-artboard is-monocle/)
+})
