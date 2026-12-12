@@ -1,6 +1,6 @@
 import React from 'react'
 import { COMPAT_DEFAULT_SIZE, modelsFor, providerMeta } from '../src/cover-options.js'
-import { UI_SKINS } from '../src/ui-skin-shared.js'
+import { UI_PALETTES, UI_SKINS, normalizeUiPalette } from '../src/ui-skin-shared.js'
 import { CompatModelPicker } from './compat-model-picker.jsx'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
@@ -24,6 +24,8 @@ import {
 } from './settings-dialog-model.js'
 import {
   beginChatGPTSubLogin,
+  confirmAction,
+  getState,
   copyText,
   getChatGPTSubStatus,
   listImageCompatModels,
@@ -125,8 +127,12 @@ const SUBSCRIPTION_ADAPTERS = {
   },
 }
 
+const skinNames = { editorial: '刊物', classic: '简约', landscape: '山水', orbit: '星轨' }
+const paletteNames = { pine: '松烟', seal: '朱印', iris: '鸢尾', plum: '紫棠' }
+
 export function SettingsDialog({ onOpenPlugin }) {
   const settings = useStudio(s => s.settings)
+  const settingsError = useStudio(s => s.settingsError)
   const update = useStudio(s => s.update)
   const settingsPage = useStudio(s => s.settingsPage)
   const [page, setPage] = React.useState(settingsPage ?? 'brand')
@@ -135,6 +141,9 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [r2, setR2] = React.useState({})
   const [brand, setBrand] = React.useState({})
   const [uiSkin, setUiSkin] = React.useState(null)
+  // 预览仅在设置弹窗内存活，关闭或放弃修改时回到已保存的配色。
+  const uiPalette = useStudio(s => s.uiPalettePreview ?? null)
+  React.useLayoutEffect(() => () => setState({ uiPalettePreview: null }), [])
   const [coverProvider, setCoverProvider] = React.useState(null)
   const [coverModels, setCoverModels] = React.useState({})
   const [coverKeys, setCoverKeys] = React.useState({})
@@ -220,7 +229,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     }
   }, [page, activePollProviderId, subWaiting])
 
-  const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
+  const { closing, requestClose: finishClose } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
   const { containerRef: navRef, hasThumb: navHasThumb, thumbProps: navThumb } = useSlidingIndicator(settings ? page : '', { selector: 'button[aria-current="page"]' })
 
   const copyContact = async (id, text, message) => {
@@ -240,6 +249,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     setR2({})
     setBrand({})
     setUiSkin(null)
+    setState({ uiPalettePreview: null })
     setCoverProvider(null)
     setCoverModels({})
     setCoverKeys({})
@@ -269,6 +279,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const draft = React.useMemo(() => ({
     brand,
     uiSkin,
+    uiPalette,
     coverProvider,
     coverModels,
     coverKeys,
@@ -284,11 +295,18 @@ export function SettingsDialog({ onOpenPlugin }) {
     fixed,
     preflightWords,
     mp,
-  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, imageHost, r2, key, endpoint, fixed, preflightWords, mp])
+  }), [brand, uiSkin, uiPalette, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, imageHost, r2, key, endpoint, fixed, preflightWords, mp])
 
   const dirtyPages = React.useMemo(() => computeDirtyPages(settings, draft), [settings, draft])
   const dirtySet = React.useMemo(() => new Set(dirtyPages), [dirtyPages])
   const hasChanges = dirtyPages.length > 0
+  const close = React.useCallback(async () => {
+    if (busy || getState().confirmDialog) return
+    if (hasChanges && !await confirmAction('设置尚未保存。要放弃本次修改并关闭吗？', {
+      title: '放弃设置修改？', confirmText: '放弃修改', cancelText: '继续编辑', danger: true,
+    })) return
+    finishClose()
+  }, [busy, hasChanges, finishClose])
 
   const doSave = React.useCallback(async () => {
     if (!settings || busy) return
@@ -309,8 +327,8 @@ export function SettingsDialog({ onOpenPlugin }) {
     const ok = await saveSettings(buildSettingsPatch(settings, draft))
     if (!mountedRef.current) return
     setBusy(false)
-    if (ok) close()
-  }, [busy, close, draft, settings])
+    if (ok) finishClose()
+  }, [busy, finishClose, draft, settings])
 
   doSaveRef.current = doSave
 
@@ -333,7 +351,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   // Escape 关闭、⌘S / Ctrl+S 保存与 Tab / Shift+Tab 焦点锁定
   React.useEffect(() => {
     const onKeyDown = event => {
-      if (event.isComposing || event.keyCode === 229) return
+      if (getState().confirmDialog || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -387,12 +405,17 @@ export function SettingsDialog({ onOpenPlugin }) {
             <div className="ws-md-head-row">
               <div className="ws-md-heading">
                 <h2 className="ws-md-title">设置</h2>
-                <span className="ws-st-live"><span className="ws-md-dot is-muted" aria-hidden="true" /><span>正在读取配置…</span></span>
+                <span className="ws-st-live"><span className="ws-md-dot is-muted" aria-hidden="true" /><span>{settingsError ? '配置读取失败' : '正在读取配置…'}</span></span>
               </div>
               <button type="button" className="ws-icon-btn ws-md-close" aria-label="关闭" onClick={close}><DialogIcon name="close" /></button>
             </div>
           </header>
-          <div className="ws-st-body ws-st-skeleton" aria-busy="true">
+          {settingsError ? (
+            <div className="ws-center" role="alert">
+              <p className="ws-muted">{settingsError}</p>
+              <button type="button" className="ws-btn is-primary" onClick={() => void loadSettings()}>重新读取</button>
+            </div>
+          ) : <div className="ws-st-body ws-st-skeleton" aria-busy="true">
             <div className="ws-md-rail">
               <span className="ws-md-skel-bar is-short" />
               <span className="ws-md-skel-bar" />
@@ -406,9 +429,9 @@ export function SettingsDialog({ onOpenPlugin }) {
               <span className="ws-md-skel-row" />
               <span className="ws-md-skel-card" />
             </div>
-          </div>
+          </div>}
           <footer className="ws-md-foot ws-st-foot">
-            <span className="ws-st-foot-meta">正在读取本地设置…</span>
+            <span className="ws-st-foot-meta">{settingsError ? '本地设置未更改' : '正在读取本地设置…'}</span>
             <span className="ws-st-foot-acts">
               <button type="button" className="ws-btn" onClick={close}>关闭</button>
             </span>
@@ -698,7 +721,11 @@ export function SettingsDialog({ onOpenPlugin }) {
             </div>
             <div className="ws-md-head-acts">
               {hasChanges ? (
-                <button type="button" className="ws-md-reset-btn" disabled={busy} onClick={resetDrafts}>
+                <button type="button" className="ws-md-reset-btn" disabled={busy} onClick={async () => {
+                  if (await confirmAction('要还原所有分类的未保存修改吗？', {
+                    title: '还原所有修改？', confirmText: '全部还原', cancelText: '继续编辑', danger: true,
+                  })) resetDrafts()
+                }}>
                   <DialogIcon name="undo" size={13} />
                   <span>还原修改</span>
                 </button>
@@ -782,11 +809,31 @@ export function SettingsDialog({ onOpenPlugin }) {
                         checked={(uiSkin ?? settings.uiSkin) === skin}
                         onChange={() => setUiSkin(skin)}
                       />
-                      <span>{skin === 'editorial' ? '刊物' : '简约'}</span>
+                      <span>{skinNames[skin]}</span>
                     </label>
                   ))}
                 </div>
-                <p className="ws-st-note">随时可切回</p>
+              </fieldset>
+              <fieldset className="ws-st-section ws-st-appearance" disabled={busy}>
+                <legend>界面配色</legend>
+                <div className="ws-st-palettes">
+                  {UI_PALETTES.map(id => (
+                    <label key={id}>
+                      <input
+                        type="radio"
+                        name="ui-palette"
+                        value={id}
+                        checked={(uiPalette ?? normalizeUiPalette(settings.uiPalette)) === id}
+                        onChange={() => setState({ uiPalettePreview: id })}
+                      />
+                      <span className="ws-st-palette">
+                        <span className="ws-st-sample" data-ui-palette={id} aria-hidden="true"><i /></span>
+                        <span>{paletteNames[id]}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="ws-st-note">点击预览，保存后生效。仅改变工作台配色。</p>
               </fieldset>
               <div className="ws-st-section">
                 <label className="ws-st-field">
@@ -1846,7 +1893,7 @@ export function SettingsDialog({ onOpenPlugin }) {
                       href="https://github.com/lqshow/dsh-wechat-studio/releases/latest"
                       target="_blank"
                       rel="noreferrer"
-                      onClick={event => { if (onOpenPlugin?.()) { event.preventDefault(); close() } }}
+                      onClick={event => { if (!hasChanges && onOpenPlugin?.()) { event.preventDefault(); finishClose() } }}
                     >
                       <span>前往更新</span>
                       <DialogIcon name="arrowUpRight" size={12} />

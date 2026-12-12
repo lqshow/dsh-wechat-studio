@@ -1373,6 +1373,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
   return {
     brand: settings.brand,
     uiSkin: settings.uiSkin,
+    uiPalette: settings.uiPalette,
     colophonName: settings.mp.name.trim() || (settings.brandAuthorCustom ? settings.brand.author : ''),
     mp: { name: settings.mp?.name ?? '', headImg: settings.mp?.headImg ?? '' },
     fixedLines: settings.fixedLines,

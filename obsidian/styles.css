@@ -1,6 +1,6 @@
 /* ── 右侧预览面板：编辑室排版工具栏 + 悬浮样稿 + 一体化操作坞 ── */
 .wechat-studio-view {
-  --ws-pv-accent: #C9643E;
+  --ws-pv-accent: #494bb5;
   --ws-pv-ease: cubic-bezier(0.22, 1, 0.36, 1);
   display: flex;
   flex-direction: column;
@@ -34,7 +34,7 @@
   border-radius: 7px;
   border: 1px solid var(--background-modifier-border);
   background-color: var(--background-secondary);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%238c887f' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2368758c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 7px center;
   background-size: 11px 11px;
@@ -128,7 +128,7 @@
   width: 100%;
   border: none;
   border-radius: 0;
-  background: #f4f4f2;
+  background: #f3f5fa;
 }
 
 /* 底部一体化操作坞 */
@@ -223,9 +223,9 @@
 
 /* 主按钮：墨黑铅印质感（深色模式切换象牙白），彻底告别突兀荧光紫大长条 */
 .wechat-studio-view button.ws-pv-btn-pri {
-  border: 1px solid #1b1a18;
-  background: #1b1a18;
-  color: #faf8f4;
+  border: 1px solid #192238;
+  background: #192238;
+  color: #f9faff;
   padding: 0 17px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
@@ -235,14 +235,14 @@
   color: #ffffff;
 }
 .theme-dark .wechat-studio-view button.ws-pv-btn-pri {
-  border-color: #ece8df;
-  background: #ece8df;
-  color: #171614;
+  border-color: #edf1fc;
+  background: #edf1fc;
+  color: #111522;
 }
 .theme-dark .wechat-studio-view button.ws-pv-btn-pri:hover:not(:disabled) {
   border-color: #ffffff;
   background: #ffffff;
-  color: #111110;
+  color: #101521;
 }
 
 .wechat-studio-view button.ws-pv-btn-sec {
@@ -262,12 +262,12 @@
 .ws-set {
   --ws-serif: "Songti SC", "Noto Serif SC", "STSong", "Source Han Serif SC", Georgia, serif;
   --ws-sans: var(--font-interface, -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif);
-  --ws-ink: var(--text-normal, #1c1b19);
-  --ws-ink-2: var(--text-muted, #625f58);
-  --ws-ink-3: var(--text-faint, #8c887f);
+  --ws-ink: var(--text-normal, #192238);
+  --ws-ink-2: var(--text-muted, #505c73);
+  --ws-ink-3: var(--text-faint, #68758c);
   --ws-bg: var(--background-primary, #ffffff);
-  --ws-surface: var(--background-secondary, #f7f6f3);
-  --ws-hair: var(--background-modifier-border, rgba(28, 27, 25, 0.1));
+  --ws-surface: var(--background-secondary, #f3f5fa);
+  --ws-hair: var(--background-modifier-border, rgba(25, 34, 56, 0.1));
   --ws-t-main: #C9643E;
   --ws-t-soft: #FCF6F2;
   --ws-t-tint: #F7E3D5;
@@ -287,7 +287,7 @@
 }
 /* 深色主题下将低明度墨色（如松柏金、墨黑、藏青金）自然提亮，确保 UI 读数与激活态清晰可读 */
 .theme-dark .ws-set {
-  --ws-ui-accent: color-mix(in srgb, var(--ws-t-main) 46%, #f3efe6);
+  --ws-ui-accent: color-mix(in srgb, var(--ws-t-main) 46%, #edf1fc);
 }
 .ws-set *, .ws-set *::before, .ws-set *::after { box-sizing: border-box; }
 

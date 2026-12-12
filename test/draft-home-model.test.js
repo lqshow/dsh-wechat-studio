@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildDraftHome, canDeleteDraft, draftDotStates, draftFamilyKey, draftStatus, HOME_TABS, homeInsightsSource, isDraftReady, readinessHint, readMinutes, readsByDraft, resolveHeroPlan, scheduledLabel } from '../client/draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, draftDotStates, draftFamilyKey, draftStatus, HOME_TABS, homeInsightsSource, isDraftReady, readinessHint, readMinutes, readsByDraft, resolveHeroPlan, scheduledLabel, shelfSections, shelfStep } from '../client/draft-home-model.js'
 import { articleExcerpt, cleanDisplayTitle, createArticle, listMeta } from '../src/article.js'
 
 const makeReadiness = doneCount => ({
@@ -229,4 +229,22 @@ test('案头主操作和五点刻度走同一套工序，已排期直接预览',
   const scheduled = resolveHeroPlan({ ...complete, scheduledFor: at(2026, 12, 5) })
   assert.equal(scheduled.primary.label, '预览成稿 →')
   assert.equal(scheduled.primary.target.view, 'layout')
+})
+
+test('稿件目录按排期状态分区，保留时间顺序与搜索结果', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z')
+  const articles = [-2, 1, -1, 2].map(n => ({ id: String(n), title: n < 0 ? '过点' : '待发', scheduledFor: new Date(now + n * 60000).toISOString() }))
+  const list = query => shelfSections(buildDraftHome(articles, { now, query }).groups)
+  assert.deepEqual(list('').map(g => [g.id, g.draftCount, g.rows.map(r => r.draft.id)]), [
+    ['scheduled', 2, ['1', '2']], ['overdue', 2, ['-1', '-2']],
+  ])
+  assert.deepEqual(list('过点').map(g => g.id), ['overdue'])
+  assert.deepEqual(list('无匹配'), [])
+})
+
+test('稿件目录工序跳转与案头一致，标红优先进入质检', () => {
+  assert.equal(shelfStep({ readiness: { done: 3 } }).target.sideTab, 'images')
+  assert.equal(shelfStep({ readiness: { done: 3 }, review: 2 }).target.sideTab, 'quality')
+  assert.equal(shelfStep({ readiness: { done: 5 } }).target.type, 'schedule')
+  assert.equal(shelfStep({ readiness: { done: 5 }, scheduledFor: '2026-12-10' }).target.view, 'layout')
 })

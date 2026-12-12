@@ -115,12 +115,13 @@ async function boot() {
 
 function Shell() {
   const uiSkin = useStudio(s => s.uiSkin)
+  const uiPalette = useStudio(s => s.uiPalettePreview ?? s.uiPalette)
   const [state, setBoot] = React.useState({ ready: false, error: null })
   React.useEffect(() => {
     boot().then(() => { setBoot({ ready: true, error: null }); void refresh() }, err => setBoot({ ready: false, error: err?.message || String(err) }))
   }, [])
   return (
-    <div className={`ws-root ws-chrome${surface === 'sidepanel' ? ' ws-chrome-sidepanel' : ''}`} data-ui-skin={uiSkin}>
+    <div className={`ws-root ws-chrome${surface === 'sidepanel' ? ' ws-chrome-sidepanel' : ''}`} data-ui-skin={uiSkin} data-ui-palette={uiPalette}>
       <style>{css}</style>
       {state.ready ? <Studio /> : (
         <div className="ws-center">

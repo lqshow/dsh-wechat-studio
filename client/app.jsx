@@ -27,19 +27,19 @@ import { CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-st
 import { CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
-import { buildDraftHome, canDeleteDraft, HOME_TABS, draftDotStates, readMinutes, resolveHeroPlan, scheduledLabel } from './draft-home-model.js'
+import { buildDraftHome, canDeleteDraft, HOME_TABS, readMinutes, resolveHeroPlan, shelfSections, shelfStep } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
 import { LayoutPanel, runSectionSubtitles } from './layout-panel.jsx'
 import { InsightsView } from './insights.jsx'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MoreMenu, useKeepInView } from './style-row.jsx'
-import { modelLabel, nextFlaggedId, noteLabel, paperH2Display, paperStatus, stackPaperAnnotations } from './paper-model.js'
+import { INSERT, SUMMARY, TITLE, paperInput, modelLabel, nextFlaggedId, noteLabel, paperH2Display, paperStatus, stackPaperAnnotations } from './paper-model.js'
 import { MarkdownImportFields } from './markdown-import.jsx'
 import { AnimatedNumber, scrollBehavior, SlidingTabs, useDialogClose, usePresence, usePresenceValue, useSlidingIndicator } from './motion.jsx'
 import { isQuickCaptureShortcut, prepDateline } from './prep-model.js'
 import { PrepView, QuickCaptureModal, SourceBagCard } from './prep.jsx'
 import { ScheduleView } from './schedule.jsx'
-import { coverUrl } from './schedule-shared.jsx'
+import { coverUrl, ReadinessRing } from './schedule-shared.jsx'
 import { EditorialColophon, EditorialMasthead, ReadinessSeals } from './editorial-chrome.jsx'
 import { CoverJobProgress, CoverProofPlate } from './cover-progress.jsx'
 import { resolveCoverProgress } from './cover-progress-model.js'
@@ -263,6 +263,21 @@ function trackParagraphDraft(articleId, id, draft) {
   if (hadDraft !== Boolean(draft)) setState(s => ({ draftVersion: (s.draftVersion ?? 0) + 1 }))
 }
 
+function usePaperInput(articleId, key, original) {
+  useStudio(s => s.draftVersion)
+  const input = paperInput(draftsFor(articleId), key, original)
+  // 输入过程中只刷新当前编辑器，增删暂存项时再通知整张稿面。
+  const [, redraw] = React.useReducer(n => n + 1, 0)
+  const update = text => {
+    trackParagraphDraft(articleId, key, input.change(text))
+    redraw()
+  }
+  const clear = () => {
+    if (input.canClear()) trackParagraphDraft(articleId, key, null)
+  }
+  return [input.value, update, clear, input.conflict]
+}
+
 function openParagraph(articleId, blockId) {
   setState({ editing: blockId })
   try { localStorage.setItem(`wechat-studio:last-paragraph:${articleId}`, blockId) } catch {}
@@ -276,6 +291,7 @@ function lastParagraph(articleId) {
 function clearArticleLocalState(articleId) {
   const hadDrafts = Boolean(paragraphDrafts.get(articleId)?.size)
   paragraphDrafts.delete(articleId)
+  chatInputs.delete(articleId)
   try {
     localStorage.removeItem(`wechat-studio:paragraph-drafts:v1:${articleId}`)
     localStorage.removeItem(`wechat-studio:last-paragraph:${articleId}`)
@@ -1925,8 +1941,8 @@ function Annotation({ block, job, number }) {
 }
 
 function PaperTitle({ article, busy, chars }) {
-  const [editing, setEditing] = React.useState(false)
-  const [draft, setDraft] = React.useState(article.title)
+  const [editing, setEditing] = React.useState(() => draftsFor(article.id).has(TITLE))
+  const [draft, setDraft, clear, conflict] = usePaperInput(article.id, TITLE, article.title)
   const [saving, setSaving] = React.useState(false)
   const ref = React.useRef(null)
   const lock = React.useRef(false)
@@ -1953,22 +1969,25 @@ function PaperTitle({ article, busy, chars }) {
     if (editing) ref.current?.focus({ preventScroll: true })
   }, [editing])
   const start = () => {
-    setDraft(article.title)
     setEditing(true)
   }
   const cancel = () => {
     if (lock.current) return
-    setDraft(article.title)
+    clear()
     setEditing(false)
   }
   const save = async () => {
     if (lock.current || busy || !value || !changed) return
     lock.current = true
+    if (conflict && !await confirmAction(`标题已变为「${article.title}」。要用当前输入覆盖它吗？`)) {
+      lock.current = false
+      return
+    }
     setSaving(true)
-    const ok = await act('title/pick', { text: value })
+    const ok = await act('title/pick', { id: article.id, text: value })
     lock.current = false
     setSaving(false)
-    if (ok) setEditing(false)
+    if (ok) { clear(); setEditing(false) }
   }
   if (editing) return (
     <div className="ws-editor ws-title-editor" onKeyDown={event => {
@@ -1999,19 +2018,18 @@ function PaperTitle({ article, busy, chars }) {
 }
 
 function BlankDraftCard({ article, busy }) {
-  const [composing, setComposing] = React.useState(false)
-  const [text, setText] = React.useState('')
+  const [composing, setComposing] = React.useState(() => draftsFor(article.id).has(INSERT))
+  const [text, setText, clear] = usePaperInput(article.id, INSERT, 'end')
+  const cancel = async () => {
+    if (text.trim() && !await confirmAction('要放弃刚写的第一段吗？', { danger: true, confirmText: '放弃', cancelText: '继续写' })) return
+    clear()
+    setComposing(false)
+  }
   const [saving, setSaving] = React.useState(false)
   const ref = React.useRef(null)
   const reimportReason = article.publishedAt ? '已发布稿件不能覆盖正文。'
     : article.job || article.coverJob || article.inlineDiagramJob || article.imageImport?.total
       ? '请等当前任务完成后再导入。' : ''
-
-  React.useEffect(() => {
-    setComposing(false)
-    setText('')
-    setSaving(false)
-  }, [article.id])
 
   React.useLayoutEffect(() => {
     if (!composing) return
@@ -2032,7 +2050,7 @@ function BlankDraftCard({ article, busy }) {
     const ok = await act('block/append', { id: article.id, text: trimmed })
     setSaving(false)
     if (ok) {
-      setText('')
+      clear()
       setComposing(false)
     }
   }
@@ -2045,7 +2063,7 @@ function BlankDraftCard({ article, busy }) {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === 'Escape') {
             event.preventDefault()
-            if (!saving) setComposing(false)
+            if (!saving) cancel()
           }
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
             event.preventDefault()
@@ -2070,7 +2088,7 @@ function BlankDraftCard({ article, busy }) {
         <div className="ws-editor-footer">
           <span role="status">{saving ? '正在保存…' : '⌘ / Ctrl + Enter 保存，Esc 取消'}</span>
           <div>
-            <button type="button" className="ws-btn" disabled={saving} onClick={() => setComposing(false)}>取消</button>
+            <button type="button" className="ws-btn" disabled={saving} onClick={cancel}>取消</button>
             <button type="button" className="ws-btn is-primary" disabled={saving || busy || !text.trim()} onClick={() => void save()}>保存正文</button>
           </div>
         </div>
@@ -2105,7 +2123,12 @@ function BlankDraftCard({ article, busy }) {
 }
 
 function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = null, busy, onClose }) {
-  const [text, setText] = React.useState('')
+  const [text, setText, clear, moved] = usePaperInput(articleId, INSERT, afterBlockId ?? 'end')
+  const cancel = async () => {
+    if (text.trim() && !await confirmAction('要放弃尚未写入正文的段落吗？', { danger: true, confirmText: '放弃', cancelText: '继续写' })) return
+    clear()
+    onClose()
+  }
   const [saving, setSaving] = React.useState(false)
   const ref = React.useRef(null)
 
@@ -2131,7 +2154,7 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
     })
     setSaving(false)
     if (ok) {
-      setText('')
+      clear()
       onClose()
     }
   }
@@ -2143,7 +2166,7 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
         if (event.nativeEvent.isComposing || event.keyCode === 229) return
         if (event.key === 'Escape') {
           event.preventDefault()
-          if (!saving) onClose()
+          if (!saving) cancel()
         }
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
           event.preventDefault()
@@ -2152,7 +2175,7 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
       }}
     >
       <div className="ws-editor-tools">
-        <span>{afterNumber != null ? `在第 ${afterNumber} 段后插入` : '文末续写新段落'}</span>
+        <span>{afterNumber != null ? `在第 ${afterNumber} 段后插入` : moved ? '原插入位置已删除，将写入文末' : '文末续写新段落'}</span>
         <span className="ws-muted ws-small">空一行自动拆成多段</span>
       </div>
       <textarea
@@ -2168,7 +2191,7 @@ function InlineBlockComposer({ articleId, afterBlockId = null, afterNumber = nul
       <div className="ws-editor-footer">
         <span role="status">{saving ? '正在写入…' : '⌘ / Ctrl + Enter 写入，Esc 取消'}</span>
         <div>
-          <button type="button" className="ws-btn" disabled={saving} onClick={onClose}>取消</button>
+          <button type="button" className="ws-btn" disabled={saving} onClick={cancel}>取消</button>
           <button type="button" className="ws-btn is-primary" disabled={saving || busy || !text.trim()} onClick={() => void save()}>写入正文</button>
         </div>
       </div>
@@ -2217,8 +2240,18 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
   const editing = useStudio(s => s.editing)
   const job = article.job
   const pending = useStudio(s => s.pending)
-  const [insertingAfter, setInsertingAfter] = React.useState(null)
-  React.useEffect(() => { setInsertingAfter(null) }, [article.id])
+  const [target, setInsertingAfter] = React.useState(() => draftsFor(article.id).get(INSERT)?.original ?? null)
+  const anchor = target ?? draftsFor(article.id).get(INSERT)?.original
+  const insertingAfter = anchor && !article.blocks.some(block => block.id === anchor) ? 'end' : anchor
+  const startInsertion = id => {
+    if (draftsFor(article.id).has(INSERT) && id !== insertingAfter) {
+      toast('请先保存或取消正在续写的段落')
+      wrapRef.current?.querySelector('.ws-inline-insert textarea')?.focus()
+      return
+    }
+    setState({ editing: null })
+    setInsertingAfter(id)
+  }
   if (job?.kind === 'draft') {
     return (
       <div ref={wrapRef} className="ws-sheet-wrap">
@@ -2262,10 +2295,7 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
                 {editing === block.id ? <Editor key={block.id} articleId={article.id} block={block} number={index + 1} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} busy={busy}
                   isFirst={index === 0} isLast={index === article.blocks.length - 1}
                   nextId={article.blocks[index + 1]?.id}
-                  onInsertAfter={targetId => {
-                    setState({ editing: null })
-                    setInsertingAfter(targetId)
-                  }}
+                  onInsertAfter={startInsertion}
                   onDone={nextId => {
                   const state = getState()
                   if (state.editing !== block.id) return
@@ -2321,7 +2351,7 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
           {insertingAfter === 'end' ? (
             <InlineBlockComposer articleId={article.id} busy={busy} onClose={() => setInsertingAfter(null)} />
           ) : (
-            <button type="button" className="ws-paper-append" disabled={busy} onClick={() => { setState({ editing: null }); setInsertingAfter('end') }}>
+            <button type="button" className="ws-paper-append" disabled={busy} onClick={() => startInsertion('end')}>
               <Icon name="plus" size={14} /><span>续写一段</span>
             </button>
           )}
@@ -2506,13 +2536,21 @@ const CHAT_QUICK_PROMPTS = [
   { label: '提炼金句', prompt: '在核心论证处提炼 2～3 句更有记忆点的短句，不要生硬说教。' },
 ]
 
+// 未发送指令只保留到本次会话结束，不写入文章或本地持久存储。
+const chatInputs = new Map()
+
 function ChatPane({ article }) {
-  const [text, setText] = React.useState('')
+  const [text, setText] = React.useState(() => chatInputs.get(article.id) ?? '')
+  React.useLayoutEffect(() => {
+    if (text) chatInputs.set(article.id, text)
+    else chatInputs.delete(article.id)
+  }, [article.id, text])
   const seed = useStudio(s => s.chatDraftSeed)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
   const listRef = React.useRef(null)
   const inputRef = React.useRef(null)
-  const busy = Boolean(article.job)
+  const sending = useStudio(s => s.pending === 'chat')
+  const busy = Boolean(article.job || sending)
   const isAntigravity = getHostKind() === 'antigravity'
   const hostBridge = getHostBridge()
   const useHeadlessAgy = isAntigravity && !hasDirectModel && !hostBridge?.canSendMessage?.() && Boolean(hostBridge?.canRunHeadless?.())
@@ -2526,7 +2564,10 @@ function ChatPane({ article }) {
       params: { message },
       summary: `把本次改稿要求交给 Antigravity 对话执行（免费使用你的订阅套餐模型），改完后自动写回正文并支持撤销。`,
     })
-    if (res?.ok) setText('')
+    if (res?.ok && chatInputs.get(article.id) === text) {
+      chatInputs.delete(article.id)
+      setText('')
+    }
     return Boolean(res?.ok)
   }
   React.useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: scrollBehavior() }) }, [article.chat.length, busy])
@@ -2549,8 +2590,10 @@ function ChatPane({ article }) {
       await sendToAntigravity(message)
       return
     }
-    setText('')
-    if (!(await act('chat', { message }))) setText(message)
+    if (await act('chat', { message }) && chatInputs.get(article.id) === text) {
+      chatInputs.delete(article.id)
+      setText('')
+    }
   }
   const lastUndoable = article.canUndo ? article.chat.findLastIndex(turn => turn.undoable) : -1
   return (
@@ -2584,7 +2627,7 @@ function ChatPane({ article }) {
           {CHAT_QUICK_PROMPTS.map(item => (
             <button key={item.label} type="button" className="ws-chat-chip" disabled={busy}
               onClick={() => {
-                setText(item.prompt)
+                setText(prev => prev.trim() ? `${prev.trim()} ${item.prompt}` : item.prompt)
                 requestAnimationFrame(() => inputRef.current?.focus())
               }}>{item.label}</button>
           ))}
@@ -3550,15 +3593,11 @@ function openArticleView(article, view) {
 }
 
 function ArticleSummaryEditor({ article, busy }) {
-  const [editing, setEditing] = React.useState(false)
-  const [draft, setDraft] = React.useState(article.summary ?? '')
+  const [editing, setEditing] = React.useState(() => draftsFor(article.id).has(SUMMARY))
+  const [draft, setDraft, clear, conflict] = usePaperInput(article.id, SUMMARY, article.summary ?? '')
+  const cancel = () => { clear(); setEditing(false) }
   const [saving, setSaving] = React.useState(false)
   const ref = React.useRef(null)
-
-  React.useEffect(() => {
-    setEditing(false)
-    setDraft(article.summary ?? '')
-  }, [article.id])
 
   React.useEffect(() => {
     if (editing) ref.current?.focus({ preventScroll: true })
@@ -3572,16 +3611,17 @@ function ArticleSummaryEditor({ article, busy }) {
   )
 
   const start = () => {
-    setDraft(article.summary ?? '')
     setEditing(true)
   }
 
   const save = async () => {
     if (saving || busy || !changed) return
+    if (conflict && !await confirmAction(`摘要已变为「${article.summary || '空'}」。要用当前输入覆盖它吗？`)) return
     setSaving(true)
     const ok = await act('summary/update', { id: article.id, text: normalized })
     setSaving(false)
     if (ok) {
+      clear()
       setEditing(false)
       toast(normalized ? '摘要已保存' : '已清空摘要')
     }
@@ -3602,7 +3642,7 @@ function ArticleSummaryEditor({ article, busy }) {
       {editing ? (
         <div className="ws-summary-editor" onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          if (event.key === 'Escape') { event.preventDefault(); if (!saving) setEditing(false) }
+          if (event.key === 'Escape') { event.preventDefault(); if (!saving) cancel() }
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void save() }
         }}>
           <textarea ref={ref} rows={3} maxLength={MAX_DIGEST} value={draft} readOnly={saving}
@@ -3611,7 +3651,7 @@ function ArticleSummaryEditor({ article, busy }) {
           <div className="ws-summary-foot">
             <span className="ws-muted ws-small">{normalized.length} / {MAX_DIGEST} 字</span>
             <div className="ws-summary-actions">
-              <button type="button" className="ws-btn" disabled={saving} onClick={() => setEditing(false)}>取消</button>
+              <button type="button" className="ws-btn" disabled={saving} onClick={cancel}>取消</button>
               <button type="button" className="ws-btn is-primary" disabled={saving || busy || !changed} onClick={() => void save()}>保存</button>
             </div>
           </div>
@@ -3998,7 +4038,7 @@ export function NewDialog() {
         <header className="ws-ccw-head">
           <div className="ws-ccw-head-main">
             <h2 className="ws-ccw-title">新建文章</h2>
-            <SlidingTabs activeKey={tab} className="ws-tabs ws-new-tabs" role="tablist">
+            <SlidingTabs activeKey={tab} className="ws-tabs ws-new-tabs" role="tablist" aria-label="新建文章方式">
               <button type="button" role="tab" disabled={locked} aria-selected={tab === 'paste'} className={tab === 'paste' ? 'is-on' : ''} onClick={() => setTab('paste')}>贴入已有文章</button>
               <button type="button" role="tab" disabled={locked} aria-selected={tab === 'write'} className={tab === 'write' ? 'is-on' : ''} onClick={() => setTab('write')}>从选题写</button>
             </SlidingTabs>
@@ -4440,11 +4480,11 @@ function ConfirmDialog({ req }) {
         </div>
         <p style={{ margin: '6px 0 18px', whiteSpace: 'pre-line', lineHeight: 1.6, fontSize: 13.5 }}>{req.message}</p>
         <div className="ws-dialog-foot">
-          <button type="button" className="ws-btn" onClick={() => req.resolve(false)}>{req.cancelText || '取消'}</button>
+          <button type="button" autoFocus={Boolean(req.danger)} className="ws-btn" onClick={() => req.resolve(false)}>{req.cancelText || '取消'}</button>
           <button
             type="button"
             className={`ws-btn ${req.danger ? 'is-danger' : 'is-primary'}`}
-            autoFocus
+            autoFocus={!req.danger}
             onClick={() => req.resolve(true)}
           >
             {req.confirmText || '确定'}
@@ -4796,6 +4836,7 @@ function PaperModule({ data }) {
   const view = useStudio(s => s.view)
   const chatOpen = useStudio(s => s.chatOpen)
   const deriveDrafts = useStudio(s => s.deriveDrafts)
+  const storageFailed = useStudio(s => s.draftStorageFailed)
   const editing = useStudio(s => s.editing)
   useStudio(s => s.draftVersion)
   const [review, setReview] = React.useState(null)
@@ -4824,7 +4865,8 @@ function PaperModule({ data }) {
   React.useEffect(() => {
     const onKeyDown = event => {
       if (view !== 'paper' || !article?.blocks?.length) return
-      if (getState().dialog) return
+      const state = getState()
+      if (state.dialog || state.quickCaptureOpen || state.confirmDialog || state.videoCardModal || state.manualCopy != null || event.defaultPrevented || event.isComposing) return
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault()
         setSearchOpen(true)
@@ -4927,6 +4969,9 @@ function PaperModule({ data }) {
     setSearchIdx(next)
     jumpToReview(searchMatches[next].id, false)
   }
+  const stored = draftsFor(article.id)
+  const unsaved = [stored.has(TITLE) && '标题', stored.has(SUMMARY) && '摘要', stored.has(INSERT) && '新增段落',
+    unsavedParagraphCount(article) > 0 && '正文修改'].filter(Boolean)
   const flagged = article.blocks.filter(b => b.check?.status === 'flag').length
   const retest = article.blocks.filter(b => b.check?.status === 'fixed').length
   return (
@@ -4948,10 +4993,20 @@ function PaperModule({ data }) {
             onClick={() => setSearchOpen(open => !open)}><Icon name="search" /></button>
         ) : null}
         {article.canUndo ? <button type="button" className="ws-icon-btn" aria-label="撤销上一步" title="撤销上一步" disabled={Boolean(article.job)} onClick={() => act('undo')}><Icon name="undo" /></button> : null}
-        <button type="button" className="ws-icon-btn" aria-label={chatOpen ? '收起改稿对话' : '打开改稿对话'} title={chatOpen ? '收起改稿对话' : '打开改稿对话'} aria-pressed={chatOpen} onClick={() => setState({ chatOpen: !chatOpen })}><Icon name="chat" /></button>
+        {view === 'paper' ? <button type="button" className="ws-icon-btn" aria-label={chatOpen ? '收起改稿对话' : '打开改稿对话'} title={chatOpen ? '收起改稿对话' : '打开改稿对话'} aria-pressed={chatOpen} onClick={() => setState({ chatOpen: !chatOpen })}><Icon name="chat" /></button> : null}
         {model.warn ? <button type="button" className="ws-pp-warn" title={model.title} onClick={() => setState({ dialog: 'model' })}>{model.warnText}</button> : null}
         {moreItems.length ? <MoreMenu label="稿面更多操作" items={moreItems} /> : null}
       </header>
+      {storageFailed && unsaved.length ? <div className="ws-banner is-error" role="alert">本地暂存失败，离开工作区前请保存修改。</div> : null}
+      {view !== 'paper' && unsaved.length ? (
+        <div className="ws-banner" role="status">
+          <span>{unsaved.join('、')}尚未保存。{view === 'layout' ? '预览、复制和推送' : '派生内容'}使用已保存的版本。</span>
+          <button type="button" className="ws-btn" onClick={() => {
+            if (stored.has(SUMMARY)) selectSideTab('article')
+            openArticleView(article, 'paper')
+          }}>返回稿面</button>
+        </div>
+      ) : null}
       {article.imageImport?.error ? (
         <div className="ws-banner is-error" role="status">
           <span>飞书图片转存未完成。{article.imageImport.error}</span>
@@ -5052,18 +5107,47 @@ function DraftCover({ draft, onOpen, busy }) {
   )
 }
 
-function DraftProgress({ draft }) {
-  const steps = draftDotStates(draft)
+// 无封面时沿用稿纸的底色，绘制低对比的山纹书签，不把占位图当作成稿封面。
+function ShelfCover({ draft }) {
+  const [failed, setFailed] = React.useState(null)
+  const seed = [...draft.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0)
+  const image = draft.coverId && failed !== draft.coverId
   return (
-    <span className="ws-home-progress" role="img" aria-label={`已完成 ${steps.filter(step => step === 'done').length} 道工序，共 5 道`}>
-      {steps.map((step, index) => <i key={index} data-status={step} />)}
+    <span className="ws-shelf-cover" aria-hidden="true">
+      {image ? <img loading="lazy" decoding="async" src={coverUrl(draft)} alt="" onError={() => setFailed(draft.coverId)} />
+        : <svg viewBox="0 0 92 40" fill="currentColor" data-variant={seed % 3}>
+          <g transform={seed % 2 ? 'translate(92 0) scale(-1 1)' : undefined}>
+            <circle cx={58 + seed % 20} cy={10 + seed % 5} r="5" opacity=".55" />
+            <path d="M0 28 Q12 25 24 15 T52 19 T92 22 V40 H0Z" opacity=".13" />
+            <path d="M0 18 C24 13 30 37 58 26 S82 15 92 19 V40 H0Z" opacity=".22" />
+            <path d="M0 34 Q20 25 42 31 T92 26 V40 H0Z" opacity=".32" />
+            <path d="M0 35 Q20 26 42 32 T92 27" fill="none" stroke="var(--card)" opacity=".65" />
+          </g>
+        </svg>}
     </span>
+  )
+}
+
+function ShelfStep({ draft, open, busy }) {
+  const { label, hint, target, done, steps } = shelfStep(draft)
+  const readiness = { done, total: steps.length, items: steps.map(step => ({ ...step, done: step.state === 'done' })) }
+  return (
+    <button type="button" className={`ws-shelf-step${draft.review ? ' is-flagged' : ''}`}
+      disabled={busy} onClick={() => open(draft, target)}
+      aria-label={`${label}，已完成 ${done}/5，${hint}：${cleanDisplayTitle(draft.title)}`}
+      title={`${hint} · 已完成 ${done}/5`}>
+      <ReadinessRing readiness={readiness} size={17} />{label}
+    </button>
   )
 }
 
 function DraftHome({ data }) {
   const [query, setQuery] = React.useState('')
   const [tab, setTab] = React.useState('active')
+  const [compact, setCompact] = React.useState(() => {
+    try { return localStorage.getItem('wechat-studio:compact-shelf') === '1' } catch { return false }
+  })
+  const [folded, setFolded] = React.useState({})
   const [openMonths, setOpenMonths] = React.useState({})
   const [olderOpen, setOlderOpen] = React.useState(null)
   const [openFamilies, setOpenFamilies] = React.useState({})
@@ -5115,7 +5199,7 @@ function DraftHome({ data }) {
     const hasUnsaved = draftsFor(draft.id).size > 0
     if (await act('articles/duplicate', { id: draft.id })) {
       setState({ paperHome: false, view: 'paper', editing: null })
-      toast(hasUnsaved ? '已创建副本（原稿有未保存的段落修改，未包含在副本中）' : '已创建副本')
+      toast(hasUnsaved ? '已创建副本（原稿有未保存的修改，未包含在副本中）' : '已创建副本')
     }
   }
   const confirmDelete = async () => {
@@ -5152,7 +5236,7 @@ function DraftHome({ data }) {
         : '还没有在写的稿件。可以新建文章，或从「已归档」恢复旧稿。'
   // 有搜索词时全部展开；否则用户切换过的按切换结果，其余只展开第一个月。
   const monthOpen = (id, index) => home.hasQuery || (id in openMonths ? openMonths[id] : index === 0)
-  const row = (draft, status, when, { leading, toggle, staticTitle = false } = {}) => {
+  const row = (draft, status, when, { toggle, staticTitle = false, scheduled = false } = {}) => {
     const title = cleanDisplayTitle(draft.title)
     const moveLabel = draft.archivedAt ? '恢复' : '归档'
     const actions = [
@@ -5162,31 +5246,38 @@ function DraftHome({ data }) {
     ]
     if (canDeleteDraft(draft)) actions.push({ label: '删除', onSelect: () => setDeleteTarget(draft), danger: true })
     return (
-      <li className="ws-home-row" key={draft.id}>
-        <div className="ws-home-leading">{leading ?? <DraftProgress draft={draft} />}</div>
+      <li className={`ws-home-row${draft.id === featured?.id ? ' is-featured' : ''}${staticTitle ? ' is-archived' : ''}`} key={draft.id}>
+        {!compact ? <ShelfCover draft={draft} /> : null}
         <div className="ws-home-title-cell">
-          {staticTitle ? <span className="ws-home-title" title={title}>{title}</span> : (
-            <button type="button" className="ws-home-title" title={title} disabled={Boolean(pending)} onClick={() => open(draft)}>{title}</button>
-          )}
-          {draft.id === featured?.id ? <span className="ws-home-seal">案头</span> : null}
-          {toggle}
-          <span className="ws-toc-lead" aria-hidden="true" />
+          <div className="ws-shelf-title-line">
+            {staticTitle ? <span className="ws-home-title" title={title}>{title}</span> : (
+              <button type="button" className="ws-home-title" title={title} disabled={Boolean(pending)} onClick={() => open(draft)}>{title}</button>
+            )}
+            {draft.id === featured?.id ? <span className="ws-home-seal">案头</span> : null}
+            {toggle}
+          </div>
+          {!compact ? <div className="ws-shelf-detail">
+            <span>{draft.chars ? `${draft.chars.toLocaleString('zh-CN')} 字` : '尚无正文'}</span>
+            {draft.excerpt ? <span>{draft.excerpt}</span> : null}
+          </div> : null}
         </div>
-        <span className="ws-home-row-status">{status}</span>
-        <span className="ws-home-when">{when}</span>
-        <span className="ws-home-row-actions">
-          {actions.map(action => (
+        <div className="ws-home-row-status">{status}</div>
+        {scheduled ? <button type="button" className="ws-home-when" title="在排期中定位" aria-label={`${when}，查看排期：${title}`}
+          disabled={Boolean(pending)} onClick={() => open(draft, { type: 'schedule' })}><Icon name="schedule" size={14} />{when}</button>
+          : <span className="ws-home-when">{when}</span>}
+        {staticTitle ? <span className="ws-home-row-actions">
+          {actions.filter(action => action.label !== '创建副本').map(action => (
             <button key={action.label} type="button" className={action.danger ? 'is-danger' : undefined} disabled={Boolean(pending)}
               onClick={action.onSelect} aria-label={`${action.label}：${title}`}>{action.label}</button>
           ))}
-        </span>
-        <span className="ws-home-row-menu"><MoreMenu label={`稿件操作：${title}`} items={actions} disabled={Boolean(pending)} /></span>
+        </span> : null}
+        <span className="ws-home-row-menu"><MoreMenu label={`稿件操作：${title}`} title="更多操作" items={actions} disabled={Boolean(pending)} /></span>
       </li>
     )
   }
-  const activeRow = ({ draft, status }, toggle) => row(draft,
-    <span className={`ws-home-status is-${status.tone}`}>{status.text}</span>,
-    scheduledLabel(draft.scheduledFor, now) || formatShortDate(draft.updatedAt), { toggle })
+  const activeRow = ({ draft }, toggle) => row(draft,
+    <ShelfStep draft={draft} open={open} busy={Boolean(pending)} />,
+    formatShortDate(draft.scheduledFor || draft.updatedAt), { toggle, scheduled: Boolean(draft.scheduledFor) })
   const hero = featured ? resolveHeroPlan(featured) : null
   const coverTarget = { view: 'paper', sideTab: 'images' }
   return (
@@ -5234,7 +5325,8 @@ function DraftHome({ data }) {
           </section>
         ) : null}
 
-        <section className="ws-home-shelf" aria-label={HOME_TABS.find(([id]) => id === tab)?.[1]}>
+        <section className="ws-home-shelf" data-compact={compact} aria-label={HOME_TABS.find(([id]) => id === tab)?.[1]}>
+          <div className="ws-shelf-tools">
           <SlidingTabs activeKey={tab} mode="underline" underlineOffset={-1} thumbClassName="ws-home-tab-ink" className="ws-home-tabs" role="tablist" aria-label="稿件分类">
             {HOME_TABS.map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ws-home-tab${tab === id ? ' is-on' : ''}`}
@@ -5243,6 +5335,17 @@ function DraftHome({ data }) {
               </button>
             ))}
           </SlidingTabs>
+          <div className="ws-shelf-density" role="group" aria-label="列表密度">
+            {[['images', '封面'], ['list', '紧凑']].map(([icon, label]) => {
+              const dense = icon === 'list'
+              return <button type="button" key={icon} aria-label={label} aria-pressed={compact === dense} title={label + '视图'}
+                onClick={() => {
+                  setCompact(dense)
+                  try { localStorage.setItem('wechat-studio:compact-shelf', dense ? '1' : '0') } catch {}
+                }}><Icon name={icon} size={15} /><span>{label}</span></button>
+            })}
+          </div>
+          </div>
           {data.pendingAssetCleanupCount > 0 ? (
             <div className="ws-dh-cleanup-banner" role="status">
               <span>有 {data.pendingAssetCleanupCount} 个已删稿件的附件文件此前未能清理，可检查权限后重试。</span>
@@ -5251,21 +5354,19 @@ function DraftHome({ data }) {
               </button>
             </div>
           ) : null}
-          {tab === 'active' ? home.groups.map(group => {
-            // 「更早的草稿」和同名簇：有搜索词时全部展开且点击不改记忆；否则用户切换过的按切换结果
-            const groupOpen = !group.collapsible || home.hasQuery || (olderOpen ?? group.defaultOpen)
+          {tab === 'active' ? shelfSections(home.groups).map(group => {
+            const groupOpen = home.hasQuery || (group.collapsible ? olderOpen ?? group.defaultOpen : !folded[group.id])
+            const scheduled = group.id === 'scheduled' || group.id === 'overdue'
             return (
-              <div className="ws-home-group" key={group.id}>
-                {group.collapsible ? (
-                  <button type="button" className="ws-home-month-head ws-home-fold-head ws-calm-row" aria-expanded={groupOpen}
-                    onClick={() => { if (!home.hasQuery) setOlderOpen(!groupOpen) }}>
-                    <span><strong>{group.label}</strong><span>{group.draftCount} 篇</span></span>
-                    <Icon name="down" size={16} />
-                  </button>
-                ) : <div className="ws-home-group-label">
-                  <h3>{group.label}</h3> <span>{group.draftCount} 篇</span>
-                  {group.id === 'scheduled' ? <span>{group.upcomingCount} 篇待发 · {group.overdueCount} 篇过点</span> : null}
-                </div>}
+              <div className="ws-home-group" key={group.id} data-group={group.id}>
+                <div className="ws-home-group-label">
+                  <h3><button type="button" disabled={home.hasQuery} aria-expanded={groupOpen}
+                    onClick={() => group.collapsible ? setOlderOpen(!groupOpen) : setFolded(prev => ({ ...prev, [group.id]: groupOpen }))}>
+                    <Icon name="down" size={14} />{group.label}<span>{group.draftCount}</span>
+                  </button></h3>
+                  {scheduled ? <button type="button" className="ws-shelf-jump" disabled={Boolean(pending)}
+                    onClick={() => open(group.rows[0].draft, { type: 'schedule' })}>查看排期 <span aria-hidden="true">↗</span></button> : null}
+                </div>
                 {groupOpen ? (
                   <ul className="ws-home-list">
                     {group.rows.map(row => {
@@ -5273,7 +5374,7 @@ function DraftHome({ data }) {
                       return (
                         <React.Fragment key={row.draft.id}>
                           {activeRow(row, row.copies.length ? (
-                            <button type="button" className="ws-home-copies-toggle" aria-expanded={familyOpen}
+                            <button type="button" className="ws-home-copies-toggle" disabled={home.hasQuery} aria-expanded={familyOpen}
                               aria-label={`另 ${row.copies.length} 份副本：${cleanDisplayTitle(row.draft.title)}`}
                               onClick={() => { if (!home.hasQuery) setOpenFamilies(prev => ({ ...prev, [row.familyKey]: !familyOpen })) }}>
                               另 {row.copies.length} 份副本<Icon name="down" size={14} />
@@ -5296,7 +5397,7 @@ function DraftHome({ data }) {
             const isOpen = monthOpen(month.id, index)
             return (
               <div className="ws-home-month" key={month.id}>
-                <button type="button" className="ws-home-month-head ws-calm-row" aria-expanded={isOpen}
+                <button type="button" className="ws-home-month-head ws-calm-row" disabled={home.hasQuery} aria-expanded={isOpen}
                   onClick={() => { if (!home.hasQuery) setOpenMonths(prev => ({ ...prev, [month.id]: !isOpen })) }}>
                   <span><strong>{month.label}</strong><span>{month.count} 篇{month.readsText ? ` · ${month.readsText}` : ''}</span></span>
                   <Icon name="down" size={16} />
@@ -5310,7 +5411,7 @@ function DraftHome({ data }) {
                             <span className={entry.top ? 'is-top' : ''} style={{ width: `${Math.round(entry.ratio * 100)}%` }} />
                           </span>
                         )}
-                        <span>{entry.reads == null ? '' : entry.reads.toLocaleString('zh-CN')}</span>
+                        <span>{entry.reads == null ? '暂无数据' : entry.reads.toLocaleString('zh-CN') + ' 阅读'}</span>
                       </span>
                     ), entry.date))}
                   </ul>
@@ -5320,7 +5421,7 @@ function DraftHome({ data }) {
           }) : null}
           {tab === 'archived' && home.archived.length ? (
             <ul className="ws-home-list">
-              {home.archived.map(draft => row(draft, <span className="ws-home-status is-none">已归档</span>,
+              {home.archived.map(draft => row(draft, <span>归档于</span>,
                 formatShortDate(draft.archivedAt), { staticTitle: true }))}
             </ul>
           ) : null}
@@ -5450,7 +5551,7 @@ export function Studio({ onOpenPlugin }) {
   }, [dialog, data?.current?.id, reimportArticleId])
   let content
   let surfaceKey = item.id
-  if (!data) { content = <div className="ws-center">{error ? <p className="ws-muted">加载失败：{error}</p> : <span className="ws-shimmer">正在打开稿面…</span>}</div>; surfaceKey = 'loading' }
+  if (!data) { content = <div className="ws-center">{error ? <><p className="ws-muted" role="alert">加载失败：{error}，4 秒后自动重试。</p><button type="button" className="ws-btn" onClick={() => { setState({ error: null }); void refresh() }}>立即重试</button></> : <span className="ws-shimmer">正在打开稿面…</span>}</div>; surfaceKey = 'loading' }
   else if (item.id === 'prep') content = <PrepView data={data} />
   else if (item.id === 'paper') {
     content = paperHome ? <DraftHome data={data} /> : <PaperModule key={`${data.current?.id ?? 'empty'}:${paperSession ?? 0}`} data={data} />
@@ -5467,6 +5568,10 @@ export function Studio({ onOpenPlugin }) {
       <Rail module={item.id} />
       <div className="ws-col ws-view-enter" key={surfaceKey}>
         {!hasTopBar ? <div className="ws-drag-strip" data-window-drag="" aria-hidden="true" /> : null}
+        {data && error ? <div className="ws-banner is-error" role="status">
+          <span>工作区同步失败，当前内容可能已过期。正在自动重试。</span>
+          <button type="button" className="ws-btn" onClick={() => void refresh()}>立即重试</button>
+        </div> : null}
         {content}
       </div>
       {dialog === 'revisions' && data?.current ? <RevisionDialog key={data.current.id} article={data.current} /> : null}

@@ -25,11 +25,15 @@ export function PrepView({ data }) {
 
   const [query, setQuery] = React.useState('')
   const [noteFilter, setNoteFilter] = React.useState('all')
-  const [captureText, setCaptureText] = React.useState('')
-  const [captureFile, setCaptureFile] = React.useState(null)
+  // 切到其他模块也保留尚未投递的速记和图片，仅在当前工作区会话内有效。
+  const captureText = useStudio(s => s.captureText ?? '')
+  const captureFile = useStudio(s => s.captureFile ?? null)
+  const setCaptureText = captureText => setState({ captureText })
+  const setCaptureFile = captureFile => setState({ captureFile })
   const [captureDragOver, setCaptureDragOver] = React.useState(false)
-  const [captureTargetBagId, setCaptureTargetBagId] = React.useState(null)
-  const [capturing, setCapturing] = React.useState(false)
+  const captureTargetBagId = useStudio(s => s.captureTargetBagId ?? null)
+  const setCaptureTargetBagId = captureTargetBagId => setState({ captureTargetBagId })
+  const capturing = useStudio(s => Boolean(s.capturing))
 
   const [historyOpen, setHistoryOpen] = React.useState(false)
   const [settledExpanded, setSettledExpanded] = React.useState(false)
@@ -180,7 +184,7 @@ export function PrepView({ data }) {
     if (capturing) return
     const trimmed = captureText.trim()
     if (!trimmed && !captureFile) return
-    setCapturing(true)
+    setState({ capturing: true })
     try {
       let image = null
       if (captureFile) {
@@ -205,15 +209,17 @@ export function PrepView({ data }) {
         ...(image ? { image } : {}),
       })
       if (res?.note) {
-        setCaptureText('')
-        setCaptureFile(null)
+        setState(s => ({
+          captureText: s.captureText === captureText ? '' : s.captureText,
+          captureFile: s.captureFile === captureFile ? null : s.captureFile,
+        }))
         if (captureTargetBagId) {
           const targetBag = unfilteredActiveBags.find(b => b.id === captureTargetBagId)
           toast(`已投递至「${targetBag?.title || '选题袋'}」`)
         }
       }
     } finally {
-      setCapturing(false)
+      setState({ capturing: false })
     }
   }
 

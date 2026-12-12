@@ -401,3 +401,17 @@ test('describeImageHostStatus: 右上角显示当前生效的图床，切换未�
   assert.deepEqual(describeImageHostStatus(r2, 'r2'), { tone: 'ok', label: '当前生效：Cloudflare R2' })
   assert.deepEqual(describeImageHostStatus({ ...r2, r2: { ...r2.r2, bucket: '' } }), { tone: 'muted', label: '当前选中：Cloudflare R2 · 待完善' })
 })
+
+test('palette preview marks only the brand page dirty and can be reverted independently', () => {
+  const settings = { ...BASE_SETTINGS, uiSkin: 'classic', uiPalette: 'pine' }
+  const draft = { portraitUrl: null, preflightWords: null, endpoint: null, fixed: null, uiPalette: 'seal' }
+  assert.deepEqual(computeDirtyPages(settings, draft), ['brand'])
+  const patch = buildSettingsPatch(settings, draft)
+  assert.equal(patch.uiPalette, 'seal')
+  assert.ok(!('theme' in patch) && !('uiSkin' in patch))
+  for (const uiPalette of ['pine', null]) {
+    const reset = { ...draft, uiPalette }
+    assert.deepEqual(computeDirtyPages(settings, reset), [])
+    assert.ok(!('uiPalette' in buildSettingsPatch(settings, reset)))
+  }
+})

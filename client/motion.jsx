@@ -1,5 +1,6 @@
 // 统一动效基元：一套节奏与物理语言，全部可打断、尊重 prefers-reduced-motion、无额外运行时依赖。
 import React from 'react'
+import { focusTabByKey } from './tab-keys.js'
 
 export const MOTION_EXIT_MS = 160
 export const MOTION_CANVAS_MS = 240
@@ -231,6 +232,7 @@ export function SlidingTabs({
     <Tag
       ref={containerRef}
       className={`ws-seg-host${hasThumb ? ' has-thumb' : ''}${className ? ` ${className}` : ''}`}
+      onKeyDown={rest.role === 'tablist' ? focusTabByKey : undefined}
       {...rest}
     >
       <span

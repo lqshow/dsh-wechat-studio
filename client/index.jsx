@@ -10,9 +10,10 @@ const LABEL = '公众号成稿台'
 
 function Panel({ onOpenPlugin }) {
   const uiSkin = useStudio(s => s.uiSkin)
+  const uiPalette = useStudio(s => s.uiPalettePreview ?? s.uiPalette)
   React.useEffect(() => { refresh() }, [])
   return (
-    <div className="ws-root" data-ui-skin={uiSkin}>
+    <div className="ws-root" data-ui-skin={uiSkin} data-ui-palette={uiPalette}>
       <style>{css}</style>
       <Studio onOpenPlugin={onOpenPlugin} />
     </div>

@@ -391,6 +391,9 @@ function DetailDialog({ detail, details, drafts, experiments, targets, pending, 
 export function InsightsView() {
   const insights = useStudio(s => s.insights)
   const insightsError = useStudio(s => s.insightsError)
+  const loadingRange = useStudio(s => s.insightsLoading)
+  const failedRange = useStudio(s => s.insightsFailedRange)
+  const rangeLabel = id => RANGES.find(([key]) => key === id)?.[1] ?? '全部'
   const range = useStudio(s => s.insightsRange)
   const pending = useStudio(s => s.pending)
   const preview = useStudio(s => s.insightsRulePreview)
@@ -444,6 +447,11 @@ export function InsightsView() {
     <main className="ws-review">
       <div className="ws-review-shell">
         {head}
+        {insights && loadingRange ? <p className="ws-review-status" role="status">正在读取「{rangeLabel(loadingRange)}」的数据…</p> : null}
+        {insights && insightsError ? <div className="ws-banner is-error" role="status">
+          <span>「{rangeLabel(failedRange)}」读取失败，仍显示「{rangeLabel(range)}」的上次结果。{insightsError}</span>
+          <button type="button" className="ws-review-btn" onClick={() => loadInsights(failedRange)}>重试</button>
+        </div> : null}
         {children}
         <EditorialColophon name={data?.colophonName} />
       </div>
@@ -451,7 +459,7 @@ export function InsightsView() {
   )
 
   if (!insights && !insightsError) return shell(<p className="ws-review-status"><span className="ws-shimmer">正在读取复盘数据…</span></p>)
-  if (!insights) return shell(<p className="ws-review-status">读取失败：{insightsError}<button type="button" className="ws-review-btn" onClick={() => loadInsights()}>重试</button></p>)
+  if (!insights) return shell(<p className="ws-review-status">读取失败：{insightsError}<button type="button" className="ws-review-btn" onClick={() => loadInsights(failedRange)}>重试</button></p>)
   if (!insights.hasData) {
     return shell(<section className="ws-review-onboard">
       <h1>先导入一份后台导出</h1>

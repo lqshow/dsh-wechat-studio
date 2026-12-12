@@ -1,10 +1,22 @@
 import React from 'react'
+import { Landscape } from './landscape.jsx'
 import { formatColophon } from './ui-skin.js'
+
+import { Orbit } from './orbit.jsx'
+import { useStudio } from './state.js'
+
+export function MastheadArt({ title }) {
+  const skin = useStudio(s => s.uiSkin)
+  if (skin === 'orbit') return <Orbit title={title} />
+  if (skin === 'landscape') return <Landscape title={title} />
+  return null
+}
 
 export function EditorialMasthead({ title, meta, actions, drag }) {
   return (
     <header className="ws-ed-masthead" data-window-drag={drag ? '' : undefined}>
       <div>
+        <MastheadArt title={title} />
         <h1>{title}</h1>
         {meta ? <div className="ws-ed-meta">{meta}</div> : null}
       </div>

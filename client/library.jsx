@@ -1,6 +1,8 @@
 // client/library.jsx
 // 图库：展册（catalogue）布局，每篇文章一页跨页：左侧展签，右侧封面主图 + 齐边胶片条；支持生图、上传、绑定与灯箱预览。
 import React from 'react'
+import { focusTabByKey } from './tab-keys.js'
+import { MastheadArt } from './editorial-chrome.jsx'
 import { ImageCanvas } from './image-canvas.jsx'
 import { BindDialog } from './library-bind.jsx'
 import { GenerateDrawer } from './library-generate.jsx'
@@ -140,12 +142,14 @@ function usePoll(active, fn, ms) {
   }, [active, ms])
 }
 
+const EMPTY_LIST = Object.freeze([])
+
 export function LibraryView() {
   const library = useStudio(s => s.library)
-  const studioArticles = useStudio(s => s.data?.articles ?? [])
+  const studioArticles = useStudio(s => s.data?.articles ?? EMPTY_LIST)
   const currentArticleId = useStudio(s => s.data?.current?.id ?? null)
   const error = useStudio(s => s.libraryError)
-  const inlineStyles = useStudio(s => s.inlineStyles?.styles ?? [])
+  const inlineStyles = useStudio(s => s.inlineStyles?.styles ?? EMPTY_LIST)
   const settings = useStudio(s => s.settings)
   const img2imgBlocked = settings ? !acceptsReferenceImage(settings.coverProvider, settings) : false
   const [kind, setKind] = React.useState('all')
@@ -180,11 +184,12 @@ export function LibraryView() {
   }, [])
   usePoll(Boolean(library?.jobs?.some(job => job.status === 'running')), () => loadLibrary({ quiet: true }), 1500)
 
-  const modalOpen = Boolean(lightbox || drawer || bindCard || canvasCard)
+  const overlay = useStudio(s => Boolean(s.dialog || s.quickCaptureOpen || s.confirmDialog || s.manualCopy != null || s.customInlineWizard?.open || s.customCoverWizard?.open))
+  const modalOpen = Boolean(overlay || lightbox || drawer || bindCard || canvasCard)
 
   React.useEffect(() => {
     const onKeyDown = event => {
-      if (modalOpen) return
+      if (modalOpen || event.defaultPrevented || event.isComposing) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         searchRef.current?.focus()
@@ -294,7 +299,7 @@ export function LibraryView() {
   if (!library) {
     return (
       <div className="ws-center">
-        {error ? <p className="ws-muted">图库加载失败：{error}</p> : <span className="ws-shimmer">正在整理图库…</span>}
+        {error ? <><p className="ws-muted" role="alert">图库加载失败：{error}</p><button type="button" className="ws-btn" onClick={() => void loadLibrary()}>重试</button></> : <span className="ws-shimmer">正在整理图库…</span>}
       </div>
     )
   }
@@ -362,6 +367,7 @@ export function LibraryView() {
       className={`ws-lib${dragOver ? ' is-dragover' : ''}`}
       aria-label="图库"
       onDragOver={event => {
+        if (modalOpen || event.defaultPrevented) return
         if (event.dataTransfer?.types?.includes('Files')) {
           event.preventDefault()
           if (!dragOver) setDragOver(true)
@@ -371,8 +377,9 @@ export function LibraryView() {
         if (event.currentTarget === event.target) setDragOver(false)
       }}
       onDrop={event => {
-        event.preventDefault()
         setDragOver(false)
+        if (modalOpen || event.defaultPrevented) return
+        event.preventDefault()
         if (event.dataTransfer?.files?.length) uploadFiles(event.dataTransfer.files)
       }}
       onPaste={event => {
@@ -385,8 +392,13 @@ export function LibraryView() {
       }}
     >
       <div className="ws-lib-col">
+        {error ? <div className="ws-banner is-error" role="status">
+          <span>图库更新失败，仍显示上次加载的内容。{error}</span>
+          <button type="button" className="ws-btn" onClick={() => void loadLibrary()}>重试</button>
+        </div> : null}
         <header className="ws-lib-mast-row" data-window-drag="">
           <div className="ws-lib-mast">
+            <MastheadArt title="图库" />
             <h1>图库</h1>
             <span className="ws-lib-date">{chineseDateLabel()}</span>
           </div>
@@ -466,7 +478,7 @@ export function LibraryView() {
         ) : null}
 
         <div className="ws-lib-bar">
-          <div className="ws-lib-tabs-left" role="tablist" aria-label="图片类型">
+          <div className="ws-lib-tabs-left" role="tablist" aria-label="图片类型" onKeyDown={focusTabByKey}>
             {LIBRARY_FILTERS.map(filter => (
               <button
                 key={filter.id}

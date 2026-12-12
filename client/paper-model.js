@@ -77,3 +77,23 @@ export function noteLabel(check) {
   const label = check.level === 'ai' ? 'AI 特征' : '疑似 AI'
   return `${label} · ${check.source === 'api' ? `${Math.round(check.score * 100)}%` : `报告 ${check.score}`}`
 }
+
+// 这些保留键与实际正文块 ID 分开，新增段落用 original 记录插入位置。
+export const TITLE = '@title'
+export const SUMMARY = '@summary'
+export const INSERT = '@insert'
+
+export function paperInput(drafts, key, original) {
+  const saved = drafts.get(key)
+  const base = saved?.original ?? original
+  return {
+    value: saved?.text ?? (key === INSERT ? '' : original),
+    conflict: base !== original,
+    change(text) {
+      const dirty = key === INSERT ? Boolean(text) : text !== original
+      return dirty ? { text, original: base } : null
+    },
+    // 保存期间切页后可能已经有新输入，仅清除本次提交的那一版。
+    canClear: () => drafts.get(key) === saved,
+  }
+}

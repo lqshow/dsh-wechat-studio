@@ -5,6 +5,7 @@ import { DialogIcon } from './model-dialog.jsx'
 import { useDialogClose } from './motion.jsx'
 import { copyText, setState } from './state.js'
 
+const SPONSOR_NOTE = '每一份支持，都是我持续更新的动力。'
 const AUTHOR_WECHAT = 'cloud-native-101'
 const REPO_URL = 'https://github.com/lqshow/dsh-wechat-studio'
 
@@ -19,7 +20,7 @@ export function SponsorCard() {
         <p className="ws-st-sponsor-desc">
           公众号成稿台基于 MIT 协议完全免费开源。如果它确实帮你省下了写稿、生图或排版的时间，欢迎微信扫码自愿赞赏，支持项目持续维护与打磨。
         </p>
-        <p className="ws-st-sponsor-note">自愿赞赏 · 不解锁隐藏功能 · 暂不提供发票</p>
+        <p className="ws-st-sponsor-note">{SPONSOR_NOTE}</p>
       </div>
     </div>
   )
@@ -122,7 +123,7 @@ export function SponsorDialog() {
             </a>
           </div>
 
-          <p className="ws-sp-note">纯自愿赞赏 · 不解锁隐藏功能 · 暂不提供发票 · 使用问题欢迎随时交流</p>
+          <p className="ws-sp-note">{SPONSOR_NOTE}</p>
         </div>
       </div>
     </div>

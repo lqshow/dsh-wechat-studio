@@ -1041,6 +1041,55 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
   return <div ref={hostRef} className="ws-cd-shadow-host" />
 }
 
+// Only mount visible covers. Keep the original 1080 × 1440 layout inside the crop.
+const HistoryCover = React.memo(function HistoryCover({ payload, styleId, author, palette }) {
+  const ref = React.useRef(null)
+  const [visible, setVisible] = React.useState(false)
+  const card = payload?.cards?.[0]
+  React.useEffect(() => {
+    if (!card || visible) return
+    if (typeof IntersectionObserver === 'undefined') return setVisible(true)
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true)
+        observer.disconnect()
+      }
+    })
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [card, visible])
+
+  const renderCover = () => {
+    const deckStyle = XHS_DECK_STYLES.includes(payload.deckStyle) ? payload.deckStyle : 'tech'
+    const tweaks = { ...DEFAULT_XHS_TWEAKS, ...payload.tweaks }
+    const designPrompt = payload.designPrompt || ''
+    const artDirection = payload.artDirection || null
+    const options = { index: 0, total: payload.cards.length, author, palette, deckStyle, tweaks, designPrompt, artDirection }
+    const customCss = payload.customCss || ''
+    return (
+      <div className="ws-cd-scale-layer">
+        <XhsArtboardShadow
+          html={ensureCardHtml(card, options)}
+          fallbackHtml={card.html ? synthesizeCardHtml(card, options) : ''}
+          decorSvg={renderCardAmbientDecor({
+            preset: tweaks.decor || 'auto', scope: tweaks.decorScope || 'smart',
+            cardKind: card.kind, deckStyle, designPrompt, artDirection,
+          })}
+          className={resolveArtboardClassName(card)}
+          themeVars={resolveXhsThemeVars({ deckStyle, palette, tweaks })}
+          styleText={buildCardStyleText({ customCss, pageCss: card.pageCss || '' })}
+          fallbackStyleText={buildCardStyleText({ customCss, pageCss: '' })}
+        />
+      </div>
+    )
+  }
+  return (
+    <div className="ws-cd-history-cover" ref={ref} aria-hidden="true" inert="">
+      {visible && card ? renderCover() : <StyleTemplateThumbnail id={styleId} />}
+    </div>
+  )
+})
+
 const XE_ICON = {
   chevron: 'm6 9 6 6 6-6',
   layout: 'M4.5 3h4a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 3 10.5v-6A1.5 1.5 0 0 1 4.5 3zM15.5 3h4A1.5 1.5 0 0 1 21 4.5v2A1.5 1.5 0 0 1 19.5 8h-4A1.5 1.5 0 0 1 14 6.5v-2A1.5 1.5 0 0 1 15.5 3zM15.5 12h4a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5zM4.5 16h4A1.5 1.5 0 0 1 10 17.5v2A1.5 1.5 0 0 1 8.5 21h-4A1.5 1.5 0 0 1 3 19.5v-2A1.5 1.5 0 0 1 4.5 16z',
@@ -1370,6 +1419,14 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     () => resolveXhsThemeVars({ deckStyle, palette, tweaks }),
     [deckStyle, palette, draft?.tweaks],
   )
+  const allRunsStale = xhsRuns.every(run => run.stale)
+  React.useLayoutEffect(() => {
+    if (!historyPopoverOpen || !historyPopoverMounted) return
+    const current = historyPopoverRef.current?.querySelector('[aria-current="true"]')
+    current?.focus({ preventScroll: true })
+    current?.scrollIntoView({ block: 'nearest' })
+  }, [historyPopoverOpen, historyPopoverMounted])
+
   const maxCompareRuns = DERIVE_LIMITS.xhs.maxCompareRuns ?? 4
   const comparedRuns = React.useMemo(
     () => resolveComparedXhsRuns(xhsRuns, comparedRunIds, maxCompareRuns),
@@ -2401,7 +2458,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               ref={historyTriggerRef}
               type="button"
               className={`ws-xe-btn ws-xe-ver ${historyPopoverOpen ? 'is-on' : ''}`}
-              aria-haspopup="menu"
+              aria-haspopup="dialog"
               aria-expanded={historyPopoverOpen}
               onClick={() => setHistoryPopoverOpen(v => !v)}
             >
@@ -2746,12 +2803,22 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           <div
             ref={historyPopoverRef}
             className={`ws-cd-history-popover ws-xe-menu ws-cd-hud-scrollable${historyPopoverClosing ? ' is-closing' : ''}`}
-            role="menu"
-            aria-label="版本"
+            role="dialog"
+            aria-label="生成历史"
           >
             <div className="ws-cd-history-popover-head">
-              <strong>生成历史（{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套）</strong>
-              <span className="ws-xe-menu-sub">每次生成都会留下，点一下就能切换</span>
+              <div>
+                <strong>生成历史</strong>
+                <span className="ws-cd-history-count">{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套</span>
+              </div>
+              <button type="button" aria-label="关闭生成历史" onClick={() => {
+                setHistoryPopoverOpen(false)
+                historyTriggerRef.current?.focus()
+              }}><XeIcon d={XE_ICON.close} size={17} /></button>
+            </div>
+            <div className="ws-cd-history-guide">
+              <span>{allRunsStale ? '原文已改，以下版本均基于旧稿' : '点击封面或标题切换版本'}</span>
+              {xhsRuns.length >= 2 && <span>勾选对比 · 最多 {maxCompareRuns} 套</span>}
             </div>
             <div className="ws-cd-history-list">
               {[...xhsRuns].reverse().map(run => {
@@ -2766,102 +2833,92 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       type="button"
                       className="ws-cd-history-item-main"
                       disabled={busy || archived}
-                      onClick={() => void handleSelectRun(run.id)}
+                      aria-current={isActive ? 'true' : undefined}
+                      title={run.styleLabel}
+                      onClick={() => void handleSelectRun(run.id, { exitCompare: stageMode === 'compare' })}
                     >
-                      <div className="ws-cd-history-item-top">
-                        <span className="ws-cd-history-seq">#{order}</span>
+                      <HistoryCover payload={runPayload} styleId={run.styleId} author={author} palette={palette} />
+                      <span className="ws-cd-history-copy">
+                        <span className="ws-cd-history-item-top">
+                          <span>第 {String(order).padStart(2, '0')} 套</span>
+                          {isActive && <b>当前</b>}
+                          {runHasUnsaved ? <em>未保存</em> : run.editedAt ? <span>改过</span> : null}
+                          {run.stale && !allRunsStale && <em>原文已改</em>}
+                        </span>
                         <strong className="ws-cd-history-style">{run.styleLabel || '未命名风格'}</strong>
-                        {isActive ? <span className="ws-cd-badge is-active">当前</span> : null}
-                        {runHasUnsaved ? <span className="ws-cd-badge is-dirty">未保存</span> : null}
-                        {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">改过</span> : null}
-                        {run.stale ? <span className="ws-cd-badge is-stale">原文已改</span> : null}
-                      </div>
-                      <div className="ws-cd-history-item-sub">
-                        {formatXhsRunTime(run.createdAt)} · {runPayload?.cards?.length ?? run.cardCount ?? 0} 页
-                      </div>
+                        <span className="ws-cd-history-item-sub">
+                          {formatXhsRunTime(run.createdAt)}　·　{runPayload?.cards?.length ?? run.cardCount ?? 0} 页
+                        </span>
+                      </span>
                     </button>
-                    <div className="ws-cd-history-item-ops">
-                      {xhsRuns.length >= 2 ? (
-                        <button
-                          type="button"
-                          className={`ws-cd-history-compare-btn ${inCompare ? 'is-on' : ''}`}
-                          onClick={() => toggleCompareRun(run.id)}
-                        >
-                          {inCompare ? '已加入' : '加入对比'}
-                        </button>
-                      ) : null}
+                    <button
+                      type="button"
+                      className="ws-cd-history-delete"
+                      aria-label={`删除第 ${order} 套`}
+                      title={isActive ? '删除这一套' : `删除第 ${order} 套`}
+                      disabled={busy || archived}
+                      onClick={() => {
+                        setHistoryPopoverOpen(false)
+                        if (xhsRuns.length === 1) onDelete('xhs', { dirty, record })
+                        else setRunDeleteConfirm({ mode: isActive ? 'topbar' : 'single', run })
+                      }}
+                    >
+                      <XeIcon d={XE_ICON.trash} size={16} />
+                    </button>
+                    {xhsRuns.length >= 2 && (
                       <button
                         type="button"
-                        className="ws-cd-icon-btn"
-                        aria-label={`删除第 ${order} 套`}
-                        disabled={busy || archived}
-                        onClick={() => {
-                          setHistoryPopoverOpen(false)
-                          setRunDeleteConfirm({ mode: 'single', run })
-                        }}
+                        className="ws-cd-history-compare-btn"
+                        role="checkbox"
+                        aria-checked={inCompare}
+                        aria-label={`第 ${order} 套加入对比`}
+                        title={inCompare ? '取消对比' : '加入对比'}
+                        onClick={() => toggleCompareRun(run.id)}
                       >
-                        <XeIcon d={XE_ICON.trash} size={14} />
+                        <span>{inCompare && <XeIcon d="m5 12 4.5 4.5L19 7" size={14} />}</span>
                       </button>
-                    </div>
+                    )}
                   </div>
                 )
               })}
             </div>
-            <div className="ws-xe-menu-sep" role="separator" />
-            {xhsRuns.length >= 2 ? (
+            <div className="ws-cd-history-foot">
               <button
                 type="button"
-                role="menuitem"
-                className="ws-xe-menu-item"
+                title="按默认模板重排这一套"
+                disabled={busy || archived}
                 onClick={() => {
                   setHistoryPopoverOpen(false)
-                  switchStageMode('compare')
+                  rebuildAllCardsHtml()
                 }}
               >
-                <XeIcon d={XE_ICON.compare} />上下并排对比（{comparedRuns.length} 套）
+                <XeIcon d={XE_ICON.refresh} />重排当前套
               </button>
-            ) : null}
-            <button
-              type="button"
-              role="menuitem"
-              className="ws-xe-menu-item"
-              disabled={busy || archived}
-              onClick={() => {
-                setHistoryPopoverOpen(false)
-                rebuildAllCardsHtml()
-              }}
-            >
-              <XeIcon d={XE_ICON.refresh} />按默认模板重排这一套
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="ws-xe-menu-item"
-              disabled={busy || archived}
-              onClick={() => {
-                setHistoryPopoverOpen(false)
-                setPromptPopoverOpen(true)
-              }}
-            >
-              <XeIcon d={XE_ICON.plus} />再做一套
-            </button>
-            <div className="ws-xe-menu-sep" role="separator" />
-            <button
-              type="button"
-              role="menuitem"
-              className="ws-xe-menu-item is-danger"
-              disabled={busy || archived}
-              onClick={() => {
-                setHistoryPopoverOpen(false)
-                if (xhsRuns.length > 1) {
-                  setRunDeleteConfirm({ mode: 'topbar', run: activeRun })
-                } else {
-                  onDelete('xhs', { dirty, record })
-                }
-              }}
-            >
-              <XeIcon d={XE_ICON.trash} />删除这一套
-            </button>
+              <button
+                type="button"
+                disabled={busy || archived}
+                onClick={() => {
+                  setHistoryPopoverOpen(false)
+                  setPromptPopoverOpen(true)
+                }}
+              >
+                <XeIcon d={XE_ICON.plus} />再做一套
+              </button>
+              {xhsRuns.length >= 2 && (
+                <button
+                  type="button"
+                  className="is-compare"
+                  title="上下并排对比"
+                  disabled={comparedRuns.length < 2}
+                  onClick={() => {
+                    setHistoryPopoverOpen(false)
+                    switchStageMode('compare')
+                  }}
+                >
+                  <XeIcon d={XE_ICON.compare} />{comparedRuns.length < 2 ? '再选一套' : `对比 ${comparedRuns.length} 套`}
+                </button>
+              )}
+            </div>
           </div>
         ) : null}
 

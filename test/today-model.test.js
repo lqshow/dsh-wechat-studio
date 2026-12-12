@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildArchiveSlips, buildToday, buildTodayDeskVoice, formatDeskDateline, pickDailySlipIndex, summarizeTodayProof, todayHeadline, todayJump, todayTone, TODAY_LIMIT } from '../client/today-model.js'
+import { buildArchiveSlips, buildToday, buildTodayDeskVoice, formatDeskDateline, pickDailySlipIndex, proofMetric, summarizeTodayProof, todayHeadline, todayJump, todayTone, TODAY_LIMIT } from '../client/today-model.js'
 
 const now = new Date(2026, 11, 2, 10, 0).getTime() // 本地 2026-12-02 10:00
 const at = (d, h = 20) => new Date(2026, 11, d, h, 0).toISOString()
@@ -269,4 +269,30 @@ test('buildArchiveSlips 交错提取旧纸条与往期已发文章摘句', () =>
   assert.equal(slips[1].text.endsWith('。'), false)
   assert.equal(slips[2].action.type, 'bag')
   assert.ok(pickDailySlipIndex(slips.length, ref) >= 0 && pickDailySlipIndex(slips.length, ref) < slips.length)
+})
+
+test('今日台标题与清单同源，过点同名稿和多篇就绪稿按篇计数', () => {
+  const overdue = Array.from({ length: 9 }, (_, i) => draft(String(i), { title: '同名稿', scheduledFor: at(1) }))
+  const proof = summarizeTodayProof({ now, articles: [...overdue, draft('a', { readiness: ready }), draft('b', { readiness: ready })] })
+  assert.equal(proof.total, 11)
+  assert.deepEqual(todayHeadline({ ...proof, items: proof.groups[0].items }), { lead: '有 9 篇已过发出时间，', rest: '另有 2 件事待处理。' })
+  assert.equal(todayHeadline(summarizeTodayProof({ now, articles: overdue })).rest, '请确认是否已发出。')
+})
+
+test('展开清单保留同名稿件的独立排期与质检定位', () => {
+  const articles = [8, 9].map(hour => draft(String(hour), { title: '同名', scheduledFor: at(1, hour), review: 57 }))
+  const { groups } = summarizeTodayProof({ now, articles: [...articles, draft('single', { review: 1 })] })
+  const [first] = groups[0].items
+  assert.equal(proofMetric(first, now), '12/01 08:00')
+  assert.equal(proofMetric(first.copies[0], now), '12/01 09:00')
+  assert.deepEqual(groups[1].items.map(item => item.variant), ['排期 12/01 08:00', '排期 12/01 09:00', undefined])
+  assert.deepEqual(groups[1].items.map(item => item.action.draftId), ['8', '9', 'single'])
+  assert.equal(proofMetric(groups[1].items[0], now), '57 段标红')
+})
+
+test('临期备稿区分已过期、当天和未来，跨年排期显示年份', () => {
+  const placeholders = [1, 2, 5].map(day => ({ id: String(day), targetDate: `2026-12-0${day}` }))
+  const { groups } = summarizeTodayProof({ now, placeholders })
+  assert.deepEqual(groups[0].items.map(item => proofMetric(item, now)), ['已过 1 天', '今天到期', '还剩 3 天'])
+  assert.equal(proofMetric({ kind: 'overdue', scheduledFor: at(1, 8) }, new Date(2027, 0, 1)), '2026/12/01 08:00')
 })

@@ -56,7 +56,7 @@ function collectToday({ articles, placeholders, insights = null, now = Date.now(
     .sort((a, b) => a.at - b.at)
   for (const { draft, at } of scheduled) {
     if (at >= now) continue
-    all.push({ id: `overdue:${draft.id}`, kind: 'overdue', label: '过点待确认', title: draft.title, note: '已过点，等你确认是否发出', action: { type: 'schedule', draftId: draft.id } })
+    all.push({ id: `overdue:${draft.id}`, kind: 'overdue', label: '过点待确认', title: draft.title, scheduledFor: draft.scheduledFor, note: '已过点，等你确认是否发出', action: { type: 'schedule', draftId: draft.id } })
   }
   for (const { draft, at } of scheduled) {
     const date = new Date(at)
@@ -69,12 +69,12 @@ function collectToday({ articles, placeholders, insights = null, now = Date.now(
     .filter(row => Number.isFinite(row.days) && row.days <= BAG_WINDOW_DAYS)
     .sort((a, b) => a.days - b.days)
   for (const { bag, days } of bags) {
-    all.push({ id: `bag-due:${bag.id}`, kind: 'bag-due', label: '备稿临期', title: bag.title, note: bagNote(days, bag.type === 'sponsored'), action: { type: 'bag', bagId: bag.id } })
+    all.push({ id: `bag-due:${bag.id}`, kind: 'bag-due', label: '备稿临期', title: bag.title, days, sponsored: bag.type === 'sponsored', note: bagNote(days, bag.type === 'sponsored'), action: { type: 'bag', bagId: bag.id } })
   }
 
   const flagged = open.filter(draft => (draft.review ?? 0) > 0).sort((a, b) => b.review - a.review)
   for (const draft of flagged) {
-    all.push({ id: `review:${draft.id}`, kind: 'review', label: '标红待处理', title: draft.title, note: `${draft.review} 段标红待处理`, action: { type: 'quality', draftId: draft.id } })
+    all.push({ id: `review:${draft.id}`, kind: 'review', label: '标红待处理', title: draft.title, flagged: draft.review, scheduledFor: draft.scheduledFor, updatedAt: draft.updatedAt, note: `${draft.review} 段标红待处理`, action: { type: 'quality', draftId: draft.id } })
   }
 
   const ready = open.filter(draft => !draft.scheduledFor && isDraftReady(draft))
@@ -99,7 +99,7 @@ function collectToday({ articles, placeholders, insights = null, now = Date.now(
       && known.has(draft.id) && !detailed.has(draft.id))
     .sort((a, b) => a.at - b.at)
   for (const { draft } of stale) {
-    all.push({ id: `needs-data:${draft.id}`, kind: 'needs-data', label: '待导数据', title: draft.title, note: '发布满 7 天，还没导入单篇明细', action: { type: 'insights' } })
+    all.push({ id: `needs-data:${draft.id}`, kind: 'needs-data', label: '待导数据', title: draft.title, publishedAt: draft.publishedAt, note: '发布满 7 天，还没导入单篇明细', action: { type: 'insights' } })
   }
 
   // 新稿明细的挑选规则与 client/insights.jsx 的 ExperimentCard 保持一致。
@@ -121,6 +121,47 @@ export function buildToday(input) {
   return { items: all.slice(0, TODAY_LIMIT), total: all.length }
 }
 
+/** 左栏只放决定处理顺序的信息。过点稿保留原排期，包括同名的每一份。 */
+export function proofMetric(item, now) {
+  if (item.kind === 'review') return `${item.flagged} 段标红`
+  if (item.kind === 'bag-due') {
+    if (item.days < 0) return `已过 ${-item.days} 天`
+    return item.days === 0 ? '今天到期' : `还剩 ${item.days} 天`
+  }
+  if (item.kind === 'today') return `今天 ${item.time}`
+  if (item.kind === 'overdue' || item.kind === 'needs-data') {
+    const date = new Date(item.scheduledFor ?? item.publishedAt)
+    const year = date.getFullYear() === new Date(now).getFullYear() ? '' : `${date.getFullYear()}/`
+    const day = `${year}${pad(date.getMonth() + 1)}/${pad(date.getDate())}`
+    return item.kind === 'overdue' ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : `${day} 发布`
+  }
+  return item.kind === 'ready' ? '已就绪' : '数据已齐'
+}
+
+function distinguishReviews(entries, now) {
+  const byTitle = new Map()
+  for (const entry of entries) {
+    const key = draftFamilyKey(entry.title)
+    if (!byTitle.has(key)) byTitle.set(key, [])
+    byTitle.get(key).push(entry)
+  }
+  for (const versions of byTitle.values()) {
+    if (versions.length < 2) continue
+    const labels = versions.map(item => {
+      const scheduled = Number.isFinite(time(item.scheduledFor))
+      const value = scheduled ? item.scheduledFor : item.updatedAt
+      if (!Number.isFinite(time(value))) return ''
+      const date = new Date(value)
+      const year = date.getFullYear() === new Date(now).getFullYear() ? '' : `${date.getFullYear()}/`
+      return `${scheduled ? '排期' : '修改'} ${year}${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+    })
+    const unique = new Set(labels).size === versions.length
+    versions.forEach((entry, index) => {
+      entry.variant = unique && labels[index] ? labels[index] : [labels[index], `同名稿 ${index + 1}`].filter(Boolean).join(' · ')
+    })
+  }
+}
+
 const PROOF_BUCKETS = [
   ['overdue', 'warn', '篇过了发出时间，等你确认'],
   ['today', 'calm', '篇今天要发'],
@@ -138,6 +179,7 @@ export function summarizeTodayProof(input) {
   for (const [id, tone, text] of PROOF_BUCKETS) {
     const entries = all.filter(item => item.kind === id)
     if (!entries.length) continue
+    if (id === 'review') distinguishReviews(entries, input?.now ?? Date.now())
     const families = new Map()
     const items = []
     for (const entry of entries) {
@@ -161,8 +203,13 @@ export function summarizeTodayProof(input) {
 }
 
 /** 首页大字那句话，分两半；rest 可能为空字符串。 */
-export function todayHeadline({ items = [], total = 0 } = {}) {
+export function todayHeadline({ items = [], total = 0, buckets = [] } = {}) {
   const first = items[0]
+  const overdue = buckets.find(bucket => bucket.id === 'overdue')?.count ?? 0
+  if (overdue > 1) return {
+    lead: `有 ${overdue} 篇已过发出时间，`,
+    rest: total > overdue ? `另有 ${total - overdue} 件事待处理。` : '请确认是否已发出。',
+  }
   const rest = total > 1 ? `还有 ${total - 1} 件事等你处理。` : '其余都已就绪。'
   if (first?.kind === 'overdue') return { lead: '有一篇已经过了发出时间，', rest }
   if (first?.kind === 'today') return { lead: `今天 ${first.time} 有一篇要发，`, rest }
