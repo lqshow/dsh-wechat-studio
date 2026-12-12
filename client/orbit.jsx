@@ -16,8 +16,10 @@ function sky(seed) {
     `M${Math.floor(random()*720)} ${Math.floor(random()*216)}h.1`).join(''))
 }
 
-function Spark({ x, y, r = 6 }) {
-  return <path transform={`translate(${x} ${y}) scale(${r})`} fill="currentColor"
+function Spark({ x, y, r = 6, step }) {
+  return <path className={step == null ? undefined : 'ws-orbit-spark'}
+    style={step == null ? undefined : { animationDelay: (160 + step * 230) + 'ms' }}
+    transform={`translate(${x} ${y}) scale(${r})`} fill="currentColor"
     d="M0 -1Q.06 -.08 .75 0Q.06 .08 0 1Q-.06 .08 -.75 0Q-.06 -.08 0 -1"/>
 }
 
@@ -126,9 +128,11 @@ export const Orbit = React.memo(function Orbit({ title }) {
             <path d="M-347 0H244M0 -108V108" strokeDasharray="2 5"/>
             <path d="M-354 41L-274 -28L-215 -18L-184 -76L-127 -56M141 65L202 48L177 17L237 -19"/>
           </g>
-          {series(24,i => <path key={i} transform={rotate(i*15)} stroke={gold} d={i%3 ? 'M0 96v5' : 'M0 91v17'}/>)}
+          <g className="ws-orbit-dial" stroke={gold}>
+            {series(24, i => <path key={i} transform={rotate(i*15)} d={i%3 ? 'M0 96v5' : 'M0 91v17'}/>)}
+          </g>
           {[[-274,-28],[-215,-18],[-184,-76],[-127,-56],[141,65],[202,48],[177,17],[-165,0],[165,-80],[-205,67]].map(([x,y],i) =>
-            <Spark key={i} x={x} y={y} r={i%3 ? 5 : 10}/>)}
+            <Spark key={i} x={x} y={y} r={i%3 ? 5 : 10} step={i%3 ? undefined : i/3}/>)}
           <Instrument title={title} paint={paint}/>
         </g>
       </svg>

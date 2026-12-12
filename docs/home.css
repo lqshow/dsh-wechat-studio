@@ -47,7 +47,60 @@ header {position:sticky;top:0;z-index:5;background:#f8f7eff2;backdrop-filter:blu
 
 /* 长卷与稿面 */
 .hero {position:relative;isolation:isolate}
-.hero::before {content:"";position:absolute;inset:0 0 auto;z-index:-1;height:clamp(555px,45.33vw,820px);background:url(assets/river.webp) 53% top/cover no-repeat;mask-image:linear-gradient(black 81%,transparent)}
+/* 同一张 3000 × 1360 长卷。按原图坐标裁出两小块，羽化边缘留足移动余量。 */
+.river {
+  --height:clamp(555px,45.33vw,820px);
+  --anchor:53%;
+  position:absolute;inset:0 0 auto;height:var(--height);z-index:-1;
+  overflow:hidden;pointer-events:none;mask-image:linear-gradient(black 81%,transparent)
+}
+.river-print {
+  position:relative;left:var(--anchor);transform:translateX(calc(-1 * var(--anchor)));
+  width:max(100%,calc(var(--height) * 3000 / 1360));aspect-ratio:3000/1360
+}
+.river-print img {width:100%}
+.river-light {display:none}
+@media(prefers-reduced-motion:no-preference) {
+  .river-print.is-ready::before,.river-print.is-ready::after {
+    content:"";position:absolute;left:var(--x);top:var(--y);
+    width:calc(100% * var(--w-ratio));height:calc(100% * var(--h-ratio));
+    background:url(assets/river.webp) no-repeat;
+    background-size:calc(100% / var(--w-ratio)) calc(100% / var(--h-ratio));
+    background-position:calc(var(--x) / (1 - var(--w-ratio))) calc(var(--y) / (1 - var(--h-ratio)));
+    opacity:0
+  }
+  .river-print.is-ready::before {
+    --x:53.7%;--y:13.6%;--w-ratio:.14;--h-ratio:.16;
+    mask-image:linear-gradient(90deg,transparent,black 8% 92%,transparent),linear-gradient(transparent,black 14% 86%,transparent);
+    mask-composite:intersect;
+    animation:river-flight 3.2s cubic-bezier(.25,.5,.32,1)
+  }
+  .river-print.is-ready::after {
+    --x:65.85%;--y:51%;--w-ratio:.1;--h-ratio:.3;
+    mask-image:radial-gradient(ellipse 50% 50%,black 80%,transparent);
+    animation:river-sail 2.8s ease-in-out
+  }
+  .river-print.is-ready .river-light {
+    display:block;position:absolute;z-index:1;left:63.3%;top:67.5%;width:15.24%;opacity:0;
+    animation:river-glint 2.3s ease-in-out .35s
+  }
+}
+@keyframes river-flight {
+  from {transform:translate(-14%,7%);opacity:1}
+  92% {opacity:1}
+  to {transform:translate(0);opacity:0}
+}
+@keyframes river-sail {
+  from {transform:translate(-3.5%,0);opacity:1}
+  43% {transform:translate(-2.1%,-1.1%)}
+  92% {opacity:1}
+  to {transform:translate(0);opacity:0}
+}
+@keyframes river-glint {
+  from {transform:translateX(-3%);opacity:0}
+  45% {opacity:.82}
+  to {transform:translateX(2%);opacity:0}
+}
 .intro {padding-top:clamp(58px,5.2vw,110px);min-height:clamp(500px,38.4vw,690px);padding-bottom:60px}
 .eyebrow,.chapter-mark {display:flex;align-items:center;gap:14px;font-size:14px;letter-spacing:.16em;font-weight:500;color:var(--accent)}
 .eyebrow::before {content:"";width:34px;height:1px;background:var(--red)}
@@ -70,7 +123,8 @@ h1 {font-size:clamp(62px,5.75vw,104px);letter-spacing:.025em;line-height:1.19;ma
 [data-view]:hover {color:var(--red)}
 [data-view][aria-pressed=true] {border-color:currentColor;color:var(--accent);font-weight:600}
 @media(min-width:1800px) {
-  .hero::before {background-size:1810px auto;background-position:center;mask-image:linear-gradient(black 81%,transparent),linear-gradient(90deg,transparent calc(50% - 905px),black calc(50% - 730px),black calc(50% + 730px),transparent calc(50% + 905px));mask-composite:intersect}
+  .river-print {width:1810px;top:50%;transform:translate(-50%,-50%);left:50%}
+  .river {mask-image:linear-gradient(black 81%,transparent),linear-gradient(90deg,transparent calc(50% - 905px),black calc(50% - 730px),black calc(50% + 730px),transparent calc(50% + 905px));mask-composite:intersect}
 }
 /* 工序 */
 .section {padding-block:clamp(78px,9vw,140px)}
@@ -182,7 +236,7 @@ dialog.modal[open] { animation: rise 400ms var(--ease); }
   .tools {gap:16px}
   .folio {grid-template-columns:1fr 1.4fr}
   .intro {min-height:460px}
-  .hero::before {height:490px}
+  .river {--height:490px}
   h1 {font-size:6.55vw}
   .desc {font-size:15px}
   .platform {grid-template-columns:1fr}
@@ -211,8 +265,7 @@ dialog.modal[open] { animation: rise 400ms var(--ease); }
   .tools .btn {padding:0 12px;height:34px;font-size:13px}
   .tools .btn span,.github {display:none}
   .intro {padding:43px 0 clamp(220px,55vw,330px);min-height:0;text-align:center}
-  .hero::before {display:none}
-  .hero .intro::after {content:"";display:block;position:absolute;left:0;width:100%;height:clamp(275px,65vw,390px);background:url(assets/river.webp) 96% center/auto 100% no-repeat;z-index:-1;mask-image:linear-gradient(transparent,black 12%,black 80%,transparent)}
+  .river {--height:clamp(275px,65vw,390px);--anchor:96%;top:auto;mask-image:linear-gradient(transparent,black 12%,black 80%,transparent)}
   .eyebrow,.actions {justify-content:center}
   .eyebrow {font-size:12px;gap:10px}
   .eyebrow::after,.eyebrow::before {content:"";background:var(--red);width:20px;height:1px}

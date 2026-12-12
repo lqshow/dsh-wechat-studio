@@ -39,6 +39,15 @@
           <a href="#install" class="btn">免费开始使用 <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 10h16m-6-6 6 6-6 6"/></svg></a>
           <a href="#preview" class="tour"><svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14"/></svg>浏览工作台</a>
         </div>
+        <div class="river" aria-hidden="true">
+          <div class="river-print">
+            <img id="riverArt" src="assets/river.webp" width="3000" height="1360" alt="" fetchpriority="high">
+            <svg class="river-light" viewBox="0 0 160 48" fill="none" stroke-linecap="round" focusable="false">
+              <path stroke="#fffef5" stroke-width="1.4" d="M9 8h22m7 0h7M50 17h21m6 0h9M22 29h12m4 0h20M100 24h15m4 0h7M68 40h10"/>
+              <path stroke="#e9a16c" stroke-width=".8" d="M70 10h15m5 0h6M83 22h8M71 33h6m3 0h9M82 43h5"/>
+            </svg>
+          </div>
+        </div>
       </div>
       <figure class="wrap preview" id="preview">
         <button class="plate-frame" data-zoom-src="assets/typeset.webp" data-zoom-caption="公众号排版预览">
@@ -232,6 +241,12 @@
 
   <script>
     const $ = id => document.getElementById(id);
+    // 等长卷到达再开场，慢网和缓存命中都从同一帧开始。
+    const riverArt = $('riverArt');
+    const revealRiver = () => riverArt.parentElement.classList.add('is-ready');
+    if (riverArt.complete && riverArt.naturalWidth) revealRiver();
+    else riverArt.addEventListener('load', revealRiver, { once: true });
+
     const menu = $('menu');
     function toggleMenu(open) {
       menu.setAttribute('aria-expanded', open);

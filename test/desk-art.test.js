@@ -33,6 +33,19 @@ test('each desk has six distinct plates and preview copies keep local SVG refere
       const art = render(skin, [title])
       assert.match(art, /<svg /)
       assert.doesNotMatch(art, /NaN|undefined|<h1/)
+      if (skin === 'landscape') {
+        assert.match(art, /class="ws-land-flock"/)
+        assert.match(art, /class="ws-land-glints"/)
+        assert.equal(art.includes('ws-land-boat'), ['备稿', '稿面'].includes(title))
+        assert.equal(art.includes('ws-land-spray'), title === '图库')
+      } else if (skin === 'orbit') {
+        assert.match(art, /class="ws-orbit-dial"/)
+        const delays = [...art.matchAll(/class="ws-orbit-spark" style="animation-delay:(\d+)ms"/g)]
+        assert.equal(delays.length, 4)
+        assert.equal(new Set(delays.map(match => match[1])).size, 4)
+      } else {
+        assert.doesNotMatch(art, /ws-land-|ws-orbit-/)
+      }
       figures.add(art.match(/<svg .*?<\/svg>/s)[0])
     }
     assert.equal(figures.size, titles.length, skin)

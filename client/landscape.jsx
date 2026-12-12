@@ -88,9 +88,9 @@ function Landmark({ subject }) {
   }
   if (subject === 'peaks') return <g fill="none" stroke="var(--land-falls)" strokeLinecap="round">
     <path d="M462 111Q464 144 457 186M466 115Q471 151 463 184M471 118Q473 145 468 164" strokeWidth="1.7" opacity=".76"/>
-    <path d="M428 184q27 -7 62 0M444 187h44M452 190h17" opacity=".52"/>
+    <path className="ws-land-spray" d="M428 184q27 -7 62 0M444 187h44M452 190h17" opacity=".52"/>
   </g>
-  return <g transform={subject === 'sail' ? 'translate(493 174)' : 'translate(441 182) scale(.56)'}>
+  return <g className="ws-land-boat" transform={subject === 'sail' ? 'translate(493 174)' : 'translate(441 182) scale(.56)'}>
     <path d="M-31 -4Q-2 0 32 -5L23 2H-22Z M1 -56H2V0H1Z"/>
     <path fill="var(--land-sail)" d="M-1 -54Q-19 -37 -21 -7L-1 -10Z M5 -42L20 -9L5 -8Z"/>
     <g opacity="var(--land-night)">
@@ -129,7 +129,7 @@ const Panorama = React.memo(function Panorama({ scene }) {
     <path d="M0 143H760V200H0Z" fill={`url(#${id}lake)`}/>
     <ellipse cx={x} cy="171" rx={r*2.1} ry="28" fill={`url(#${id}halo)`} opacity="var(--land-night)"/>
     <path d={ripples} stroke="var(--land-mountain)" opacity=".27" strokeWidth=".6"/>
-    <path d={glints} stroke="var(--land-glint)" opacity=".52" strokeWidth=".65"/>
+    <path className="ws-land-glints" d={glints} stroke="var(--land-glint)" opacity=".52" strokeWidth=".65"/>
     <path d={near} fill="var(--land-near)" opacity=".85"/>
     <g fill="var(--land-deep)" color="var(--land-deep)">
       <Landmark subject={scene.subject}/>
@@ -137,7 +137,7 @@ const Panorama = React.memo(function Panorama({ scene }) {
       {scene.subject === 'pavilion' && <><Pine x={688} y={172} size={1.18}/><Pine x={737} y={161} size={.83} flip/></>}
       {scene.subject === 'grove' && <><Pine x={678} y={178} size={.83}/><Pine x={720} y={166} size={1.48} flip/></>}
       <g transform={`translate(${x-103} ${Math.max(32,y-17)})`}>
-        <path d="M0 0Q5 -2 9 3Q12 -2 18 -3Q12 0 9 6Q5 1 0 0M-24 12Q-20 10 -17 14Q-15 9 -10 9Q-14 11 -17 17Q-20 13 -24 12M-9 -8Q-6 -9 -4 -7Q-2 -11 2 -11L-4 -5Z"/>
+        <path className="ws-land-flock" d="M0 0Q5 -2 9 3Q12 -2 18 -3Q12 0 9 6Q5 1 0 0M-24 12Q-20 10 -17 14Q-15 9 -10 9Q-14 11 -17 17Q-20 13 -24 12M-9 -8Q-6 -9 -4 -7Q-2 -11 2 -11L-4 -5Z"/>
       </g>
     </g>
   </svg>
