@@ -1,7 +1,6 @@
 import React from 'react'
 import { DEFAULT_UI_SKIN, RECOMMENDED_UI_PALETTES, UI_PALETTES, UI_SKINS } from '../src/ui-skin-shared.js'
-import { Landscape } from './landscape.jsx'
-import { Orbit } from './orbit.jsx'
+import { mastheadArt } from './desk-art.jsx'
 import { DialogIcon } from './model-dialog.jsx'
 
 const skins = { editorial: '刊物', classic: '简约', landscape: '山水', orbit: '星轨' }
@@ -9,12 +8,11 @@ const palettes = { pine: '松烟', seal: '朱印', iris: '鸢尾', plum: '紫棠
 const modules = ['备稿', '稿面', '图库', '排期', '复盘', '技能']
 
 function Specimen({ skin, title, mini = false }) {
-  const Art = skin === 'landscape' ? Landscape : skin === 'orbit' ? Orbit : null
+  const Art = mastheadArt[skin]
   return (
     <span className={mini ? 'ws-look-mini' : 'ws-look-stage'} data-look={skin} aria-hidden="true">
-      {Art ? <Art title={title} /> : null}
-      {(!mini || !Art) && <strong>{title}</strong>}
-      {!Art && <span className="ws-look-lines"><i /><i /><i /></span>}
+      <Art title={title} />
+      {!mini && <strong>{title}</strong>}
     </span>
   )
 }

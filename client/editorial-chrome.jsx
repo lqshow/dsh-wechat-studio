@@ -1,15 +1,12 @@
 import React from 'react'
-import { Landscape } from './landscape.jsx'
+import { mastheadArt } from './desk-art.jsx'
 import { formatColophon } from './ui-skin.js'
-
-import { Orbit } from './orbit.jsx'
 import { useStudio } from './state.js'
 
 export function MastheadArt({ title }) {
   const skin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
-  if (skin === 'orbit') return <Orbit title={title} />
-  if (skin === 'landscape') return <Landscape title={title} />
-  return null
+  const Art = mastheadArt[skin]
+  return Art ? <Art title={title} /> : null
 }
 
 export function EditorialMasthead({ title, meta, actions, drag }) {
