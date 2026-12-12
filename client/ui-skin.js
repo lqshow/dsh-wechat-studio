@@ -39,3 +39,9 @@ export function formatColophon(name) {
   const trimmed = typeof name === 'string' ? name.trim() : ''
   return trimmed ? `${trimmed} · 编辑部` : ''
 }
+
+/** 备稿、稿面和图库共用本地日期，稿面另加时段和时间。 */
+export function formatMastheadDate(now = Date.now()) {
+  const d = new Date(now)
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${'日一二三四五六'[d.getDay()]}`
+}

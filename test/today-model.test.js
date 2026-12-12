@@ -187,7 +187,7 @@ test('校样保留真实篇数和每份副本的定位入口，同时按标题�
 
 test('buildTodayDeskVoice 根据时段与刚发稿状态生成克制文案', () => {
   const dawn = new Date(2026, 11, 9, 8, 15).getTime()
-  assert.equal(formatDeskDateline(dawn), '12 月 9 日 · 周三 · 清晨 08:15')
+  assert.equal(formatDeskDateline(dawn), '12 月 9 日 · 星期三 · 清晨 08:15')
   const voiceDawnBusy = buildTodayDeskVoice({ articles: [], total: 2, now: dawn })
   assert.match(voiceDawnBusy.line, /^早安/)
 

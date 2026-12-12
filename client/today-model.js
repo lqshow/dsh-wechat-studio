@@ -1,4 +1,5 @@
 // 稿面首页「今日台」的纯函数模型：把排期、质检、备稿、复盘四处的待办收成一个有序列表。
+import { formatMastheadDate } from './ui-skin.js'
 import { dayKey } from '../src/schedule-time.js'
 import { articleWindow } from './article-score.js'
 import { draftFamilyKey, isDraftReady } from './draft-home-model.js'
@@ -242,8 +243,6 @@ function cleanSlipText(raw, maxLen = 116) {
   return `${text.slice(0, maxLen - 1).trimEnd().replace(/[，、；：。]+$/, '')}…`
 }
 
-const WEEKDAY_SHORT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-
 function resolveDeskPeriod(date) {
   const h = date.getHours()
   if (h >= 5 && h < 9) return { id: 'dawn', label: '清晨案头', short: '清晨', greet: '早安。' }
@@ -253,11 +252,11 @@ function resolveDeskPeriod(date) {
   return { id: 'late', label: '夜灯案头', short: '深夜', greet: '夜深了。' }
 }
 
-/** 稿面刊头日期线：12 月 9 日 · 周三 · 清晨 08:15。 */
+/** 稿面刊头日期线：12 月 9 日 · 星期三 · 清晨 08:15。 */
 export function formatDeskDateline(now = Date.now()) {
   const d = new Date(now)
   const period = resolveDeskPeriod(d)
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${WEEKDAY_SHORT[d.getDay()]} · ${period.short} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${formatMastheadDate(d)} · ${period.short} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 /**

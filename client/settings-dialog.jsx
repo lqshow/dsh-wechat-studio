@@ -231,6 +231,19 @@ export function SettingsDialog({ onOpenPlugin }) {
   const { closing, requestClose: finishClose } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
   const { containerRef: navRef, hasThumb: navHasThumb, thumbProps: navThumb } = useSlidingIndicator(settings ? page : '', { selector: 'button[aria-current="page"]' })
 
+  // 从其他模块直达设置，或切到横向导航时，保持当前分类可见。
+  const hasSettings = Boolean(settings)
+  React.useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav || !hasSettings) return
+    const reveal = () => nav.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    reveal()
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(nav)
+    return () => observer.disconnect()
+  }, [page, hasSettings, navRef])
+
   const copyContact = async (id, text, message) => {
     const ok = await copyText(text, message)
     if (!ok) return
@@ -1932,7 +1945,7 @@ export function SettingsDialog({ onOpenPlugin }) {
         <footer className="ws-md-foot ws-st-foot">
           <div className="ws-st-foot-left">
             {hasChanges ? (
-              <span className="ws-st-foot-dirty">
+              <span className="ws-st-foot-dirty" title={dirtyTitleSummary}>
                 <i className="ws-md-dot is-pinned" aria-hidden="true" />
                 <span>已修改：{dirtyTitleSummary}</span>
               </span>

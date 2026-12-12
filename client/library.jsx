@@ -2,6 +2,7 @@
 // 图库：展册（catalogue）布局，每篇文章一页跨页：左侧展签，右侧封面主图 + 齐边胶片条；支持生图、上传、绑定与灯箱预览。
 import React from 'react'
 import { focusTabByKey } from './tab-keys.js'
+import { formatMastheadDate } from './ui-skin.js'
 import { MastheadArt } from './editorial-chrome.jsx'
 import { ImageCanvas } from './image-canvas.jsx'
 import { BindDialog } from './library-bind.jsx'
@@ -12,7 +13,6 @@ import { apiUrl } from './runtime.js'
 import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, loadSettings, requestLibraryJobMask, setState, toast, uploadLibraryImage, useStudio } from './state.js'
 import { acceptsReferenceImage } from '../src/cover-options.js'
 
-const ZH_DAYS = ['日', '一', '二', '三', '四', '五', '六']
 const JOB_ASPECT_AR = { cover: 2.35, inline: 1.777, square: 1, portrait: 0.75 }
 const ARTICLE_PAGE_SIZE = 6
 const FLAT_PAGE_SIZE = 48
@@ -31,13 +31,6 @@ function hiddenCardsLabel(cards) {
   if (counts.cover) parts.push(`${counts.cover} 张封面`)
   if (counts.asset) parts.push(`${counts.asset} 张素材`)
   return parts.length ? parts.join('、') : `${cards.length} 张印样`
-}
-
-function chineseDateLabel(date = new Date()) {
-  const m = date.getMonth() + 1
-  const d = date.getDate()
-  const w = ZH_DAYS[date.getDay()]
-  return `${m} 月 ${d} 日 · 星期${w}`
 }
 
 function shortDate(iso) {
@@ -400,7 +393,7 @@ export function LibraryView() {
           <div className="ws-lib-mast">
             <MastheadArt title="图库" />
             <h1>图库</h1>
-            <span className="ws-lib-date">{chineseDateLabel()}</span>
+            <span className="ws-lib-date">{formatMastheadDate()}</span>
           </div>
           <div className="ws-lib-tools">
             <label className="ws-lib-search">
