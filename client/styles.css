@@ -24169,18 +24169,32 @@ body[data-ds-dark-theme] .ws-lp-push.is-pushing:disabled {
   --land-mountain: color-mix(in srgb, var(--day-accent) 72%, var(--day-ink));
   --land-deep: color-mix(in srgb, var(--day-ink) 76%, var(--day-accent));
   --land-water: color-mix(in srgb, var(--accent) 32%, var(--land-sky));
+  --land-near: var(--land-mountain);
+  --land-falls: #fffdf5;
   --land-sun: #e66b42;
+  --land-moon: #ffedc3;
+  --land-sail: #d9542e;
+  --land-glint: var(--land-sun);
+  --land-night: 0;
   --land-stamp: #ac3f2c;
   --land-shadow: 0 2px 3px rgb(20 29 35 / .025), 0 14px 36px -26px rgb(20 29 35 / .25);
   --page-gutter: 28px;
 }
 body[data-ds-dark-theme] .ws-look,
 body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) {
-  --land-sky: color-mix(in srgb, var(--accent) 12%, var(--card));
-  --land-mountain: color-mix(in srgb, var(--accent) 48%, var(--bg));
-  --land-deep: color-mix(in srgb, var(--bg) 68%, black);
-  --land-sun: #ffe0b0;
-  --land-stamp: #ffb69e;
+  /* 夜景沿用各色板的色相，近山和水面单独压暗，保留月光的亮度。 */
+  --land-sky: color-mix(in srgb, var(--night-card) 55%, #0c2035);
+  --land-mountain: color-mix(in srgb, var(--night-accent) 40%, #25435c);
+  --land-near: color-mix(in srgb, var(--night-accent) 13%, #102637);
+  --land-deep: color-mix(in srgb, var(--night-bg) 50%, #020c18);
+  --land-water: color-mix(in srgb, var(--night-accent) 6%, #102335);
+  --land-falls: #d4edf5;
+  --land-moon: #fff1d0;
+  --land-sun: var(--land-moon);
+  --land-sail: #ef995a;
+  --land-glint: #fff0ca;
+  --land-night: 1;
+  --land-stamp: #ffb39c;
 }
 .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page) {
   background-color: var(--bg);

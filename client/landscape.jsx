@@ -79,19 +79,25 @@ function Landmark({ subject }) {
     return <g transform={tower ? 'translate(610 108)' : 'translate(627 135) scale(1.3)'}>
       <path d="M-61 29L-39 14L-31 12L-22 2L-13 -2H17L28 1L41 11L50 12L64 23L23 14L-8 15L-42 24Z"/>
       {Array.from({length: tower ? 5 : 1}, (_, i) => <g key={i} transform={`translate(0 ${-i * 10}) scale(${(tower ? .82 : 1.25) - i * .085} 1)`}>
+        {(i === 0 || i === 3) && <rect x="-3" y="-11" width="6" height="9" fill="#ffca7b" opacity="var(--land-night)"/>}
         <path d="M-12 0V-14H12V0H9V-12H5V0H3V-12H-3V0H-5V-12H-9V0Z"/>
         <path d="M-21 -17Q-11 -14 0 -25 Q11 -14 21 -17L14 -12H-14Z"/>
       </g>)}
       <path d={tower ? 'M-2 -63L0 -78L2 -63Z' : 'M-1 -24L0 -29L1 -24Z'}/>
     </g>
   }
-  if (subject === 'peaks') return <g fill="none" stroke="var(--land-sky)" strokeLinecap="round">
+  if (subject === 'peaks') return <g fill="none" stroke="var(--land-falls)" strokeLinecap="round">
     <path d="M462 111Q464 144 457 186M466 115Q471 151 463 184M471 118Q473 145 468 164" strokeWidth="1.7" opacity=".76"/>
     <path d="M428 184q27 -7 62 0M444 187h44M452 190h17" opacity=".52"/>
   </g>
   return <g transform={subject === 'sail' ? 'translate(493 174)' : 'translate(441 182) scale(.56)'}>
     <path d="M-31 -4Q-2 0 32 -5L23 2H-22Z M1 -56H2V0H1Z"/>
-    <path fill="var(--land-sun)" d="M-1 -54Q-19 -37 -21 -7L-1 -10Z M5 -42L20 -9L5 -8Z"/>
+    <path fill="var(--land-sail)" d="M-1 -54Q-19 -37 -21 -7L-1 -10Z M5 -42L20 -9L5 -8Z"/>
+    <g opacity="var(--land-night)">
+      <circle cx="-21" cy="-7" r="4" fill="#ff962d" opacity=".28"/>
+      <circle cx="-21" cy="-7" r="1.9" fill="#ffe6a8"/>
+      <path d="M-23 5h5m-6 3h4m-1 4h3" stroke="#ffc074" opacity=".7"/>
+    </g>
     <path d="M-24 5H23L3 7Z M-9 10H15L-4 11Z" opacity=".42"/>
   </g>
 }
@@ -100,8 +106,14 @@ const Panorama = React.memo(function Panorama({ scene }) {
   const id = React.useId().replace(/:/g, '')
   const { far, middle, near, land, ripples, glints, trees } = React.useMemo(() => printPaths(scene), [scene])
   const [x, y, r] = scene.sun
+  const disc = scene.subject === 'bridge' ? 'var(--land-moon)' : 'var(--land-sun)'
   return <svg className="ws-land-art" viewBox="0 0 760 200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
     <defs>
+      <radialGradient id={id+'halo'}>
+        <stop stopColor="var(--land-moon)" stopOpacity=".36"/>
+        <stop offset=".46" stopColor="var(--land-moon)" stopOpacity=".14"/>
+        <stop offset="1" stopColor="var(--land-moon)" stopOpacity="0"/>
+      </radialGradient>
       <linearGradient id={id+'mist'} x2="0" y2="1">
         <stop offset="0" stopColor="var(--land-mountain)"/><stop offset="1" stopColor="var(--land-sky)"/>
       </linearGradient>
@@ -109,14 +121,16 @@ const Panorama = React.memo(function Panorama({ scene }) {
         <stop offset="0" stopColor="var(--land-sky)"/><stop offset="1" stopColor="var(--land-water)"/>
       </linearGradient>
     </defs>
-    <circle cx={x} cy={y} r={r+6} fill="none" stroke="var(--land-sun)" strokeWidth=".6" opacity=".55"/>
-    <circle cx={x} cy={y} r={r} fill={scene.subject === 'bridge' ? '#ffedc3' : 'var(--land-sun)'}/>
+    <circle cx={x} cy={y} r={r*3.3} fill={`url(#${id}halo)`} opacity="var(--land-night)"/>
+    <circle cx={x} cy={y} r={r+6} fill="none" stroke={disc} strokeWidth=".6" opacity=".55"/>
+    <circle cx={x} cy={y} r={r} fill={disc}/>
     <path d={far} fill={`url(#${id}mist)`} opacity=".39"/>
     <path d={middle} fill={`url(#${id}mist)`} opacity=".78"/>
     <path d="M0 143H760V200H0Z" fill={`url(#${id}lake)`}/>
+    <ellipse cx={x} cy="171" rx={r*2.1} ry="28" fill={`url(#${id}halo)`} opacity="var(--land-night)"/>
     <path d={ripples} stroke="var(--land-mountain)" opacity=".27" strokeWidth=".6"/>
-    <path d={glints} stroke="var(--land-sun)" opacity=".52" strokeWidth=".65"/>
-    <path d={near} fill="var(--land-mountain)" opacity=".85"/>
+    <path d={glints} stroke="var(--land-glint)" opacity=".52" strokeWidth=".65"/>
+    <path d={near} fill="var(--land-near)" opacity=".85"/>
     <g fill="var(--land-deep)" color="var(--land-deep)">
       <Landmark subject={scene.subject}/>
       <path d={land}/><path d={trees}/>

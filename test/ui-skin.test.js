@@ -163,17 +163,22 @@ test('every palette persists across all skins without changing article colors', 
   assert.equal((await readSettings(root)).uiPalette, UI_PALETTES.at(-1))
 })
 
+function rgb(hex) {
+  const full = hex.length === 3 ? [...hex].map(c => c + c).join('') : hex
+  return full.match(/../g).map(pair => parseInt(pair, 16) / 255)
+}
+
+function luminance(channels) {
+  const [r, g, b] = channels.map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 test('palette text, navigation and primary actions keep at least 4.5:1 contrast', async () => {
   const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
-  function luminance(hex) {
-    const channels = hex.match(/../g).map(pair => parseInt(pair, 16) / 255)
-    const [r, g, b] = channels.map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
   for (const id of UI_PALETTES) {
     const block = css.split('[data-ui-palette="' + id + '"] {')[1].split('}')[0]
     const colors = Object.fromEntries([...block.matchAll(/--([a-z-]+): #([0-9a-f]{6})/gi)]
-      .map(([, key, value]) => [key, luminance(value)]))
+      .map(([, key, value]) => [key, luminance(rgb(value))]))
     for (const [fg, bg] of [
       ['day-ink', 'day-bg'], ['day-secondary', 'day-bg'], ['day-muted', 'day-bg'],
       ['day-accent', 'day-bg'], ['nav-text', 'nav-bg'], ['nav-active-text', 'nav-active'],
@@ -183,6 +188,59 @@ test('palette text, navigation and primary actions keep at least 4.5:1 contrast'
       const [dark, light] = [colors[fg], colors[bg]].sort((a, b) => a - b)
       const ratio = (light + 0.05) / (dark + 0.05)
       assert.ok(ratio >= 4.5, id + ' ' + fg + ' / ' + bg + ' = ' + ratio)
+    }
+  }
+})
+
+// Evaluate the opaque sRGB tokens used by the mastheads directly from the stylesheet.
+function resolveColor(value, tokens) {
+  if (/^#([\da-f]{3}|[\da-f]{6})$/i.test(value)) return rgb(value.slice(1))
+  const ref = /^var\(--([\w-]+)\)$/.exec(value)
+  if (ref) return resolveColor(tokens[ref[1]], tokens)
+  const mix = /^color-mix\(in srgb, (\S+) (\d+)%, (\S+)\)$/.exec(value)
+  assert.ok(mix, 'Unknown masthead color: ' + value)
+  const a = resolveColor(mix[1], tokens)
+  const b = resolveColor(mix[3], tokens)
+  const weight = Number(mix[2]) / 100
+  return a.map((c, i) => c * weight + b[i] * (1 - weight))
+}
+
+test('masthead text contrast and moonlit depth across all palettes and modes', async t => {
+  const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  const block = selector => {
+    const body = css.split(selector + ' {')[1]?.split('}')[0]
+    assert.ok(body, selector)
+    return Object.fromEntries([...body.matchAll(/(?:^|[;\s])(?:--)?([\w-]+):\s*([^;]+)/g)]
+      .map(([, name, value]) => [name, value.trim()]))
+  }
+  const dark = 'body[data-ds-dark-theme] '
+  const land = '.ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"])'
+  const orbit = '.ws-root[data-ui-skin="orbit"]'
+  const meta = ' :is(.ws-ed-meta, .ws-lib-date)'
+  const stops = block('.ws-orbit-sky').background.match(/linear-gradient\([^,]+, (\S+), (#[\da-f]+) \d+%, (#[\da-f]+)\)/i)
+  assert.ok(stops)
+  for (const id of UI_PALETTES) for (const mode of ['', dark]) {
+    const tokens = {
+      ...block('[data-ui-palette="' + id + '"]'),
+      ...block('.ws-root[data-ui-palette]'), ...block(land), ...block(orbit),
+      ...(mode ? { ...block(dark + '.ws-root[data-ui-palette]'), ...block(dark + land) } : {}),
+    }
+    const label = id + (mode ? ' night' : ' day')
+    const light = value => luminance(resolveColor(value, tokens))
+    function contrast(fg, bg, minimum) {
+      const [lo, hi] = [light(fg), light(bg)].sort((a, b) => a - b)
+      const ratio = (hi + 0.05) / (lo + 0.05)
+      assert.ok(ratio >= minimum, label + ' ' + fg + ' / ' + bg + ' = ' + ratio)
+      return ratio
+    }
+    const landscape = ['var(--ink)', block(land + meta).color, block('.ws-land-caption').color,
+      block('.ws-land-caption b').color].map(fg => contrast(fg, 'var(--land-sky)', 4.5))
+    const space = stops.slice(1).flatMap(bg => [block(orbit + meta).color, block('.ws-orbit-caption').color,
+      block(orbit + ' :is(.ws-ed-masthead, .ws-lib-mast) h1').color].map(fg => contrast(fg, bg, 7)))
+    t.diagnostic(label + ' minimum landscape ' + Math.min(...landscape).toFixed(2) + ', orbit ' + Math.min(...space).toFixed(2))
+    if (mode) {
+      const layers = ['deep', 'water', 'near', 'mountain', 'falls'].map(key => light('var(--land-' + key + ')'))
+      assert.ok(layers.every((v, i) => !i || v > layers[i - 1]), label + ' ' + layers)
     }
   }
 })
