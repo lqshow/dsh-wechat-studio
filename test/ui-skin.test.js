@@ -192,7 +192,7 @@ test('palette text, navigation and primary actions keep at least 4.5:1 contrast'
   }
 })
 
-// Evaluate the opaque sRGB tokens used by the mastheads directly from the stylesheet.
+// Evaluate opaque sRGB tokens directly from the stylesheet.
 function resolveColor(value, tokens) {
   if (/^#([\da-f]{3}|[\da-f]{6})$/i.test(value)) return rgb(value.slice(1))
   const ref = /^var\(--([\w-]+)\)$/.exec(value)
@@ -205,14 +205,18 @@ function resolveColor(value, tokens) {
   return a.map((c, i) => c * weight + b[i] * (1 - weight))
 }
 
-test('masthead text contrast and moonlit depth across all palettes and modes', async t => {
-  const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
-  const block = selector => {
+function styleBlocks(css) {
+  return selector => {
     const body = css.split(selector + ' {')[1]?.split('}')[0]
     assert.ok(body, selector)
     return Object.fromEntries([...body.matchAll(/(?:^|[;\s])(?:--)?([\w-]+):\s*([^;]+)/g)]
       .map(([, name, value]) => [name, value.trim()]))
   }
+}
+
+test('masthead text contrast and moonlit depth across all palettes and modes', async t => {
+  const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  const block = styleBlocks(css)
   const dark = 'body[data-ds-dark-theme] '
   const land = '.ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"])'
   const orbit = '.ws-root[data-ui-skin="orbit"]'
@@ -242,5 +246,32 @@ test('masthead text contrast and moonlit depth across all palettes and modes', a
       const layers = ['deep', 'water', 'near', 'mountain', 'falls'].map(key => light('var(--land-' + key + ')'))
       assert.ok(layers.every((v, i) => !i || v > layers[i - 1]), label + ' ' + layers)
     }
+  }
+})
+
+test('editorial paper keeps labels legible without changing article or navigation colors', async t => {
+  const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  const block = styleBlocks(css)
+  const sample = '.ws-look [data-look="editorial"]'
+  const dark = 'body[data-ds-dark-theme] '
+  for (const id of UI_PALETTES) for (const mode of ['', dark]) {
+    const paper = { ...block(sample), ...(mode ? block(dark + sample) : {}) }
+    assert.ok(!Object.keys(paper).some(name => /^(paper|nav|day|night)-|^(paper|accent)$/.test(name)))
+    const tokens = {
+      ...block('[data-ui-palette="' + id + '"]'), ...block('.ws-root[data-ui-palette]'),
+      ...(mode ? block(dark + '.ws-root[data-ui-palette]') : {}), ...paper,
+    }
+    const [red, , blue] = resolveColor(tokens.bg, tokens)
+    assert.ok(red > blue, id + ' should retain a warm paper tone')
+    const light = key => luminance(resolveColor(tokens[key], tokens))
+    assert.ok(light('card') > light('bg'), id + ' card should be lighter than the page')
+    let minimum = Infinity
+    for (const surface of ['bg', 'card', 'panel']) for (const text of ['ink', 'ink2', 'ink3', 'accent']) {
+      const [lo, hi] = [light(surface), light(text)].sort((a, b) => a - b)
+      const ratio = (hi + .05) / (lo + .05)
+      assert.ok(ratio >= 4.5, id + ' ' + text + ' / ' + surface + ' = ' + ratio)
+      minimum = Math.min(minimum, ratio)
+    }
+    t.diagnostic(id + (mode ? ' night ' : ' day ') + minimum.toFixed(2))
   }
 })
