@@ -114,7 +114,7 @@ async function boot() {
 }
 
 function Shell() {
-  const uiSkin = useStudio(s => s.uiSkin)
+  const uiSkin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
   const uiPalette = useStudio(s => s.uiPalettePreview ?? s.uiPalette)
   const [state, setBoot] = React.useState({ ready: false, error: null })
   React.useEffect(() => {

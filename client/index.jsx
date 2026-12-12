@@ -9,7 +9,7 @@ const PANEL_ID = 'wechat-studio'
 const LABEL = '公众号成稿台'
 
 function Panel({ onOpenPlugin }) {
-  const uiSkin = useStudio(s => s.uiSkin)
+  const uiSkin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
   const uiPalette = useStudio(s => s.uiPalettePreview ?? s.uiPalette)
   React.useEffect(() => { refresh() }, [])
   return (

@@ -6,7 +6,7 @@ import { Orbit } from './orbit.jsx'
 import { useStudio } from './state.js'
 
 export function MastheadArt({ title }) {
-  const skin = useStudio(s => s.uiSkin)
+  const skin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
   if (skin === 'orbit') return <Orbit title={title} />
   if (skin === 'landscape') return <Landscape title={title} />
   return null

@@ -6,22 +6,29 @@ import { test } from 'node:test'
 import { publicSettings, readSettings, updateSettings } from '../src/settings.js'
 import { DEFAULT_BRAND } from '../src/settings-shared.js'
 import { Store } from '../src/store.js'
-import { UI_PALETTES, UI_SKINS, normalizeUiPalette, normalizeUiSkin } from '../src/ui-skin-shared.js'
+import { DEFAULT_UI_SKIN, DEFAULT_UI_PALETTE, RECOMMENDED_UI_PALETTES, UI_PALETTES, UI_SKINS, normalizeUiPalette, normalizeUiSkin } from '../src/ui-skin-shared.js'
 import { formatColophon, readCachedUiPalette, readCachedUiSkin, writeCachedUiPalette, writeCachedUiSkin } from '../client/ui-skin.js'
 
-test('missing and invalid skins default to orbit, explicit choices survive', () => {
-  assert.equal(normalizeUiSkin(undefined), 'orbit')
-  assert.equal(normalizeUiSkin('unknown'), 'orbit')
+test('missing and invalid skins default to landscape, explicit choices survive', () => {
+  assert.equal(normalizeUiSkin(undefined), 'landscape')
+  assert.equal(normalizeUiSkin('unknown'), 'landscape')
   assert.equal(normalizeUiSkin('editorial'), 'editorial')
   assert.equal(normalizeUiSkin('classic'), 'classic')
   assert.equal(normalizeUiSkin('landscape'), 'landscape')
   assert.equal(normalizeUiSkin('orbit'), 'orbit')
 })
 
+test('default appearance uses the recommended palette and every skin has a valid pairing', () => {
+  assert.equal(DEFAULT_UI_SKIN, 'landscape')
+  assert.equal(DEFAULT_UI_PALETTE, 'pine')
+  assert.equal(RECOMMENDED_UI_PALETTES[DEFAULT_UI_SKIN], DEFAULT_UI_PALETTE)
+  for (const skin of UI_SKINS) assert.ok(UI_PALETTES.includes(RECOMMENDED_UI_PALETTES[skin]))
+})
+
 test('skin cache round trips and tolerates blocked storage', () => {
   const cache = new Map()
   const storage = { getItem: key => cache.get(key), setItem: (key, value) => cache.set(key, value) }
-  assert.equal(readCachedUiSkin(storage), 'orbit')
+  assert.equal(readCachedUiSkin(storage), 'landscape')
   writeCachedUiSkin('classic', storage)
   assert.equal(readCachedUiSkin(storage), 'classic')
 
@@ -29,7 +36,7 @@ test('skin cache round trips and tolerates blocked storage', () => {
     getItem() { throw new Error('blocked') },
     setItem() { throw new Error('blocked') },
   }
-  assert.equal(readCachedUiSkin(blocked), 'orbit')
+  assert.equal(readCachedUiSkin(blocked), 'landscape')
   assert.doesNotThrow(() => writeCachedUiSkin('classic', blocked))
 })
 
@@ -46,7 +53,7 @@ test('skin writes preserve whether the brand author has been explicitly set', as
   await writeFile(file, JSON.stringify({ uiSkin: 'unknown', brand: { author: DEFAULT_BRAND.author } }))
 
   const legacy = await readSettings(root)
-  assert.equal(legacy.uiSkin, 'orbit')
+  assert.equal(legacy.uiSkin, 'landscape')
   assert.equal(legacy.brandAuthorCustom, false)
   await updateSettings(root, { uiSkin: 'classic' })
   const saved = await readSettings(root)
@@ -87,7 +94,7 @@ test('state exposes the selected skin and prefers the configured public-account 
     return result
   }
 
-  assert.equal((await state()).uiSkin, 'orbit')
+  assert.equal((await state()).uiSkin, 'landscape')
   assert.equal((await state()).colophonName, '')
   await updateSettings(root, { uiSkin: 'classic', uiPalette: 'seal', brand: { author: '品牌名' } })
   const saved = await state()

@@ -176,10 +176,12 @@ export function computeDirtyPages(settings, draft) {
 
   const brandAuthor = draft.brand?.author ?? settings.brand?.author ?? ''
   const brandSlogan = draft.brand?.slogan ?? settings.brand?.slogan ?? ''
-  if (brandAuthor !== (settings.brand?.author ?? '') || brandSlogan !== (settings.brand?.slogan ?? '')
-    || (draft.uiSkin != null && draft.uiSkin !== settings.uiSkin)
-    || (draft.uiPalette != null && draft.uiPalette !== settings.uiPalette)) {
+  if (brandAuthor !== (settings.brand?.author ?? '') || brandSlogan !== (settings.brand?.slogan ?? '')) {
     dirty.push('brand')
+  }
+  if ((draft.uiSkin != null && draft.uiSkin !== settings.uiSkin)
+    || (draft.uiPalette != null && draft.uiPalette !== settings.uiPalette)) {
+    dirty.push('appearance')
   }
 
   const savedPersona = settings.persona ?? DEFAULT_PERSONA

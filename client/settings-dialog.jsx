@@ -1,6 +1,7 @@
 import React from 'react'
 import { COMPAT_DEFAULT_SIZE, modelsFor, providerMeta } from '../src/cover-options.js'
-import { UI_PALETTES, UI_SKINS, normalizeUiPalette } from '../src/ui-skin-shared.js'
+import { AppearancePane } from './appearance-pane.jsx'
+import { DEFAULT_UI_PALETTE, DEFAULT_UI_SKIN } from '../src/ui-skin-shared.js'
 import { CompatModelPicker } from './compat-model-picker.jsx'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
@@ -127,23 +128,21 @@ const SUBSCRIPTION_ADAPTERS = {
   },
 }
 
-const skinNames = { editorial: '刊物', classic: '简约', landscape: '山水', orbit: '星轨' }
-const paletteNames = { pine: '松烟', seal: '朱印', iris: '鸢尾', plum: '紫棠' }
+const clearAppearancePreview = () => setState({ uiSkinPreview: null, uiPalettePreview: null })
 
 export function SettingsDialog({ onOpenPlugin }) {
   const settings = useStudio(s => s.settings)
   const settingsError = useStudio(s => s.settingsError)
   const update = useStudio(s => s.update)
   const settingsPage = useStudio(s => s.settingsPage)
-  const [page, setPage] = React.useState(settingsPage ?? 'brand')
+  const [page, setPage] = React.useState(settingsPage ?? 'appearance')
   const [cloudinary, setCloudinary] = React.useState({})
   const [imageHost, setImageHost] = React.useState(null)
   const [r2, setR2] = React.useState({})
   const [brand, setBrand] = React.useState({})
-  const [uiSkin, setUiSkin] = React.useState(null)
-  // 预览仅在设置弹窗内存活，关闭或放弃修改时回到已保存的配色。
+  const uiSkin = useStudio(s => s.uiSkinPreview ?? null)
   const uiPalette = useStudio(s => s.uiPalettePreview ?? null)
-  React.useLayoutEffect(() => () => setState({ uiPalettePreview: null }), [])
+  React.useLayoutEffect(() => clearAppearancePreview, [])
   const [coverProvider, setCoverProvider] = React.useState(null)
   const [coverModels, setCoverModels] = React.useState({})
   const [coverKeys, setCoverKeys] = React.useState({})
@@ -248,8 +247,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     setImageHost(null)
     setR2({})
     setBrand({})
-    setUiSkin(null)
-    setState({ uiPalettePreview: null })
+    clearAppearancePreview()
     setCoverProvider(null)
     setCoverModels({})
     setCoverKeys({})
@@ -457,6 +455,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     ? { link: 'https://dash.cloudflare.com/?to=/:account/r2/overview', linkLabel: 'Cloudflare R2 控制台' }
     : { link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' }
   const pages = [
+    { id: 'appearance', group: '偏好设置', title: '工作台外观', icon: 'grid', description: '切换模块查看效果。仅改变工作台外观，不影响文章排版。' },
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '定制文章开头横幅与文末关注卡呈现的品牌标识。' },
     { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设定封面出镜人物的参考照、性别、穿搭与外貌特征。', statusBadge: { tone: portraitConfigured ? 'ok' : 'muted', label: portraitConfigured ? '已设参考图' : '随机人物' } },
     {
@@ -476,6 +475,9 @@ export function SettingsDialog({ onOpenPlugin }) {
     { id: 'about', group: '其他', title: '关于', icon: 'info', description: '公众号成稿台的版本信息、作者交流与开源赞赏。' },
   ]
 
+  const previewSkin = uiSkin ?? settings.uiSkin ?? DEFAULT_UI_SKIN
+  const previewPalette = uiPalette ?? settings.uiPalette ?? DEFAULT_UI_PALETTE
+  const isDefaultAppearance = previewSkin === DEFAULT_UI_SKIN && previewPalette === DEFAULT_UI_PALETTE
   const selected = pages.find(item => item.id === page) ?? pages[0]
   const dirtyTitleSummary = dirtyPages.map(id => pages.find(p => p.id === id)?.title).filter(Boolean).join('、')
 
@@ -778,6 +780,13 @@ export function SettingsDialog({ onOpenPlugin }) {
               <div className="ws-st-page-top">
                 <h3>{selected.title}</h3>
                 <div className="ws-st-page-meta">
+                  {page === 'appearance' && (
+                    <button type="button" className="ws-look-link" disabled={busy || isDefaultAppearance}
+                      title="恢复默认风格和配色"
+                      onClick={() => setState({ uiSkinPreview: DEFAULT_UI_SKIN, uiPalettePreview: DEFAULT_UI_PALETTE })}>
+                      <DialogIcon name="refresh" size={13} />恢复默认
+                    </button>
+                  )}
                   {selectedBadge ? (
                     <span className={`ws-st-pill is-${selectedBadgeTone}`} title={selectedBadge.label}>
                       <i className={`ws-md-dot ${selectedBadgeDot}`} aria-hidden="true" />
@@ -795,46 +804,14 @@ export function SettingsDialog({ onOpenPlugin }) {
               <p className="ws-st-page-desc">{selected.description}</p>
             </div>
 
+            {page === 'appearance' && (
+              <AppearancePane skin={previewSkin} palette={previewPalette} busy={busy}
+                onSkin={uiSkinPreview => setState({ uiSkinPreview })}
+                onPalette={uiPalettePreview => setState({ uiPalettePreview })} />
+            )}
+
             {/* 1. 公众号品牌 */}
             <fieldset className="ws-st-pane" hidden={page !== 'brand'}>
-              <fieldset className="ws-st-section ws-st-appearance" disabled={busy}>
-                <legend>界面风格</legend>
-                <div className="ws-st-skin-options">
-                  {UI_SKINS.map(skin => (
-                    <label key={skin}>
-                      <input
-                        type="radio"
-                        name="ui-skin"
-                        value={skin}
-                        checked={(uiSkin ?? settings.uiSkin) === skin}
-                        onChange={() => setUiSkin(skin)}
-                      />
-                      <span>{skinNames[skin]}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <fieldset className="ws-st-section ws-st-appearance" disabled={busy}>
-                <legend>界面配色</legend>
-                <div className="ws-st-palettes">
-                  {UI_PALETTES.map(id => (
-                    <label key={id}>
-                      <input
-                        type="radio"
-                        name="ui-palette"
-                        value={id}
-                        checked={(uiPalette ?? normalizeUiPalette(settings.uiPalette)) === id}
-                        onChange={() => setState({ uiPalettePreview: id })}
-                      />
-                      <span className="ws-st-palette">
-                        <span className="ws-st-sample" data-ui-palette={id} aria-hidden="true"><i /></span>
-                        <span>{paletteNames[id]}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                <p className="ws-st-note">点击预览，保存后生效。仅改变工作台配色。</p>
-              </fieldset>
               <div className="ws-st-section">
                 <label className="ws-st-field">
                   <span className="ws-st-label">

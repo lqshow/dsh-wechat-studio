@@ -117,7 +117,7 @@ function createAntigravityTransport(app, getAssetBase) {
 }
 
 function AntigravityShell({ app }) {
-  const uiSkin = useStudio(s => s.uiSkin)
+  const uiSkin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
   const uiPalette = useStudio(s => s.uiPalettePreview ?? s.uiPalette)
   const [bootError, setBootError] = React.useState(null)
   const [ready, setReady] = React.useState(false)
