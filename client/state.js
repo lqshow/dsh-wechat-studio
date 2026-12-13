@@ -504,7 +504,7 @@ function accept(data) {
     else if (current.derivatives?.some(d => d.platform === 'xhs')) toast('小红书卡片已全部精绘完成')
   }
   clearTimeout(timer)
-  const draftRunning = current?.draftJob?.status === 'running'
+  const draftRunning = current?.draftJob?.status === 'running' || current?.newspicJob?.status === 'running'
   if (current?.job || current?.coverJob || current?.inlineDiagramJob || current?.xhsJob || current?.imageImport?.total || draftRunning) {
     timer = setTimeout(refresh, draftRunning ? 280 : current?.xhsJob ? 400 : 900)
   }
@@ -1063,9 +1063,40 @@ export async function saveDerivative({ id, platform, payload, runId = '' }) {
   const activeRunId = runId || (platform === 'xhs'
     ? (snap.data?.current?.derivatives?.find(item => item.platform === 'xhs')?.id ?? '')
     : '')
-  const ok = await act('derive/update', { id: targetId, platform, payload })
+  const ok = await act('derive/update', {
+    id: targetId,
+    platform,
+    payload,
+    ...(activeRunId ? { runId: activeRunId } : {}),
+  })
   if (ok) clearDeriveDraft(targetId, platform, activeRunId)
   return ok
+}
+
+export async function startWechatNewspicDraft(zipBlob, { id } = {}) {
+  const targetId = id ?? snap.data?.current?.id
+  const query = targetId ? `?${new URLSearchParams({ id: targetId })}` : ''
+  setState({ pending: 'wechat/newspic/start' })
+  try {
+    const data = await request(`wechat/newspic/start${query}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/zip' },
+      body: zipBlob,
+    })
+    accept(data)
+    return { ok: true, jobId: data?.jobId ?? null }
+  } catch (err) {
+    toast(err.message || '推送公众号小绿书草稿失败', true)
+    return { ok: false, error: err.message || '推送公众号小绿书草稿失败' }
+  } finally {
+    setState({ pending: null })
+  }
+}
+
+export function dismissWechatNewspicDraft({ id, jobId } = {}) {
+  const targetId = id ?? snap.data?.current?.id
+  if (!targetId) return Promise.resolve(null)
+  return act('wechat/newspic/dismiss', { id: targetId, ...(jobId ? { jobId } : {}) }, { quiet: true })
 }
 
 export async function deleteDerivative({ id, platform }) {

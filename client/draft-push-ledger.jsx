@@ -59,7 +59,8 @@ function CrossGlyph({ size = 9 }) {
 function ProofTile({ image }) {
   const [broken, setBroken] = React.useState(false)
   const num = String(image.index + 1).padStart(2, '0')
-  const isActive = image.status === 'fetching'
+  const isActive = image.status === 'rendering'
+    || image.status === 'fetching'
     || image.status === 'compressing'
     || image.status === 'uploading'
     || image.status === 'retrying'
@@ -158,9 +159,15 @@ export function DraftPushLedger({
     copiedTimer.current = window.setTimeout(() => setCopiedIp(false), 1800)
   }
 
+  const isNewspic = view.kind === 'newspic'
+  const sheetTitle = isNewspic ? '小绿书卡片' : '正文图片'
+  const sheetProgressText = isNewspic && job.stage === 'render'
+    ? `${view.renderedCount ?? 0} / ${imageStats.total}`
+    : `${imageStats.settled} / ${imageStats.total}`
+
   return (
     <div
-      className={`ws-dp-ledger is-${status}`}
+      className={`ws-dp-ledger is-${status}${isNewspic ? ' is-newspic' : ''}`}
       role={isFailed ? 'alert' : 'status'}
       aria-live="polite"
     >
@@ -257,8 +264,8 @@ export function DraftPushLedger({
       )}
 
       {isSucceeded && imageStats.total > 0 ? (
-        <dl className="ws-dp-stats" aria-label="正文图片统计">
-          <div><dt>转存成功</dt><dd>{imageStats.done}<small> / {imageStats.total}</small></dd></div>
+        <dl className="ws-dp-stats" aria-label={`${sheetTitle}统计`}>
+          <div><dt>{isNewspic ? '上传成功' : '转存成功'}</dt><dd>{imageStats.done}<small> / {imageStats.total}</small></dd></div>
           <div><dt>复用</dt><dd>{imageStats.cached}</dd></div>
           <div><dt>压缩</dt><dd>{imageStats.compressed}</dd></div>
           {imageStats.retried > 0 && <div><dt>重试恢复</dt><dd>{imageStats.retried}</dd></div>}
@@ -269,16 +276,16 @@ export function DraftPushLedger({
         <div className="ws-dp-sheet">
           {!canToggle && (
             <div className="ws-dp-sheet-head">
-              <span className="ws-dp-sheet-label">正文图片</span>
+              <span className="ws-dp-sheet-label">{sheetTitle}</span>
               <span className="ws-dp-sheet-meta">
                 {imageStats.failed > 0 && <span className="is-warn">{imageStats.failed} 张失败</span>}
-                {!isSucceeded && `${imageStats.settled} / ${imageStats.total}`}
+                {!isSucceeded && sheetProgressText}
               </span>
             </div>
           )}
           <div
             className={`ws-dp-grid${compactGrid ? ' is-compact' : ''}`}
-            aria-label="正文素材同步明细"
+            aria-label={`${sheetTitle}同步明细`}
           >
             {job.images.map(image => (
               <ProofTile key={`${image.index}-${image.url}`} image={image} />
@@ -289,7 +296,7 @@ export function DraftPushLedger({
               {failedImages.map(item => (
                 <li key={`fail-${item.index}`}>
                   <b>{String(item.index + 1).padStart(2, '0')}</b>
-                  <span>{item.error || '转存失败，草稿里保留原链'}</span>
+                  <span>{item.error || (isNewspic ? '上传失败，点击重新推送可续传' : '转存失败，草稿里保留原链')}</span>
                 </li>
               ))}
             </ul>
@@ -305,7 +312,7 @@ export function DraftPushLedger({
         </ul>
       ) : null}
 
-      {isSucceeded && recoveryHint ? (
+      {(isSucceeded || isFailed) && recoveryHint ? (
         <p className="ws-dp-tip">{recoveryHint}</p>
       ) : null}
 

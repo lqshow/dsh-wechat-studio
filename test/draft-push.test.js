@@ -733,3 +733,97 @@ test('host 接口 wechat/newspic/start 解包二进制 ZIP、隔离 newspicJob�
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('resolveDraftPushView 支持 newspic 四道工序（前端制版 -> 验印 -> 传图 -> 入匣）、本地缩略图叠加与回执签', () => {
+  const previews = ['blob:local/card-1', 'blob:local/card-2', 'blob:local/card-3']
+
+  // 1) 前端制版阶段（尚未请求服务端）
+  const renderView = resolveDraftPushView(null, {
+    kind: 'newspic',
+    previewUrls: ['blob:local/card-1', '', ''],
+    clientRender: {
+      active: true,
+      done: 1,
+      total: 3,
+      labels: ['01 · 封面', '02 · 清单', '03 · 尾页'],
+      sizes: [420_000, null, null],
+    },
+  })
+  assert.ok(renderView)
+  assert.equal(renderView.isRunning, true)
+  assert.deepEqual(renderView.steps.map(s => s.id), ['render', 'auth', 'images', 'draft'])
+  assert.equal(renderView.steps[0].state, 'active')
+  assert.equal(renderView.headline, '光栅化高清卡片')
+  assert.match(renderView.detail, /1 \/ 3/)
+  assert.equal(renderView.job.images[0].url, 'blob:local/card-1')
+  assert.equal(renderView.job.images[1].status, 'rendering')
+
+  // 2) 乐观提交态（ZIP 上传至后端瞬间）
+  const submittingView = resolveDraftPushView(null, {
+    kind: 'newspic',
+    pending: 'wechat/newspic/start',
+    previewUrls: previews,
+  })
+  assert.ok(submittingView)
+  assert.equal(submittingView.steps[0].state, 'done')
+  assert.equal(submittingView.steps[1].state, 'active')
+  assert.ok(submittingView.percent > renderView.percent)
+
+  // 3) 服务端上传永久素材阶段：自动叠加本地 blob 预览 URL
+  const uploadingView = resolveDraftPushView({
+    id: 'np-job-1',
+    kind: 'newspic',
+    status: 'running',
+    stage: 'images',
+    totalImages: 3,
+    images: [
+      { index: 0, url: '', label: '01 · 封面', status: 'done', cached: true, finalBytes: 420_000 },
+      { index: 1, url: '', label: '02 · 清单', status: 'uploading', finalBytes: 510_000 },
+      { index: 2, url: '', label: '03 · 尾页', status: 'pending' },
+    ],
+  }, { kind: 'newspic', previewUrls: previews })
+  assert.equal(uploadingView.steps[2].state, 'active')
+  assert.equal(uploadingView.job.images[0].url, 'blob:local/card-1')
+  assert.equal(uploadingView.job.images[1].url, 'blob:local/card-2')
+  assert.match(uploadingView.detail, /正上传第 02 张永久卡片素材/)
+  assert.ok(uploadingView.percent > submittingView.percent)
+
+  // 4) 服务端单张失败：给出永久素材 SHA-256 缓存恢复提示
+  const failedUploadView = resolveDraftPushView({
+    id: 'np-job-fail',
+    kind: 'newspic',
+    status: 'failed',
+    stage: 'images',
+    failedStage: 'images',
+    error: '第 2 张卡片上传失败（网络连接被重置）',
+    totalImages: 3,
+    images: [
+      { index: 0, url: '', label: '01 · 封面', status: 'done', finalBytes: 420_000 },
+      { index: 1, url: '', label: '02 · 清单', status: 'failed', error: '网络连接被重置' },
+      { index: 2, url: '', label: '03 · 尾页', status: 'pending' },
+    ],
+  }, { kind: 'newspic', previewUrls: previews })
+  assert.equal(failedUploadView.isFailed, true)
+  assert.equal(failedUploadView.headline, '传图受阻')
+  assert.match(failedUploadView.recoveryHint, /已上传成功的 1 张卡片已记入/)
+
+  // 5) 入匣完成（原地更新）
+  const doneView = resolveDraftPushView({
+    id: 'np-job-1',
+    kind: 'newspic',
+    status: 'succeeded',
+    stage: 'done',
+    updated: true,
+    startedAt: 1000,
+    finishedAt: 4200,
+    totalImages: 3,
+    images: [
+      { index: 0, url: '', label: '01 · 封面', status: 'done', cached: true },
+      { index: 1, url: '', label: '02 · 清单', status: 'done', compressed: true },
+      { index: 2, url: '', label: '03 · 尾页', status: 'done' },
+    ],
+  }, { kind: 'newspic', previewUrls: previews })
+  assert.equal(doneView.percent, 100)
+  assert.equal(doneView.headline, '已更新公众号小绿书草稿')
+  assert.deepEqual(doneView.receiptTags, ['小绿书 · 3 张', '首图封面', '复用 1 张', '压图 1 张'])
+})
