@@ -7,7 +7,7 @@ import { publicSettings, readSettings, updateSettings } from '../src/settings.js
 import { Store } from '../src/store.js'
 import { xhsNewspicContent } from '../src/derive-shared.js'
 import { applyXhsDerivative, derivativesView, recordXhsNewspicPush, selectXhsRun, updateDerivative, xhsRunsView } from '../src/derive.js'
-import { contentImageUrls, friendlyWechatError, latestCover, placeholderPng, pushWechatDraft, rewriteContentImages, verifyCredentials } from '../src/wechat.js'
+import { contentImageUrls, friendlyWechatError, latestCover, placeholderPng, pushWechatDraft, pushWechatNewspicDraft, rewriteContentImages, verifyCredentials } from '../src/wechat.js'
 import { computeWechatCrop1x1, coverSquareFocusLabel, coverSquareObjectPosition, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
 
 test('40164 的报错把 IP 白名单里的 IP 报出来', () => {
@@ -572,4 +572,255 @@ test('recordXhsNewspicPush 按 runId 记录小绿书回执，且编辑保存与�
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('pushWechatNewspicDraft 参数校验：缺凭证、空卡片、超 20 张卡片均报 400', async () => {
+  const card = { buffer: placeholderPng(108, 144), label: '卡片 01' }
+  await assert.rejects(
+    () => pushWechatNewspicDraft({ title: '标题', content: '正文', images: [card], settings: { mp: {} } }),
+    err => err.status === 400 && /AppID/.test(err.message),
+  )
+  await assert.rejects(
+    () => pushWechatNewspicDraft({ title: '标题', content: '正文', images: [], settings: { mp: { appId: 'a', appSecret: 'b' } } }),
+    err => err.status === 400 && /至少需要 1 张/.test(err.message),
+  )
+  const tooMany = Array.from({ length: 21 }, (_, i) => ({ buffer: placeholderPng(40, 40), label: `卡 ${i + 1}` }))
+  await assert.rejects(
+    () => pushWechatNewspicDraft({ title: '标题', content: '正文', images: tooMany, settings: { mp: { appId: 'a', appSecret: 'b' } } }),
+    err => err.status === 400 && /20 张/.test(err.message),
+  )
+})
+
+test('pushWechatNewspicDraft 上传永久图片素材、组装 newspic 请求体并支持超限自动压图', async () => {
+  const { encodeImage } = await import('../dist/image-ops.mjs')
+  // 造一张超过 12KB 的伪随机像素 PNG，验证超 maxMaterialBytes 时自动压成 JPEG
+  const noisy = Buffer.alloc(96 * 96 * 4)
+  let seed = 1234567
+  for (let i = 0; i < noisy.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    noisy[i] = seed & 0xff
+    noisy[i + 1] = (seed >>> 8) & 0xff
+    noisy[i + 2] = (seed >>> 16) & 0xff
+    noisy[i + 3] = 255
+  }
+  const bigPng = encodeImage({ width: 96, height: 96, data: noisy }, 'png')
+  assert.ok(bigPng.length > 12000)
+  const smallPng = placeholderPng(80, 100, [90, 40, 30])
+  const gif = Buffer.from('47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b', 'hex')
+
+  const uploadedFiles = []
+  let draftPayload = null
+  const events = []
+
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok_np' })
+    if (target.includes('/cgi-bin/material/add_material')) {
+      assert.match(target, /type=image/)
+      const media = init.body.get('media')
+      uploadedFiles.push({ name: media.name, type: media.type, size: media.size })
+      return Response.json({ media_id: `PERM_${uploadedFiles.length}`, url: `https://mmbiz.qpic.cn/${uploadedFiles.length}` })
+    }
+    if (target.includes('/cgi-bin/draft/add')) {
+      draftPayload = JSON.parse(init.body)
+      return Response.json({ media_id: 'NEWSPIC_DRAFT_1' })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+
+  const res = await pushWechatNewspicDraft({
+    article: { title: '母稿标题' },
+    title: '小绿书 20 字内标题',
+    content: '小绿书正文段落\n\n#AI写作 #公众号',
+    images: [
+      { buffer: bigPng, label: '01 · 封面' },
+      { buffer: smallPng, label: '02 · 清单' },
+      { buffer: gif, label: '03 · 动图' },
+    ],
+    settings: { mp: { appId: 'wx1', appSecret: 'sec1', author: '林月半子' } },
+    maxMaterialBytes: 12000,
+    imageConcurrency: 1,
+    fetchImpl,
+    onProgress: ev => events.push(ev),
+  })
+  assert.equal(res.mediaId, 'NEWSPIC_DRAFT_1')
+  assert.equal(res.updated, false)
+  assert.equal(uploadedFiles.length, 3)
+  assert.equal(uploadedFiles[0].type, 'image/jpeg')
+  assert.ok(uploadedFiles[0].size <= 12000)
+  assert.equal(uploadedFiles[1].type, 'image/png')
+  assert.equal(uploadedFiles[2].type, 'image/gif')
+  assert.deepEqual(draftPayload, {
+    articles: [
+      {
+        article_type: 'newspic',
+        title: '小绿书 20 字内标题',
+        author: '林月半子',
+        content: '小绿书正文段落\n\n#AI写作 #公众号',
+        need_open_comment: 1,
+        only_fans_can_comment: 0,
+        image_info: {
+          image_list: [
+            { image_media_id: 'PERM_1' },
+            { image_media_id: 'PERM_2' },
+            { image_media_id: 'PERM_3' },
+          ],
+        },
+      },
+    ],
+  })
+  const stages = events.filter(e => e.type === 'stage').map(e => e.stage)
+  assert.deepEqual(stages, ['auth', 'images', 'draft'])
+  assert.equal(events.at(-1)?.type, 'done')
+})
+
+test('pushWechatNewspicDraft 命中 SHA-256 永久素材缓存、支持原地 draft/update 与后台删草稿降级及 40007 素材失效自愈', async () => {
+  const cardA = placeholderPng(60, 80, [10, 20, 30])
+  const cardB = placeholderPng(60, 80, [40, 50, 60])
+  const cardBEdited = placeholderPng(60, 80, [70, 80, 90])
+
+  const cacheMap = new Map()
+  const uploadedMaterialCache = {
+    get: key => cacheMap.get(key) ?? null,
+    set: (key, val) => { cacheMap.set(key, val) },
+    delete: key => { cacheMap.delete(key) },
+  }
+
+  let uploadCount = 0
+  let updateCalls = 0
+  let addCalls = 0
+  let mode = 'normal'
+
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('/cgi-bin/material/add_material')) {
+      uploadCount += 1
+      return Response.json({ media_id: `MAT_${uploadCount}`, url: `https://mmbiz.qpic.cn/m${uploadCount}.png` })
+    }
+    if (target.includes('/cgi-bin/draft/update')) {
+      updateCalls += 1
+      const body = JSON.parse(init.body)
+      if (mode === 'draft-deleted') {
+        return Response.json({ errcode: 40007, errmsg: 'invalid media_id' })
+      }
+      if (mode === 'material-deleted' && body.articles.image_info.image_list.some(x => x.image_media_id === 'MAT_1')) {
+        return Response.json({ errcode: 40007, errmsg: 'invalid media_id' })
+      }
+      return Response.json({ errcode: 0, errmsg: 'ok' })
+    }
+    if (target.includes('/cgi-bin/draft/add')) {
+      addCalls += 1
+      const body = JSON.parse(init.body)
+      if (mode === 'material-deleted' && body.articles[0].image_info.image_list.some(x => x.image_media_id === 'MAT_1')) {
+        return Response.json({ errcode: 40007, errmsg: 'invalid media_id' })
+      }
+      return Response.json({ media_id: `DRAFT_NEW_${addCalls}` })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+
+  // 1) 首次推送：上传 2 张永久素材并新建草稿
+  const first = await pushWechatNewspicDraft({
+    title: '首推',
+    content: '正文',
+    images: [{ buffer: cardA }, { buffer: cardB }],
+    settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+    uploadedMaterialCache,
+    fetchImpl,
+  })
+  assert.equal(first.mediaId, 'DRAFT_NEW_1')
+  assert.equal(first.updated, false)
+  assert.equal(uploadCount, 2)
+  assert.equal(cacheMap.size, 2)
+
+  // 2) 修改第 2 张卡后重推：第 1 张命中 SHA-256 缓存不重传，仅上传第 2 张，并走 draft/update 原地更新
+  const second = await pushWechatNewspicDraft({
+    title: '改第2张',
+    content: '正文2',
+    images: [{ buffer: cardA }, { buffer: cardBEdited }],
+    settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+    uploadedMaterialCache,
+    existingMediaId: first.mediaId,
+    fetchImpl,
+  })
+  assert.equal(second.mediaId, 'DRAFT_NEW_1')
+  assert.equal(second.updated, true)
+  assert.equal(uploadCount, 3)
+  assert.equal(updateCalls, 1)
+  assert.equal(addCalls, 1)
+
+  // 3) 用户在公众号后台删掉了原草稿（draft/update 返回 40007），但图片永久素材仍在：不重传图片，直接降级 draft/add
+  mode = 'draft-deleted'
+  const third = await pushWechatNewspicDraft({
+    title: '草稿被删后重推',
+    content: '正文3',
+    images: [{ buffer: cardA }, { buffer: cardBEdited }],
+    settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+    uploadedMaterialCache,
+    existingMediaId: first.mediaId,
+    fetchImpl,
+  })
+  assert.equal(third.mediaId, 'DRAFT_NEW_2')
+  assert.equal(third.updated, false)
+  assert.equal(uploadCount, 3) // 0 次重传！
+
+  // 4) 用户在公众号后台素材库删掉了 MAT_1（图片永久素材失效）：自动淘汰缓存、重传素材并恢复原地更新
+  mode = 'material-deleted'
+  const fourth = await pushWechatNewspicDraft({
+    title: '素材被删后自愈',
+    content: '正文4',
+    images: [{ buffer: cardA }, { buffer: cardBEdited }],
+    settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+    uploadedMaterialCache,
+    existingMediaId: third.mediaId,
+    fetchImpl,
+  })
+  assert.equal(fourth.mediaId, third.mediaId)
+  assert.equal(fourth.updated, true)
+  assert.equal(uploadCount, 5) // 重新上传了 2 张新永久素材
+})
+
+test('pushWechatNewspicDraft 单张卡片上传失败时中止入匣，且保留同批已成功卡片的永久素材缓存', async () => {
+  const card1 = placeholderPng(50, 50, [1, 2, 3])
+  const card2 = placeholderPng(50, 50, [4, 5, 6])
+  const cacheMap = new Map()
+  const uploadedMaterialCache = {
+    get: key => cacheMap.get(key) ?? null,
+    set: (key, val) => { cacheMap.set(key, val) },
+    delete: key => { cacheMap.delete(key) },
+  }
+  let uploads = 0
+  let draftCalled = false
+
+  const fetchImpl = async url => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('/cgi-bin/material/add_material')) {
+      uploads += 1
+      if (uploads === 2) return Response.json({ errcode: 45009, errmsg: 'reach max api daily quota limit' })
+      return Response.json({ media_id: `OK_${uploads}`, url: 'https://mmbiz.qpic.cn/ok.png' })
+    }
+    if (target.includes('/cgi-bin/draft/')) {
+      draftCalled = true
+      return Response.json({ media_id: 'NEVER' })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+
+  await assert.rejects(
+    () => pushWechatNewspicDraft({
+      title: '测试部分失败',
+      content: '正文',
+      images: [{ buffer: card1 }, { buffer: card2 }],
+      settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+      imageConcurrency: 1,
+      imageRetries: 0,
+      uploadedMaterialCache,
+      fetchImpl,
+    }),
+    /第 2 张卡片上传失败/,
+  )
+  assert.equal(draftCalled, false)
+  assert.equal(cacheMap.size, 1)
 })
