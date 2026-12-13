@@ -108,24 +108,90 @@ export function transferFeishuInNote(plugin, file) {
   })
 }
 
-export function pushToDraft(plugin, file) {
+async function loadLocalPreviews(note) {
+  const locals = (note.images ?? []).filter(i => i.kind === 'local')
+  if (!locals.length || typeof note.readLocal !== 'function') return {}
+  const entries = await Promise.all(locals.map(async image => {
+    const index = Number.parseInt(String(image.url).split('/').pop(), 10)
+    if (!Number.isFinite(index)) return null
+    try {
+      const asset = await note.readLocal(index)
+      if (!asset?.bytes) return null
+      return [image.url, `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString('base64')}`]
+    } catch {
+      return null
+    }
+  }))
+  return Object.fromEntries(entries.filter(Boolean))
+}
+
+function hasOpenPreview(plugin) {
+  return Boolean(plugin?.app?.workspace?.getLeavesOfType?.('wechat-studio-preview')?.length)
+}
+
+export function pushToDraft(plugin, file, { existingMediaId = null, revealPreview = true } = {}) {
   return snapshotAction(file, async f => {
-    const notice = new Notice('正在推送到草稿箱…', 0)
+    const tracker = plugin.draftPush
+    if (tracker?.isRunning(f.path)) return
+    if (revealPreview && typeof plugin.openPreview === 'function') {
+      try {
+        await plugin.openPreview(f)
+      } catch {
+        // 无法自动展开侧边栏时退回 Notice 提示
+      }
+    }
+    const useLedger = Boolean(tracker && hasOpenPreview(plugin))
+    const fallbackNotice = useLedger ? null : new Notice('正在推送到草稿箱…', 0)
+    const job = tracker?.start(f.path)
     try {
       const note = await loadNote(plugin, f)
+      const imagesByUrl = new Map((note.images ?? []).map(i => [i.url, i]))
       const { cover, warnings: coverWarnings } = coverFrom(await readCover(plugin, f, note.frontmatter))
-      const { warnings } = await pushDraft({
+      if (tracker && job) {
+        tracker.updateCoverMeta(f.path, job.id, cover)
+        void loadLocalPreviews(note)
+          .then(map => tracker.setPreviewUrls(f.path, job.id, map))
+          .catch(() => {})
+      }
+      const uploadedCache = tracker?.createUploadCache({
+        appId: plugin.settings?.mp?.appId,
+        images: note.images ?? [],
+        resolveLocalVersion: path => {
+          const tf = plugin.app?.vault?.getAbstractFileByPath?.(path)
+          return tf?.stat ? `${tf.stat.mtime}:${tf.stat.size}` : ''
+        },
+      }) ?? null
+      const result = await pushDraft({
         ...note,
         settings: plugin.settings,
         title: resolveTitle(note.frontmatter, note.markdown, f.basename),
         cover,
         fetchImpl: plugin.fetchImpl,
+        uploadedCache,
+        existingMediaId,
+        onProgress: tracker && job
+          ? event => tracker.progress(f.path, job.id, event, imagesByUrl)
+          : undefined,
       })
-      notice.hide()
-      new Notice(['已推送到草稿箱', ...coverWarnings, ...warnings].join('\n'), warnings.length + coverWarnings.length ? 15000 : 4000)
+      const allWarnings = [...coverWarnings, ...result.warnings]
+      if (tracker && job) {
+        tracker.succeed(f.path, job.id, {
+          mediaId: result.mediaId,
+          updated: result.updated,
+          warnings: allWarnings,
+        })
+      }
+      fallbackNotice?.hide()
+      if (!useLedger) {
+        const title = result.updated ? '已更新公众号草稿' : '已推送到草稿箱'
+        new Notice([title, ...allWarnings].join('\n'), allWarnings.length ? 15000 : 4000)
+      }
     } catch (err) {
-      notice.hide()
-      new Notice(`推送失败：${err.message}`, 10000)
+      if (tracker && job) tracker.fail(f.path, job.id, err)
+      fallbackNotice?.hide()
+      if (!useLedger) {
+        new Notice(`推送失败：${err.message}`, 10000)
+      }
     }
   })
 }

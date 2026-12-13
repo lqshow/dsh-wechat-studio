@@ -8,6 +8,8 @@ import { embedPreviewHtml, markLocalImages, withLocalImages, withScrollMemory } 
 import { imageSummary } from './publish.js'
 import { hasCloudinary, hasMp } from './settings.js'
 import { copyToWechat, openSettings, pushToDraft, transferFeishuInNote } from './actions.js'
+import { writePlainText } from './clipboard.js'
+import { createDraftPushLedger } from './draft-push-ledger.js'
 
 export const VIEW_TYPE = 'wechat-studio-preview'
 
@@ -71,16 +73,33 @@ export class PreviewView extends ItemView {
     this.hintEl = root.createDiv({ cls: 'wechat-studio-hint' })
     this.frame = root.createEl('iframe', { cls: 'wechat-studio-frame', attr: { sandbox: 'allow-scripts', title: '公众号排版预览' } })
 
+    // ── 付梓送印单（推送草稿箱实时进度卡片） ──
+    this.ledgerWrap = root.createDiv({ cls: 'ws-dp-wrap' })
+    this.ledgerWrap.hidden = true
+    this.ledger = createDraftPushLedger(this.ledgerWrap, {
+      onRetry: () => this.startDraftPush(),
+      onRetryFailed: job => this.startDraftPush({ existingMediaId: job?.mediaId ?? null }),
+      onDismiss: job => {
+        if (this.file) this.plugin.draftPush?.dismiss(this.file.path, job?.id)
+      },
+      onCopyIp: ip => writePlainText(ip),
+    })
+
     // ── 底部一体化操作坞（左状态 + 右主按钮） ──
     const dock = root.createDiv({ cls: 'ws-pv-dock' })
     this.statusEl = dock.createDiv({ cls: 'wechat-studio-status' })
     const actions = dock.createDiv({ cls: 'wechat-studio-actions' })
     this.pushButton = actions.createEl('button', { cls: 'ws-pv-btn ws-pv-btn-sec', attr: { type: 'button' } })
-    this.pushButton.innerHTML = `${SEND_SVG}<span>推送草稿箱</span>`
+    this.pushButton.innerHTML = `${SEND_SVG}<span class="ws-pv-push-label">推送草稿箱</span>`
+    this.pushLabelEl = this.pushButton.querySelector('.ws-pv-push-label')
     this.copyButton = actions.createEl('button', { cls: 'ws-pv-btn ws-pv-btn-pri', attr: { type: 'button' } })
     this.copyButton.innerHTML = `${COPY_SVG}<span>复制到公众号</span>`
     this.copyButton.addEventListener('click', () => this.run(copyToWechat))
-    this.pushButton.addEventListener('click', () => this.run(pushToDraft))
+    this.pushButton.addEventListener('click', () => this.startDraftPush())
+
+    this.unsubDraftPush = this.plugin.draftPush?.subscribe(filePath => {
+      if (filePath === this.file?.path) this.syncDraftLedger()
+    })
 
     this.registerDomEvent(window, 'message', event => {
       if (event.source === this.frame.contentWindow && typeof event.data?.wsPreviewScroll === 'number') this.scrollTop = event.data.wsPreviewScroll
@@ -92,6 +111,12 @@ export class PreviewView extends ItemView {
 
     const md = this.app.workspace.getActiveViewOfType(MarkdownView)
     this.setFile(md?.file ?? this.app.workspace.getActiveFile())
+  }
+
+  async onClose() {
+    this.unsubDraftPush?.()
+    this.unsubDraftPush = null
+    this.ledger?.destroy()
   }
 
   /** 跟随当前标签：Markdown 换文件；其他文件标签保留上一篇并提示；侧栏等非文件视图忽略。 */
@@ -109,7 +134,22 @@ export class PreviewView extends ItemView {
     if (file !== this.file) this.scrollTop = 0
     this.file = file instanceof TFile ? file : null
     this.hint = ''
+    this.syncDraftLedger()
     this.render()
+  }
+
+  startDraftPush({ existingMediaId = null } = {}) {
+    if (this.busy || !this.file) return
+    if (this.plugin.draftPush?.isRunning(this.file.path)) return
+    void pushToDraft(this.plugin, this.file, { existingMediaId, revealPreview: false })
+  }
+
+  syncDraftLedger() {
+    if (!this.ledger) return
+    const job = this.file ? this.plugin.draftPush?.getJob(this.file.path) ?? null : null
+    const view = this.ledger.update(job)
+    this.pushView = view
+    this.updateButtons()
   }
 
   async run(action) {
@@ -126,9 +166,14 @@ export class PreviewView extends ItemView {
 
   updateButtons() {
     const ready = this.state?.mode === 'ready'
+    const pushing = Boolean(this.pushView?.isRunning)
     this.copyButton.disabled = this.busy || !ready
-    this.pushButton.disabled = this.busy || !ready
+    this.pushButton.disabled = this.busy || pushing || !ready
     this.pushButton.toggle(hasMp(this.plugin.settings))
+    this.pushButton.classList.toggle('is-pushing', pushing)
+    if (this.pushLabelEl) {
+      this.pushLabelEl.textContent = pushing ? (this.pushView?.buttonLabel || '推送中…') : '推送草稿箱'
+    }
     if (this.feishuButton) this.feishuButton.disabled = this.busy || !ready
     const editable = prefsEditable(this.state, this.file)
     for (const el of [this.styleSelect, this.themeSelect, this.colorInput]) el.disabled = !editable

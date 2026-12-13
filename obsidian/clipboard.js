@@ -12,3 +12,21 @@ export async function writeClipboard(html, text) {
   // eslint-disable-next-line no-undef
   require('electron').clipboard.write({ html, text })
 }
+
+export async function writePlainText(text) {
+  const value = String(text ?? '')
+  if (!value) return false
+  try {
+    await navigator.clipboard.writeText(value)
+    return true
+  } catch {
+    // 落到 Electron
+  }
+  try {
+    // eslint-disable-next-line no-undef
+    require('electron').clipboard.writeText(value)
+    return true
+  } catch {
+    return false
+  }
+}
