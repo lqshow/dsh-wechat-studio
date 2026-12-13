@@ -29,6 +29,7 @@ async function setup() {
   let beforeStream = null
   let modalities = ['text', 'image']
   const seenContents = []
+  const seenSystems = []
   const llm = {
     async listModels() {
       return [{ id: 'm', name: 'M', inputModalities: modalities }, { id: 'vision', name: 'V', inputModalities: ['text', 'image'] }]
@@ -36,7 +37,8 @@ async function setup() {
     prepareCall() {
       return {
         config: {},
-        async *stream({ messages }) {
+        async *stream({ system, messages }) {
+          seenSystems.push(system)
           seenContents.push(messages[0].content)
           if (beforeStream) await beforeStream()
           yield { type: 'text-delta', text: output }
@@ -75,6 +77,7 @@ async function setup() {
     article,
     request,
     seenContents,
+    seenSystems,
     setModalities(list) { modalities = list },
     setOutput(value) { output = typeof value === 'string' ? value : JSON.stringify(value) },
     setBeforeStream(fn) { beforeStream = fn },
@@ -454,4 +457,93 @@ test('小红书历史版本路由：state 透出 xhsRuns、支持 select/delete-
   assert.equal(delRun.status, 200)
   assert.equal(delRun.body.current.xhsRuns.length, 2)
   assert.ok(!delRun.body.current.xhsRuns.some(r => r.id === run2Id))
+})
+
+test('小红书提示词全链路：整套 6000 / 单页 3000 完整透传并保留多行格式，超限返回 400 不静默截断', async () => {
+  const { article, request, setOutput, seenSystems, seenContents } = await setup()
+
+  const longMultilineDesignPrompt = [
+    '深紫双色网点 × 实验性视觉设计',
+    '',
+    '【色彩规范】',
+    '- 主背景：深紫 #1F1038',
+    '- 点缀色：高亮洋红 #E43BFF',
+    '【补充细节】' + '保持网点密度与印刷错位感，严禁偏蓝。'.repeat(80),
+    '',
+    '【尾页收束】必须保留深紫网点尾标。',
+  ].join('\n')
+  assert.ok(longMultilineDesignPrompt.length > 1400)
+
+  setOutput({
+    deckStyle: 'editorial',
+    title: '深紫双色网点实验',
+    body: '这是一段超过一百字的小红书正文内容，用于验证整套长提示词在生成与草稿保存中均完整保留多行格式，不会被 400 字符静默截断。'.repeat(3),
+    tags: ['视觉设计', '网点实验', '小红书'],
+    cards: [
+      { kind: 'cover', heading: '深紫双色网点', lines: ['实验性视觉设计'], html: '<div class="c1"><h1>深紫双色网点</h1></div>', source: [] },
+      { kind: 'list', heading: '色彩体系', lines: ['深紫主底', '洋红点缀'], html: '<div class="c2"><h2>色彩体系</h2></div>', source: [] },
+      { kind: 'steps', heading: '网格节奏', lines: ['第一步', '第二步', '第三步'], html: '<div class="c3"><h2>网格节奏</h2></div>', source: [] },
+      { kind: 'quote', heading: '核心结论', lines: ['深紫网点不能偏蓝'], html: '<div class="c4"><blockquote>深紫网点不能偏蓝</blockquote></div>', source: [] },
+      { kind: 'end', heading: '收尾建议', lines: ['收藏备用'], html: '<div class="c5"><h2>收尾建议</h2></div>', source: [] },
+    ],
+  })
+
+  // 1. 超过 6000 字的整套提示词在同步与异步接口均应立即返回 400（不静默截断、不调用模型）
+  const tooLongSync = await request('derive/generate', { id: article.id, platform: 'xhs', designPrompt: '紫'.repeat(6001) })
+  assert.equal(tooLongSync.status, 400)
+  assert.equal(tooLongSync.body.code, 'prompt_too_long')
+  const tooLongAsync = await request('derive/generate', { id: article.id, platform: 'xhs', async: true, designPrompt: '紫'.repeat(6001) })
+  assert.equal(tooLongAsync.status, 400)
+  assert.equal(tooLongAsync.body.code, 'prompt_too_long')
+  assert.equal(seenSystems.length, 0)
+
+  // 2. >400 字的多行艺术指导提示词完整送给模型并原样持久化
+  const gen = await request('derive/generate', { id: article.id, platform: 'xhs', designPrompt: longMultilineDesignPrompt })
+  assert.equal(gen.status, 200)
+  assert.ok(seenSystems[0].includes('【尾页收束】必须保留深紫网点尾标。'))
+  assert.ok(seenSystems[0].includes('\n\n【色彩规范】\n- 主背景：深紫 #1F1038'))
+  const userText0 = Array.isArray(seenContents[0]) ? seenContents[0].map(p => p.text || '').join('') : String(seenContents[0] || '')
+  assert.equal(JSON.parse(userText0).designPrompt, longMultilineDesignPrompt)
+  const savedRecord = gen.body.current.derivatives.find(d => d.platform === 'xhs')
+  assert.equal(savedRecord.payload.designPrompt, longMultilineDesignPrompt)
+
+  // 3. 草稿保存（derive/update）完整保留多行长提示词，超 6000 字返回 400
+  const editedPayload = { ...savedRecord.payload, designPrompt: `${longMultilineDesignPrompt}\n\n追加段落：保留双色错版边线。` }
+  const upd = await request('derive/update', { id: article.id, platform: 'xhs', payload: editedPayload })
+  assert.equal(upd.status, 200)
+  assert.equal(upd.body.current.derivatives.find(d => d.platform === 'xhs').payload.designPrompt, editedPayload.designPrompt)
+
+  const updOver = await request('derive/update', {
+    id: article.id,
+    platform: 'xhs',
+    payload: { ...savedRecord.payload, designPrompt: '超'.repeat(6001) },
+  })
+  assert.equal(updOver.status, 400)
+
+  // 4. 单页重绘（derive/redesign-card）：超 3000 字返回 400；>400 且 <=3000 的多行提示词完整传给模型
+  const redesignOver = await request('derive/redesign-card', {
+    id: article.id,
+    cardIndex: 1,
+    cardPrompt: '改'.repeat(3001),
+  })
+  assert.equal(redesignOver.status, 400)
+  assert.equal(redesignOver.body.code, 'prompt_too_long')
+
+  const longCardPrompt = [
+    '本页改用实验性双色网点海报构图：',
+    '1. 顶部保留大字标题与深紫半调背景',
+    '2. 细节说明：' + '增强网点颗粒对比度与留白层次。'.repeat(60),
+    '3. 底部加细线收口。',
+  ].join('\n')
+  assert.ok(longCardPrompt.length > 900 && longCardPrompt.length < 3000)
+  const beforeCount = seenSystems.length
+  setOutput('<xhs-card page="2" kind="list"><div class="c2-new"><h2>色彩体系</h2><p>深紫主底</p></div></xhs-card>')
+  const redesignOk = await request('derive/redesign-card', {
+    id: article.id,
+    cardIndex: 1,
+    cardPrompt: longCardPrompt,
+  })
+  assert.equal(redesignOk.status, 200)
+  assert.ok(seenSystems[beforeCount].includes('3. 底部加细线收口。'))
+  assert.ok(seenSystems[beforeCount].includes('\n1. 顶部保留大字标题与深紫半调背景\n'))
 })

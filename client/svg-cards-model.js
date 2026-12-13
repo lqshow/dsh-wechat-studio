@@ -75,3 +75,10 @@ export function formatSvgElapsed(elapsedMs) {
   const secs = safe % 60
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
+
+export function svgCardError(message, name) {
+  if (message?.includes('请选择有效的动画卡类型')) {
+    return `当前服务未识别「${name}」。请确认插件已更新并重启服务，或先换一种版式。无需改写原段落。`
+  }
+  return message
+}

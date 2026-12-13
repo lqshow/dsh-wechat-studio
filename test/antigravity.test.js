@@ -3822,3 +3822,98 @@ test('Antigravity 模式切换：启用自有 API 直连后选择订阅模型或
   assert.equal(cleared.structuredContent.hasSavedKey, false)
   assert.equal(cleared.structuredContent.agyModel, 'gemini-4-neon-medium')
 })
+
+test('Antigravity 协作：小红书整套 6000 / 单页 3000 保留多行格式，超限明确报错不静默截断', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'ws-ag-xhs-prompt-limit-'))
+  const runtime = await createMcpRuntime({ dataDir, env: {} })
+  t.after(async () => {
+    await runtime.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+
+  const created = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_apply_edits',
+      arguments: {
+        action: 'new',
+        markdown: '# 深紫双色网点视觉实验\n\n第一段说明深紫双色网点与 Risograph 印刷质感。\n\n第二段记录实测排版留白与网格节奏。',
+      },
+    },
+  })
+  assert.equal(created.isError, undefined)
+  const articleId = created.structuredContent.articleId
+
+  const longDesignPrompt = [
+    '深紫双色网点 × 实验性视觉设计',
+    '',
+    '1. 色彩严格控制在深紫与洋红，绝不偏蓝',
+    '2. 细节：' + '保留网点密度与双色套印错位质感。'.repeat(60),
+    '3. 尾页保留深紫网格收束。',
+  ].join('\n')
+
+  // 超 6000 字应报错而非截断
+  const overPlan = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_get_prompt', arguments: { task: 'xhs_plan', articleId, params: { designPrompt: '紫'.repeat(6001) } } },
+  })
+  assert.equal(overPlan.isError, true)
+  assert.match(overPlan.content[0].text, /6000/)
+
+  const okPlan = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_get_prompt', arguments: { task: 'xhs_plan', articleId, params: { designPrompt: longDesignPrompt } } },
+  })
+  assert.equal(okPlan.isError, undefined, okPlan.content?.[0]?.text)
+  assert.equal(okPlan.structuredContent.designPrompt, longDesignPrompt)
+  assert.ok(okPlan.structuredContent.system.includes('3. 尾页保留深紫网格收束。'))
+
+  // 落盘一套卡片后测单页重绘 3000 限制与多行保留
+  const deckApplied = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_apply_result',
+      arguments: {
+        task: 'xhs',
+        articleId,
+        params: { designPrompt: longDesignPrompt },
+        result: {
+          deckStyle: 'editorial',
+          title: '深紫双色网点实验',
+          body: '这是一段超过一百字的小红书正文内容，记录我们在做深紫双色网点实验性视觉设计过程中的完整配色、网格和排版经验。'.repeat(2),
+          tags: ['视觉设计', '网点实验', '小红书'],
+          cards: [
+            { kind: 'cover', heading: '深紫双色网点', lines: ['实验视觉'], html: '<div class="c1"><h1>深紫双色网点</h1></div>', source: [] },
+            { kind: 'list', heading: '色彩规范', lines: ['深紫主底', '洋红点缀'], html: '<div class="c2"><h2>色彩规范</h2></div>', source: [] },
+            { kind: 'steps', heading: '网点层叠', lines: ['一步', '二步', '三步'], html: '<div class="c3"><h2>网点层叠</h2></div>', source: [] },
+            { kind: 'quote', heading: '关键判断', lines: ['深紫网点绝不偏蓝'], html: '<div class="c4"><blockquote>深紫网点绝不偏蓝</blockquote></div>', source: [] },
+            { kind: 'end', heading: '收藏备用', lines: ['实操清单'], html: '<div class="c5"><h2>收藏备用</h2></div>', source: [] },
+          ],
+        },
+      },
+    },
+  })
+  assert.equal(deckApplied.isError, undefined, deckApplied.content?.[0]?.text)
+
+  const overRedesign = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_get_prompt', arguments: { task: 'xhs_redesign_card', articleId, params: { cardIndex: 1, cardPrompt: '改'.repeat(3001) } } },
+  })
+  assert.equal(overRedesign.isError, true)
+  assert.match(overRedesign.content[0].text, /3000/)
+
+  const longCardPrompt = [
+    '重绘这一页：',
+    '- 顶部用深紫双色半调网点 Banner',
+    '- 中间信息块：' + '保留大留白与实验性错位排版。'.repeat(50),
+    '- 底部保留页码标尺',
+  ].join('\n')
+  const okRedesign = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_get_prompt', arguments: { task: 'xhs_redesign_card', articleId, params: { cardIndex: 1, cardPrompt: longCardPrompt } } },
+  })
+  assert.equal(okRedesign.isError, undefined, okRedesign.content?.[0]?.text)
+  const parsedUser = JSON.parse(okRedesign.structuredContent.user)
+  assert.equal(parsedUser.designPrompt, longDesignPrompt)
+  assert.equal(parsedUser.userInstruction, longCardPrompt)
+})

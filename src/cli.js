@@ -15,7 +15,7 @@ import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.j
 import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, normalizeXhsTweaks, threadClipboardText, xhsClipboardText } from './derive-shared.js'
-import { XHS_DESIGN_STYLE_OPTIONS, resolveXhsDesignPromptOption, resolveXhsStyleKit } from './xhs-style-kits.js'
+import { XHS_DESIGN_STYLE_OPTIONS, isStandardShanshui, resolveXhsDesignPromptOption, resolveXhsStyleKit } from './xhs-style-kits.js'
 import { exportXhsDeckToDir } from './xhs-cli-export.js'
 import { XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
 import { XHS_DECOR_PRESETS, XHS_DECOR_SCOPES } from '../client/xhs-card-decor.js'
@@ -1595,7 +1595,10 @@ function buildXhsAgentGenerateBundle({
   if (values['out-dir']) flags.push(`--out-dir ${values['out-dir']}`)
   if (values['no-png']) flags.push('--no-png')
   const applyCommand = `wechat-studio derive xhs apply ${targetInput} deck.json${flags.length ? ` ${flags.join(' ')}` : ' --out-dir ./xhs-out'} --json`
-  const htmlDesignContract = [
+  const nativeScroll = isStandardShanshui(prepared.designPrompt, prepared.referenceImages?.length)
+  const htmlDesignContract = nativeScroll
+    ? '请按策划要求生成 deck.json，包含 title、body、tags、cards。每页用 kind、heading、lines、accent、callout 填写原文内容，内页截图用 imageUrl。省略 html、pageCss、customCss，运行 applyCommand 时数字长卷模板自动绘制山水和排版。'
+    : [
     '请直接用你自身的大模型生成完整 deck.json（含 title、body、tags、deckStyle、artDirection、customCss 与 5–8 张 cards，body 不少于 20 字）。',
     '每张 card 必须包含 kind、heading、subheading、lines，以及精绘的 html（和可选 pageCss），直接面向 1080×1440 画布排版：',
     '- 【饱满度与版面重心】禁止 8–10 行极简敷衍！每页内容需饱满有层次，自然占据 1080×1440 画布 70%–85% 的纵向高度，避免上半区挤满而下半区大面积空白；',

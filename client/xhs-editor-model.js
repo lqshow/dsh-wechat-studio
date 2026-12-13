@@ -8,3 +8,9 @@ export function fitGrid({ width, count }) {
   const zoom = Math.round(Math.max(0.14, Math.min(0.5, raw)) * 100) / 100
   return { cols, zoom, totalWidth: cols * Math.round(1080 * zoom) + (cols - 1) * GRID_GAP }
 }
+
+// Fit the original 1080 × 1440 artboard inside the stage, including fractional layouts.
+export function fitPreview(width, height) {
+  const unit = Math.max(0, Math.floor(Math.min(width / 3, height / 4)))
+  return { width: unit * 3, height: unit * 4, zoom: unit / 360 }
+}

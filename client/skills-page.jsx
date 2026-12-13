@@ -68,6 +68,7 @@ function BuiltinSkills({ skills }) {
           : skills.error ? <span className="is-bad">内置技能 · 读取失败：{skills.error}</span>
             : <span><b>{summary.total} 项内置技能</b> · {summary.text}{summary.missing ? <span className="is-bad">{summary.text ? '，' : ''}{summary.missing} 项缺失</span> : null}</span>}
       </button>
+      {skills?.error ? <button type="button" className="ws-btn" onClick={() => void loadSkills()}>重试</button> : null}
       {expanded ? (
         <div id={listId}>
           <ul className="ws-sk-list">

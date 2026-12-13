@@ -1,10 +1,12 @@
 import React from 'react'
 import { COMPAT_DEFAULT_SIZE, modelsFor, providerMeta } from '../src/cover-options.js'
-import { UI_SKINS } from '../src/ui-skin-shared.js'
+import { AppearancePane } from './appearance-pane.jsx'
+import { DEFAULT_UI_PALETTE, DEFAULT_UI_SKIN } from '../src/ui-skin-shared.js'
 import { CompatModelPicker } from './compat-model-picker.jsx'
 import { DialogIcon, RadioMark } from './model-dialog.jsx'
 import { SlidingTabs, useDialogClose, useSlidingIndicator } from './motion.jsx'
 import { BackupCard } from './backup-card.jsx'
+import { SponsorCard } from './sponsor-dialog.jsx'
 import { settingsEndpointUrls } from './chrome-model-dialog-model.js'
 import { getHostBridge, getHostKind } from './runtime.js'
 import {
@@ -23,6 +25,8 @@ import {
 } from './settings-dialog-model.js'
 import {
   beginChatGPTSubLogin,
+  confirmAction,
+  getState,
   copyText,
   getChatGPTSubStatus,
   listImageCompatModels,
@@ -124,11 +128,14 @@ const SUBSCRIPTION_ADAPTERS = {
   },
 }
 
+const clearAppearancePreview = () => setState({ uiSkinPreview: null, uiPalettePreview: null })
+
 export function SettingsDialog({ onOpenPlugin }) {
   const settings = useStudio(s => s.settings)
+  const settingsError = useStudio(s => s.settingsError)
   const update = useStudio(s => s.update)
   const settingsPage = useStudio(s => s.settingsPage)
-  const [page, setPage] = React.useState(settingsPage ?? 'brand')
+  const [page, setPage] = React.useState(settingsPage ?? 'appearance')
   React.useEffect(() => {
     if (settingsPage) setPage(settingsPage)
   }, [settingsPage])
@@ -136,7 +143,9 @@ export function SettingsDialog({ onOpenPlugin }) {
   const [imageHost, setImageHost] = React.useState(null)
   const [r2, setR2] = React.useState({})
   const [brand, setBrand] = React.useState({})
-  const [uiSkin, setUiSkin] = React.useState(null)
+  const uiSkin = useStudio(s => s.uiSkinPreview ?? null)
+  const uiPalette = useStudio(s => s.uiPalettePreview ?? null)
+  React.useLayoutEffect(() => clearAppearancePreview, [])
   const [coverProvider, setCoverProvider] = React.useState(null)
   const [coverModels, setCoverModels] = React.useState({})
   const [coverKeys, setCoverKeys] = React.useState({})
@@ -222,8 +231,21 @@ export function SettingsDialog({ onOpenPlugin }) {
     }
   }, [page, activePollProviderId, subWaiting])
 
-  const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
+  const { closing, requestClose: finishClose } = useDialogClose(() => setState({ dialog: null, settingsPage: null }))
   const { containerRef: navRef, hasThumb: navHasThumb, thumbProps: navThumb } = useSlidingIndicator(settings ? page : '', { selector: 'button[aria-current="page"]' })
+
+  // 从其他模块直达设置，或切到横向导航时，保持当前分类可见。
+  const hasSettings = Boolean(settings)
+  React.useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav || !hasSettings) return
+    const reveal = () => nav.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    reveal()
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(nav)
+    return () => observer.disconnect()
+  }, [page, hasSettings, navRef])
 
   const copyContact = async (id, text, message) => {
     const ok = await copyText(text, message)
@@ -241,7 +263,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     setImageHost(null)
     setR2({})
     setBrand({})
-    setUiSkin(null)
+    clearAppearancePreview()
     setCoverProvider(null)
     setCoverModels({})
     setCoverKeys({})
@@ -271,6 +293,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   const draft = React.useMemo(() => ({
     brand,
     uiSkin,
+    uiPalette,
     coverProvider,
     coverModels,
     coverKeys,
@@ -286,11 +309,18 @@ export function SettingsDialog({ onOpenPlugin }) {
     fixed,
     preflightWords,
     mp,
-  }), [brand, uiSkin, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, imageHost, r2, key, endpoint, fixed, preflightWords, mp])
+  }), [brand, uiSkin, uiPalette, coverProvider, coverModels, coverKeys, coverBaseUrls, compatDraft, portraitUrl, persona, cloudinary, imageHost, r2, key, endpoint, fixed, preflightWords, mp])
 
   const dirtyPages = React.useMemo(() => computeDirtyPages(settings, draft), [settings, draft])
   const dirtySet = React.useMemo(() => new Set(dirtyPages), [dirtyPages])
   const hasChanges = dirtyPages.length > 0
+  const close = React.useCallback(async () => {
+    if (busy || getState().confirmDialog) return
+    if (hasChanges && !await confirmAction('设置尚未保存。要放弃本次修改并关闭吗？', {
+      title: '放弃设置修改？', confirmText: '放弃修改', cancelText: '继续编辑', danger: true,
+    })) return
+    finishClose()
+  }, [busy, hasChanges, finishClose])
 
   const doSave = React.useCallback(async () => {
     if (!settings || busy) return
@@ -311,8 +341,8 @@ export function SettingsDialog({ onOpenPlugin }) {
     const ok = await saveSettings(buildSettingsPatch(settings, draft))
     if (!mountedRef.current) return
     setBusy(false)
-    if (ok) close()
-  }, [busy, close, draft, settings])
+    if (ok) finishClose()
+  }, [busy, finishClose, draft, settings])
 
   doSaveRef.current = doSave
 
@@ -335,7 +365,7 @@ export function SettingsDialog({ onOpenPlugin }) {
   // Escape 关闭、⌘S / Ctrl+S 保存与 Tab / Shift+Tab 焦点锁定
   React.useEffect(() => {
     const onKeyDown = event => {
-      if (event.isComposing || event.keyCode === 229) return
+      if (getState().confirmDialog || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
         if (document.querySelector('[data-ws-nested-modal="true"]')) return
         event.preventDefault()
@@ -390,12 +420,17 @@ export function SettingsDialog({ onOpenPlugin }) {
             <div className="ws-md-head-row">
               <div className="ws-md-heading">
                 <h2 className="ws-md-title">设置</h2>
-                <span className="ws-st-live"><span className="ws-md-dot is-muted" aria-hidden="true" /><span>正在读取配置…</span></span>
+                <span className="ws-st-live"><span className="ws-md-dot is-muted" aria-hidden="true" /><span>{settingsError ? '配置读取失败' : '正在读取配置…'}</span></span>
               </div>
               <button type="button" className="ws-icon-btn ws-md-close" aria-label="关闭" onClick={close}><DialogIcon name="close" /></button>
             </div>
           </header>
-          <div className="ws-st-body ws-st-skeleton" aria-busy="true">
+          {settingsError ? (
+            <div className="ws-center" role="alert">
+              <p className="ws-muted">{settingsError}</p>
+              <button type="button" className="ws-btn is-primary" onClick={() => void loadSettings()}>重新读取</button>
+            </div>
+          ) : <div className="ws-st-body ws-st-skeleton" aria-busy="true">
             <div className="ws-md-rail">
               <span className="ws-md-skel-bar is-short" />
               <span className="ws-md-skel-bar" />
@@ -409,9 +444,9 @@ export function SettingsDialog({ onOpenPlugin }) {
               <span className="ws-md-skel-row" />
               <span className="ws-md-skel-card" />
             </div>
-          </div>
+          </div>}
           <footer className="ws-md-foot ws-st-foot">
-            <span className="ws-st-foot-meta">正在读取本地设置…</span>
+            <span className="ws-st-foot-meta">{settingsError ? '本地设置未更改' : '正在读取本地设置…'}</span>
             <span className="ws-st-foot-acts">
               <button type="button" className="ws-btn" onClick={close}>关闭</button>
             </span>
@@ -437,6 +472,7 @@ export function SettingsDialog({ onOpenPlugin }) {
     ? { link: 'https://dash.cloudflare.com/?to=/:account/r2/overview', linkLabel: 'Cloudflare R2 控制台' }
     : { link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' }
   const pages = [
+    { id: 'appearance', group: '偏好设置', title: '工作台外观', icon: 'grid', description: '切换模块查看效果。仅改变工作台外观，不影响文章排版。' },
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '定制文章开头横幅与文末关注卡呈现的品牌标识。' },
     { id: 'persona', group: '账号与形象', title: 'IP 人物形象', icon: 'user', description: '设定封面出镜人物的参考照、性别、穿搭与外貌特征。', statusBadge: { tone: portraitConfigured ? 'ok' : 'muted', label: portraitConfigured ? '已设参考图' : '随机人物' } },
     {
@@ -453,9 +489,12 @@ export function SettingsDialog({ onOpenPlugin }) {
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
     { id: 'backup', group: '其他', title: '工作区备份与恢复', icon: 'upload', description: '把稿件、图库、风格与设置导出为 .zip，换机、重装或在 Chrome / DSH / Antigravity 之间迁移时一键恢复。' },
-    { id: 'about', group: '其他', title: '关于', icon: 'info', description: '公众号成稿台的版本信息、作者与反馈渠道。' },
+    { id: 'about', group: '其他', title: '关于', icon: 'info', description: '公众号成稿台的版本信息、作者交流与开源赞赏。' },
   ]
 
+  const previewSkin = uiSkin ?? settings.uiSkin ?? DEFAULT_UI_SKIN
+  const previewPalette = uiPalette ?? settings.uiPalette ?? DEFAULT_UI_PALETTE
+  const isDefaultAppearance = previewSkin === DEFAULT_UI_SKIN && previewPalette === DEFAULT_UI_PALETTE
   const selected = pages.find(item => item.id === page) ?? pages[0]
   const dirtyTitleSummary = dirtyPages.map(id => pages.find(p => p.id === id)?.title).filter(Boolean).join('、')
 
@@ -701,7 +740,11 @@ export function SettingsDialog({ onOpenPlugin }) {
             </div>
             <div className="ws-md-head-acts">
               {hasChanges ? (
-                <button type="button" className="ws-md-reset-btn" disabled={busy} onClick={resetDrafts}>
+                <button type="button" className="ws-md-reset-btn" disabled={busy} onClick={async () => {
+                  if (await confirmAction('要还原所有分类的未保存修改吗？', {
+                    title: '还原所有修改？', confirmText: '全部还原', cancelText: '继续编辑', danger: true,
+                  })) resetDrafts()
+                }}>
                   <DialogIcon name="undo" size={13} />
                   <span>还原修改</span>
                 </button>
@@ -754,6 +797,13 @@ export function SettingsDialog({ onOpenPlugin }) {
               <div className="ws-st-page-top">
                 <h3>{selected.title}</h3>
                 <div className="ws-st-page-meta">
+                  {page === 'appearance' && (
+                    <button type="button" className="ws-look-link" disabled={busy || isDefaultAppearance}
+                      title="恢复默认风格和配色"
+                      onClick={() => setState({ uiSkinPreview: DEFAULT_UI_SKIN, uiPalettePreview: DEFAULT_UI_PALETTE })}>
+                      <DialogIcon name="refresh" size={13} />恢复默认
+                    </button>
+                  )}
                   {selectedBadge ? (
                     <span className={`ws-st-pill is-${selectedBadgeTone}`} title={selectedBadge.label}>
                       <i className={`ws-md-dot ${selectedBadgeDot}`} aria-hidden="true" />
@@ -771,26 +821,14 @@ export function SettingsDialog({ onOpenPlugin }) {
               <p className="ws-st-page-desc">{selected.description}</p>
             </div>
 
+            {page === 'appearance' && (
+              <AppearancePane skin={previewSkin} palette={previewPalette} busy={busy}
+                onSkin={uiSkinPreview => setState({ uiSkinPreview })}
+                onPalette={uiPalettePreview => setState({ uiPalettePreview })} />
+            )}
+
             {/* 1. 公众号品牌 */}
             <fieldset className="ws-st-pane" hidden={page !== 'brand'}>
-              <fieldset className="ws-st-section ws-st-appearance" disabled={busy}>
-                <legend>界面风格</legend>
-                <div className="ws-st-skin-options">
-                  {UI_SKINS.map(skin => (
-                    <label key={skin}>
-                      <input
-                        type="radio"
-                        name="ui-skin"
-                        value={skin}
-                        checked={(uiSkin ?? settings.uiSkin) === skin}
-                        onChange={() => setUiSkin(skin)}
-                      />
-                      <span>{skin === 'editorial' ? '刊物' : '简约'}</span>
-                    </label>
-                  ))}
-                </div>
-                <p className="ws-st-note">随时可切回</p>
-              </fieldset>
               <div className="ws-st-section">
                 <label className="ws-st-field">
                   <span className="ws-st-label">
@@ -1849,7 +1887,7 @@ export function SettingsDialog({ onOpenPlugin }) {
                       href="https://github.com/lqshow/dsh-wechat-studio/releases/latest"
                       target="_blank"
                       rel="noreferrer"
-                      onClick={event => { if (onOpenPlugin?.()) { event.preventDefault(); close() } }}
+                      onClick={event => { if (!hasChanges && onOpenPlugin?.()) { event.preventDefault(); finishClose() } }}
                     >
                       <span>前往更新</span>
                       <DialogIcon name="arrowUpRight" size={12} />
@@ -1897,6 +1935,12 @@ export function SettingsDialog({ onOpenPlugin }) {
                   </a>
                 </div>
               </div>
+
+              <div className="ws-st-divider" />
+
+              <div className="ws-st-section">
+                <SponsorCard />
+              </div>
             </div>
           </div>
         </div>
@@ -1905,7 +1949,7 @@ export function SettingsDialog({ onOpenPlugin }) {
         <footer className="ws-md-foot ws-st-foot">
           <div className="ws-st-foot-left">
             {hasChanges ? (
-              <span className="ws-st-foot-dirty">
+              <span className="ws-st-foot-dirty" title={dirtyTitleSummary}>
                 <i className="ws-md-dot is-pinned" aria-hidden="true" />
                 <span>已修改：{dirtyTitleSummary}</span>
               </span>

@@ -206,10 +206,13 @@ export function readElementInspectorState(rootEl, targetId) {
   const cs = typeof window !== 'undefined' && window.getComputedStyle ? window.getComputedStyle(el) : {}
   const inline = el.style || {}
 
-  const rawWidth = inline.width || ''
-  const widthMode = rawWidth === '100%' ? 'fill' : rawWidth === 'fit-content' || rawWidth === 'auto' || !rawWidth ? 'hug' : 'fixed'
-  const rawHeight = inline.height || ''
-  const heightMode = rawHeight === '100%' ? 'fill' : rawHeight === 'fit-content' || rawHeight === 'auto' || !rawHeight ? 'hug' : 'fixed'
+  const sizeMode = value => {
+    if (!value || value === 'auto') return 'auto'
+    if (value === '100%') return 'fill'
+    return value === 'fit-content' ? 'hug' : 'fixed'
+  }
+  const widthMode = sizeMode(inline.width)
+  const heightMode = sizeMode(inline.height)
 
   const imgEl = (kind === 'image' ? el : el.querySelector?.('img')) || rootEl.querySelector?.('img')
   const imageSrc = imgEl ? normalizeApiUrl(imgEl.getAttribute('src') || '') : ''
@@ -280,6 +283,12 @@ export function applyElementMutation(rootEl, targetId, mutation) {
     el.textContent = String(mutation.value ?? '')
   } else if (mutation.type === 'style' && mutation.styles) {
     for (const [k, v] of Object.entries(mutation.styles)) {
+      const cssKey = k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())
+      if (/^(font-family|font-weight|font-size|line-height|width|height|max-width|max-height|max-inline-size|gap|row-gap|justify-content)$/.test(cssKey)) {
+        const marker = 'data-xhs-manual-' + cssKey
+        if (v === '' || v == null || v === 'auto') el.removeAttribute(marker)
+        else el.setAttribute(marker, '1')
+      }
       if (v === '' || v == null) {
         el.style.removeProperty(k.replace(/[A-Z]/g, m => `-${m.toLowerCase()}`))
       } else {
@@ -288,11 +297,17 @@ export function applyElementMutation(rootEl, targetId, mutation) {
     }
   } else if (mutation.type === 'size-mode') {
     const prop = mutation.axis === 'height' ? 'height' : 'width'
+    if (mutation.mode === 'auto') {
+      el.removeAttribute('data-xhs-manual-' + prop)
+      el.style.removeProperty(prop)
+    } else {
+      el.setAttribute('data-xhs-manual-' + prop, '1')
+    }
     if (mutation.mode === 'fill') {
       el.style[prop] = '100%'
     } else if (mutation.mode === 'hug') {
       el.style[prop] = 'fit-content'
-    } else if (mutation.value) {
+    } else if (mutation.mode !== 'auto' && mutation.value) {
       el.style[prop] = mutation.value
     }
   } else if (mutation.type === 'set-image') {

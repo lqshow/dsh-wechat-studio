@@ -250,3 +250,25 @@ export function buildDraftHome(articles = [], { currentId = null, tab = 'active'
     archived,
   }
 }
+
+/** 保持原有排期排序，按处理方式分段，避免在每一行重复过点警告。 */
+export function shelfSections(groups) {
+  return groups.flatMap(group => {
+    if (group.id !== 'scheduled') return [group]
+    return [
+      { id: 'scheduled', label: '已排期', rows: group.rows.slice(0, group.upcomingCount), draftCount: group.upcomingCount },
+      { id: 'overdue', label: '过点待确认', rows: group.rows.slice(group.upcomingCount), draftCount: group.overdueCount },
+    ].filter(section => section.draftCount)
+  })
+}
+
+export function shelfStep(draft) {
+  const plan = resolveHeroPlan(draft)
+  const next = plan.steps.find(step => step.state === 'next')
+  const review = draft.review > 0
+  const labels = { body: '待写正文', title: '待定标题', quality: '待质检', cover: '待配封面', banner: '待配横幅' }
+  const label = review ? `标红 ${draft.review} 段` : next ? labels[next.id] : '已就绪'
+  const target = review ? plan.steps.find(step => step.id === 'quality').target : plan.primary.target
+  const hint = review ? '查看质检' : plan.primary.label.replace(/\s*→$/, '')
+  return { label, target, hint, steps: plan.steps, done: plan.doneCount }
+}

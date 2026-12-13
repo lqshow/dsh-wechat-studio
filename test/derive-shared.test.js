@@ -12,6 +12,7 @@ import {
   computeDomTopologySignature,
   enforceXhsDarkSurfaceContrast,
   findHardcodedBrandColors,
+  measureXhsPromptPaste,
   normalizeThread,
   normalizeXhs,
   normalizeXhsReferencePlan,
@@ -20,10 +21,12 @@ import {
   parseXhsDeckMarkup,
   sanitizeXhsCardHtml,
   sanitizeXhsCss,
+  sanitizeXhsPrompt,
   selectXhsReferenceImages,
   sourceOverlap,
   threadClipboardText,
   unsupportedFacts,
+  validateXhsPrompt,
   weightedLength,
   xhsClipboardText,
 } from '../src/derive-shared.js'
@@ -627,4 +630,138 @@ body { display: none; }
 
 test('卡片组件直接子元素的字号规则在清洗后仍然生效', () => {
   assert.match(sanitizeXhsCss('.panel > p { font-size: 30px }'), /\.xhs-artboard \.panel > p \{ font-size:30px;/)
+})
+
+test('数字核对忽略实际页码，保留日期、比例和其他数字', () => {
+  const cards = Array.from({ length:5 }, (_, i) => ({
+    kind:i === 0 ? 'cover' : 'list', heading:'测试', lines:['图文排版','正文校对'],
+    html:`<span>卷首 · 0${i+1} / 05</span><p>测试</p>`,
+  }))
+  cards[1].html += '<p>活动日期 02/05</p>'
+  cards[2].html += '<span>04 / 12</span>'
+  cards[3].html += '<p>增长 127%</p>'
+  const { warnings } = normalizeXhs({
+    cards, title:'测试', tags:['排版','图文','测试'], body:'这是一段关于图文排版的真实记录，如何校对数字和正文。'.repeat(4),
+  }, { blockIds:[], sourceText:'测试图文排版正文校对' })
+  assert.deepEqual(warnings.filter(w => w.includes('原文没有的数字')), [
+    '第 2 页卡片出现原文没有的数字：02、05',
+    '第 3 页卡片出现原文没有的数字：04、12',
+    '第 4 页卡片出现原文没有的数字：127%',
+  ])
+})
+
+test('小红书自由模式提示词上限（6000 / 3000）、多行格式完整保留、绝不静默截断与超长粘贴检测', () => {
+  assert.equal(DERIVE_LIMITS.xhs.designPrompt, 6000)
+  assert.equal(DERIVE_LIMITS.xhs.cardPrompt, 3000)
+
+  const multilineArtDirection = [
+    '# 深紫双色网点 × 实验性视觉设计',
+    '',
+    '1. 主色：深紫 #241142，点缀霓虹洋红 #E13CFF',
+    '   - 严禁偏蓝或纯科技蓝',
+    '2. 纹理：高密度 Risograph 半调网点层叠',
+    '',
+    '结尾要求：' + '保留网点颗粒质感与留白张力。'.repeat(120),
+  ].join('\r\n')
+
+  const sanitized = sanitizeXhsPrompt(`\u0000${multilineArtDirection}\u0007`)
+  assert.ok(sanitized.includes('\n\n1. 主色：深紫 #241142'))
+  assert.ok(sanitized.includes('\n   - 严禁偏蓝或纯科技蓝\n'))
+  assert.ok(!sanitized.includes('\r'))
+  assert.ok(!/[\u0000-\u0008]/.test(sanitized))
+  assert.ok(charCount(sanitized) > 1000 && charCount(sanitized) <= 6000)
+
+  // validateXhsPrompt 完整保留多行内容，超限时明确报 400 而不静默截断
+  assert.equal(validateXhsPrompt(multilineArtDirection, { maxChars: DERIVE_LIMITS.xhs.designPrompt }), sanitized)
+  assert.equal(validateXhsPrompt('网'.repeat(6000), { maxChars: DERIVE_LIMITS.xhs.designPrompt }).length, 6000)
+  assert.throws(
+    () => validateXhsPrompt('网'.repeat(6001), { maxChars: DERIVE_LIMITS.xhs.designPrompt, label: '整套设计提示词' }),
+    err => err.status === 400 && err.code === 'prompt_too_long' && err.message.includes('6000') && err.message.includes('未自动截断'),
+  )
+  assert.equal(validateXhsPrompt('改'.repeat(3000), { maxChars: DERIVE_LIMITS.xhs.cardPrompt, label: '单页重绘提示词' }).length, 3000)
+  assert.throws(
+    () => validateXhsPrompt('改'.repeat(3001), { maxChars: DERIVE_LIMITS.xhs.cardPrompt, label: '单页重绘提示词' }),
+    err => err.status === 400 && err.code === 'prompt_too_long' && err.message.includes('3000') && err.message.includes('多出 1 字'),
+  )
+
+  // normalizeXhs（草稿保存/校验）完整保留超 400 字的多行 designPrompt，超过 6000 字时报错而非截断
+  const cards = Array.from({ length: 5 }, (_, i) => ({
+    kind: i === 0 ? 'cover' : i === 4 ? 'end' : 'list',
+    heading: `卡片${i + 1}`,
+    lines: ['图文排版要点', '保持留白节奏'],
+  }))
+  const basePayload = {
+    title: '实验性视觉笔记',
+    body: '这是一段超过一百字的小红书正文内容，用于校验自由模式多行设计提示词在草稿保存时不会丢失换行也不会被截断。'.repeat(3),
+    tags: ['视觉设计', '网点排版', '小红书'],
+    cards,
+  }
+  const saved = normalizeXhs({ ...basePayload, designPrompt: multilineArtDirection }, { blockIds: [], sourceText: '', status: 400 })
+  assert.equal(saved.designPrompt, sanitized)
+  assert.ok(saved.designPrompt.includes('\n\n1. 主色：深紫 #241142'))
+  assert.throws(
+    () => normalizeXhs({ ...basePayload, designPrompt: '紫'.repeat(6005) }, { blockIds: [], sourceText: '', status: 400 }),
+    err => err.status === 400 && err.message.includes('6000') && err.message.includes('多出 5 字'),
+  )
+
+  // measureXhsPromptPaste 精确计算插入/选区替换/CRLF 粘贴后的字数与超限状态
+  const pasteOver = measureXhsPromptPaste({
+    currentValue: '已有内容\n',
+    pastedText: '设'.repeat(5998) + '\r\n尾行',
+    selectionStart: 5,
+    selectionEnd: 5,
+    limit: DERIVE_LIMITS.xhs.designPrompt,
+  })
+  assert.equal(pasteOver.exceeded, true)
+  assert.equal(pasteOver.count, 6006)
+  assert.equal(pasteOver.over, 6)
+
+  const pasteReplaceOk = measureXhsPromptPaste({
+    currentValue: '旧'.repeat(5000),
+    pastedText: '新'.repeat(2800),
+    selectionStart: 0,
+    selectionEnd: 5000,
+    limit: DERIVE_LIMITS.xhs.cardPrompt,
+  })
+  assert.equal(pasteReplaceOk.exceeded, false)
+  assert.equal(pasteReplaceOk.count, 2800)
+  assert.equal(pasteReplaceOk.over, 0)
+})
+
+test('sanitizeXhsCardHtml 保留安全的 SVG pattern / clipPath / mask / gradient 定义并阻断外链引用', () => {
+  const safeSvg = `
+    <div style="background:var(--xhs-bg)">
+      <svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <pattern id="riso-dots" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+            <circle cx="5" cy="5" r="3" fill="var(--xhs-accent)" fill-opacity="0.85" />
+          </pattern>
+          <clipPath id="hero-clip" clipPathUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="320" height="320" rx="16" />
+          </clipPath>
+          <linearGradient id="riso-grad" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#4324A8" stop-opacity="0.9" />
+            <stop offset="100%" stop-color="#C5B8F2" stop-opacity="0.2" />
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="400" height="400" fill="url(#riso-dots)" clip-path="url(#hero-clip)" />
+        <use href="#riso-dots" x="10" y="10" />
+        <use href="https://evil.example/a.svg#x" />
+        <rect fill="url(https://evil.example/bg.png)" clip-path="url(javascript:alert(1))" style="clip-path:url(#hero-clip);background:url(https://evil.example/x.png)" />
+      </svg>
+      <h1>双色网点海报</h1>
+    </div>
+  `
+  const cleaned = sanitizeXhsCardHtml(safeSvg)
+  assert.ok(cleaned.includes('<defs>'))
+  assert.ok(cleaned.includes('<pattern id="riso-dots" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">'))
+  assert.ok(cleaned.includes('<clipPath id="hero-clip" clipPathUnits="userSpaceOnUse">'))
+  assert.ok(cleaned.includes('<linearGradient id="riso-grad" gradientUnits="userSpaceOnUse">'))
+  assert.ok(cleaned.includes('<stop offset="0%" stop-color="#4324A8" stop-opacity="0.9" />'))
+  assert.ok(cleaned.includes('fill="url(#riso-dots)"'))
+  assert.ok(cleaned.includes('clip-path="url(#hero-clip)"'))
+  assert.ok(cleaned.includes('<use href="#riso-dots" x="10" y="10" />'))
+  assert.ok(cleaned.includes('style="clip-path:url(#hero-clip)"'))
+  assert.ok(!cleaned.includes('evil.example'))
+  assert.ok(!cleaned.includes('javascript:'))
 })

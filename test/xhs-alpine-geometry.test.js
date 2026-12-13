@@ -1,3 +1,4 @@
+import { BALANCE_SCRIPT_SRC as BALANCE_SRC } from '../src/xhs-balance-script.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -22,8 +23,6 @@ const CHROME_CANDIDATES = [
   '/usr/bin/chromium-browser',
 ]
 const CHROME_BIN = CHROME_CANDIDATES.find(p => fs.existsSync(p)) || null
-const BALANCE_SRC = fs.readFileSync(new URL('../client/xhs-card-balance.js', import.meta.url), 'utf8')
-  .replace(/\bexport\s+function\s+balanceXhsArtboard/, 'function balanceXhsArtboard')
 
 test('alpine 受控模板与渲染器几何校验（8 种卡型 × 3 套主题 × 长短内容 + 真实回退恢复）', { skip: !CHROME_BIN }, () => {
   const kinds = ['cover', 'list', 'steps', 'metrics', 'quote', 'grid', 'end', 'compare']
@@ -45,7 +44,10 @@ test('alpine 受控模板与渲染器几何校验（8 种卡型 × 3 套主题 �
           ? '我把六十八万字西游记丢进知识库跑完实测'
           : '瑞士山岳实测复盘',
         accent: '20 → 14 秒',
-        lines: [
+        lines: kind === 'end' && themeId === 'tech' ? [
+          '不是一句满分，方向得人盯', '音视频理解没实测，不瞎夸',
+          '老工具趁这几天翻新一把', '插件填 dsh-wechat-studio 即装',
+        ] : [
           '第一站：深度预编译整本百回原著，抽出 3,442 个实体节点',
           '第二站：还没提问先自动抓出四处跨章节吃书冲突并挂证据链',
           '第三站：挂上 MCP 外脑，任何 Agent 都能直接对账复用',
@@ -108,7 +110,13 @@ window.addEventListener('load', () => {
     }
     const cs = getComputedStyle(ab);
     const t2 = ab.querySelector('.p1-title .t2');
+    const last = ab.querySelector('.p7-item:last-child .p7-txt')
+    const foot = ab.querySelector('.p7-foot')
+    const landscape = ab.querySelector('.p7-mountain svg')
     res.push({
+      endTextSize: last && parseFloat(getComputedStyle(last).fontSize),
+      endListGap: last && foot && foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
+      landscapeHeight: landscape && landscape.getBoundingClientRect().height,
       id: sec.dataset.id,
       report,
       fallbackReport,
@@ -143,6 +151,11 @@ window.addEventListener('load', () => {
         assert.ok(row.report.metrics.endMountainGap >= 0, `${row.id} 尾页 CTA 应严格位于山体上方，实际 gap=${row.report.metrics.endMountainGap}`)
       }
     }
+
+    const four = controlled.find(r => r.id === 'tech:end')
+    assert.ok(four.endTextSize >= 36)
+    assert.ok(four.endListGap >= 0 && four.endListGap <= 100, '清单与页脚间距应在 100px 以内')
+    assert.ok(four.landscapeHeight >= 469, '山景应按整页宽度等比渲染')
 
     // 2. Adaptive cover title: long heading uses smaller font than short heading
     const shortCover = controlled.find(r => r.id === 'tech:cover')

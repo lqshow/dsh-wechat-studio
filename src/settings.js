@@ -8,7 +8,7 @@ import { STYLES, THEMES } from './layout.js'
 import { MODEL_SLOT_IDS, normalizeModelSlots } from './model-slots.js'
 import { cleanFixedLines, cleanPreflightWords, DEFAULT_BRAND, DEFAULT_FIXED_LINES } from './settings-shared.js'
 import { withFileLock } from './store.js'
-import { UI_SKINS, normalizeUiSkin } from './ui-skin-shared.js'
+import { UI_PALETTES, UI_SKINS, normalizeUiPalette, normalizeUiSkin } from './ui-skin-shared.js'
 // 设置：存在 <DSH_HOME>/wechat-studio/settings.json（权限 600）。
 // 朱雀 API Key 只留在本机，接口从不把明文返回给页面，只说「有没有」和末四位。
 import { mkdir, readFile } from 'node:fs/promises'
@@ -162,6 +162,7 @@ function normalizeSettings(raw) {
     style: STYLES.includes(saved.style) ? saved.style : null,
     theme: THEMES.includes(saved.theme) ? saved.theme : null,
     uiSkin: normalizeUiSkin(saved.uiSkin),
+    uiPalette: normalizeUiPalette(saved.uiPalette),
     // 旧版保存设置时也会写入默认品牌名，无法据此推断用户曾主动配置。
     brandAuthorCustom: Boolean(savedAuthor) && (typeof saved.brandAuthorCustom === 'boolean'
       ? saved.brandAuthorCustom
@@ -276,6 +277,12 @@ export async function updateSettings(root, body) {
         throw Object.assign(new Error('不支持的界面风格。'), { status: 400 })
       }
       next.uiSkin = body.uiSkin
+    }
+    if (body.uiPalette !== undefined) {
+      if (!UI_PALETTES.includes(body.uiPalette)) {
+        throw Object.assign(new Error('不支持的界面配色。'), { status: 400 })
+      }
+      next.uiPalette = body.uiPalette
     }
     if (body.style !== undefined) {
       if (body.style === null || body.style === '') next.style = null
@@ -501,6 +508,7 @@ export function publicSettings(settings, chatgptSub = null) {
     style: settings.style ?? null,
     theme: settings.theme ?? null,
     uiSkin: settings.uiSkin,
+    uiPalette: settings.uiPalette,
     fixedLines: settings.fixedLines,
     preflightWords: settings.preflightWords ?? [],
     brand: settings.brand,

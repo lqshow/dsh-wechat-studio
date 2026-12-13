@@ -3,7 +3,7 @@
 // AppSecret 只存在本机 settings.json（600 权限），接口从不回传明文。
 import { deflateSync } from 'node:zlib'
 import { isIP } from 'node:net'
-import { computeWechatCrop1x1, coverSquareFocusOf, deriveDigest, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
+import { computeWechatCrop1x1, coverSquareFocusOf, deriveDigest, deriveDraftTitle, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
 import { imageDimensions } from './image-meta.js'
 import { detectImageFormat } from './cloudinary.js'
 
@@ -18,6 +18,69 @@ const MAX_CONTENT_IMAGE_BYTES = 1_000_000
 const MAX_FETCH_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_CONTENT_IMAGES = 50
 const MAX_REDIRECTS = 3
+// 2 路并发既能提速约 2 倍，又避免高并发打满代理/微信图床连接导致瞬断
+const DEFAULT_IMAGE_CONCURRENCY = 2
+const DEFAULT_IMAGE_RETRIES = 3
+const DEFAULT_RETRY_DELAY_MS = 650
+const WORKER_STAGGER_MS = 180
+const RETRYABLE_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504])
+const PRE_SEND_CONNECT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'])
+const FETCH_IMAGE_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+function safeEmit(onProgress, event) {
+  if (typeof onProgress !== 'function') return
+  try {
+    onProgress(event)
+  } catch {
+    // 进度回调异常不影响实际推送流程
+  }
+}
+
+function yieldToEventLoop() {
+  return new Promise(resolve => setTimeout(resolve, 0))
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
+}
+
+function networkCauseCode(err) {
+  return String(err?.cause?.code ?? err?.code ?? '').trim()
+}
+
+/** 把 Node fetch 的裸「fetch failed」等网络异常解包成人类可读的原因。 */
+export function describeNetworkError(err) {
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return '请求超时'
+  const code = networkCauseCode(err)
+  if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT' || code === 'ETIMEDOUT') {
+    return '连接超时'
+  }
+  if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET' || code === 'EPIPE') return '网络连接被重置'
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '域名解析失败'
+  if (code === 'ECONNREFUSED') return '连接被拒绝'
+  if (code.startsWith('ERR_TLS_') || code.startsWith('CERT_')) return `TLS 握手失败（${code}）`
+  const causeMsg = String(err?.cause?.message ?? '').trim()
+  const rawMsg = String(err?.message ?? '').trim()
+  if (code) return `网络异常（${code}）`
+  if (causeMsg && causeMsg !== rawMsg) return causeMsg
+  if (!rawMsg || rawMsg === 'fetch failed') return '网络请求中断'
+  return rawMsg
+}
+
+async function withTransientRetry(fn, { retries = DEFAULT_IMAGE_RETRIES, retryDelayMs = DEFAULT_RETRY_DELAY_MS, canRetry = err => Boolean(err?.retryable) } = {}) {
+  const maxAttempts = Math.max(1, 1 + Math.max(0, Math.floor(Number(retries) || 0)))
+  let lastErr = null
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn(attempt, maxAttempts)
+    } catch (err) {
+      lastErr = err
+      if (attempt >= maxAttempts || !canRetry(err)) throw err
+      await sleep(retryDelayMs * attempt)
+    }
+  }
+  throw lastErr
+}
 
 /** 把微信返回的错误翻成给用户看的话。40164 是 IP 不在白名单，要把 IP 报出来让用户去加。 */
 export function friendlyWechatError(errcode, errmsg) {
@@ -39,6 +102,7 @@ function wechatFailure(data) {
   const err = new Error(friendlyWechatError(data.errcode, data.errmsg))
   err.errcode = data.errcode
   err.status = 502
+  if (data.errcode === -1) err.retryable = true
   return err
 }
 
@@ -47,13 +111,21 @@ async function callWechat(path, options = {}, fetchImpl = fetch) {
   try {
     res = await fetchImpl(`${API}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS), ...options })
   } catch (err) {
-    throw Object.assign(new Error(`连不上微信接口：${err.name === 'TimeoutError' ? '请求超时' : err.message}`), { status: 502 })
+    const code = networkCauseCode(err)
+    throw Object.assign(new Error(`连不上微信接口：${describeNetworkError(err)}`), {
+      status: 502,
+      retryable: true,
+      preSendConnectError: PRE_SEND_CONNECT_CODES.has(code),
+    })
   }
   let data
   try {
     data = await res.json()
   } catch {
-    throw Object.assign(new Error(`微信接口返回了看不懂的内容（${res.status}）`), { status: 502 })
+    throw Object.assign(new Error(`微信接口返回了看不懂的内容（${res.status}）`), {
+      status: 502,
+      retryable: RETRYABLE_HTTP_STATUSES.has(res.status),
+    })
   }
   if (data.errcode && data.errcode !== 0) throw wechatFailure(data)
   return data
@@ -122,17 +194,56 @@ async function shrinkToJpeg(buffer) {
   throw new Error('图片压缩后仍超过 1 MB')
 }
 
-/** 按图片实际字节决定怎么传：JPG/PNG 走 uploadimg（超 1MB 先压缩），GIF 走永久素材，其它格式不收。 */
-async function uploadAnyContentImage(token, buffer, fetchImpl) {
+/** 按图片实际字节预处理：识别格式、超 1MB 的 JPG/PNG 先压缩，便于上传瞬断时复用压缩结果而不重复下载/压图。 */
+async function prepareContentImage(buffer, onImageProgress) {
   const format = detectImageFormat(buffer)
+  const originalBytes = buffer.length
   if (format?.ext === 'gif') {
-    const data = await uploadImage(token, '/cgi-bin/material/add_material', buffer, 'img.gif', 'image/gif', fetchImpl, 'type=image')
+    return {
+      uploadKind: 'gif',
+      payload: buffer,
+      mime: 'image/gif',
+      format: 'gif',
+      originalBytes,
+      finalBytes: originalBytes,
+      compressed: false,
+    }
+  }
+  if (format?.ext !== 'png' && format?.ext !== 'jpg') {
+    throw new Error('微信正文图片只支持 JPG/PNG/GIF，WebP 等格式请换图')
+  }
+  if (originalBytes > MAX_CONTENT_IMAGE_BYTES) {
+    onImageProgress?.({ status: 'compressing', format: format.ext, originalBytes })
+    await yieldToEventLoop()
+    const compressed = await shrinkToJpeg(buffer)
+    return {
+      uploadKind: 'img',
+      payload: compressed,
+      mime: 'image/jpeg',
+      format: 'jpg',
+      originalBytes,
+      finalBytes: compressed.length,
+      compressed: true,
+    }
+  }
+  return {
+    uploadKind: 'img',
+    payload: buffer,
+    mime: format.mimeType,
+    format: format.ext,
+    originalBytes,
+    finalBytes: originalBytes,
+    compressed: false,
+  }
+}
+
+async function sendPreparedContentImage(token, prepared, fetchImpl) {
+  if (prepared.uploadKind === 'gif') {
+    const data = await uploadImage(token, '/cgi-bin/material/add_material', prepared.payload, 'img.gif', 'image/gif', fetchImpl, 'type=image')
     if (!data.url) throw new Error('微信没有返回 GIF 地址')
     return data.url
   }
-  if (format?.ext !== 'png' && format?.ext !== 'jpg') throw new Error('微信正文图片只支持 JPG/PNG/GIF，WebP 等格式请换图')
-  if (buffer.length > MAX_CONTENT_IMAGE_BYTES) return uploadContentImage(token, await shrinkToJpeg(buffer), 'image/jpeg', fetchImpl)
-  return uploadContentImage(token, buffer, format.mimeType, fetchImpl)
+  return uploadContentImage(token, prepared.payload, prepared.mime, fetchImpl)
 }
 
 function isPrivateAddress(host) {
@@ -174,16 +285,21 @@ function assertPublicHttpUrl(url) {
   return parsed
 }
 
-async function fetchRemoteImage(url, fetchImpl) {
+async function fetchRemoteImage(url, fetchImpl, { freshSocket = false } = {}) {
   // 手动跟进重定向，每一跳都重新做公网校验，防止 302 绕到内网
   let target = url
   let res
+  const headers = {
+    accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    'user-agent': FETCH_IMAGE_UA,
+    ...(freshSocket ? { connection: 'close' } : {}),
+  }
   for (let redirects = 0; ; redirects++) {
     assertPublicHttpUrl(target)
     try {
-      res = await fetchImpl(target, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'manual' })
+      res = await fetchImpl(target, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'manual', headers })
     } catch (err) {
-      throw new Error(err.name === 'TimeoutError' ? '下载图片超时' : err.message)
+      throw Object.assign(new Error(`下载图片失败（${describeNetworkError(err)}）`), { retryable: true })
     }
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       if (redirects >= MAX_REDIRECTS) throw new Error('图片下载重定向次数太多')
@@ -194,10 +310,31 @@ async function fetchRemoteImage(url, fetchImpl) {
     }
     break
   }
-  if (!res.ok) throw new Error(`下载图片失败（${res.status}）`)
-  const buffer = Buffer.from(await res.arrayBuffer())
+  if (!res.ok) {
+    throw Object.assign(new Error(`下载图片失败（${res.status}）`), {
+      retryable: RETRYABLE_HTTP_STATUSES.has(res.status),
+    })
+  }
+  let buffer
+  try {
+    buffer = Buffer.from(await res.arrayBuffer())
+  } catch (err) {
+    throw Object.assign(new Error(`读取图片数据中断（${describeNetworkError(err)}）`), { retryable: true })
+  }
   if (buffer.length > MAX_FETCH_IMAGE_BYTES) throw new Error('图片超过 10 MB，无法转存')
   return buffer
+}
+
+/** 判断 URL 是否已经是微信公众号官方图床域名（兼容历史 mmbiz.qpic.cn 与新版 mmecoa.qpic.cn 等 *.qpic.cn / *.qlogo.cn）。 */
+export function isWechatImageUrl(url) {
+  try {
+    const parsed = new URL(String(url ?? '').trim())
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase()
+    return host === 'qpic.cn' || host.endsWith('.qpic.cn') || host === 'qlogo.cn' || host.endsWith('.qlogo.cn')
+  } catch {
+    return false
+  }
 }
 
 /** 从排版 HTML 里挑出要转存的图：http(s) 地址、不是公众号自己的图、不是 data: 内联图。 */
@@ -205,28 +342,171 @@ export function contentImageUrls(html) {
   const urls = new Set()
   for (const match of String(html).matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
     const url = match[1].trim()
-    if (/^https?:\/\//.test(url) && !url.includes('mmbiz.qpic.cn') && !urls.has(url) && urls.size < MAX_CONTENT_IMAGES) urls.add(url)
+    if (/^https?:\/\//.test(url) && !isWechatImageUrl(url) && !urls.has(url) && urls.size < MAX_CONTENT_IMAGES) urls.add(url)
   }
   return [...urls]
 }
 
-/** 正文里不是公众号域名的图都换成 uploadimg 返回的地址；换不动的保持原样并汇报。 */
-export async function rewriteContentImages(html, { token, fetchImpl = fetch } = {}) {
+/** 正文里不是公众号域名的图都换成 uploadimg 返回的地址；换不动的保持原样并汇报。支持已传缓存复用、本地原图直读、有限并发与瞬断自动重试。 */
+export async function rewriteContentImages(html, {
+  token,
+  fetchImpl = fetch,
+  concurrency = DEFAULT_IMAGE_CONCURRENCY,
+  retries = DEFAULT_IMAGE_RETRIES,
+  retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+  uploadedCache = null,
+  resolveLocalImage = null,
+  onProgress,
+} = {}) {
   const urls = contentImageUrls(html)
+  safeEmit(onProgress, { type: 'images:init', total: urls.length, urls })
   if (!urls.length) return { content: html, warnings: [] }
-  const map = new Map()
-  const warnings = []
-  for (const url of urls) {
-    try {
+  safeEmit(onProgress, { type: 'stage', stage: 'images', total: urls.length })
+
+  const results = new Array(urls.length)
+  const limit = Math.max(1, Math.min(urls.length, Number.isFinite(Number(concurrency)) ? Math.floor(Number(concurrency)) : DEFAULT_IMAGE_CONCURRENCY))
+  const maxAttempts = Math.max(1, 1 + Math.max(0, Math.floor(Number(retries) || 0)))
+  const baseDelay = Math.max(0, Number.isFinite(Number(retryDelayMs)) ? Number(retryDelayMs) : DEFAULT_RETRY_DELAY_MS)
+  let cursor = 0
+
+  const worker = async workerIndex => {
+    // 错峰启动第二个 worker，避免冷建连瞬间同时冲击同一 CDN 边缘节点触发 RST
+    if (workerIndex > 0 && baseDelay > 0) {
+      await sleep(Math.min(WORKER_STAGGER_MS * workerIndex, baseDelay))
+    }
+    while (cursor < urls.length) {
+      const index = cursor++
+      const url = urls[index]
       // src 是 HTML 转义过的，下载前还原 &amp;
-      const buffer = await fetchRemoteImage(url.replace(/&amp;/g, '&'), fetchImpl)
-      map.set(url, await uploadAnyContentImage(token, buffer, fetchImpl))
-    } catch (err) {
-      warnings.push(`有一张图没能转存（${err.message}），推送的草稿里它还是原来的地址。`)
+      const decodedUrl = url.replace(/&amp;/g, '&')
+
+      // 优先命中同公众号已上传的永久微信图床缓存（兼容 mmbiz.qpic.cn / mmecoa.qpic.cn）：补传或再次推送时 0ms 直接复用
+      const cached = uploadedCache?.get?.(decodedUrl) ?? null
+      if (cached?.url && isWechatImageUrl(cached.url)) {
+        results[index] = { ok: true, from: url, to: cached.url }
+        safeEmit(onProgress, {
+          type: 'image',
+          index,
+          url,
+          status: 'done',
+          cached: true,
+          attempt: 1,
+          maxAttempts,
+          retried: false,
+          format: cached.format ?? null,
+          originalBytes: cached.originalBytes ?? null,
+          finalBytes: cached.finalBytes ?? null,
+          compressed: Boolean(cached.compressed),
+        })
+        continue
+      }
+
+      let prepared = null
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          if (!prepared) {
+            safeEmit(onProgress, { type: 'image', index, url, status: 'fetching', attempt, maxAttempts })
+            let rawBuffer = null
+            if (typeof resolveLocalImage === 'function') {
+              try {
+                rawBuffer = await resolveLocalImage(decodedUrl)
+              } catch {
+                rawBuffer = null
+              }
+            }
+            if (!Buffer.isBuffer(rawBuffer) || !rawBuffer.length) {
+              rawBuffer = await fetchRemoteImage(decodedUrl, fetchImpl, { freshSocket: attempt > 1 })
+            }
+            prepared = await prepareContentImage(rawBuffer, patch => {
+              safeEmit(onProgress, { type: 'image', index, url, attempt, maxAttempts, ...patch })
+            })
+          }
+          safeEmit(onProgress, {
+            type: 'image',
+            index,
+            url,
+            status: 'uploading',
+            attempt,
+            maxAttempts,
+            format: prepared.format,
+            originalBytes: prepared.originalBytes,
+            finalBytes: prepared.finalBytes,
+            compressed: prepared.compressed,
+          })
+          const uploadedUrl = await sendPreparedContentImage(token, prepared, fetchImpl)
+          results[index] = { ok: true, from: url, to: uploadedUrl }
+          try {
+            uploadedCache?.set?.(decodedUrl, {
+              url: uploadedUrl,
+              format: prepared.format,
+              originalBytes: prepared.originalBytes,
+              finalBytes: prepared.finalBytes,
+              compressed: prepared.compressed,
+            })
+          } catch {
+            // 缓存写入异常不影响推送结果
+          }
+          safeEmit(onProgress, {
+            type: 'image',
+            index,
+            url,
+            status: 'done',
+            cached: false,
+            attempt,
+            maxAttempts,
+            retried: attempt > 1,
+            format: prepared.format,
+            originalBytes: prepared.originalBytes,
+            finalBytes: prepared.finalBytes,
+            compressed: prepared.compressed,
+          })
+          break
+        } catch (err) {
+          if (attempt < maxAttempts && err?.retryable) {
+            safeEmit(onProgress, {
+              type: 'image',
+              index,
+              url,
+              status: 'retrying',
+              attempt: attempt + 1,
+              maxAttempts,
+              error: err.message,
+            })
+            const jitter = baseDelay > 0 ? Math.round(Math.random() * Math.min(250, baseDelay * 0.3)) : 0
+            await sleep(baseDelay * attempt + jitter)
+            continue
+          }
+          const retryNote = attempt > 1 ? `，已自动重试 ${attempt - 1} 次` : ''
+          const finalError = `${err.message}${retryNote}`
+          results[index] = {
+            ok: false,
+            warning: `第 ${index + 1} 张图没能转存（${finalError}），推送的草稿里它还是原来的地址。`,
+          }
+          safeEmit(onProgress, {
+            type: 'image',
+            index,
+            url,
+            status: 'failed',
+            attempt,
+            maxAttempts,
+            error: finalError,
+          })
+          break
+        }
+      }
     }
   }
+
+  await Promise.all(Array.from({ length: limit }, (_, idx) => worker(idx)))
+
   let content = html
-  for (const [from, to] of map) content = content.split(from).join(to)
+  const warnings = []
+  for (const item of results) {
+    if (!item) continue
+    if (item.ok) content = content.split(item.from).join(item.to)
+    else warnings.push(item.warning)
+  }
   return { content, warnings }
 }
 
@@ -290,59 +570,133 @@ export function placeholderPng(width = 900, height = 383, [r, g, b] = [37, 42, 3
 
 
 /**
- * 把排版好的 HTML 推到公众号草稿箱。
- * @param {{article: object, html: string, settings: object, cover?: {buffer: Buffer, format: string} | null, fetchImpl?: Function}} input
+ * 把排版好的 HTML 推到公众号草稿箱。支持传入 existingMediaId 原地更新已有草稿（若草稿已被删则自动降级新建）。
+ * @param {{article: object, html: string, settings: object, cover?: {buffer: Buffer, format: string} | null, fetchImpl?: Function, onProgress?: Function, imageConcurrency?: number, imageRetries?: number, retryDelayMs?: number, uploadedCache?: object | null, resolveLocalImage?: Function | null, existingMediaId?: string | null}} input
  *   cover 由调用方用 readCover 读好：有就用真封面，null 用占位图。
- * @returns {Promise<{mediaId: string, warnings: string[]}>}
+ * @returns {Promise<{mediaId: string, updated?: boolean, warnings: string[]}>}
  */
-export async function pushWechatDraft({ article, html, settings, cover = null, fetchImpl = fetch }) {
+export async function pushWechatDraft({
+  article,
+  html,
+  settings,
+  cover = null,
+  fetchImpl = fetch,
+  onProgress,
+  imageConcurrency = DEFAULT_IMAGE_CONCURRENCY,
+  imageRetries = DEFAULT_IMAGE_RETRIES,
+  retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+  uploadedCache = null,
+  resolveLocalImage = null,
+  existingMediaId = null,
+}) {
   const appId = settings.mp?.appId
   const appSecret = settings.mp?.appSecret
   if (!appId || !appSecret) throw Object.assign(new Error('请先在「设置 → 公众号凭证」里填写并保存 AppID 和 AppSecret。'), { status: 400 })
   const content = String(html ?? '').trim()
   if (!content || content.length > 1_000_000) throw Object.assign(new Error('正文内容是空的或者太大，先回到排版预览再推送。'), { status: 400 })
 
-  const token = await fetchAccessToken(appId, appSecret, fetchImpl)
+  safeEmit(onProgress, { type: 'stage', stage: 'auth' })
+  const token = await withTransientRetry(
+    () => fetchAccessToken(appId, appSecret, fetchImpl),
+    { retries: imageRetries, retryDelayMs },
+  )
 
   const warnings = []
   let thumb
   let coverDims = null
+  const coverBytes = cover?.buffer?.length ?? null
+  safeEmit(onProgress, { type: 'stage', stage: 'cover', usingPlaceholder: !cover, bytes: coverBytes })
+  safeEmit(onProgress, { type: 'cover', status: 'uploading', usingPlaceholder: !cover, bytes: coverBytes })
   try {
     if (cover) {
-      thumb = await uploadThumb(token, cover.buffer, cover.format === 'jpeg' ? 'jpeg' : 'png', fetchImpl)
+      thumb = await withTransientRetry(
+        () => uploadThumb(token, cover.buffer, cover.format === 'jpeg' ? 'jpeg' : 'png', fetchImpl),
+        { retries: imageRetries, retryDelayMs },
+      )
       coverDims = imageDimensions(cover.buffer)
+      safeEmit(onProgress, { type: 'cover', status: 'done', usingPlaceholder: false, bytes: coverBytes })
     } else {
-      thumb = await uploadThumb(token, placeholderPng(), 'png', fetchImpl)
+      const placeholder = placeholderPng()
+      thumb = await withTransientRetry(
+        () => uploadThumb(token, placeholder, 'png', fetchImpl),
+        { retries: imageRetries, retryDelayMs },
+      )
       warnings.push('这篇还没有生成封面，草稿里放了占位图；想用真封面，先生成封面再重新推送。')
+      safeEmit(onProgress, { type: 'cover', status: 'fallback', usingPlaceholder: true, bytes: placeholder.length })
     }
   } catch (err) {
     if (!cover) throw err
-    thumb = await uploadThumb(token, placeholderPng(), 'png', fetchImpl)
+    const placeholder = placeholderPng()
+    thumb = await withTransientRetry(
+      () => uploadThumb(token, placeholder, 'png', fetchImpl),
+      { retries: imageRetries, retryDelayMs },
+    )
     warnings.push(`封面图没能用上（${err.message}），草稿里放了一张占位图。`)
+    safeEmit(onProgress, { type: 'cover', status: 'fallback', usingPlaceholder: true, bytes: placeholder.length, error: err.message })
   }
 
-  const { content: rewritten, warnings: imageWarnings } = await rewriteContentImages(content, { token, fetchImpl })
+  const { content: rewritten, warnings: imageWarnings } = await rewriteContentImages(content, {
+    token,
+    fetchImpl,
+    concurrency: imageConcurrency,
+    retries: imageRetries,
+    retryDelayMs,
+    uploadedCache,
+    resolveLocalImage,
+    onProgress,
+  })
   warnings.push(...imageWarnings)
 
   const picCrop1x1 = coverDims
     ? computeWechatCrop1x1(coverDims.width, coverDims.height, coverSquareFocusOf(article))
     : null
 
-  const payload = {
-    articles: [{
-      title: sliceUtf16Safe(String(article.title ?? '未命名'), MAX_TITLE),
-      author: sliceWechatAuthor(settings.mp?.author),
-      digest: deriveDigest(article).text,
-      content: rewritten,
-      content_source_url: '',
-      thumb_media_id: thumb,
-      ...(picCrop1x1 ? { pic_crop_1_1: picCrop1x1 } : {}),
-      need_open_comment: 1,
-      only_fans_can_comment: 0,
-    }],
+  safeEmit(onProgress, { type: 'stage', stage: 'draft' })
+  const draftArticle = {
+    title: sliceUtf16Safe(deriveDraftTitle(article, '未命名'), MAX_TITLE),
+    author: sliceWechatAuthor(settings.mp?.author),
+    digest: deriveDigest(article).text,
+    content: rewritten,
+    content_source_url: '',
+    thumb_media_id: thumb,
+    ...(picCrop1x1 ? { pic_crop_1_1: picCrop1x1 } : {}),
+    need_open_comment: 1,
+    only_fans_can_comment: 0,
   }
-  const data = await callWechat(`/cgi-bin/draft/add?access_token=${encodeURIComponent(token)}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-  }, fetchImpl)
-  return { mediaId: data.media_id, warnings }
+
+  const targetMediaId = typeof existingMediaId === 'string' && existingMediaId.trim() ? existingMediaId.trim() : ''
+  if (targetMediaId) {
+    try {
+      await withTransientRetry(
+        () => callWechat(`/cgi-bin/draft/update?access_token=${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ media_id: targetMediaId, index: 0, articles: draftArticle }),
+        }, fetchImpl),
+        {
+          retries: imageRetries,
+          retryDelayMs,
+          canRetry: err => err?.errcode === -1 || Boolean(err?.retryable && !err?.errcode),
+        },
+      )
+      safeEmit(onProgress, { type: 'done', mediaId: targetMediaId, updated: true, warnings: [...warnings] })
+      return { mediaId: targetMediaId, updated: true, warnings }
+    } catch {
+      // 原草稿可能已被用户在公众号后台手动删除，平滑降级为新建草稿
+    }
+  }
+
+  const data = await withTransientRetry(
+    () => callWechat(`/cgi-bin/draft/add?access_token=${encodeURIComponent(token)}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ articles: [draftArticle] }),
+    }, fetchImpl),
+    {
+      retries: imageRetries,
+      retryDelayMs,
+      // draft/add 是写入接口：只对微信明确返回系统繁忙(-1)或建连前失败重试，绝不冒重推重复草稿的风险
+      canRetry: err => err?.errcode === -1 || Boolean(err?.preSendConnectError),
+    },
+  )
+  safeEmit(onProgress, { type: 'done', mediaId: data.media_id, updated: false, warnings: [...warnings] })
+  return { mediaId: data.media_id, updated: false, warnings }
 }

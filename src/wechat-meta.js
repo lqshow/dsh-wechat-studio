@@ -1,6 +1,6 @@
 // 公众号草稿推送与信息流卡片预览共用的纯函数元数据派生。
 // 保持零外部依赖，既可在 Node 端调用，也可由 esbuild 打包进浏览器端。
-import { blockKind, plainOf } from './article.js'
+import { blockKind, cleanDisplayTitle, plainOf, unescapeMarkdown } from './article.js'
 
 // 微信 draft/add 草稿箱接口 title 上限是 32 字，公众号网页后台手动编辑上限是 64 字，digest 上限是 120 字
 export const MAX_TITLE = 32
@@ -47,7 +47,7 @@ export function sliceWechatAuthor(text, maxChars = MAX_AUTHOR) {
  * @returns {{ text: string, fallback: boolean }}
  */
 export function deriveDigest(article, maxChars = MAX_DIGEST) {
-  const direct = collapseSpace(article?.summary)
+  const direct = collapseSpace(unescapeMarkdown(article?.summary))
   if (direct) return { text: sliceUtf16Safe(direct, maxChars), fallback: false }
   for (const block of article?.blocks ?? []) {
     const raw = typeof block?.text === 'string' ? block.text : ''
@@ -58,6 +58,12 @@ export function deriveDigest(article, maxChars = MAX_DIGEST) {
     if (text) return { text: sliceUtf16Safe(text, maxChars), fallback: true }
   }
   return { text: '', fallback: true }
+}
+
+/** 派生推送到公众号草稿箱与预览卡片的纯文本标题（清除 Markdown 反斜杠转义，如 \+ → +）。 */
+export function deriveDraftTitle(article, fallback = '未命名') {
+  const cleaned = collapseSpace(cleanDisplayTitle(article?.title ?? ''))
+  return cleaned || fallback
 }
 
 /**

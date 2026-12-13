@@ -1,15 +1,15 @@
 // 浏览器侧的状态：Host 状态的本地镜像，加上只属于界面的视图、弹窗等。
 import React from 'react'
-import { DERIVE_LIMITS } from '../src/derive-shared.js'
+import { DERIVE_LIMITS, validateXhsPrompt } from '../src/derive-shared.js'
 import { isNewerRelease } from '../src/version.js'
-import { normalizeUiSkin } from '../src/ui-skin-shared.js'
+import { normalizeUiPalette, normalizeUiSkin } from '../src/ui-skin-shared.js'
 import { homeInsightsSource, readsByDraft } from './draft-home-model.js'
 import { deriveDraftKey, mergeRedesignedXhsCardDraft, xhsCardDraftSignature } from './derive-draft-model.js'
 import { applyTestJobToDraft } from './custom-cover-style-model.js'
 import { applyInlineTestJobToDraft } from './custom-inline-style-model.js'
 import { checkStartupCloudStatus, executeCloudBannerAction, getActiveCloudApi } from './cloud-sync-model.js'
 import { apiUrl, getApiTransport, getHostBridge, getHostKind } from './runtime.js'
-import { readCachedUiSkin, writeCachedUiSkin } from './ui-skin.js'
+import { readCachedUiPalette, readCachedUiSkin, writeCachedUiPalette, writeCachedUiSkin } from './ui-skin.js'
 
 export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
@@ -18,6 +18,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
 let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
 const listeners = new Set()
 snap.uiSkin = readCachedUiSkin()
+snap.uiPalette = readCachedUiPalette()
 let timer = null
 let collabTimer = null
 let stateRequest = 0
@@ -450,10 +451,16 @@ function pruneDeriveDrafts(drafts, articles) {
   return changed ? next : drafts
 }
 
-function accept(data) {
-  stateRequest += 1
+function readAppearance(data) {
   const uiSkin = data.uiSkin === undefined ? snap.uiSkin : normalizeUiSkin(data.uiSkin)
   if (uiSkin !== snap.uiSkin) writeCachedUiSkin(uiSkin)
+  const uiPalette = data.uiPalette === undefined ? snap.uiPalette : normalizeUiPalette(data.uiPalette)
+  if (uiPalette !== snap.uiPalette) writeCachedUiPalette(uiPalette)
+  return { uiSkin, uiPalette }
+}
+
+function accept(data) {
+  stateRequest += 1
   const prevCurrent = snap.data?.current
   const current = data.current
   // 正文变了，之前排好的版式就过期了
@@ -484,7 +491,7 @@ function accept(data) {
   }
   setState({
     data,
-    uiSkin,
+    ...readAppearance(data),
     error: null,
     layout,
     deriveDrafts,
@@ -498,8 +505,9 @@ function accept(data) {
     else if (current.derivatives?.some(d => d.platform === 'xhs')) toast('小红书卡片已全部精绘完成')
   }
   clearTimeout(timer)
-  if (current?.job || current?.coverJob || current?.inlineDiagramJob || current?.xhsJob || current?.imageImport?.total) {
-    timer = setTimeout(refresh, current?.xhsJob ? 400 : 900)
+  const draftRunning = current?.draftJob?.status === 'running'
+  if (current?.job || current?.coverJob || current?.inlineDiagramJob || current?.xhsJob || current?.imageImport?.total || draftRunning) {
+    timer = setTimeout(refresh, draftRunning ? 280 : current?.xhsJob ? 400 : 900)
   }
 }
 
@@ -697,6 +705,7 @@ export async function uploadImage(file, articleId = snap.data?.current?.id) {
 }
 
 export async function loadLibrary({ quiet = false } = {}) {
+  if (!quiet && snap.libraryError) setState({ libraryError: null })
   try {
     const library = await request('library')
     setState({ library, libraryError: null })
@@ -888,6 +897,19 @@ export async function generateDerivative({
   runId = '',
 }) {
   const targetId = id ?? snap.data?.current?.id
+  let cleanDesignPrompt = ''
+  if (platform === 'xhs') {
+    try {
+      cleanDesignPrompt = validateXhsPrompt(designPrompt, {
+        maxChars: DERIVE_LIMITS.xhs.designPrompt,
+        label: '整套设计提示词',
+        status: 400,
+      })
+    } catch (err) {
+      toast(err.message, true)
+      return { ok: false }
+    }
+  }
   if (getHostKind() === 'antigravity' && !snap.data?.model) {
     const isXhs = platform === 'xhs'
     const resolvedVariant = variant || 'jike'
@@ -900,7 +922,7 @@ export async function generateDerivative({
       articleId: targetId,
       params: isXhs
         ? {
-          designPrompt: String(designPrompt ?? '').trim(),
+          designPrompt: cleanDesignPrompt,
           ...(stagedRefs.refToken ? { refToken: stagedRefs.refToken } : {}),
           ...(stagedRefs.count ? { referenceImageCount: stagedRefs.count } : {}),
         }
@@ -927,7 +949,7 @@ export async function generateDerivative({
       variant,
       ...(platform === 'xhs'
         ? {
-          designPrompt: String(designPrompt ?? ''),
+          designPrompt: cleanDesignPrompt,
           ...(cleanRefs.length ? { referenceImages: cleanRefs } : {}),
           async: true,
         }
@@ -949,6 +971,8 @@ export async function generateDerivative({
 }
 
 export async function redesignXhsCard({
+  styleReferenceIndex = null,
+  repairOnly = false,
   id,
   cardIndex,
   cardPrompt = '',
@@ -958,6 +982,17 @@ export async function redesignXhsCard({
   runId = '',
 }) {
   const targetId = id ?? snap.data?.current?.id
+  let cleanCardPrompt = ''
+  try {
+    cleanCardPrompt = validateXhsPrompt(cardPrompt, {
+      maxChars: DERIVE_LIMITS.xhs.cardPrompt,
+      label: '单页重绘提示词',
+      status: 400,
+    })
+  } catch (err) {
+    toast(err.message, true)
+    return { ok: false }
+  }
   if (getHostKind() === 'antigravity' && !snap.data?.model) {
     const targetRunId = runId || (snap.data?.current?.derivatives?.find(item => item.platform === 'xhs')?.id ?? '')
     const stagedRefs = await stageAntigravityCollabRefs(referenceImages, 2)
@@ -967,8 +1002,9 @@ export async function redesignXhsCard({
       articleId: targetId,
       params: {
         cardIndex,
+        ...(Number.isInteger(styleReferenceIndex) ? { styleReferenceIndex } : {}),
         ...(targetRunId ? { runId: targetRunId } : {}),
-        cardPrompt: String(cardPrompt ?? '').trim(),
+        cardPrompt: cleanCardPrompt,
         baseCardHash: String(baseCardHash ?? '').trim(),
         ...(stagedRefs.refToken ? { refToken: stagedRefs.refToken } : {}),
         ...(stagedRefs.count ? { referenceImageCount: stagedRefs.count } : {}),
@@ -986,9 +1022,11 @@ export async function redesignXhsCard({
   setState({ pending: `derive/xhs/card/${cardIndex}` })
   try {
     const data = await postJson('derive/redesign-card', {
+      ...(repairOnly ? { repairOnly, runId: activeRunId } : {}),
       id: targetId,
       cardIndex,
-      cardPrompt: String(cardPrompt ?? ''),
+      ...(Number.isInteger(styleReferenceIndex) ? { styleReferenceIndex } : {}),
+      cardPrompt: cleanCardPrompt,
       ...(cleanRefs.length ? { referenceImages: cleanRefs } : {}),
       baseCardHash: String(baseCardHash ?? ''),
     })
@@ -1081,6 +1119,7 @@ export async function loadLayout() {
 }
 
 export async function loadSkills() {
+  if (snap.skills?.error) setState({ skills: null })
   try {
     setState({ skills: await request('skills') })
   } catch (err) {
@@ -1155,10 +1194,12 @@ export async function restoreStyle({ restoreBackup = false } = {}) {
 }
 
 export async function loadSettings() {
+  setState({ settingsError: null })
   try {
-    setState({ settings: await request('settings') })
+    setState({ settings: await request('settings'), settingsError: null })
     return true
   } catch (err) {
+    setState({ settingsError: err.message || '暂时无法连接工作区' })
     toast(err.message, true)
     return false
   }
@@ -1220,9 +1261,7 @@ export async function runCloudBannerAction() {
 export async function saveSettings(patch) {
   try {
     const settings = await request('settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
-    const uiSkin = settings.uiSkin === undefined ? snap.uiSkin : normalizeUiSkin(settings.uiSkin)
-    if (uiSkin !== snap.uiSkin) writeCachedUiSkin(uiSkin)
-    setState({ settings, uiSkin })
+    setState({ settings, ...readAppearance(settings) })
     await refresh()
     return true
   } catch (err) {
@@ -1339,8 +1378,11 @@ export async function loadModels() {
 
 // ---------- 复盘 ----------
 
+let insightsRequest = 0
 function acceptInsights(data) {
-  setState({ insights: data, insightsRange: data.range, insightsError: null })
+  // 写入返回的新快照也应使此前的读取失效。
+  insightsRequest++
+  setState({ insightsLoading: null, insights: data, insightsRange: data.range, insightsError: null })
 }
 
 /** 只取复盘数据、不写入共享状态（首页要全时段阅读数，不能改动复盘页选中的时间范围）。 */
@@ -1363,10 +1405,13 @@ export function useAllTimeReads() {
 
 export async function loadInsights(range) {
   const target = range ?? snap.insightsRange ?? 'all'
+  const sequence = ++insightsRequest
+  setState({ insightsLoading: target, insightsError: null })
   try {
-    acceptInsights(await fetchInsights(target))
+    const data = await fetchInsights(target)
+    if (sequence === insightsRequest) acceptInsights(data)
   } catch (err) {
-    setState({ insightsError: err.message })
+    if (sequence === insightsRequest) setState({ insightsLoading: null, insightsFailedRange: target, insightsError: err.message })
   }
 }
 

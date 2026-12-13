@@ -109,7 +109,8 @@ function createAntigravityTransport(app, getAssetBase) {
 }
 
 function AntigravityShell({ app }) {
-  const uiSkin = useStudio(s => s.uiSkin)
+  const uiSkin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
+  const uiPalette = useStudio(s => s.uiPalettePreview ?? s.uiPalette)
   const [bootError, setBootError] = React.useState(null)
   const [ready, setReady] = React.useState(false)
   const [legacyNotice, setLegacyNotice] = React.useState(null)
@@ -354,7 +355,7 @@ function AntigravityShell({ app }) {
   }, [app])
 
   return (
-    <div className="ws-root ws-antigravity" data-ui-skin={uiSkin} onClick={onLinkClick}>
+    <div className="ws-root ws-antigravity" data-ui-skin={uiSkin} data-ui-palette={uiPalette} onClick={onLinkClick}>
       <style>{css}</style>
       {bootError ? (
         <div className="ws-center">

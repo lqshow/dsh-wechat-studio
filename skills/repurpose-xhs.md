@@ -67,6 +67,7 @@ description: Claude Design / 资深视觉艺术总监风格的小红书图文设
   "artDirection": {
     "genre": "编辑部杂志深度复盘",
     "visualLanguage": "衬线大标题 + 开放式细线分割 + 非对称留白 + 克制手绘感 SVG 标注，拒绝方框套方框",
+    "continuity": "宋体标题 60px/700，正文 26px/400，左距 68px，右上页码，暖纸墨字，主色线描贯穿内页。",
     "rhythm": "封面主视觉 → 开放式编号拆解 → 轻图表数据页 → 竖排侧栏金句 → 浅色信笺尾页",
     "endMood": "light"
   },

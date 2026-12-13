@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createArticle, discardSnapshot, listMeta, snapshot } from '../src/article.js'
+import { drawSlip } from '../client/colophon-canvas.js'
 import {
+  fitSlipTitle,
+  PAPER_STOCKS,
+  SLIP_LAYOUTS,
   buildColophonSlipData,
   computeYearlySequence,
   formatColophonPlainText,
@@ -151,4 +155,49 @@ test('wrapEditorialLines 遵守中文避头尾、英文整词换行并清理省�
   assert.ok(overlong3.every(line => charLen(line) <= 8), `expected all lines <= 8, got ${JSON.stringify(overlong3)}`)
   assert.equal(overlong3[1], 'abcdefgh')
   assert.equal(overlong3[2], 'ijklmno…')
+})
+
+test('长票与横笺按标题宽度均衡断行，型号和版本号保持同行', () => {
+  const measure = (str, size) => Array.from(str).reduce((w, ch) =>
+    w + size * (ch === ' ' ? 0.25 : ch.charCodeAt(0) > 127 ? 1 : 0.55), 0)
+  const title = '本以为国产模型接不住，Step 5 半小时改十几个文件一次走通'
+  for (const wide of [false, true]) {
+    const width = wide ? 408 : 528
+    const { lines, size } = fitSlipTitle(title, measure, width, wide)
+    assert.equal(lines.length, 2)
+    assert.ok(lines.some(line => line.includes('Step 5')))
+    assert.equal(lines.join('').replaceAll(' ', ''), title.replaceAll(' ', ''))
+    assert.ok(lines.every(line => measure(line, size) <= width))
+    const long = fitSlipTitle('中文长标题'.repeat(30), measure, width, wide)
+    assert.equal(long.lines.length, wide ? 3 : 4)
+    assert.ok(long.lines.at(-1).endsWith('…'))
+  }
+})
+
+test('三种纸色的长票与横笺使用同一套绘制坐标，替代封面左对齐，印章留在纸内', () => {
+  const createLayer = () => {
+    const labels = []
+    const ctx = new Proxy({
+      measureText: text => ({ width: text.length * 14 }),
+      fillText(text, x, y) { labels.push({ text, x, y, align: this.textAlign }) },
+      createLinearGradient: () => ({ addColorStop() {} }),
+    }, { get: (target, key) => target[key] ?? (() => {}) })
+    return { style: {}, labels, getContext: () => ctx }
+  }
+  for (const { id: stock } of PAPER_STOCKS) {
+    for (const { id: layout } of SLIP_LAYOUTS) {
+      for (const mode of ['draft', 'published']) {
+        const paper = createLayer()
+        const stamp = createLayer()
+        const slip = buildColophonSlipData({ mode, meta: { title: '一张校样' } })
+        const pos = drawSlip(paper, stamp, slip, stock, layout, null)
+        assert.equal(paper.width, layout === 'slip' ? 1240 : 1920)
+        if (layout === 'exlibris') assert.equal(paper.height, 1080)
+        assert.equal(paper.labels.find(item => /EDITION|SPECIMEN/.test(item.text)).align, 'left')
+        assert.ok(pos.x > 0 && pos.x + stamp.width < paper.width)
+        assert.ok(pos.y > 0 && pos.y + stamp.height < paper.height)
+        assert.deepEqual(stamp.labels.map(item => item.text), [slip.seal.top, slip.seal.bottom])
+      }
+    }
+  }
 })

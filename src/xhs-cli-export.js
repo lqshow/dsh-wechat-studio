@@ -3,7 +3,7 @@
 // 2. 生成离线可预览画廊 preview.html、可直接复制发布的 post.txt 与完整 deck.json；
 // 3. 若本机存在 Chrome / Chromium / Edge，则自动用 Headless 模式渲染 2× 高清 1080×1440 PNG 卡片。
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { BALANCE_SCRIPT_SRC } from './xhs-balance-script.js'
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -19,11 +19,8 @@ import {
   themeVarsToCssText,
 } from '../client/xhs-card-html.js'
 import { renderCardAmbientDecor } from '../client/xhs-card-decor.js'
+import { normalizeVisualMatch } from './xhs-visual-match.js'
 import { xhsClipboardText } from './derive-shared.js'
-
-const BALANCE_SCRIPT_SRC = readFileSync(new URL('../client/xhs-card-balance.js', import.meta.url), 'utf8')
-  .replace(/\bexport\s+function\s+balanceXhsArtboard/, 'function balanceXhsArtboard')
-  .replace(/<\/script>/gi, '<\\/script>')
 
 const execFileAsync = promisify(execFile)
 
@@ -135,7 +132,7 @@ function buildCardDocumentHtml(card, {
     designPrompt,
     artDirection,
   })
-  const className = resolveArtboardClassName(card)
+  const className = resolveArtboardClassName(card, { designPrompt, artDirection, tweaks: mergedTweaks })
   const cssVars = themeVarsToCssText(themeVars)
   return `<!doctype html>
 <html lang="zh-CN">
@@ -169,7 +166,7 @@ ${BALANCE_SCRIPT_SRC}
   if (!root || !sheet) return
   var run = function () {
     try {
-      var report = balanceXhsArtboard(root, sheet)
+      var report = balanceXhsArtboard(root, sheet, fallbackUsed ? null : ${JSON.stringify(normalizeVisualMatch(card?.visualMatch))})
       if (report && report.shouldFallback && fallbackHtml && !fallbackUsed) {
         fallbackUsed = true
         if (mainStyle) mainStyle.textContent = fallbackCss
@@ -214,6 +211,8 @@ ${BALANCE_SCRIPT_SRC}
   run()
   window.addEventListener('load', run)
   root.addEventListener('load', run, true)
+  root.addEventListener('error', run, true)
+  if (document.fonts && document.fonts.status === 'loading') document.fonts.ready.then(run)
 })()
 </script>
 </body>

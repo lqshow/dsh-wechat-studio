@@ -1,6 +1,6 @@
 // 基于实测高水准样例提炼的小红书内置视觉 Design Kit：
 // 将强模型的高级排版原语沉淀为内置 CSS 类（定义在 client/xhs-card-html.js）+ 精简结构范例 + 专属纸面与主色默认参数，
-// 让 9 套预设风格在骨架、肌理、边框语言与纸张色温上彻底拉开辨识度，同时保留一键切换全局配色主题的能力。
+// 让 10 套预设风格在骨架、肌理、边框语言与纸张色温上彻底拉开辨识度，同时保留一键切换全局配色主题的能力。
 
 export const XHS_STYLE_KITS = [
   {
@@ -21,8 +21,9 @@ export const XHS_STYLE_KITS = [
       '【主题联动配色】天空用 var(--alpine-sky)、雪峰用 var(--alpine-blue)、远山用 var(--alpine-far)、缆车线与站点圆点用 var(--alpine-rail) / var(--cable-red)，严禁硬编码十六进制色值或背景色，确保用户在右侧切换配色主题时全套即时联动。补充布局可用 .alpine-landscape 在正常文档流中绘制山脊。',
       '【封面与对比度红线】封面（cover）严禁插入文章截图或悬浮图框，保持纯山岳缆车海报构图；米白天空区文字必须用深墨色或朱红色（严禁白字落浅底），深蓝山体区文字必须用纯白 #FFFFFF（严禁深字落深山）；跨山脊边界的标签必须带不透明浅底胶囊；尾页所有正文与页脚 CTA 必须排在底部山脉上方的天空区，不压进深色山体。',
       '封面与尾页使用宽幅山景。总览按文章实际章节布置站点。案例页优先放大原文截图，仅在步骤下方呼应路线。数据页突出一个真实数字，山体缩到角落。',
-      '容量：封面标题两行分别最多10、8字；眉标8字一行、图注24字两行。列表3–4站，每站名6字、说明18字两行；步骤3步，每步标题6字、说明24字两行；对照每栏标题8字、描述32字三行；主指标前后值各最多6个字符，公用单位最多4个字符，较长数字按原文精度换算或另起行，预留右侧山体；下方数据最多3行，每项说明20字；引语32字三行；矩阵最多4格，每格标题8字、说明24字；尾页3–4条，每条14字一行。长稿先提炼。封面山体占50%–65%，内页15%–30%，数据页仅角落。',
-      '引语页突出原句；总结清单用自然行高，分隔线随内容排在行后。正文、图注与页脚独立于山体，留足底边。',
+      '封面沿用参考 SVG 的远近山脊、雪面切角和朱红双索缆车。短标题可仅用一行 .t2，长标题按语义分成 .t1 与 .t2，英文产品名、版本号与数字单位保持完整。两行标题在天空区内排完，副题和底部看点不重复。',
+      '容量：封面标题两行分别最多10、8字；眉标8字一行、图注24字两行。列表3–4站，每站名6字、说明18字两行；步骤3步，每步标题6字、说明24字两行；对照每栏标题8字、描述32字三行；主指标前后值各最多6个字符，公用单位最多4个字符，较长数字按原文精度换算或另起行，预留右侧山体；下方数据最多3行，每项说明20字；引语32字三行；矩阵最多4格，每格标题8字、说明24字；尾页优先3–4条，最多5条，每条尽量控制在20字以内。长稿先提炼。封面山体占50%–65%，内页15%–30%，数据页仅角落。',
+      '引语页突出原句；尾页 .p7-list 直接放入 .p7-main，保留内置 38px 正文及弹性行高，禁止额外占位、固定清单高度、缩小正文或在清单和页脚之间添加空白。正文、图注与页脚独立于山体，留足底边。',
       '【纵向满度控制】内容页（list / metrics / steps / compare）严禁下半张出现超过 25% 的大块纯色空洞：条目说明要写足 1–2 行实测细节（不要只写三四个字的短语），若截图偏扁或条目仅 3–4 条，应适当拉大行距、补充底部实测批注条或让主区垂直居中舒展，确保画面上下均衡。',
     ].join('\n'),
   },
@@ -42,11 +43,10 @@ export const XHS_STYLE_KITS = [
       '# 内置风格原语包（复古科技报纸 / 纽约客专栏，优先复用以减少 CSS 体积）',
       '- 可直接使用的内置类：.ny-masthead（顶部粗+细双线报头，放 3 段等宽刊期元信息）、.ny-kicker（暗红强调眉标）、.ny-serif-title（高反差衬线大标题）、.ny-pullquote（上下细线或底边粗线拉出引言）、.ny-dropcap（首字下沉，用于正文首段首字）、.ny-cols（竖线分割报纸双栏，子列用 .ny-col）、.ny-fig（细黑框报刊插图 + .ny-fig-cap 等宽 FIG 图注）、.ny-ledger（极简横向油墨比例条）、.ny-endmark（杂志结语方块 ■）。',
       '- 媒介骨架铁律：每一页都要像一版真正的印刷大报局部——必须有 .ny-masthead 双线报头、竖线分栏（.ny-cols）或首字下沉（.ny-dropcap）叙事段落，数据用 .ny-ledger 横向油墨条；禁止排成现代互联网 App 的 01/02/03/04 等距条列清单，禁止圆角卡片与红黄绿假窗口框。',
-      '- 结构范例（每页请变换分栏比例与组件组合，避免雷同）：',
-      '  <div class="cd-header"><div class="ny-masthead"><span>THE DISPATCH</span><span>VOL. 02</span><span>PAGE 01 / 07</span></div></div>',
-      '  <div class="cd-main"><div class="ny-kicker">REPORTAGE</div><h1 class="ny-serif-title">核心标题</h1><div class="ny-cols"><div class="ny-col"><p><span class="ny-dropcap">首</span>段文字自然展开…</p></div><div class="ny-col"><blockquote class="ny-pullquote">核心金句</blockquote></div></div></div>',
-      '  <div class="cd-footer"><span>印刷复盘专刊</span><span class="ny-endmark">■</span></div>',
+      '- 双线 .ny-masthead 仅放栏目、b 包裹的 THE DISPATCH、真实页码。正文 .cd-main.spread-main.ny-press，封面加 is-opening，长标题或图文较多加 is-dense。h1.ny-serif-title.spread-title 下接 .ny-deck 导语，文末 .ny-pullquote 抽出一句结论。禁用虚构刊期、日期。',
+      '- 短对照和封面用 .ny-cols 下接两篇 .ny-col，每篇 strong 短标题和 p 正文。只在首段用一次 .ny-dropcap。单条超过 46 字改 .ny-stories 通栏，图片单独占 .ny-fig.spread-image。数据用 .ny-figures 逐行排原值和单位，不画无依据的比例。',
       '- 防溢出红线：单页正文总字数克制精炼，预留底部 ≥ 64px 安全区，严禁底部文字与 .cd-footer 重叠。',
+      '- 对比页用 .ny-cols，按原顺序保留全部 2–6 项。每项不超过 26 字可并排，有长项则整组通栏，奇数末项独占一行。每项用 .ny-col，长文改用 .ny-stories。不得补造缺失的对照数据。',
     ].join('\n'),
   },
   {
@@ -63,9 +63,9 @@ export const XHS_STYLE_KITS = [
     },
     guidance: [
       '# 内置风格原语包（瑞士大字报 + 荧光笔批注，优先复用以减少 CSS 体积）',
-      '- 可直接使用的内置类：.sw-heavy-rule（4px 粗黑国际主义分割线）、.sw-rule（1px 网格细线）、.sw-anchor（96px–136px 巨型数字/对比结论锚点，如 20s→14s / 37.67 / 8:2）、.hl-mark（高饱和明黄荧光笔涂抹底色，包裹关键短词）、.sw-grid（无外框不对称瑞士海报网格，子项用 .sw-cell）、.sw-note（底部荧光黄/主色竖线批注便签条）。',
-      '- 海报骨相铁律：采用冷峻直角瑞士网格 + 手绘编辑批注反差！每页必须有且只有 1 个超大 .sw-anchor 或跨栏巨型黑体字块压住视觉重心，用 4px .sw-heavy-rule 切出强力水平基准线，并在核心结论词上使用 .hl-mark 明黄荧光笔涂抹 + 内联 SVG 手绘红圈/箭头批注；绝不用温吞的暖纸书信风或圆角卡片。',
-      '- 结构范例：<div class="cd-main"><div class="sw-anchor">20s→14s</div><h2 class="cd-title">口误 <span class="hl-mark">一处没留</span></h2><hr class="sw-heavy-rule" /><div class="sw-grid"><div class="sw-cell">...</div></div><div class="sw-note">编辑部批注…</div></div>',
+      '- 页眉 .cd-header.print-head.sw-head.sw-proof 左侧短栏目，右侧 .sw-folio 自带红笔圈注，不再叠加手绘元素。正文用 .cd-main.spread-main.print-sheet.sw-poster。封面或引语页追加 is-opening，长标题、带图多条目页追加 is-dense。真实图片独占 .spread-image，页脚 .cd-footer.print-foot 放署名与总页数，页码只在上方出现一次。',
+      '- 把原文最有力的一句放大。若有不超过 7 字的关键数值或短结论，用 .sw-anchor 内嵌 .hl-mark，后接 h1.spread-title；否则仅用 h1.spread-title，选一个短语划明黄荧光笔。禁止把页码当主视觉、虚构数字或整段涂黄。标题下用 hr.sw-heavy-rule。',
+      '- 开放网格 .spread-rows.sw-grid 下每项 .spread-row.print-entry.sw-cell，strong 短题、span 正文。对比、矩阵与数据页给网格追加 spread-pairs，短数值用 .spread-value，结语用 .spread-note.sw-note。保留强烈黑白反差和直角，不加卡片。',
       '- 防溢出红线：保持鲜明留白与字号极差，底部预留 ≥ 64px 安全区，严禁正文压住页脚。',
     ].join('\n'),
   },
@@ -83,8 +83,9 @@ export const XHS_STYLE_KITS = [
     },
     guidance: [
       '# 内置风格原语包（Monocle 日系深度杂志，优先复用以减少 CSS 体积）',
-      '- 可直接使用的内置类：.mo-issue-bar（极细等宽刊号顶栏）、.mo-giant-num（右上角超大极淡衬线页码，如 01–08）、.mo-body-with-rail（左侧 44px 竖排眉批 .mo-rail + 右侧主内容区）、.mo-split（不对称 0.36fr:0.64fr 编辑部双栏）、.mo-hairline-item（无边框上下细线条目）、.mo-letter-end（暖纸上下黑细线「编者按 / 书信」尾页容器）。',
-      '- 杂志骨相铁律：大面积暖纸呼吸留白（留白 ≥ 35%）、优雅宋/衬线标题与克制无衬线正文反差，穿插 .mo-body-with-rail 左侧竖排小字眉批与右上角 .mo-giant-num 淡色大页码；插图用细线画框配底边小字图注（严禁使用红黄绿 Mac 窗口顶栏）；尾页用 .mo-letter-end 书信体收尾，绝不用黑底。',
+      '- 页眉 .cd-header.print-head.mo-issue-bar。正文用 .cd-main.spread-main.print-sheet.mo-journal。封面或引语页追加 is-opening，长标题、带图多条目页追加 is-dense。真实图片独占 .spread-image，页脚 .cd-footer.print-foot 放署名与总页数，页码只在上方出现一次。',
+      '- 暖纸、宋体题、无衬线正文。标题区 .mo-title-block 左侧 div 放 h1.spread-title 与 .spread-lead，右侧 .mo-giant-num 淡色页码独占一列，不压标题。下方 .mo-body-with-rail 左侧 .mo-rail 竖排眉批限 8 字，右侧 .mo-column 放图文，空图位收起。禁止黑底、假窗口、装饰性引号。',
+      '- 右栏用 .spread-rows，每项 .spread-row.print-entry.mo-hairline-item，strong 短题与 span 正文。标题超过 8 字追加 mo-stacked 上下排。仅对比和矩阵且每项不超过 38 字时给容器追加 spread-pairs，格内标题与正文上下排。数据页每条独占一行。尾页改用 .spread-rows.mo-letter-end 排成书信，.spread-note 落款与右栏对齐。',
       '- 防溢出红线：单页留白充裕，底部预留 ≥ 64px 安全区，严禁文字贴边或重叠页脚。',
     ].join('\n'),
   },
@@ -102,8 +103,9 @@ export const XHS_STYLE_KITS = [
     },
     guidance: [
       '# 内置风格原语包（工业工具说明书，Braun / Teenage Engineering 硬件手册质感）',
-      '- 可直接使用的内置类：.ind-frame（2px 硬朗深色工程外框容器）、.ind-tag（黑底白字规格铭牌如 UNIT 01 / SPEC）、.ind-tag-accent（安全橙主色铭牌）、.mn-yellow-box（醒目工业黄 #FACC15 警示标签）、.ind-giant-num（等宽巨型工序编号如 01 / P.02）、.ind-io-bar（深色三栏 INPUT / PROCESS / OUTPUT 规格公式栏）、.mn-spec-grid + .mn-spec-cell（带粗黑分割线的三栏参数铭牌表）、.ind-spec-row（带固定参数键宽的规格行）、.ind-tear-note（底部虚线撕纸注意事项条）。',
-      '- 说明书骨相铁律：必须做出实体硬件操作手册/规格铭牌的秩序感！大量使用 .ind-frame 硬黑框、.mn-spec-grid 封闭规格参数格、.ind-io-bar 输入→处理→输出公式栏和 .mn-yellow-box 工业黄标签；严禁画成轻飘飘的无边框散文杂志风，严禁使用衬线体或左侧竖排眉批。',
+      '- 页眉 .cd-header.print-head.ind-head 内放 .ind-tag 铭牌和栏目，自带安全橙斜纹。正文用 .cd-main.spread-main.print-sheet.ind-manual。封面或引语页追加 is-opening，长标题、带图多条目页追加 is-dense。真实图片独占 .spread-image，页脚 .cd-footer.print-foot 放署名与总页数，页码只在上方出现一次。',
+      '- 标题区 .ind-title-block 左侧 .ind-giant-num 工序号，右侧 div 放 h1.spread-title 与 .spread-lead。冷灰纸、直角、实线、无衬线字。仅在原文明确提供输入、处理、输出时使用 .ind-io-bar，避免虚构参数与假状态，禁用终端窗口。',
+      '- 封闭规格表 .spread-rows.ind-frame，每项 .spread-row.print-entry.ind-spec-row 下用 strong 参数名和 span 参数值。对比、矩阵和数据页给表格追加 spread-pairs，短数值用 .spread-value。底部 .spread-note.ind-tear-note 用虚线和橙方块标注原文注意事项。',
       '- 防溢出红线：参数行精炼紧凑，正文 ≥ 22px，底部预留 ≥ 64px 安全区，严禁内容溢出页脚。',
     ].join('\n'),
   },
@@ -123,6 +125,7 @@ export const XHS_STYLE_KITS = [
       '# 内置风格原语包（红笔手账备课本，Kokuyo 康奈尔活页备课本 × 和纸胶带 × 红笔重点批注）',
       '- 【整页活页骨架契约】每一页最外层只放一个 `<div class="nb-paper">...</div>`（已内置左侧活页装订圆孔、米黄柔和横线底纹与三层叠纸厚度阴影，会自动撑满整张卡片，严禁在 .nb-paper 外面再包多余内边距框！），内部标准三段为：`<div class="cd-header">`（放 `.nb-head-row` 双线科目页眉 + 可选 `.nb-washi` 和纸胶带分类贴）+ `<div class="cd-main">`（主体笔记）+ `<div class="cd-footer">`（页码与小记）。',
       '- 可直接组合的协调原语：.nb-head-row（双线科目/页码顶栏）、.nb-washi（半透明虚线切口和纸胶带分类条）、.nb-photo（顶部带胶带贴条的实拍相片框，内部放 `<img>` 与 `.nb-photo-cap` 图注，严禁用红黄绿 Mac 窗口框）、.nb-cornell（0.36fr:0.64fr 康奈尔左右双栏：左栏放提问/线索词、右栏放详细拆解）、.nb-summary-box（底部 5mm 方格坐标纸「📌 课后批注 / 实测小结」框）、.nb-sticky（柔和奶黄便利贴，可配 `.is-blush` 浅珊瑚粉、`.is-sage` 浅豆绿避免同色单调）、.nb-index-grid + .nb-index-card（顶部四色分类边条的 2×2 索引卡网格）、.nb-check-item（虚线底边备课勾选单）、.nb-tear-cta（尾页底部虚线撕纸行动条）、.nb-red-circle（手绘红圈重点词）、.nb-highlight（荧光黄涂抹短词）。',
+      '- .nb-head-row 仅写栏目和真实页码各一次。正文 .cd-main.nb-notes；封面标题 76–86px、正文 30–34px。每页只选一个核心短语做 .nb-highlight 或红笔圈注；纸胶带、印章、便签择一，留出干净的书写区。无依据时省略标签和总结。',
       '- 【各页型满度与防空洞铁律（严禁下半页出现大片空横线！）】：',
       '  1. 封面（cover）：`.nb-head-row` + 大标题（仅圈 1 个核心痛点词 `.nb-red-circle`）+ `.nb-photo` 胶带贴图（若无原图则放 `.nb-cornell` 核心看点）+ 底部 `.nb-summary-box` 提炼 2–3 条备课导读，撑满整页；',
       '  2. 金句 / 痛点页（quote）：绝不能只写两行大字留出半页空白！必须采用「三层康奈尔读书笔记」——上半大号摘抄原句（配 `.nb-highlight` 荧光划重点），中部接 `.nb-cornell` 左右双栏拆解「为什么卡住 vs 实际上怎么破」，底部压一块 `.nb-summary-box` 方格纸课后顿悟；',
@@ -130,6 +133,7 @@ export const XHS_STYLE_KITS = [
       '  4. 矩阵与清单页（grid / list）：矩阵页优先用 `.nb-index-grid > .nb-index-card` 四色索引卡，清单页用 `.nb-check-item` 勾选行 + 底部方格小结；严禁连续两页都画 2×2 黄色方块；',
       '  5. 尾页（end）：上方总结标题 + 中部 3–4 条完整 `.nb-check-item` 今晚行动清单 + 底部 `.nb-tear-cta` 虚线撕纸互动条收尾。',
       '- 【视觉协调红线】：红笔色与 `.nb-stamp` 印章要克制点睛——全套最多只在封面或尾页盖 1–2 次 `.nb-stamp`，严禁每页右上角都贴同一个倾斜红印章！正文以温润深炭墨色为主，每页红笔圈注/荧光高亮不超过 2 处，确保整本手账清爽耐看。',
+      '- 对比页用 .nb-duo，按原顺序保留全部 2–6 项。每项不超过 26 字可并排，有长项则整组通栏，奇数末项独占一行。每项用 .duo-item，短题 strong、说明 p，短文双栏时给容器追加 duo-pairs。不得补造缺失的对照数据。',
     ].join('\n'),
   },
   {
@@ -147,7 +151,8 @@ export const XHS_STYLE_KITS = [
     guidance: [
       '# 内置风格原语包（工程实测报告，硬核 Lab Benchmark + CLI 终端 + Bento 仪表盘）',
       '- 可直接使用的内置类：.tc-term（深色 #0F172A 代码/日志终端窗，含 .tc-term-bar 顶栏与等宽命令输出行）、.tc-kpi-grid（紧凑 Bento 指标网格）、.tc-kpi-card（带细边框与顶栏微标的实测数据卡）、.tc-meter + .tc-meter-fill（横向耗时/积分实测对比条）、.tc-diff-table（结构化 BEFORE vs AFTER 对照表）、.tc-chip（等宽状态胶囊）。',
-      '- 工程报告骨相铁律：体现真实的软件工程评测/Benchmark 质感！封面与流程页优先使用 .tc-term 深色命令行终端窗展示真实输入输出与耗时日志；数据页用 .tc-kpi-grid 指标卡 + .tc-meter 横向对比进度条呈现硬核指标；对比页用 .tc-diff-table 双栏对照；严禁退化成纯文字无边框散文列表或杂志衬线风。',
+      '- 页眉 .cd-header.spread-head.tc-head 放短栏目和页码，正文 .cd-main.spread-main.tc-report，页脚 .cd-footer.spread-foot。封面正文再加 is-opening，用 .spread-title 黑体大标题与 .spread-lead 蓝色结论。下半页 .tc-term.spread-rows 用 .tc-term-bar 刻度栏，下接 2–3 条 .spread-row，每条 strong 短标签、span 原文记录。不要仿窗口按钮或虚构日志。',
+      '- 步骤页以输入和输出为主，截图独立放 .spread-image。对照与数据页用 .spread-rows.spread-pairs 双栏，突出原始数值和单位。仅同单位、同基准的非负数值可用等比例条形图，缺数据时只排文字。有图且条目多时正文加 is-dense。',
       '- 防溢出红线：终端日志控制在 3–5 行精炼关键句，底部预留 ≥ 64px 安全区，严禁溢出画布。',
     ].join('\n'),
   },
@@ -166,7 +171,8 @@ export const XHS_STYLE_KITS = [
     guidance: [
       '# 内置风格原语包（编辑部杂志画报，Kinfolk / 人物画册级视觉叙事）',
       '- 可直接使用的内置类：.ed-kicker（带短横线点缀的画报眉标）、.ed-serif-hero（大号高反差衬线主标题）、.ed-asym（0.34fr:0.66fr 非对称画册双栏，左栏放导语/小字注解、右栏放正文或画幅）、.ed-dropquote（上下双线围合的画册级大号金句跨页块）、.ed-fig + .ed-fig-cap（干净无顶栏的画册图版与底部斜体/小字展签图注）。',
-      '- 画报骨相铁律：追求独立人文画册的静谧感与构图张力——大面积暖砂纸留白、大号衬线标题（.ed-serif-hero）、非对称双栏（.ed-asym）与整页呼吸感金句（.ed-dropquote）；配图一律用 .ed-fig 画册图版（严禁套红黄绿 Mac 窗口顶栏或假按钮）；若使用大号装饰水印数字，必须加 opacity: 0.10–0.14 且避开标题核心字区。',
+      '- 页眉 .cd-header.spread-head 放 .ed-kicker 和小页码，正文 .cd-main.spread-main.ed-feature，页脚 .cd-footer.spread-foot。封面、引语页正文加 is-opening，.spread-title.ed-serif-hero 自带陶红大引号，标题分两三行，不叠加水印和引号。用 .spread-lead 排一句副题。',
+      '- 内页 .spread-rows 下每条 .spread-row.ed-asym，左侧 strong 短题，右侧 span 正文。收尾 .spread-note 与右栏对齐。真实图片独占 .ed-fig.spread-image，图下可配 .ed-fig-cap，不加窗口顶栏。有图且条目多时正文加 is-dense。',
       '- 防溢出红线：克制每页字数，宁少勿挤，底部预留 ≥ 64px 安全区。',
     ].join('\n'),
   },
@@ -189,8 +195,19 @@ export const XHS_STYLE_KITS = [
       '- 可直接使用的内置类：.vn-sleeve（全出血深黑唱片封套根容器）、.vn-finale + .vn-dark-top + .vn-finale-light（尾页全出血上下黑白拼接三件套）、.vn-wm（右上角 200px 巨型低透明 0.085 背景页码水印，请直接用 .vn-wm 勿自造无透明度的纯白大字）、.vn-sticker（微倾 -2.4° 高饱和撞色贴纸，如 SIDE A · TRACK 01 / INSERT · TAKE 1 / LOUDNESS DATA）、.vn-ribbon（微倾 -1.8° 全宽撞色斜切色带）、.vn-tape（微倾半透明虚线胶带）、.vn-sleeve-shot（宽幅唱片内页实测图框，横向撑满内容区展示架构图/软件截图，白底深字图注）、.vn-polaroid（通栏宽白边相框）、.vn-eq（5 柱音频均衡器，内放 5 个 <i>）、.vn-bar-row / .vn-bar-track / .vn-bar-fill（红/黑/浅粉三色「LOUDNESS DATA 响度能量条」）、.vn-spec-strip（底部深黑三栏 TRACK A / B / C 规格栏）、.vn-track（黑胶曲目单细线清单行）。',
       '- 封面铁律：在 .vn-sleeve 内，左侧放超大跨行粗体标题（≥ 84px）配微倾 .vn-sticker，右上角放半露在画布真边缘的大号内联 SVG 黑胶唱片（同心沟槽 + var(--xhs-accent) 中心圆标）与标题形成对角张力，绝不留大片空黑；底部配音频声波折线 SVG。',
       '- 配图宽幅主视觉铁律（消灭邮票小图）：凡携带 imageUrl 的内页，一律在 .vn-sleeve 内采用「上下堆叠宽幅构图」——使用 .vn-sleeve-shot 让实测截图/流程图横向撑满内容区（宽度占内容区 85%–100% / ≥ 880px，height: auto，max-height: 520px，object-fit: contain），把曲目行或精炼步骤排在图框下方；严禁排成「左文字 + 右侧 300px 窄栏挂小拍立得」的左右双栏邮票图！',
-      '- 数据/实测页铁律（LOUDNESS DATA）：用 .vn-sticker("LOUDNESS DATA") + .vn-eq 开篇，主体用 3 组 .vn-bar-row（交替使用红色 .vn-bar-fill、纯黑 .is-dark、浅粉 .is-soft 响度能量条，条内直接标核心数字）+ .vn-ribbon 斜切结论红带 + .vn-spec-strip 底部深黑三栏（TRACK A / B / C），绝不画普通四宫格白卡片。',
+      '- 正文 .cd-main.vn-playlist，封面唱片用 .vn-record，避免与水印重叠。曲目 .vn-track 配 .vn-track-no，每行标题 34px、说明 29px，编号只出现一次。数据页每项用 .vn-reading，左 span 放指标名，右 strong 放原值与单位。禁止虚构百分比和固定比例条。结论 .vn-ribbon 独占一行。',
       '- 页码水印与防撞红线：右上角巨型水印（.vn-wm）必须严格填写当前真实页码 pageNumber（如第 4 页必写 04，严禁误写成章节号 TRACK 03 的 03）；底部斜切色带（.vn-ribbon）必须独占一行放在页脚上方，严禁塞进页脚栏与 SIDE A / 02 页码同行挤压重叠。',
+      '- 对比页用 .vn-duo，按原顺序保留全部 2–6 项。每项不超过 26 字可并排，有长项则整组通栏，奇数末项独占一行。每项用 .duo-item，短题 strong、说明 p，短文双栏时给容器追加 duo-pairs。不得补造缺失的对照数据。',
+    ].join('\n'),
+  },
+  {
+    id: 'shanshui',
+    name: '青绿山水 · 数字长卷',
+    pattern: /青绿山水\s*[·・]\s*数字长卷|^青绿山水$|^shanshui$/i,
+    defaultTweaks: { preset: 'emerald', surface: '', cardBg: '', accent: '', radius: 4, font: 'noto' },
+    guidance: [
+      '青绿山水 · 数字长卷。温白纸面、松烟宋体大标题、朱日、青绿远近三重山和一叶小舟。每页保留一段山水，沿江变换视角。使用 var(--xhs-accent) 叠色，朱日用 #C83E31。',
+      '文字全部使用 HTML，与山水 SVG 分区。对比用两岸双栏，流程沿江编号，数据突出原文数值，金句大号独排，尾页以归舟和原文提问收束。插图不能盖字，真实截图通栏完整展示。',
     ].join('\n'),
   },
 ]
@@ -223,7 +240,7 @@ export const XHS_DESIGN_STYLE_OPTIONS = Object.freeze([
   {
     id: 'manual',
     label: '工业工具说明书',
-    tagline: 'UNIT 标签 · 巨型编号 · I/O',
+    tagline: '安全橙 · 工序编号 · 规格铭牌',
     designPrompt: '工业工具说明书风：巨型步骤编号、醒目标签、输入输出公式与规格参数栏',
   },
   {
@@ -256,7 +273,19 @@ export const XHS_DESIGN_STYLE_OPTIONS = Object.freeze([
     tagline: '暖米天空 · 钴蓝雪峰 · 朱红缆车',
     designPrompt: '瑞士山岳海报，复古山岳铁路风格。暖米白海报纸天空、钴蓝锯齿雪峰、朱红缆车线与站点圆点，配深墨色粗体中文。封面大标题排在左上留白，山脊由左下向右上延伸。总览以站点串联章节，案例页突出原文截图，数据页放大关键数字；结语回到山顶，标题与清单排在天空区域。',
   },
+  {
+    id: 'shanshui',
+    label: '青绿山水 · 数字长卷',
+    tagline: '松烟宋体 · 朱日远岫 · 一叶归舟',
+    designPrompt: '青绿山水 · 数字长卷。以现代东方山水串联全篇，温白纸面、松烟宋体标题、层叠青山、一轮朱日、一叶小舟。封面开卷，内页沿江行进，末页归舟。标题凝练，正文简洁，重点突出真实数据与行动建议。截图放在内页，尾页留一句自然的提问。',
+  },
 ])
+
+const shanshuiPrompt = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === 'shanshui').designPrompt
+
+export function isStandardShanshui(prompt, refCount = 0) {
+  return !refCount && prompt?.trim() === shanshuiPrompt
+}
 
 export function resolveXhsDesignPromptOption(styleId = '', customDesignPrompt = '') {
   const cleanId = String(styleId || '').trim().toLowerCase()
@@ -271,6 +300,22 @@ export function resolveXhsDesignPromptOption(styleId = '', customDesignPrompt = 
     return { ok: true, style: matched, designPrompt: combined }
   }
   return { ok: true, style: XHS_DESIGN_STYLE_OPTIONS[0], designPrompt: cleanCustom }
+}
+
+// The picker stores the preset text followed by optional user instructions.
+// AI art direction and incidental keywords are not a template selection.
+export function resolveXhsLayoutStyle(prompt) {
+  const text = String(prompt || '').trim().replace(/\s+/g, ' ')
+  if (!text) return null
+  return XHS_DESIGN_STYLE_OPTIONS.find(option => {
+    if (option.id === 'auto') return false
+    if (text.startsWith(option.designPrompt.replace(/\s+/g, ' '))) return true
+    const names = [option.label, XHS_STYLE_KITS.find(k => k.id === option.id)?.name]
+    if (option.id === 'notebook') names.push('手账备课本风')
+    if (option.id === 'shanshui') names.push('青绿山水')
+    return text.toLowerCase() === option.id || names.some(name => name && text.startsWith(name) &&
+      (!text.slice(name.length) || /^[\s，。,:：·、]/.test(text.slice(name.length))))
+  }) || null
 }
 
 export function resolveXhsStyleKit(designPrompt = '', artDirection = null) {
@@ -302,15 +347,8 @@ function truncateStyleLabel(text, maxChars = 14) {
 export function resolveXhsRunStyleMeta({ designPrompt = '', artDirection = null } = {}) {
   const cleanPrompt = String(designPrompt || '').trim()
   if (cleanPrompt) {
-    const exactOption = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id !== 'auto' && item.designPrompt === cleanPrompt)
-    if (exactOption) {
-      return { styleId: exactOption.id, styleLabel: exactOption.label }
-    }
-    const directKit = XHS_STYLE_KITS.find(kit => kit.pattern.test(cleanPrompt))
-    if (directKit) {
-      const opt = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === directKit.id)
-      return { styleId: directKit.id, styleLabel: opt?.label || directKit.name }
-    }
+    const option = resolveXhsLayoutStyle(cleanPrompt)
+    if (option) return { styleId: option.id, styleLabel: option.label }
     return { styleId: 'custom', styleLabel: `自定义 · ${truncateStyleLabel(cleanPrompt, 12)}` }
   }
   const genre = truncateStyleLabel(artDirection?.genre || '', 12)

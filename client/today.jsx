@@ -6,9 +6,9 @@ import { playPaperFlip } from './sound-craft.js'
 import { act, getState, loadInsights, loadPrep, openPrepBag, setState, useStudio } from './state.js'
 import {
   buildArchiveSlips,
-  buildToday,
   buildTodayDeskVoice,
   pickDailySlipIndex,
+  proofMetric,
   summarizeTodayProof,
   todayHeadline,
   todayJump,
@@ -34,26 +34,50 @@ function setSlipFoldedToday(todayKey, folded) {
 }
 
 const GROUP_META = {
-  overdue: { tone: 'warn', caption: '已过原定发出时间，待确认去留', unit: '篇' },
-  today: { tone: 'calm', caption: '排定今日发出的稿件', unit: '篇' },
-  review: { tone: 'warn', caption: '含审校标红段落，需回稿面处理', unit: '篇' },
-  'bag-due': { tone: 'warn', caption: '临近或已过目标日期的备稿', unit: '份' },
-  ready: { tone: 'calm', caption: '已就绪，尚未排入发布日程', unit: '篇' },
-  'needs-data': { tone: 'calm', caption: '发布已满 7 天，待导入单篇明细', unit: '篇' },
-  experiment: { tone: 'calm', caption: '对照数据已齐，可写复盘结论', unit: '项' },
+  overdue: { label: '过点待确认', caption: '按原定发出时间排列，已发布的可补记，未发的可改期', action: '去确认', icon: 'M10 5v5l3 2 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0' },
+  today: { label: '今日待发', caption: '按今天的发出时间排列', action: '看排期', icon: 'M3 4h14v13H3zM3 8h14M7 2v4m6-4v4' },
+  review: { label: '质检标红', caption: '标红段落多的稿件排在前面', action: '去质检', icon: 'M4 17V3c4-3 8 3 13 0v9c-5 3-9-3-13 0' },
+  'bag-due': { label: '备稿临期', caption: '已过期或 3 天内到期的选题袋', action: '看备稿', icon: 'M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9H2zM3 9h14' },
+  ready: { label: '待排期', caption: '五道工序已完成，可以安排发出时间', action: '去排期', icon: 'M3 10l5 5 9-10' },
+  'needs-data': { label: '待导明细', caption: '发布已满 7 天，可补充单篇明细', action: '去复盘', icon: 'M3 3v14h14M7 13V9m4 4V4m4 9V7' },
+  experiment: { label: '待写结论', caption: '对照数据已齐，可写复盘结论', action: '写结论', icon: 'M3 17l1-5L14 2l4 4L8 16zM12 4l4 4' },
 }
 
-function renderProofMeta(item) {
-  if (item.kind === 'overdue') return <span className="ws-proof-meta is-action">去确认</span>
-  if (item.kind === 'today' && item.time) return <span className="ws-proof-meta is-time"><b>{item.time}</b> 发出</span>
-  if (item.kind === 'review') {
-    const match = /^(\d+)\s*段/.exec(item.note || '')
-    if (match) return <span className="ws-proof-meta is-metric"><b>{match[1]}</b> 段标红</span>
-  }
-  if (item.kind === 'ready') return <span className="ws-proof-meta is-action">去排期</span>
-  if (item.kind === 'needs-data') return <span className="ws-proof-meta is-action">去导明细</span>
-  if (item.kind === 'experiment') return <span className="ws-proof-meta is-action">去写结论</span>
-  return <span className="ws-proof-meta">{item.note}</span>
+function ProofIcon({ kind }) {
+  return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+    <path d={GROUP_META[kind].icon} />
+  </svg>
+}
+
+function ProofItem({ item, run, pending, now, copy = false }) {
+  const [showCopies, setShowCopies] = React.useState(false)
+  const title = cleanDisplayTitle(item.title) || '未命名'
+  const meta = GROUP_META[item.kind]
+  const metric = proofMetric(item, now)
+  return (
+    <li>
+      <div className="ws-proof-row">
+        <button type="button" className="ws-proof-entry" disabled={Boolean(pending)} onClick={() => void run(item)} title={title}>
+          <span className="ws-proof-metric">{metric}</span>
+          <span className="ws-proof-title">{copy ? <small>副本</small> : item.sponsored ? <small>商单</small> : null}{title}{item.variant ? <span className="ws-proof-variant">{item.variant}</span> : null}</span>
+          <span className="ws-proof-action">{meta.action}<span aria-hidden="true">→</span></span>
+        </button>
+        {item.copyCount > 0 ? (
+          <button className="ws-proof-toggle" type="button" aria-expanded={showCopies}
+            aria-label={`${showCopies ? '收起' : '展开'}《${title}》的 ${item.copyCount} 份副本`}
+            onClick={() => setShowCopies(value => !value)}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+              <rect x="5" y="5" width="9" height="9" rx="2" /><path d="M11 3V2H2v9h1" />
+            </svg>
+            {item.copyCount} 份副本<i aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+      {showCopies && item.copies?.length ? <ul className="ws-proof-copies">
+        {item.copies.map(entry => <ProofItem key={entry.id} item={entry} run={run} pending={pending} now={now} copy />)}
+      </ul> : null}
+    </li>
+  )
 }
 
 /** 每分钟（以及切回页面时）刷新一次的当前时间，卸载时清掉计时器。 */
@@ -74,7 +98,6 @@ const pad2 = value => String(value).padStart(2, '0')
 function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
   const [folded, setFolded] = React.useState(() => isSlipFoldedToday(todayKey))
   const [offset, setOffset] = React.useState(0)
-  const [flipTick, setFlipTick] = React.useState(0)
 
   React.useEffect(() => {
     setFolded(isSlipFoldedToday(todayKey))
@@ -90,7 +113,6 @@ function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
   const flip = () => {
     playPaperFlip()
     setOffset(n => (n + 1) % slips.length)
-    setFlipTick(n => n + 1)
   }
 
   const toggleFold = nextFolded => {
@@ -114,10 +136,7 @@ function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
   return (
     <section className="ws-slip-desk" aria-label="旧纸条翻牌">
       <div className={`ws-slip-stack${many ? ' is-many' : ''}`}>
-        <article
-          key={`slip-${slip.id}-${flipTick}`}
-          className={`ws-slip-paper is-${slip.kind}${flipTick > 0 ? ' is-dealt' : ''}`}
-        >
+        <article className={`ws-slip-paper is-${slip.kind}`}>
           <header className="ws-slip-head">
             <span className="ws-slip-kind">{slip.badge}</span>
             {slip.date ? <time className="ws-slip-date">{slip.date}</time> : null}
@@ -128,7 +147,10 @@ function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
             ) : null}
           </header>
           <blockquote className="ws-slip-quote">
-            <p>「{slip.text}」</p>
+            {/* 叠在同一格，按当前宽度下最长的摘录撑高纸面。 */}
+            {slips.map((item, i) => (
+              <p key={item.id} aria-hidden={i !== index}>「{item.text}」</p>
+            ))}
           </blockquote>
           <footer className="ws-slip-source">{slip.sourceTitle}</footer>
         </article>
@@ -168,10 +190,7 @@ export function TodayStrip({ data, now }) {
     () => summarizeTodayProof({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }),
     [data.articles, data.prepPlaceholders, insights, now],
   )
-  const headline = React.useMemo(() => {
-    if (total === 0) return null
-    return todayHeadline(buildToday({ articles: data.articles, placeholders: data.prepPlaceholders, insights, now }))
-  }, [data.articles, data.prepPlaceholders, insights, now, total])
+  const headline = todayHeadline({ items: groups[0]?.items, total, buckets })
   const voice = React.useMemo(
     () => buildTodayDeskVoice({ articles: data.articles, prep, total, now }),
     [data.articles, prep, total, now],
@@ -209,22 +228,38 @@ export function TodayStrip({ data, now }) {
 
   const visible = open === 'all' ? groups : groups.filter(group => group.id === open)
   const expanded = visible.length > 0
-  const toggle = id => setOpen(value => value === id ? null : id)
-  const renderItem = (item, { isCopy = false } = {}) => (
-    <button type="button" className={`ws-proof-entry${isCopy ? ' is-copy' : ''}`} disabled={Boolean(pending)} onClick={() => void run(item)}>
-      <span className="ws-proof-title">{cleanDisplayTitle(item.title)}</span>
-      <span className="ws-proof-tail">
-        {renderProofMeta(item)}
-        <span className="ws-proof-arrow" aria-hidden="true">→</span>
-      </span>
-    </button>
-  )
+  const opener = React.useRef(null)
+  const drawer = React.useRef(null)
+  const toggle = (id, event) => {
+    opener.current = event.currentTarget
+    setOpen(value => value === id ? null : id)
+  }
+  const collapse = () => {
+    setOpen(null)
+    opener.current?.focus({ preventScroll: true })
+    opener.current?.scrollIntoView({ block: 'nearest' })
+  }
+  React.useLayoutEffect(() => {
+    if (!expanded || !drawer.current) return
+    drawer.current.scrollTop = 0
+    const panel = drawer.current
+    const parent = panel.closest('.ws-draft-home')
+    if (!parent) return
+    // 首次展开只滚到能看到标题和前两行，保留分类按钮的位置。
+    const overflow = panel.getBoundingClientRect().top + Math.min(178, panel.offsetHeight) - parent.getBoundingClientRect().bottom
+    if (overflow > 0) parent.scrollTop += overflow + 12
+  }, [open, expanded])
 
   const lead = total > 0 ? (headline?.lead ?? '') : voice.headlineLead
   const rest = total > 0 ? (headline?.rest ?? '') : voice.headlineRest
 
   return (
-    <section className={`ws-today-band${archiveSlips.length ? ' has-slip' : ''}`} aria-label="今日台">
+    <section className={`ws-today-band${archiveSlips.length ? ' has-slip' : ''}`} aria-label="今日台" onKeyDown={event => {
+      if (expanded && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        collapse()
+      }
+    }}>
       <div className="ws-today-hero">
         <div className="ws-today-voice">
           <span className="ws-today-kicker">{voice.periodLabel}</span>
@@ -243,10 +278,11 @@ export function TodayStrip({ data, now }) {
                   className={`ws-ledger-item is-${bucket.tone}`}
                   aria-controls={drawerId}
                   aria-expanded={open === bucket.id}
-                  onClick={() => toggle(bucket.id)}
+                  onClick={event => toggle(bucket.id, event)}
                 >
+                  <ProofIcon kind={bucket.id} />
+                  <span>{GROUP_META[bucket.id].label}</span>
                   <b>{bucket.count}</b>
-                  <span>{bucket.text}</span>
                 </button>
               ))}
               <button
@@ -254,9 +290,9 @@ export function TodayStrip({ data, now }) {
                 className="ws-proof-all"
                 aria-controls={drawerId}
                 aria-expanded={open === 'all'}
-                onClick={() => toggle('all')}
+                onClick={event => toggle('all', event)}
               >
-                <span>{open === 'all' ? '收起清单' : `逐条处理 ${total} 项`}</span>
+                <span>{open === 'all' ? '收起清单' : `全部 ${total} 项`}</span>
                 <span className="ws-proof-all-arrow" aria-hidden="true">↓</span>
               </button>
             </div>
@@ -274,41 +310,28 @@ export function TodayStrip({ data, now }) {
         />
       </div>
 
-      {expanded ? (
-        <div className="ws-proof-drawer ws-view-enter" id={drawerId}>
-          {visible.map(group => {
-            const meta = GROUP_META[group.id] || { tone: 'calm', caption: '', unit: '项' }
-            const count = group.items.reduce((sum, item) => sum + 1 + (item.copyCount || 0), 0)
-            return (
-              <section key={group.id} className={`ws-proof-group is-${meta.tone}`}>
-                <header className="ws-proof-group-head">
-                  <div className="ws-proof-group-top">
-                    <h3>{group.label}</h3>
-                    <span className="ws-proof-group-count">
-                      <b>{count}</b>
-                      <span>{meta.unit}</span>
-                    </span>
-                  </div>
-                  {meta.caption ? <p className="ws-proof-group-caption">{meta.caption}</p> : null}
-                </header>
-                <ul className="ws-proof-list">
-                  {group.items.map(item => (
-                    <li key={item.id}>
-                      {renderItem(item)}
-                      {item.copyCount > 0 ? (
-                        <details className="ws-proof-copies">
-                          <summary>另 {item.copyCount} 份副本</summary>
-                          <ul>{item.copies.map(copy => <li key={copy.id}>{renderItem(copy, { isCopy: true })}</li>)}</ul>
-                        </details>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )
-          })}
-        </div>
-      ) : null}
+      <div className="ws-proof-drawer" hidden={!expanded} id={drawerId} ref={drawer} role="region" aria-label="待办清单">
+        {visible.map(group => {
+          const meta = GROUP_META[group.id]
+          const count = group.items.reduce((sum, item) => sum + 1 + (item.copyCount || 0), 0)
+          return (
+            <section key={group.id} className="ws-proof-group" data-kind={group.id}>
+              <header className="ws-proof-group-head">
+                <span className="ws-proof-mark"><ProofIcon kind={group.id} /></span>
+                <h3>{group.label}</h3>
+                <span className="ws-proof-count">{count} {group.id === 'bag-due' ? '份' : group.id === 'experiment' ? '项' : '篇'}</span>
+                <p>{meta.caption}</p>
+                <button type="button" aria-label="收起待办清单" className="ws-proof-close" onClick={collapse}>
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" /></svg>
+                </button>
+              </header>
+              <ul className="ws-proof-list">
+                {group.items.map(item => <ProofItem key={item.id} item={item} run={run} pending={pending} now={now} />)}
+              </ul>
+            </section>
+          )
+        })}
+      </div>
 
     </section>
   )

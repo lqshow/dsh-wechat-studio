@@ -3,6 +3,7 @@
 import { STYLES, THEMES } from '../src/layout.js'
 
 const UPLOAD_CACHE_LIMIT = 500
+const COLOPHON_HISTORY_LIMIT = 400
 
 export const DEFAULT_SETTINGS = {
   style: 'std',
@@ -12,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   cloudinary: { cloudName: '', apiKey: '', apiSecret: '' },
   mp: { appId: '', appSecret: '', author: '' },
   uploadCache: {},
+  colophonHistory: {},
   secrets: {},
 }
 
@@ -25,6 +27,20 @@ const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
 const strings = (shape, raw) => Object.fromEntries(Object.keys(shape).map(k => [k, str(obj(raw)[k])]))
 const stringMap = raw => Object.fromEntries(Object.entries(obj(raw)).filter(([, v]) => typeof v === 'string'))
 
+function normalizeColophonHistory(raw) {
+  const entries = []
+  for (const [path, val] of Object.entries(obj(raw))) {
+    if (!path || !val || typeof val !== 'object') continue
+    const first = Number(val.firstPushedAt)
+    const last = Number(val.lastPushedAt)
+    const rounds = Math.max(1, Math.floor(Number(val.rounds) || 1))
+    if (!Number.isFinite(first) || !Number.isFinite(last)) continue
+    entries.push([path, { firstPushedAt: first, lastPushedAt: last, rounds }])
+  }
+  entries.sort((a, b) => a[1].lastPushedAt - b[1].lastPushedAt)
+  return Object.fromEntries(entries.slice(-COLOPHON_HISTORY_LIMIT))
+}
+
 export function normalizeSettings(raw) {
   const r = obj(raw)
   return {
@@ -35,6 +51,7 @@ export function normalizeSettings(raw) {
     cloudinary: strings(DEFAULT_SETTINGS.cloudinary, r.cloudinary),
     mp: strings(DEFAULT_SETTINGS.mp, r.mp),
     uploadCache: Object.fromEntries(Object.entries(stringMap(r.uploadCache)).slice(-UPLOAD_CACHE_LIMIT)),
+    colophonHistory: normalizeColophonHistory(r.colophonHistory),
     secrets: stringMap(r.secrets),
   }
 }

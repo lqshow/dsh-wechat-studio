@@ -202,11 +202,7 @@ export function formatDueCountdown(targetDate, now = Date.now()) {
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
-/** 备稿页日期行，如 '12 月 3 日 · 星期四'（本地时区）。 */
-export function prepDateline(now = Date.now()) {
-  const d = now instanceof Date ? now : new Date(now)
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${WEEKDAYS[d.getDay()].slice(1)}`
-}
+export { formatMastheadDate as prepDateline } from './ui-skin.js'
 
 /**
  * 袋子交稿日的展示信息。

@@ -1,3 +1,4 @@
+import { BALANCE_SCRIPT_SRC as BALANCE_SRC } from '../src/xhs-balance-script.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -29,8 +30,6 @@ const CHROME_CANDIDATES = [
   '/usr/bin/chromium-browser',
 ]
 const CHROME_BIN = CHROME_CANDIDATES.find(p => fs.existsSync(p)) || null
-const BALANCE_SRC = fs.readFileSync(new URL('../client/xhs-card-balance.js', import.meta.url), 'utf8')
-  .replace(/\bexport\s+function\s+balanceXhsArtboard/, 'function balanceXhsArtboard')
 
 test('Part 1 隔离：对比度守卫不涂黑大号水印与深色渐变白字，且不给纵向主区强加水平居中', { skip: !CHROME_BIN }, () => {
   const vars = themeVarsToCssText(resolveXhsThemeVars({ deckStyle: 'editorial', tweaks: { preset: 'editorial' } }))
@@ -179,10 +178,10 @@ test('Part 1 预览与导出：非山岳风格自定义 HTML 不会被 preview/e
   }
 })
 
-test('Part 2 风格辨识度：9 套预设风格全部具备独立 Style Kit、不串味匹配，且拥有差异化默认纸张与主色', () => {
+test('Part 2 风格辨识度：10 套预设风格全部具备独立 Style Kit、不串味匹配，且拥有差异化默认纸张与主色', () => {
   const nonAutoStyles = XHS_DESIGN_STYLE_OPTIONS.filter(item => item.id !== 'auto')
-  assert.equal(nonAutoStyles.length, 9)
-  assert.equal(XHS_STYLE_KITS.length, 9)
+  assert.equal(nonAutoStyles.length, 10)
+  assert.equal(XHS_STYLE_KITS.length, 10)
 
   // 1. 每套预设风格精准命中自己的 Style Kit，即使 artDirection 出现“专栏/特稿”也绝不串味到 newyorker
   for (const style of nonAutoStyles) {
@@ -196,7 +195,7 @@ test('Part 2 风格辨识度：9 套预设风格全部具备独立 Style Kit、�
   // auto 模式下普通“编辑部专栏特稿”也不应误触发纽约客报纸刊头
   assert.equal(resolveXhsStyleKit('', { genre: '编辑部深度特稿专栏' }), null)
 
-  // 2. 9 套风格的默认配色（纸张底色 --xhs-bg + 强调色 --xhs-accent）不再挤在同一个 #2563EB 科技蓝
+  // 2. 10 套风格的默认配色（纸张底色 --xhs-bg + 强调色 --xhs-accent）不再挤在同一个 #2563EB 科技蓝
   const colorPairs = new Set()
   for (const style of nonAutoStyles) {
     const tweaks = styleKits.resolveStyleDefaultTweaks?.(style.designPrompt)
@@ -204,7 +203,7 @@ test('Part 2 风格辨识度：9 套预设风格全部具备独立 Style Kit、�
     const vars = resolveXhsThemeVars({ deckStyle: 'tech', tweaks })
     colorPairs.add(`${vars['--xhs-bg']}|${vars['--xhs-accent']}`)
   }
-  assert.ok(colorPairs.size >= 8, `9 套风格默认应具备至少 8 组互不相同的纸面+主色组合，实际仅 ${colorPairs.size} 组`)
+  assert.ok(colorPairs.size >= 8, `10 套风格默认应具备至少 8 组互不相同的纸面+主色组合，实际仅 ${colorPairs.size} 组`)
 
   // 3. 新增工程实测 (.tc-*) 与编辑部画报 (.ed-*) 原语就绪，手账 (.nb-paper) 保留暖纸底色，截图默认不强制 cover 裁边
   for (const cls of ['.tc-term', '.tc-kpi-grid', '.tc-meter', '.ed-serif-hero', '.ed-asym', '.ed-dropquote', '.ind-frame']) {
@@ -233,7 +232,7 @@ test('Part 2 提示词与生成落盘：Stage 2 按风格定制排版纪律，�
     const blockId = article.blocks[0].id
 
     const capturedSystems = new Map()
-    for (const styleId of ['notebook', 'manual', 'tech', 'newyorker']) {
+    for (const styleId of ['notebook', 'manual', 'tech', 'newyorker', 'shanshui']) {
       const option = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === styleId)
       const stage1 = `<xhs-meta>${JSON.stringify({
         deckStyle: 'tech',
@@ -283,6 +282,12 @@ test('Part 2 提示词与生成落盘：Stage 2 按风格定制排版纪律，�
       })
 
       // 即使 Stage 1 惯性输出了 tweaks.preset = "tech"，生成结果仍应带上该风格的标志性默认纸面与主色
+      if (styleId === 'shanshui') {
+        assert.equal(capturedSystems.has(styleId), false)
+        assert.equal(rec.payload.tweaks.preset, 'emerald')
+        for (const card of rec.payload.cards) assert.ok(card.html.includes('ss-' + card.kind))
+        assert.match(buildXhsDeckPreviewHtml(rec.payload), /ss-art/)
+      }
       if (styleId === 'newyorker') {
         assert.notEqual(rec.payload.tweaks?.accent, '#2563EB')
         assert.ok(rec.payload.tweaks?.surface, '纽约客风格应带上暖报刊纸底色')
@@ -643,4 +648,62 @@ test('黑胶风纵向沉底与防裁边：单层 *-wrap 包裹自动沉底消灭
   } finally {
     fs.rmSync(tmpFile, { force: true })
   }
+})
+
+test('Monocle 旧稿修复只处理撑开的条目与过窄正文，保留正常双栏和竖排眉批', () => {
+  // Exercise the same standalone script embedded in CLI exports with measured boxes.
+  const flow = new Function('getComputedStyle', BALANCE_SRC + '\nreturn journalFlowRules')(el => el.style)
+  function measure({ widths, direction = 'row', spacing = 'normal', rail = false, grow = '0' }) {
+    const children = widths.map((width, i) => ({
+      clientWidth: width, clientHeight: 160, offsetHeight: 160, offsetTop: i * 170,
+      textContent: '这是一段需要完整显示、不能排成逐字折行的中文说明。',
+      children: [], matches: sel => rail && !i && sel.includes('.mo-rail'),
+      style: { writingMode: rail && !i ? 'vertical-rl' : 'horizontal-tb', flexGrow: grow },
+    }))
+    const main = {
+      children, clientHeight: 960, clientWidth: 840, closest: () => null, querySelectorAll: () => [],
+      style: { display: 'flex', flexDirection: direction, justifyContent: spacing, writingMode: 'horizontal-tb' },
+    }
+    return flow(main, new Map([main, ...children].map((el, i) => [el, '.box' + i])))
+  }
+  assert.match(measure({ widths: [820, 820, 820], direction: 'column', spacing: 'space-between' }), /row-gap:32px/)
+  assert.match(measure({ widths: [820, 820, 820], direction: 'column', grow: '1' }), /flex:0 0 auto/)
+  assert.match(measure({ widths: [140, 160] }), /flex-direction:column/)
+  assert.equal(measure({ widths: [390, 390] }), '')
+  assert.equal(measure({ widths: [44, 760], rail: true }), '')
+  const preview = designPrompt => buildXhsDeckPreviewHtml({ designPrompt, cards: [{ kind: 'list', html: '<div class="cd-main">保留原文</div>' }] })
+  assert.match(preview('Monocle 日系杂志'), /xhs-artboard is-monocle/)
+  assert.doesNotMatch(preview('编辑部杂志画报'), /xhs-artboard is-monocle/)
+})
+
+test('自由排版仅在全幅出现大块内容间隙时提示，单栏空白不误报', () => {
+  const measure = new Function('document', BALANCE_SRC + '\nreturn measure')({ createRange: () => ({}) })
+  const box = (top, bottom, left = 0, right = 1080) => ({
+    getBoundingClientRect: () => ({ top, bottom, left, right, height: bottom - top, width: right - left }),
+  })
+  const root = box(0, 1440)
+  const nodes = [box(70, 830), box(1210, 1310)]
+  assert.equal(measure(root, nodes, true).wideGap, true)
+  assert.equal(measure(root, [...nodes, box(900, 1140, 560)], true).wideGap, false)
+})
+
+test('自由排版插画页按实际空档放大正文，保护正常间距和带字图表', () => {
+  const flow = new Function('getComputedStyle', BALANCE_SRC + '\nreturn illustratedFlowRules')(el => el.style)
+  function sample(figure, gap, chart = false) {
+    const copy = { textContent: '文字和山水之间留出呼吸', style: { fontSize: '24px' },
+      getBoundingClientRect: () => ({ bottom: 100 }) }
+    const main = { querySelector: () => null, querySelectorAll: () => [copy], style: { flexDirection: 'column' } }
+    const rect = () => ({ top: 100 + gap / 4 })
+    const box = { matches: () => figure, closest: () => main, querySelector: () => copy,
+      lastElementChild: { previousElementSibling: copy, getBoundingClientRect: rect } }
+    const svg = { style: { position: 'absolute' }, clientWidth: 920, parentElement: box,
+      querySelector: () => chart, getBoundingClientRect: rect }
+    const root = { getBoundingClientRect: () => ({ height: 360 }), querySelectorAll: () => [svg] }
+    return flow(root, new Map([[copy, '.copy'], [svg, '.art']]))
+  }
+  assert.match(sample(false, 380), /height:65%/)
+  assert.match(sample(true, 280), /padding-top:84px/)
+  assert.match(sample(true, 280), /font-size:31/)
+  assert.equal(sample(true, 100), '')
+  assert.equal(sample(false, 380, true), '')
 })

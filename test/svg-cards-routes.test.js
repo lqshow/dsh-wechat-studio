@@ -252,3 +252,90 @@ test('svg-cards/draft：等待模型时目标被改写则拒绝过期候选', as
   assert.match(result.body.error, /发生变化/)
   assert.equal(article.blocks.length, 2)
 })
+
+test('选错柱状图时在模型调用前提示，改为金句可直接生成、预览', async () => {
+  const { article, request, calls, setOutput } = await setup()
+  const target = article.blocks[0]
+  const params = { id: article.id, blockId: target.id }
+  const invalid = await request('svg-cards/draft', { ...params, kind: 'svg-bars' })
+  assert.equal(invalid.status, 422)
+  assert.match(invalid.body.error, /原文中的数值/)
+  assert.equal(calls.length, 0)
+  setOutput({ title: '原文摘录', lines: [target.text] })
+  const result = await request('svg-cards/draft', { ...params, kind: 'svg-quote' })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.card.kind, 'svg-quote')
+  const preview = await request('svg-cards/preview', result.body)
+  assert.equal(preview.status, 200)
+  assert.ok(preview.body.html.includes(target.text))
+})
+
+test('智能扩展：邻段数字可进入候选、预览和插入，位置仍在当前段后', async () => {
+  const { store, article, request, calls, setOutput } = await setup()
+  await store.update(() => {
+    article.blocks = createArticle({ markdown: '# 测试\n\n以前写稿花 40 分钟。\n\n后来换了个方法。\n\n现在只要 10 分钟。\n\n## 下一节\n\n无关内容' }).blocks
+  })
+  const blockId = article.blocks[1].id
+  const payload = { id: article.id, blockId, scope: { mode: 'auto' }, kind: 'svg-bars' }
+  setOutput({ title: '用时', lines: ['以前 | 40', '现在 | 10'] })
+  const draft = await request('svg-cards/draft', payload)
+  assert.equal(draft.status, 200)
+  assert.deepEqual(draft.body.scope.ids, article.blocks.slice(0, 3).map(b => b.id))
+  const user = JSON.parse(calls[0].messages[0].content[0].text)
+  assert.equal(user.target, article.blocks.slice(0, 3).map(b => b.text).join('\n\n'))
+  assert.equal(user.anchorPosition, 2)
+  assert.ok(!('previous' in user || 'next' in user))
+  assert.equal((await request('svg-cards/preview', draft.body)).status, 200)
+  assert.equal((await request('svg-cards/insert', { ...draft.body, operationId: 'neighbors-insert' })).status, 200)
+  assert.equal(article.blocks[1].id, blockId)
+  assert.match(article.blocks[2].text, /^```svg-bars/)
+  assert.match(article.blocks[3].text, /10 分钟/)
+})
+
+test('手动范围只发送勾选素材，金句可摘自邻段，未选段修改不影响候选', async () => {
+  const { store, article, request, calls, setOutput } = await setup()
+  await store.update(() => { article.blocks.push({ id: 'last', text: '让读者自己听见雨声。' }) })
+  const blockId = article.blocks[0].id
+  const params = { id: article.id, blockId, kind: 'svg-quote' }
+  setOutput({ title: '原话', lines: [article.blocks[2].text] })
+  const single = await request('svg-cards/draft', { ...params, scope: { mode: 'single' } })
+  assert.equal(single.status, 502)
+  assert.match(single.body.error, /逐字/)
+  const sent = i => JSON.parse(calls[i].messages[0].content[0].text)
+  assert.equal(sent(0).target, article.blocks[0].text)
+  assert.equal(sent(0).next, undefined)
+  const draft = await request('svg-cards/draft', { ...params, scope: { mode: 'manual', ids: [blockId, 'last'] } })
+  assert.equal(draft.status, 200)
+  assert.ok(!JSON.stringify(sent(1)).includes(article.blocks[1].text))
+  await store.update(() => { article.blocks[1].text = '无关修改' })
+  assert.equal((await request('svg-cards/preview', draft.body)).status, 200)
+  await store.update(() => { article.blocks[2].text += '补充' })
+  assert.equal((await request('svg-cards/preview', draft.body)).status, 409)
+  assert.equal((await request('svg-cards/insert', { ...draft.body, operationId: 'stale-selection' })).status, 409)
+})
+
+test('生成期间邻段发生变化时拒绝过期结果', async () => {
+  const { store, article, request, setBeforeStream } = await setup()
+  setBeforeStream(() => store.update(() => { article.blocks[1].text = '邻段已更新。' }))
+  const response = await request('svg-cards/draft', { id: article.id, blockId: article.blocks[0].id, kind: 'svg-steps', scope: { mode: 'auto' } })
+  assert.equal(response.status, 409)
+  assert.match(response.body.error, /发生变化/)
+})
+
+test('Antigravity 协作写回保留多段范围并验证相邻原文', async () => {
+  const { getCollabPrompt, applyCollabResult } = await import('../antigravity/collab.mjs')
+  const { store, article, request } = await setup()
+  const blockId = article.blocks[0].id
+  const args = { store, articleId: article.id, task: 'svg_card' }
+  const params = { blockId, kind: 'svg-quote', scope: { mode: 'auto' } }
+  const prompt = await getCollabPrompt({ ...args, params })
+  const result = { title: '摘录', lines: [article.blocks[1].text] }
+  assert.ok(JSON.parse(prompt.user).target.includes(result.lines[0]))
+  await applyCollabResult({ ...args, params: { blockId, kind: params.kind, sourceHash: prompt.sourceHash }, result })
+  const draft = (await store.read()).articles[0].svgCardDraft
+  assert.deepEqual(draft.scope.ids, article.blocks.map(b => b.id))
+  assert.equal((await request('svg-cards/preview', draft)).status, 200)
+  const newer = await getCollabPrompt({ ...args, params })
+  await store.update(() => { article.blocks[1].text = '新的第二段' })
+  await assert.rejects(applyCollabResult({ ...args, params: { ...params, scope: newer.scope, sourceHash: newer.sourceHash }, result }), /发生变化/)
+})

@@ -1,0 +1,578 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { test } from 'node:test'
+import { createArticle } from '../src/article.js'
+import { createHandler } from '../src/host.js'
+import { updateSettings } from '../src/settings.js'
+import { Store } from '../src/store.js'
+import { contentImageUrls, describeNetworkError, isWechatImageUrl, placeholderPng, pushWechatDraft, rewriteContentImages } from '../src/wechat.js'
+import { deriveDigest, deriveDraftTitle } from '../src/wechat-meta.js'
+import { buildFeedCardModel } from '../client/feed-preview-model.js'
+import {
+  computeDraftProgressPercent,
+  extractWhitelistIp,
+  formatBytes,
+  formatDurationCompact,
+  normalizeDraftJob,
+  resolveDraftElapsedOrigin,
+  resolveDraftPushView,
+} from '../client/draft-push-model.js'
+
+const ALLOW_CTX = {
+  get: name => (name === 'connection' ? { requestRejection: () => undefined } : undefined),
+}
+
+function mockReq(method, url, body) {
+  const payload = body === undefined ? '' : JSON.stringify(body)
+  const req = Readable.from(payload ? [Buffer.from(payload)] : [])
+  req.method = method
+  req.url = url
+  req.headers = {
+    host: '127.0.0.1:3000',
+    ...(payload ? { 'content-type': 'application/json' } : {}),
+  }
+  req.socket = { remoteAddress: '127.0.0.1' }
+  return req
+}
+
+function mockRes() {
+  let resolveDone
+  const done = new Promise(resolve => { resolveDone = resolve })
+  const res = {
+    statusCode: 200,
+    headers: {},
+    body: '',
+    writableEnded: false,
+    setHeader(name, value) { res.headers[name.toLowerCase()] = value },
+    getHeader(name) { return res.headers[name.toLowerCase()] },
+    writeHead(status, headers = {}) {
+      res.statusCode = status
+      for (const [k, v] of Object.entries(headers)) res.setHeader(k, v)
+      return res
+    },
+    end(chunk) {
+      if (chunk !== undefined && chunk !== null) res.body += String(chunk)
+      res.writableEnded = true
+      resolveDone()
+      return res
+    },
+    on() { return res },
+    off() { return res },
+    async json() {
+      await done
+      return res.body ? JSON.parse(res.body) : null
+    },
+  }
+  return res
+}
+
+test('rewriteContentImages 按并发上限并行转存正文图片，且保持警告按原图序输出', async () => {
+  let inFlight = 0
+  let peak = 0
+  const events = []
+  const png = placeholderPng(4, 4)
+
+  const fetchImpl = async url => {
+    const target = String(url)
+    if (target.startsWith('https://cdn.example.com/')) {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise(resolve => setTimeout(resolve, target.includes('img-1') ? 45 : 15))
+      inFlight -= 1
+      if (target.includes('img-2') || target.includes('img-5')) {
+        return new Response('missing', { status: 404 })
+      }
+      return new Response(png, { headers: { 'content-type': 'image/png' } })
+    }
+    if (target.includes('uploadimg')) {
+      return Response.json({ url: 'https://mmbiz.qpic.cn/synced.png' })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+
+  const html = [1, 2, 3, 4, 5].map(i => `<img src="https://cdn.example.com/img-${i}.png">`).join('')
+  const { content, warnings } = await rewriteContentImages(html, {
+    token: 'tok',
+    fetchImpl,
+    concurrency: 3,
+    retryDelayMs: 5,
+    onProgress: ev => events.push(ev),
+  })
+
+  assert.ok(peak >= 2 && peak <= 3, `期望并发峰值在 2..3，实际为 ${peak}`)
+  assert.equal(warnings.length, 2)
+  assert.match(warnings[0], /^第 2 张图没能转存/)
+  assert.match(warnings[1], /^第 5 张图没能转存/)
+  assert.equal((content.match(/mmbiz\.qpic\.cn\/synced\.png/g) ?? []).length, 3)
+  assert.ok(events.some(ev => ev.type === 'images:init' && ev.total === 5))
+  assert.ok(events.some(ev => ev.type === 'stage' && ev.stage === 'images'))
+  assert.equal(events.filter(ev => ev.type === 'image' && ev.status === 'done').length, 3)
+  assert.equal(events.filter(ev => ev.type === 'image' && ev.status === 'failed').length, 2)
+})
+
+test('pushWechatDraft 按四道工序发出进度事件，且 onProgress 异常不中断推送', async () => {
+  const seen = []
+  const png = placeholderPng(4, 4)
+  const fetchImpl = async url => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('add_material')) return Response.json({ media_id: 'THUMB' })
+    if (target.includes('uploadimg')) return Response.json({ url: 'https://mmbiz.qpic.cn/ok.png' })
+    if (target.includes('draft/add')) return Response.json({ media_id: 'DRAFT-1' })
+    if (target.startsWith('https://img.example.com/')) return new Response(png)
+    throw new Error(`unexpected ${target}`)
+  }
+
+  const result = await pushWechatDraft({
+    article: { title: '测试推送' },
+    html: '<p><img src="https://img.example.com/demo.png"></p>',
+    settings: { mp: { appId: 'wx1', appSecret: 'sec1' } },
+    cover: { buffer: png, format: 'png' },
+    fetchImpl,
+    onProgress: ev => {
+      seen.push(ev.type === 'stage' ? `stage:${ev.stage}` : `${ev.type}:${ev.status ?? ''}`)
+      if (ev.type === 'cover') throw new Error('observer crash')
+    },
+  })
+
+  assert.equal(result.mediaId, 'DRAFT-1')
+  assert.deepEqual(result.warnings, [])
+  assert.ok(seen.includes('stage:auth'))
+  assert.ok(seen.includes('stage:cover'))
+  assert.ok(seen.includes('stage:images'))
+  assert.ok(seen.includes('stage:draft'))
+  assert.ok(seen.includes('done:'))
+})
+
+test('draft-push-model 正确归一化任务、计算单调进度、提炼压图文案与白名单 IP', () => {
+  assert.equal(normalizeDraftJob(null, null), null)
+  const optimistic = resolveDraftPushView(null, { pending: 'wechat/draft/start' })
+  assert.ok(optimistic.isRunning)
+  assert.equal(optimistic.steps.length, 3)
+  assert.deepEqual(optimistic.steps.map(s => s.shortLabel), ['验印', '封样', '入匣'])
+
+  const withImages = resolveDraftPushView({
+    id: 'job-1',
+    status: 'running',
+    stage: 'images',
+    startedAt: 1000,
+    cover: { status: 'done', usingPlaceholder: false, bytes: 120000 },
+    totalImages: 4,
+    images: [
+      { index: 0, url: 'https://a.com/1.png', label: '1.png', status: 'done', originalBytes: 400_000, finalBytes: 400_000, compressed: false },
+      { index: 1, url: 'https://a.com/2.png', label: '2.png', status: 'compressing', originalBytes: 2_400_000 },
+      { index: 2, url: 'https://a.com/3.png', label: '3.png', status: 'fetching' },
+      { index: 3, url: 'https://a.com/4.png', label: '4.png', status: 'pending' },
+    ],
+  })
+
+  assert.equal(withImages.steps.length, 4)
+  assert.deepEqual(withImages.steps.map(s => [s.shortLabel, s.state]), [
+    ['验印', 'done'],
+    ['封样', 'done'],
+    ['传图', 'active'],
+    ['入匣', 'pending'],
+  ])
+  assert.equal(withImages.buttonLabel, '同步素材 1/4')
+  assert.match(withImages.detail, /第 02 张超过 1 MB.*压缩为 JPEG.*2 张并行/)
+  const pMid = withImages.percent
+  assert.ok(pMid > computeDraftProgressPercent(normalizeDraftJob({ status: 'running', stage: 'cover', totalImages: 4, images: [] })))
+  assert.ok(pMid < computeDraftProgressPercent(normalizeDraftJob({ status: 'running', stage: 'draft', totalImages: 4, images: [] })))
+
+  const succeeded = resolveDraftPushView({
+    id: 'job-1',
+    status: 'succeeded',
+    stage: 'done',
+    startedAt: 1000,
+    finishedAt: 9400,
+    cover: { status: 'done', usingPlaceholder: false, bytes: 120000 },
+    totalImages: 2,
+    images: [
+      { index: 0, url: 'https://a.com/1.png', label: '1.png', status: 'done', compressed: true, originalBytes: 2_000_000, finalBytes: 600_000 },
+      { index: 1, url: 'https://a.com/2.png', label: '2.png', status: 'done', compressed: false, originalBytes: 300_000, finalBytes: 300_000 },
+    ],
+    warnings: [],
+  })
+  assert.equal(succeeded.percent, 100)
+  assert.equal(succeeded.durationText, '8.4s')
+  assert.deepEqual(succeeded.receiptTags, ['头条封面', '素材 2 张', '压图 1 张'])
+
+  const failed = resolveDraftPushView({
+    id: 'job-2',
+    status: 'failed',
+    stage: 'auth',
+    failedStage: 'auth',
+    error: '接口拒绝了请求：本机出口 IP 不在公众号的 IP 白名单里。请加上这个 IP：203.0.113.7',
+    errcode: 40164,
+    totalImages: 2,
+    images: [],
+  })
+  assert.equal(failed.isFailed, true)
+  assert.equal(failed.headline, '验印受阻')
+  assert.equal(failed.whitelistIp, '203.0.113.7')
+  assert.equal(failed.steps[0].state, 'failed')
+  assert.equal(extractWhitelistIp('IP 白名单：2001:db8::42'), '2001:db8::42')
+  assert.equal(extractWhitelistIp('AppID 不对'), null)
+  assert.equal(formatBytes(1_572_864), '1.50 MB')
+  assert.equal(formatDurationCompact(8400), '8.4s')
+
+  const seen = new Map()
+  assert.equal(resolveDraftElapsedOrigin(null, true, 10_000, seen), 10_000)
+  assert.equal(resolveDraftElapsedOrigin('job-9', true, 11_200, seen), 10_000)
+  assert.equal(resolveDraftElapsedOrigin(null, false, 12_000, seen), null)
+})
+
+test('host 接口 wechat/draft/start 异步追踪进度并支持 dismiss 清除回执', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ws-draft-job-'))
+  try {
+    const store = new Store(root)
+    const article = createArticle({ markdown: '# 送印测试\n\n正文段落' })
+    await store.update(state => {
+      state.articles.push(article)
+      state.currentId = article.id
+    })
+    await updateSettings(root, { mp: { appId: 'wx123', appSecret: 'a'.repeat(32) } })
+
+    let releaseImage
+    const imageGate = new Promise(resolve => { releaseImage = resolve })
+    const png = placeholderPng(4, 4)
+
+    const fetchImpl = async url => {
+      const target = String(url)
+      if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+      if (target.includes('add_material')) return Response.json({ media_id: 'THUMB' })
+      if (target.startsWith('https://cdn.example.com/')) {
+        await imageGate
+        return new Response(png, { headers: { 'content-type': 'image/png' } })
+      }
+      if (target.includes('uploadimg')) return Response.json({ url: 'https://mmbiz.qpic.cn/ok.png' })
+      if (target.includes('draft/add')) return Response.json({ media_id: 'DRAFT-99' })
+      throw new Error(`unexpected ${target}`)
+    }
+
+    const handler = createHandler(ALLOW_CTX, { store, fetchImpl })
+
+    const startRes = mockRes()
+    await handler(
+      mockReq('POST', '/wechat-studio/wechat/draft/start', {
+        id: article.id,
+        html: '<p><img src="https://cdn.example.com/hero.png"></p>',
+      }),
+      startRes,
+    )
+    const started = await startRes.json()
+    assert.equal(startRes.statusCode, 200)
+    assert.equal(started.ok, true)
+    assert.ok(started.jobId)
+    assert.equal(started.current.draftJob.status, 'running')
+    assert.equal(started.current.draftJob.totalImages, 1)
+    assert.equal(started.current.draftJob.images[0].label, 'hero.png')
+
+    releaseImage()
+
+    let finalSnap = null
+    for (let i = 0; i < 40; i++) {
+      const stateRes = mockRes()
+      await handler(mockReq('GET', '/wechat-studio/state'), stateRes)
+      finalSnap = await stateRes.json()
+      if (finalSnap.current.draftJob?.status === 'succeeded') break
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    assert.equal(finalSnap.current.draftJob.status, 'succeeded')
+    assert.equal(finalSnap.current.draftJob.mediaId, 'DRAFT-99')
+    assert.equal(finalSnap.current.draftJob.images[0].status, 'done')
+
+    const dismissRes = mockRes()
+    await handler(
+      mockReq('POST', '/wechat-studio/wechat/draft/dismiss', { id: article.id, jobId: started.jobId }),
+      dismissRes,
+    )
+    const dismissed = await dismissRes.json()
+    assert.equal(dismissRes.statusCode, 200)
+    assert.equal(dismissed.current.draftJob, null)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('host 接口 wechat/draft/start 遇到 40164 时在 draftJob 定格错误阶段和原因', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ws-draft-fail-'))
+  try {
+    const store = new Store(root)
+    const article = createArticle({ markdown: '# 白名单报错测试\n\n正文' })
+    await store.update(state => {
+      state.articles.push(article)
+      state.currentId = article.id
+    })
+    await updateSettings(root, { mp: { appId: 'wx123', appSecret: 'a'.repeat(32) } })
+
+    const fetchImpl = async () => Response.json({ errcode: 40164, errmsg: 'invalid ip 198.51.100.9, not in whitelist' })
+    const handler = createHandler(ALLOW_CTX, { store, fetchImpl })
+
+    const startRes = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/draft/start', { id: article.id, html: '<p>正文</p>' }), startRes)
+    assert.equal(startRes.statusCode, 200)
+
+    let failedSnap = null
+    for (let i = 0; i < 40; i++) {
+      const stateRes = mockRes()
+      await handler(mockReq('GET', '/wechat-studio/state'), stateRes)
+      failedSnap = await stateRes.json()
+      if (failedSnap.current.draftJob?.status === 'failed') break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(failedSnap.current.draftJob.status, 'failed')
+    assert.equal(failedSnap.current.draftJob.failedStage, 'auth')
+    assert.equal(failedSnap.current.draftJob.errcode, 40164)
+    assert.match(failedSnap.current.draftJob.error, /198\.51\.100\.9/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('草稿标题、摘要与信息流预览自动清理 Markdown 反斜杠转义（如 \\+）', async () => {
+  const rawTitle = 'Antigravity 新条款刚放行，我把开源的公众号\\+小红书'
+  assert.equal(deriveDraftTitle({ title: rawTitle }), 'Antigravity 新条款刚放行，我把开源的公众号+小红书')
+  assert.equal(deriveDigest({ summary: '效率提升 2\\+3 倍，零配置\\-直跑' }).text, '效率提升 2+3 倍，零配置-直跑')
+  const feed = buildFeedCardModel({ article: { title: rawTitle, summary: '支持公众号\\+小红书' } })
+  assert.equal(feed.title, 'Antigravity 新条款刚放行，我把开源的公众号+小红书')
+  assert.equal(feed.summary, '支持公众号+小红书')
+
+  let sent = null
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('add_material')) return Response.json({ media_id: 'THUMB' })
+    if (target.includes('draft/add')) {
+      sent = JSON.parse(init.body).articles[0]
+      return Response.json({ media_id: 'DRAFT-ESC' })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+  await pushWechatDraft({
+    article: { title: rawTitle, summary: '支持公众号\\+小红书' },
+    html: '<p>正文</p>',
+    settings: { mp: { appId: 'a', appSecret: 'b' } },
+    fetchImpl,
+  })
+  assert.doesNotMatch(sent.title, /\\/)
+  assert.match(sent.title, /公众号\+小红书/)
+  assert.equal(sent.digest, '支持公众号+小红书')
+})
+
+test('rewriteContentImages 遇网络瞬断自动重试并复用已下载图片，非瞬断错误不盲目重试', async () => {
+  const png = placeholderPng(4, 4)
+  const counts = { dl1: 0, dl2: 0, dl3: 0, up: 0 }
+  const events = []
+
+  const fetchImpl = async url => {
+    const target = String(url)
+    if (target.includes('flaky-dl.png')) {
+      counts.dl1 += 1
+      if (counts.dl1 === 1) {
+        const err = new TypeError('fetch failed')
+        err.cause = { code: 'ECONNRESET' }
+        throw err
+      }
+      return new Response(png, { headers: { 'content-type': 'image/png' } })
+    }
+    if (target.includes('flaky-up.png')) {
+      counts.dl2 += 1
+      return new Response(png, { headers: { 'content-type': 'image/png' } })
+    }
+    if (target.includes('missing.png')) {
+      counts.dl3 += 1
+      return new Response('nope', { status: 404 })
+    }
+    if (target.includes('uploadimg')) {
+      counts.up += 1
+      // 第 2 次 uploadimg 模拟微信连接瞬断，验证会复用已下载 buffer 仅重传而不重下
+      if (counts.up === 2) {
+        const err = new TypeError('fetch failed')
+        err.cause = { code: 'UND_ERR_SOCKET' }
+        throw err
+      }
+      return Response.json({ url: 'https://mmbiz.qpic.cn/recovered.png' })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+
+  const html = [
+    '<img src="https://cdn.example.com/flaky-dl.png">',
+    '<img src="https://cdn.example.com/flaky-up.png">',
+    '<img src="https://cdn.example.com/missing.png">',
+  ].join('')
+
+  const { warnings } = await rewriteContentImages(html, {
+    token: 'tok',
+    fetchImpl,
+    concurrency: 1,
+    retries: 2,
+    retryDelayMs: 5,
+    onProgress: ev => events.push(ev),
+  })
+
+  assert.equal(counts.dl1, 2, '下载瞬断应重试 1 次后恢复')
+  assert.equal(counts.dl2, 1, '仅上传瞬断时应复用已下载数据，不重复下载')
+  assert.equal(counts.dl3, 1, '404 非瞬断错误不应浪费重试')
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /第 3 张图没能转存.*404/)
+  assert.ok(events.some(ev => ev.type === 'image' && ev.status === 'retrying'))
+  assert.equal(events.filter(ev => ev.type === 'image' && ev.status === 'done' && ev.retried).length, 2)
+
+  // 解包网络错误为可读中文
+  const e = new TypeError('fetch failed')
+  e.cause = { code: 'ECONNRESET' }
+  assert.equal(describeNetworkError(e), '网络连接被重置')
+  assert.equal(describeNetworkError(new TypeError('fetch failed')), '网络请求中断')
+
+  // 模型层正确渲染重试态与重试恢复标签
+  const retryingView = resolveDraftPushView({
+    id: 'job-r',
+    status: 'running',
+    stage: 'images',
+    totalImages: 2,
+    images: [
+      { index: 0, url: 'https://a.com/1.png', label: '1.png', status: 'retrying', attempt: 2, maxAttempts: 3 },
+      { index: 1, url: 'https://a.com/2.png', label: '2.png', status: 'pending' },
+    ],
+  })
+  assert.match(retryingView.detail, /第 01 张网络波动，正自动第 2\/3 次重试/)
+
+  const recoveredView = resolveDraftPushView({
+    id: 'job-r',
+    status: 'succeeded',
+    stage: 'done',
+    updated: true,
+    totalImages: 2,
+    images: [
+      { index: 0, url: 'https://a.com/1.png', label: '1.png', status: 'done', cached: true },
+      { index: 1, url: 'https://a.com/2.png', label: '2.png', status: 'done', retried: true },
+    ],
+  })
+  assert.equal(recoveredView.headline, '已更新公众号草稿')
+  assert.ok(recoveredView.receiptTags.includes('复用 1 张'))
+  assert.ok(recoveredView.receiptTags.includes('重试恢复 1 张'))
+
+  const partialFailed = resolveDraftPushView({
+    id: 'job-pf',
+    status: 'succeeded',
+    stage: 'done',
+    totalImages: 2,
+    images: [
+      { index: 0, url: 'https://a.com/1.png', label: '1.png', status: 'done' },
+      { index: 1, url: 'https://a.com/2.png', label: '2.png', status: 'failed', error: '下载图片失败（网络连接被重置），已自动重试 3 次' },
+    ],
+  })
+  assert.match(partialFailed.recoveryHint, /已成功的 1 张已自动缓存.*补传失败素材.*TUN 模式/)
+})
+
+test('补传失败素材：持久化复用已传成功的微信图床缓存，并原地 draft/update 更新原草稿', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ws-draft-cache-'))
+  try {
+    const store = new Store(root)
+    const article = createArticle({ markdown: '# 补传测试\n\n正文' })
+    await store.update(state => {
+      state.articles.push(article)
+      state.currentId = article.id
+    })
+    await updateSettings(root, { mp: { appId: 'wx-cache', appSecret: 'b'.repeat(32) } })
+
+    const png = placeholderPng(4, 4)
+    const hits = { img1: 0, img2: 0, draftAdd: 0, draftUpdate: 0 }
+    let img2Fail = true
+    let updatePayload = null
+
+    const fetchImpl = async (url, init) => {
+      const target = String(url)
+      if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+      if (target.includes('add_material')) return Response.json({ media_id: 'THUMB' })
+      if (target.includes('img-1.png')) {
+        hits.img1 += 1
+        return new Response(png, { headers: { 'content-type': 'image/png' } })
+      }
+      if (target.includes('img-2.png')) {
+        hits.img2 += 1
+        if (img2Fail) return new Response('not found', { status: 404 })
+        return new Response(png, { headers: { 'content-type': 'image/png' } })
+      }
+      if (target.includes('uploadimg')) return Response.json({ url: `http://mmecoa.qpic.cn/sz_mmecoa_png/u-${hits.img1}-${hits.img2}/0?from=appmsg` })
+      if (target.includes('draft/add')) {
+        hits.draftAdd += 1
+        return Response.json({ media_id: 'DRAFT-ORIGIN' })
+      }
+      if (target.includes('draft/update')) {
+        hits.draftUpdate += 1
+        updatePayload = JSON.parse(init.body)
+        return Response.json({ errcode: 0, errmsg: 'ok' })
+      }
+      throw new Error(`unexpected ${target}`)
+    }
+
+    const handler = createHandler(ALLOW_CTX, { store, fetchImpl })
+    const html = '<p><img src="https://cdn.example.com/img-1.png"><img src="https://cdn.example.com/img-2.png"></p>'
+
+    // 第 1 次推送：图 1 成功并写入缓存，图 2 失败
+    const r1 = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/draft/start', { id: article.id, html }), r1)
+    assert.equal(r1.statusCode, 200)
+    let snap1 = null
+    for (let i = 0; i < 40; i++) {
+      const s = mockRes()
+      await handler(mockReq('GET', '/wechat-studio/state'), s)
+      snap1 = await s.json()
+      if (snap1.current.draftJob?.status === 'succeeded') break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(snap1.current.draftJob.mediaId, 'DRAFT-ORIGIN')
+    assert.equal(snap1.current.draftJob.images[0].status, 'done')
+    assert.equal(snap1.current.draftJob.images[1].status, 'failed')
+    assert.equal(hits.img1, 1)
+    assert.equal(hits.draftAdd, 1)
+
+    // 等缓存落盘微任务完成
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    // 第 2 次补传：图 2 恢复，传入 existingMediaId，图 1 应 0 次下载直接复用缓存，并走 draft/update
+    img2Fail = false
+    const r2 = mockRes()
+    await handler(
+      mockReq('POST', '/wechat-studio/wechat/draft/start', { id: article.id, html, existingMediaId: 'DRAFT-ORIGIN' }),
+      r2,
+    )
+    assert.equal(r2.statusCode, 200)
+    let snap2 = null
+    for (let i = 0; i < 40; i++) {
+      const s = mockRes()
+      await handler(mockReq('GET', '/wechat-studio/state'), s)
+      snap2 = await s.json()
+      if (snap2.current.draftJob?.status === 'succeeded') break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(hits.img1, 1, '已成功上传的图 1 必须命中缓存，不再重复下载')
+    assert.equal(hits.img2, 2, '只应补传上次失败的图 2')
+    assert.equal(hits.draftAdd, 1, '原地更新不应新建重复草稿')
+    assert.equal(hits.draftUpdate, 1)
+    assert.equal(updatePayload.media_id, 'DRAFT-ORIGIN')
+    assert.equal(updatePayload.index, 0)
+    assert.equal(typeof updatePayload.articles, 'object')
+    assert.equal(Array.isArray(updatePayload.articles), false)
+    assert.equal(snap2.current.draftJob.updated, true)
+    assert.equal(snap2.current.draftJob.images[0].cached, true)
+    assert.equal(snap2.current.draftJob.images[1].status, 'done')
+
+    // 验证 isWechatImageUrl 与 contentImageUrls 同时识别 mmbiz.qpic.cn 和新版 mmecoa.qpic.cn
+    assert.equal(isWechatImageUrl('http://mmecoa.qpic.cn/sz_mmecoa_png/abc/0?from=appmsg'), true)
+    assert.equal(isWechatImageUrl('https://mmbiz.qpic.cn/mmbiz_png/abc/0'), true)
+    assert.equal(isWechatImageUrl('https://res.cloudinary.com/demo/image.png'), false)
+    assert.deepEqual(
+      contentImageUrls('<img src="http://mmecoa.qpic.cn/a.png"><img src="https://mmbiz.qpic.cn/b.png"><img src="https://res.cloudinary.com/c.png">'),
+      ['https://res.cloudinary.com/c.png'],
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

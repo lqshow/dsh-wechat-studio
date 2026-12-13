@@ -3,28 +3,7 @@ import { STYLE_NAMES, STYLES, THEME_NAMES, THEMES, themeColors } from '../src/la
 import { uploadLocalImage } from '../src/cloudinary.js'
 import { placeholderPng, verifyCredentials } from '../src/wechat.js'
 import { hasCloudinary, hasMp } from './settings.js'
-
-// 15 套版式的一句话说明与微型样张特征，与 vendor/layout/layout.js 保持一致。
-const STYLE_DESC = {
-  min: '黑白为主、无底色、不加编号、左对齐紧凑底线',
-  std: 'PART 大标题、荧光笔高亮与圆角正文卡片',
-  mag: '宋体标题居中、细线分割、留白舒展',
-  geek: '等宽字标签、虚线框与克制终端感',
-  bold: '大色块标题、粗圆角与强视觉对比',
-  neo: '巨型数字底纹、细线描边与柔和阴影金句卡',
-  note: '便签编号、荧光笔高亮与和纸手账气息',
-  zen: '朱印编号、宋体居中与双线古典金句',
-  bento: '大圆角色块、胶囊编号与轻盈扁平层次',
-  dark: '深色画布、亮色强调与沉静科技质感',
-  muse: '美术馆画册风、罗马编号与十字准星留白',
-  swiss: '国际主义网格、零圆角与高对比结构线',
-  press: '独立刊物新闻纸底、粗细双栏刊头',
-  song: '宣纸宋版书韵、卷次牌记与古典留白',
-  noir: '暖黑曜石画册、象牙白标题与香槟金细线',
-}
-
-const DARK_STYLES = new Set(['dark', 'noir'])
-const SERIF_STYLES = new Set(['mag', 'zen', 'muse', 'press', 'song', 'noir'])
+import { DARK_STYLES, SERIF_STYLES, STYLE_DESC } from './style-meta.js'
 
 const BRAND_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true" class="ws-set-mark">
   <defs>

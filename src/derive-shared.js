@@ -1,3 +1,4 @@
+import { normalizeVisualMatch } from './xhs-visual-match.js'
 export const DERIVE_PLATFORMS = ['thread', 'xhs']
 export const THREAD_VARIANTS = ['jike', 'x']
 export const MARKDOWN_TARGETS = ['zhihu', 'juejin', 'blog']
@@ -24,11 +25,12 @@ export const DERIVE_LIMITS = {
     callout: 48,
     cardTags: [0, 4],
     cardTagChars: 12,
-    cardHtml: 9000,
+    cardHtml: 16000,
     pageCss: 4000,
     customCss: 4000,
-    totalDeckMarkup: 48000,
-    designPrompt: 400,
+    totalDeckMarkup: 120000,
+    designPrompt: 6000,
+    cardPrompt: 3000,
     referenceImages: 10,
     referenceImagesPerCard: 2,
     sharedReferenceImages: 1,
@@ -46,6 +48,7 @@ export const DERIVE_LIMITS = {
 }
 
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
+const CONTROL_CHARS_GLOBAL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g
 const CARD_KINDS = new Set(XHS_CARD_KINDS)
 const HEADING_REQUIRED_KINDS = new Set(['cover', 'compare', 'steps', 'metrics', 'grid', 'list'])
 const fail = (message, status = 502, extra = {}) => Object.assign(new Error(message), { status }, extra)
@@ -56,17 +59,49 @@ const ALLOWED_HTML_TAGS = new Set([
   'strong', 'b', 'em', 'i', 'u', 's', 'mark', 'small', 'sub', 'sup',
   'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption', 'colgroup', 'col', 'hr', 'br',
-  'img', 'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+  'img', 'svg', 'defs', 'pattern', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'stop', 'use', 'symbol',
+  'g', 'text', 'tspan', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
 ])
+
+const SVG_CANONICAL_TAGS = {
+  clippath: 'clipPath',
+  lineargradient: 'linearGradient',
+  radialgradient: 'radialGradient',
+}
 
 const VOID_HTML_TAGS = new Set(['br', 'hr', 'img', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'])
 
 const ALLOWED_HTML_ATTRS = new Set([
-  'class', 'style', 'src', 'alt', 'title', 'width', 'height',
-  'colspan', 'rowspan', 'viewbox', 'fill', 'stroke', 'stroke-width',
-  'stroke-linecap', 'stroke-linejoin', 'd', 'cx', 'cy', 'r', 'rx', 'ry',
+  'id', 'class', 'style', 'src', 'alt', 'title', 'width', 'height',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'word-spacing', 'text-decoration', 'writing-mode',
+  'text-anchor', 'dominant-baseline', 'alignment-baseline', 'dx', 'dy',
+  'colspan', 'rowspan', 'viewbox', 'preserveaspectratio',
+  'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity',
+  'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit',
+  'clip-path', 'clip-rule', 'mask', 'href', 'xlink:href',
+  'patternunits', 'patterncontentunits', 'patterntransform',
+  'gradientunits', 'gradienttransform', 'spreadmethod', 'clippathunits', 'maskunits',
+  'offset', 'stop-color', 'stop-opacity',
+  'd', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'fr',
   'x', 'y', 'x1', 'y1', 'x2', 'y2', 'points', 'opacity', 'transform',
 ])
+
+const SVG_CANONICAL_ATTRS = {
+  viewbox: 'viewBox',
+  preserveaspectratio: 'preserveAspectRatio',
+  patternunits: 'patternUnits',
+  patterncontentunits: 'patternContentUnits',
+  patterntransform: 'patternTransform',
+  gradientunits: 'gradientUnits',
+  gradienttransform: 'gradientTransform',
+  spreadmethod: 'spreadMethod',
+  clippathunits: 'clipPathUnits',
+  maskunits: 'maskUnits',
+}
+
+const SAFE_SVG_ID_RE = /^[a-zA-Z_][a-zA-Z0-9_:-]{0,63}$/
+const SAFE_SVG_LOCAL_URL_RE = /^url\(\s*['"]?#[a-zA-Z_][a-zA-Z0-9_:-]{0,63}['"]?\s*\)$/i
+const DANGEROUS_STYLE_URL_RE = /url\s*\(\s*(?!['"]?#[a-zA-Z_][a-zA-Z0-9_:-]{0,63}['"]?\s*\))/i
 
 const ALLOWED_SEMANTIC_COLORS = new Set([
   '#15803D', '#16A34A', '#E5F7ED', '#E6F7EE', '#27C93F', '#DCFCE7',
@@ -188,7 +223,7 @@ export function sanitizeCardImageUrl(url) {
 
 export function sanitizeInlineStyle(rawStyle) {
   if (typeof rawStyle !== 'string' || !rawStyle.trim()) return ''
-  const dangerous = /(?:url\s*\(|image-set\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behavior\s*:|@import|<\/style|<script|data:text\/html)/i
+  const dangerous = /(?:image-set\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behavior\s*:|@import|<\/style|<script|data:text\/html)/i
   const parts = rawStyle.split(';')
   const kept = []
   for (const part of parts) {
@@ -198,7 +233,7 @@ export function sanitizeInlineStyle(rawStyle) {
     let val = part.slice(idx + 1).trim()
     if (!prop || !val) continue
     if (!/^(?:--[a-z0-9-]+|[a-z-]+)$/i.test(prop)) continue
-    if (dangerous.test(prop) || dangerous.test(val)) continue
+    if (dangerous.test(prop) || dangerous.test(val) || DANGEROUS_STYLE_URL_RE.test(val)) continue
     if (prop.toLowerCase() === 'position' && /^fixed\b/i.test(val)) {
       val = val.replace(/^fixed\b/i, 'absolute')
     }
@@ -256,6 +291,15 @@ export function sanitizeXhsCss(rawCss, { scope = '.xhs-artboard', maxChars = DER
   return rules.join('\n').trim()
 }
 
+// SVG groups can contain raw strings after an older sanitizer stripped text tags.
+// Only text/tspan paint glyphs. Keep real HTML copy and standalone image cards.
+export function missingXhsSvgCopy(html) {
+  if (!/<svg\b/i.test(html) || /<img\b/i.test(html)) return false
+  const outside = html.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, svg =>
+    [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/gi)].map(m => m[1]).join(''))
+  return !outside.replace(/<[^>]*>|&nbsp;|&#160;|\s/gi, '')
+}
+
 export function sanitizeXhsCardHtml(rawHtml) {
   if (typeof rawHtml !== 'string') return ''
   let s = rawHtml.replace(/\u0000/g, '').trim()
@@ -279,10 +323,11 @@ export function sanitizeXhsCardHtml(rawHtml) {
   }
 
   // 严格标签与属性白名单重写
-  s = s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*)?(\/?)>/g, (full, slash, tagName, rawAttrs = '', selfClose = '') => {
+  s = s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*?)?(\/?)>/g, (full, slash, tagName, rawAttrs = '', selfClose = '') => {
     const lowerTag = tagName.toLowerCase()
     if (!ALLOWED_HTML_TAGS.has(lowerTag)) return ''
-    if (slash) return `</${lowerTag}>`
+    const emitTag = SVG_CANONICAL_TAGS[lowerTag] || lowerTag
+    if (slash) return `</${emitTag}>`
 
     const cleanAttrs = []
     const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
@@ -300,19 +345,36 @@ export function sanitizeXhsCardHtml(rawHtml) {
         const safeUrl = sanitizeCardImageUrl(val)
         if (!safeUrl) continue
         cleanAttrs.push(`src="${safeUrl.replace(/"/g, '&quot;')}"`)
+      } else if (lowerAttr === 'href' || lowerAttr === 'xlink:href') {
+        if (lowerTag !== 'use') continue
+        const trimmed = String(val).trim()
+        if (!/^#[a-zA-Z_][a-zA-Z0-9_:-]{0,63}$/.test(trimmed)) continue
+        cleanAttrs.push(`href="${trimmed}"`)
+      } else if (lowerAttr === 'id') {
+        const trimmed = String(val).trim()
+        if (!SAFE_SVG_ID_RE.test(trimmed)) continue
+        cleanAttrs.push(`id="${trimmed}"`)
+      } else if (lowerAttr === 'clip-path' || lowerAttr === 'mask') {
+        const trimmed = String(val).trim()
+        if (!trimmed || DANGEROUS_STYLE_URL_RE.test(trimmed) || /(?:javascript\s*:|data\s*:|https?:|\/\/)/i.test(trimmed)) continue
+        cleanAttrs.push(`${lowerAttr}="${trimmed.replace(/[<>"]/g, '')}"`)
+      } else if ((lowerAttr === 'fill' || lowerAttr === 'stroke') && /url\s*\(/i.test(val)) {
+        const trimmed = String(val).trim()
+        if (!SAFE_SVG_LOCAL_URL_RE.test(trimmed)) continue
+        cleanAttrs.push(`${lowerAttr}="${trimmed.replace(/[<>"]/g, '')}"`)
       } else if (lowerAttr === 'style') {
         const safeStyle = sanitizeInlineStyle(val)
         if (!safeStyle) continue
         cleanAttrs.push(`style="${safeStyle.replace(/"/g, '&quot;')}"`)
       } else {
-        const safeVal = String(val).replace(/[<>"]/g, '').replace(CONTROL_CHARS, '')
-        const emitName = lowerAttr === 'viewbox' ? 'viewBox' : lowerAttr
+        const safeVal = String(val).replace(/[<>"]/g, '').replace(CONTROL_CHARS_GLOBAL, '')
+        const emitName = SVG_CANONICAL_ATTRS[lowerAttr] || lowerAttr
         cleanAttrs.push(`${emitName}="${safeVal}"`)
       }
     }
     const attrText = cleanAttrs.length ? ` ${cleanAttrs.join(' ')}` : ''
     const closing = selfClose || VOID_HTML_TAGS.has(lowerTag) ? ' /' : ''
-    return `<${lowerTag}${attrText}${closing}>`
+    return `<${emitTag}${attrText}${closing}>`
   })
 
   if (htmlMarkupLength(s) > DERIVE_LIMITS.xhs.cardHtml) {
@@ -362,6 +424,8 @@ export function computeDomTopologySignature(html) {
     .replace(DATA_IMAGE_URI_RE, '')
 
   const landmarks = new Set()
+  const scroll = /class="cd-main ss-page ss-([a-z]+)\b/.exec(s)
+  if (scroll) landmarks.add('shanshui-' + scroll[1])
   if (/<table\b/i.test(s)) landmarks.add('table')
   if (/<img\b|data-xhs-slot="image"/i.test(s)) landmarks.add('media')
   if (/<(?:ul|ol)\b/i.test(s)) landmarks.add('list')
@@ -428,6 +492,7 @@ export function cardContentVersion(card) {
     imageUrl: card?.imageUrl ?? '',
     html: card?.html ?? '',
     pageCss: card?.pageCss ?? '',
+    ...(card?.visualMatch ? { visualMatch:normalizeVisualMatch(card.visualMatch) } : {}),
   })
   let h1 = 0x811c9dc5
   let h2 = 0x9e3779b9
@@ -737,6 +802,15 @@ export function parseXhsDeckMarkup(rawText) {
   return base
 }
 
+// A folio is a standalone label matching this page and the actual deck size.
+// Preserve ratios, dates, and the same digits in the author's body copy.
+export function xhsFactText(html, page, count) {
+  if (!html) return ''
+  const clean = html.replace(/(^|>|\n|[·|｜])([ \t]*)(\d{1,2})\s*[/／]\s*(\d{1,2})(?=[ \t]*(?:<|\n|$))/g,
+    (match, prefix, space, n, total) => Number(n) === page && Number(total) === count ? prefix + space : match)
+  return stripHtmlToText(clean)
+}
+
 export function stripHtmlToText(html) {
   if (typeof html !== 'string' || !html) return ''
   return html
@@ -766,6 +840,7 @@ export function normalizeXhsTweaks(rawTweaks) {
       out[key] = rawTweaks[key].trim()
     }
   }
+  if (rawTweaks.smartLayout === false) out.smartLayout = false
   if (typeof rawTweaks.scale === 'number' && Number.isFinite(rawTweaks.scale)) {
     out.scale = Math.min(1.35, Math.max(0.75, Number(rawTweaks.scale.toFixed(2))))
   }
@@ -813,6 +888,49 @@ export function normalizeCardImageFraming(raw) {
 
 export function charCount(text) {
   return [...String(text ?? '')].length
+}
+
+export function sanitizeXhsPrompt(raw) {
+  if (raw == null) return ''
+  return String(raw)
+    .replace(/\r\n?/g, '\n')
+    .replace(CONTROL_CHARS_GLOBAL, '')
+    .trim()
+}
+
+export function validateXhsPrompt(raw, {
+  maxChars = DERIVE_LIMITS.xhs.designPrompt,
+  label = '整套设计提示词',
+  status = 400,
+} = {}) {
+  const text = sanitizeXhsPrompt(raw)
+  const length = charCount(text)
+  if (length > maxChars) {
+    const over = length - maxChars
+    throw fail(
+      `${label}超出 ${maxChars} 字上限（当前 ${length} 字，多出 ${over} 字），未自动截断，请精简后再试。`,
+      status,
+      { code: 'prompt_too_long', limit: maxChars, length, over },
+    )
+  }
+  return text
+}
+
+export function measureXhsPromptPaste({
+  currentValue = '',
+  pastedText = '',
+  selectionStart = null,
+  selectionEnd = null,
+  limit = DERIVE_LIMITS.xhs.designPrompt,
+} = {}) {
+  const base = String(currentValue ?? '').replace(/\r\n?/g, '\n')
+  const clip = String(pastedText ?? '').replace(/\r\n?/g, '\n')
+  const start = Number.isInteger(selectionStart) ? Math.max(0, Math.min(base.length, selectionStart)) : base.length
+  const end = Number.isInteger(selectionEnd) ? Math.max(start, Math.min(base.length, selectionEnd)) : start
+  const nextValue = `${base.slice(0, start)}${clip}${base.slice(end)}`
+  const count = charCount(nextValue)
+  const over = Math.max(0, count - limit)
+  return { nextValue, count, limit, over, exceeded: over > 0 }
 }
 
 function isSingleWeightCodePoint(cp) {
@@ -1225,6 +1343,8 @@ export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502
     if (layoutArchetype) card.layoutArchetype = layoutArchetype
     if (html) card.html = html
     if (pageCss) card.pageCss = pageCss
+    const match = html && !['cover','quote','end'].includes(kind) && normalizeVisualMatch(item.visualMatch)
+    if (match) card.visualMatch = match
     cards.push(card)
 
     if (html || pageCss) {
@@ -1235,7 +1355,7 @@ export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502
     }
 
     if (sourceText) {
-      const htmlText = html ? stripHtmlToText(html) : ''
+      const htmlText = xhsFactText(html, page, raw.cards.length)
       if (kind === 'quote') {
         let quoteBody = lines.join(' ')
         if (html) {
@@ -1259,14 +1379,21 @@ export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502
     }
   })
 
+  const designPrompt = typeof raw.designPrompt === 'string'
+    ? sanitizeXhsPrompt(raw.designPrompt)
+    : ''
+  if (designPrompt) {
+    const promptLen = charCount(designPrompt)
+    if (promptLen > limits.designPrompt) {
+      errors.push(`整套设计提示词超出 ${limits.designPrompt} 字上限（当前 ${promptLen} 字，多出 ${promptLen - limits.designPrompt} 字）`)
+    }
+  }
+
   if (errors.length) {
     throw fail(`${errors.join('；')}。`, status, { issues: errors })
   }
 
   const customCss = enforceXhsDarkSurfaceContrast('', sanitizeXhsCss(raw.customCss, { maxChars: limits.customCss }))
-  const designPrompt = typeof raw.designPrompt === 'string'
-    ? raw.designPrompt.replace(CONTROL_CHARS, '').replace(/[\r\n]+/g, ' ').trim().slice(0, limits.designPrompt)
-    : ''
 
   // 整套卡片 HTML + CSS 总量预算检查
   const totalMarkup = htmlMarkupLength(customCss) + cards.reduce(
@@ -1320,14 +1447,16 @@ export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502
     )
     const genre = cleanField(raw.artDirection.genre, 48)
     const visualLanguage = cleanField(raw.artDirection.visualLanguage, 160)
+    const continuity = cleanField(raw.artDirection.continuity, 240)
     const rhythm = cleanField(raw.artDirection.rhythm, 160)
     const endMood = ['light', 'tint', 'split', 'dark'].includes(raw.artDirection.endMood)
       ? raw.artDirection.endMood
       : ''
-    if (genre || visualLanguage || rhythm || endMood) {
+    if (genre || visualLanguage || continuity || rhythm || endMood) {
       out.artDirection = {
         ...(genre ? { genre } : {}),
         ...(visualLanguage ? { visualLanguage } : {}),
+        ...(continuity ? { continuity } : {}),
         ...(rhythm ? { rhythm } : {}),
         ...(endMood ? { endMood } : {}),
       }

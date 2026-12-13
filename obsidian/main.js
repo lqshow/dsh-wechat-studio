@@ -1,5 +1,6 @@
 import { MarkdownView, Plugin, requestUrl } from 'obsidian'
 import { copyToWechat, pushToDraft, transferFeishuInNote } from './actions.js'
+import { createDraftPushTracker } from './draft-push-tracker.js'
 import { PreviewView, VIEW_TYPE } from './preview-view.js'
 import { createRequestFetch } from './request-adapter.js'
 import { createSecretStore, hasMp, normalizeSettings, toPersisted } from './settings.js'
@@ -12,6 +13,7 @@ export default class WechatStudioPlugin extends Plugin {
     this.settings.cloudinary.apiSecret = await this.secrets.get('cloudinary.apiSecret')
     this.settings.mp.appSecret = await this.secrets.get('mp.appSecret')
     this.fetchImpl = createRequestFetch(requestUrl)
+    this.draftPush = createDraftPushTracker()
 
     this.registerView(VIEW_TYPE, leaf => new PreviewView(leaf, this))
     this.addRibbonIcon('newspaper', '打开公众号排版预览', () => this.openPreview())
@@ -41,14 +43,19 @@ export default class WechatStudioPlugin extends Plugin {
     return true
   }
 
-  async openPreview() {
+  async openPreview(file = null) {
     const { workspace } = this.app
     let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0]
     if (!leaf) {
       leaf = workspace.getRightLeaf(false)
+      if (!leaf) return null
       await leaf.setViewState({ type: VIEW_TYPE, active: true })
     }
     await workspace.revealLeaf(leaf)
+    if (file && leaf?.view && typeof leaf.view.setFile === 'function' && leaf.view.file !== file) {
+      leaf.view.setFile(file)
+    }
+    return leaf?.view ?? null
   }
 
   saveSettings() {

@@ -1,6 +1,8 @@
 // 复制与推送两个动作：面板按钮和命令共用。动作发起时固定文件（snapshotAction）。
 import { Modal, Notice } from 'obsidian'
 import { feishuImageUrls, replaceFeishuImages } from '../src/markdown-images.js'
+import { primeCraftAudio } from '../client/sound-craft.js'
+import { buildObsidianColophonPayload, recordObsidianDraftPush } from './colophon-data.js'
 import { coverFrom, prepareCopy, pushDraft, transferNoteFeishuImages } from './publish.js'
 import { resolveTitle } from './meta.js'
 import { loadNote, readCover } from './note.js'
@@ -108,24 +110,110 @@ export function transferFeishuInNote(plugin, file) {
   })
 }
 
-export function pushToDraft(plugin, file) {
+async function loadLocalPreviews(note) {
+  const locals = (note.images ?? []).filter(i => i.kind === 'local')
+  if (!locals.length || typeof note.readLocal !== 'function') return {}
+  const entries = await Promise.all(locals.map(async image => {
+    const index = Number.parseInt(String(image.url).split('/').pop(), 10)
+    if (!Number.isFinite(index)) return null
+    try {
+      const asset = await note.readLocal(index)
+      if (!asset?.bytes) return null
+      return [image.url, `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString('base64')}`]
+    } catch {
+      return null
+    }
+  }))
+  return Object.fromEntries(entries.filter(Boolean))
+}
+
+function hasOpenPreview(plugin) {
+  return Boolean(plugin?.app?.workspace?.getLeavesOfType?.('wechat-studio-preview')?.length)
+}
+
+export function pushToDraft(plugin, file, { existingMediaId = null, revealPreview = true } = {}) {
+  primeCraftAudio()
   return snapshotAction(file, async f => {
-    const notice = new Notice('正在推送到草稿箱…', 0)
+    const tracker = plugin.draftPush
+    if (tracker?.isRunning(f.path)) return
+    if (revealPreview && typeof plugin.openPreview === 'function') {
+      try {
+        await plugin.openPreview(f)
+      } catch {
+        // 无法自动展开侧边栏时退回 Notice 提示
+      }
+    }
+    const useLedger = Boolean(tracker && hasOpenPreview(plugin))
+    const fallbackNotice = useLedger ? null : new Notice('正在推送到草稿箱…', 0)
+    const job = tracker?.start(f.path)
     try {
       const note = await loadNote(plugin, f)
+      const imagesByUrl = new Map((note.images ?? []).map(i => [i.url, i]))
       const { cover, warnings: coverWarnings } = coverFrom(await readCover(plugin, f, note.frontmatter))
-      const { warnings } = await pushDraft({
+      if (tracker && job) {
+        tracker.updateCoverMeta(f.path, job.id, cover)
+        void loadLocalPreviews(note)
+          .then(map => tracker.setPreviewUrls(f.path, job.id, map))
+          .catch(() => {})
+      }
+      const uploadedCache = tracker?.createUploadCache({
+        appId: plugin.settings?.mp?.appId,
+        images: note.images ?? [],
+        resolveLocalVersion: path => {
+          const tf = plugin.app?.vault?.getAbstractFileByPath?.(path)
+          return tf?.stat ? `${tf.stat.mtime}:${tf.stat.size}` : ''
+        },
+      }) ?? null
+      const noteTitle = resolveTitle(note.frontmatter, note.markdown, f.basename)
+      const result = await pushDraft({
         ...note,
         settings: plugin.settings,
-        title: resolveTitle(note.frontmatter, note.markdown, f.basename),
+        title: noteTitle,
         cover,
         fetchImpl: plugin.fetchImpl,
+        uploadedCache,
+        existingMediaId,
+        onProgress: tracker && job
+          ? event => tracker.progress(f.path, job.id, event, imagesByUrl)
+          : undefined,
       })
-      notice.hide()
-      new Notice(['已推送到草稿箱', ...coverWarnings, ...warnings].join('\n'), warnings.length + coverWarnings.length ? 15000 : 4000)
+      const allWarnings = [...coverWarnings, ...result.warnings]
+      plugin.settings.colophonHistory ??= {}
+      const now = Date.now()
+      const { isFirstPush, rounds } = recordObsidianDraftPush(plugin.settings.colophonHistory, f.path, now)
+      await plugin.saveSettings?.()
+      const colophon = buildObsidianColophonPayload({
+        filePath: f.path,
+        title: noteTitle,
+        markdown: note.markdown,
+        createdAt: f.stat?.ctime ?? null,
+        prefs: note.prefs,
+        settings: plugin.settings,
+        cover,
+        history: plugin.settings.colophonHistory,
+        isFirstPush,
+        rounds,
+        now,
+      })
+      if (tracker && job) {
+        tracker.succeed(f.path, job.id, {
+          mediaId: result.mediaId,
+          updated: result.updated,
+          warnings: allWarnings,
+          colophon,
+        })
+      }
+      fallbackNotice?.hide()
+      if (!useLedger) {
+        const title = result.updated ? '已更新公众号草稿' : '已推送到草稿箱'
+        new Notice([title, ...allWarnings].join('\n'), allWarnings.length ? 15000 : 4000)
+      }
     } catch (err) {
-      notice.hide()
-      new Notice(`推送失败：${err.message}`, 10000)
+      if (tracker && job) tracker.fail(f.path, job.id, err)
+      fallbackNotice?.hide()
+      if (!useLedger) {
+        new Notice(`推送失败：${err.message}`, 10000)
+      }
     }
   })
 }

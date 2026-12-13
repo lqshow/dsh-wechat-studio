@@ -1,30 +1,10 @@
+import { alpineCoverSvg } from './xhs-alpine-cover.js'
+
 // Reference geometry from the approved alpine railway deck. Text and image sources are slots.
 export const alpineLayouts = {
   cover: {
     html: `<div class="ap-layout p1-scene">
-<svg viewBox="0 0 1080 1440">
-<rect width="1080" height="1440" fill="var(--alpine-sky)" />
-<path d="M0,1440 L0,1180 L240,1000 L460,1100 L720,840 L960,700 L1080,560 L1080,1440 Z" fill="var(--alpine-far)" opacity="0.45" />
-<path d="M0,1440 L0,1080 L260,840 L480,920 L700,640 L900,560 L1080,320 L1080,1440 Z" fill="var(--alpine-blue)" />
-<path d="M210,880 L260,840 L312,884 L286,878 L296,908 L264,884 L238,908 Z" fill="var(--alpine-sky)" />
-<path d="M436,952 L480,920 L526,954 L502,950 L510,974 L482,954 L460,974 Z" fill="var(--alpine-sky)" />
-<path d="M648,682 L700,640 L754,684 L726,678 L738,710 L702,684 L674,712 Z" fill="var(--alpine-sky)" />
-<path d="M852,600 L900,560 L950,602 L924,596 L936,626 L902,602 L876,628 Z" fill="var(--alpine-sky)" />
-<path d="M1024,366 L1080,320 L1080,420 L1052,392 L1036,420 Z" fill="var(--alpine-sky)" />
-<path d="M140,1320 Q480,1240 860,1090" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.26" stroke-width="2" />
-<path d="M80,1380 Q460,1300 820,1170" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.2" stroke-width="2" />
-<circle cx="940" cy="1030" r="160" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.15" stroke-width="2" />
-<circle cx="940" cy="1030" r="230" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.11" stroke-width="2" />
-<line x1="-20" y1="820" x2="1100" y2="460" stroke="var(--alpine-rail)" stroke-width="6" />
-<line x1="-20" y1="832" x2="1100" y2="472" stroke="var(--alpine-rail)" stroke-width="2" opacity="0.55" />
-<circle cx="60" cy="794" r="14" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="6" />
-<g>
-<line x1="620" y1="614" x2="620" y2="656" stroke="var(--alpine-rail)" stroke-width="5" />
-<rect x="592" y="656" width="56" height="42" rx="8" fill="var(--alpine-rail)" />
-<rect x="602" y="666" width="16" height="14" rx="2" fill="var(--alpine-sky)" />
-<rect x="622" y="666" width="16" height="14" rx="2" fill="var(--alpine-sky)" />
-</g>
-</svg>
+${alpineCoverSvg}
 <div class="p1-head">
 <span class="p1-badge">{{文案}}</span>
 <span class="p1-no">{{文案}}</span>

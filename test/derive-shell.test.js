@@ -164,24 +164,42 @@ test('小红书生成前卡片没有开发者用语和符号', async () => {
   assert.doesNotMatch(bar, /Claude Design|HTML\/CSS|Properties|Tweaks|✨|🖼|⚠|✓/)
 })
 
-test('版式在前、设计想法在后，且为多行输入', async () => {
+test('版式在前、设计想法在后，且为多行输入并带实时字数与超长粘贴提醒', async () => {
   const { bar } = await xhsSlices()
   const g = bar.indexOf('ws-style-gallery')
   const ta = bar.indexOf('<textarea')
   assert.ok(g > -1 && ta > -1 && g < ta)
-  for (const t of ['>版式<', '设计想法（可选）', 'rows={3}', 'maxLength={DERIVE_LIMITS.xhs.designPrompt}', '比如：深色底，大号数字，少用图标。不写就按文章内容自己定。']) {
+  for (const t of [
+    '>版式<',
+    '设计想法（可选）',
+    'rows={3}',
+    '{designPromptCount} / {DERIVE_LIMITS.xhs.designPrompt} 字',
+    'measureXhsPromptPaste',
+    'ws-cd-prompt-alert',
+    '比如：深色底，大号数字，少用图标。不写就按文章内容自己定。',
+  ]) {
     assert.ok(bar.includes(t), t)
   }
+  assert.ok(!bar.includes('maxLength='), '整套设计提示词不应使用 maxLength 静默截断')
   const paste = bar.indexOf('onPaste')
   assert.ok(ta < paste && paste < bar.indexOf('type="file"'))
   assert.ok(bar.indexOf('extractClipboardImageFiles') > ta)
   assert.ok(!bar.includes('ws-style-card-sub'))
   assert.doesNotMatch(bar, /<input\s+type="text"\s+className="ws-cd-prompt-input"/)
+
+  const full = await jsx()
+  const rStart = full.indexOf('const redesignBody = (')
+  const rEnd = full.indexOf('const layersBody = (', rStart)
+  const redesign = full.slice(rStart, rEnd)
+  assert.ok(redesign.includes('{cardPromptCount} / {DERIVE_LIMITS.xhs.cardPrompt} 字'))
+  assert.ok(redesign.includes('measureXhsPromptPaste'))
+  assert.ok(redesign.includes('ws-cd-prompt-alert'))
+  assert.ok(!redesign.includes('maxLength='), '单页重绘提示词不应使用 maxLength 静默截断')
 })
 
 test('版式与设计想法的联动保留', async () => {
   const { bar } = await xhsSlices()
-  assert.ok(bar.includes('designPrompt.trim() === chip.value'))
+  assert.ok(bar.includes('selectedStyle === chip.id'))
   assert.ok(bar.includes('setDesignPrompt(chip.value)'))
 })
 

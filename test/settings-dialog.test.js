@@ -47,10 +47,10 @@ const BASE_SETTINGS = {
   version: '0.4.1',
 }
 
-test('skin is a brand-page edit and only enters the patch when changed', () => {
+test('skin is an appearance edit and only enters the patch when changed', () => {
   const settings = { ...BASE_SETTINGS, uiSkin: 'editorial' }
   const draft = { portraitUrl: null, preflightWords: null, endpoint: null, fixed: null, uiSkin: 'classic' }
-  assert.deepEqual(computeDirtyPages(settings, draft), ['brand'])
+  assert.deepEqual(computeDirtyPages(settings, draft), ['appearance'])
   assert.equal(buildSettingsPatch(settings, draft).uiSkin, 'classic')
   assert.equal(Object.hasOwn(buildSettingsPatch(settings, { ...draft, uiSkin: 'editorial' }), 'uiSkin'), false)
   assert.equal(Object.hasOwn(buildSettingsPatch(settings, draft).brand, 'author'), false)
@@ -400,4 +400,27 @@ test('describeImageHostStatus: 右上角显示当前生效的图床，切换未�
   const r2 = { ...cloud, imageHost: 'r2', r2: { accountId: 'a', accessKeyId: 'k', bucket: 'b', publicBaseUrl: 'https://x', secretAccessKeySet: true } }
   assert.deepEqual(describeImageHostStatus(r2, 'r2'), { tone: 'ok', label: '当前生效：Cloudflare R2' })
   assert.deepEqual(describeImageHostStatus({ ...r2, r2: { ...r2.r2, bucket: '' } }), { tone: 'muted', label: '当前选中：Cloudflare R2 · 待完善' })
+})
+
+test('palette preview marks only the appearance page dirty and can be reverted independently', () => {
+  const settings = { ...BASE_SETTINGS, uiSkin: 'classic', uiPalette: 'pine' }
+  const draft = { portraitUrl: null, preflightWords: null, endpoint: null, fixed: null, uiPalette: 'seal' }
+  assert.deepEqual(computeDirtyPages(settings, draft), ['appearance'])
+  const patch = buildSettingsPatch(settings, draft)
+  assert.equal(patch.uiPalette, 'seal')
+  assert.ok(!('theme' in patch) && !('uiSkin' in patch))
+  for (const uiPalette of ['pine', null]) {
+    const reset = { ...draft, uiPalette }
+    assert.deepEqual(computeDirtyPages(settings, reset), [])
+    assert.ok(!('uiPalette' in buildSettingsPatch(settings, reset)))
+  }
+})
+
+test('style and palette share one dirty indicator independent of brand edits', () => {
+  const settings = { ...BASE_SETTINGS, uiSkin: 'orbit', uiPalette: 'pine' }
+  const draft = { portraitUrl: null, preflightWords: null, endpoint: null, fixed: null,
+    uiSkin: 'landscape', uiPalette: 'plum', brand: { author: '编辑部' } }
+  assert.deepEqual(computeDirtyPages(settings, draft), ['brand', 'appearance'])
+  assert.deepEqual(computeDirtyPages(settings, { ...draft, uiSkin: null, uiPalette: null }), ['brand'])
+  assert.deepEqual(computeDirtyPages(settings, { ...draft, brand: {} }), ['appearance'])
 })

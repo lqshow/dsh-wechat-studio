@@ -1,3 +1,6 @@
+import { shanshuiHtml, shanshuiCss } from '../src/xhs-shanshui.js'
+import { alpineCoverSvg } from '../src/xhs-alpine-cover.js'
+import { resolveXhsStyleKit, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
 import { alpineCss } from './xhs-alpine-css.js'
 import { notebookCss } from './xhs-notebook-css.js'
 // 小红书 1080×1440 HTML/CSS 视觉画布基础样式与兜底合成引擎。
@@ -10,6 +13,7 @@ import {
   DERIVE_LIMITS,
   sanitizeCardImageUrl,
   sanitizeXhsCardHtml,
+  missingXhsSvgCopy,
   sanitizeXhsCss,
 } from '../src/derive-shared.js'
 
@@ -286,6 +290,18 @@ export const XHS_ARTBOARD_CSS = `
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
+.xhs-restored-end { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; overflow:hidden; }
+.xhs-restored-end .xhs-restored-art { position:absolute; inset:0; clip-path:inset(60% 0 0); }
+.xhs-restored-end .xhs-restored-art svg { width:100%; height:100%; display:block; }
+.xhs-restored-end > .cd-main { flex:0 0 59%; gap:12px; padding:12px 32px 26px; overflow-wrap:anywhere; }
+.xhs-restored-end > .cd-main:has(> :nth-child(5)) { justify-content:space-between; }
+.xhs-restored-end > .cd-main > * { flex:none; }
+.xhs-restored-end header { display:flex; justify-content:space-between; color:var(--xhs-accent); letter-spacing:3px; font-size:24px; }
+.xhs-restored-end h1 { font:700 78px/1.24 "Songti SC",serif; margin:30px 0 12px; }
+.xhs-restored-end p { font-size:40px; line-height:1.45; text-wrap:pretty; margin:0; }
+.xhs-restored-end strong { margin-top:-10px; font:600 56px/1.25 monospace; color:var(--xhs-accent); }
+.xhs-restored-end footer { margin-top:auto; position:relative; padding:0 32px 46px; font:700 42px/1.45 "Songti SC",serif; }
+.xhs-restored-end small { display:block; margin-top:14px; font:27px/1.4 sans-serif; color:var(--xhs-accent); }
 .xhs-artboard > .xhs-ambient-decor {
   position: absolute;
   inset: 0;
@@ -1284,6 +1300,229 @@ ${notebookCss}
   color: #FFFFFF;
 }
 
+/* Report and feature spreads share the page grid, with independent type and ink. */
+.xhs-artboard .spread-head, .spread-foot {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 24px;
+  font: 600 22px/1.3 var(--xhs-mono);
+  letter-spacing: .05em;
+  overflow-wrap: anywhere;
+}
+.spread-head { padding-bottom: 18px; border-bottom: 2px solid var(--xhs-ink); }
+.spread-head > :last-child { white-space: nowrap; }
+.spread-foot { border-top: 1px solid var(--xhs-line); padding-top: 16px; color: var(--xhs-ink2); }
+.spread-main {
+  --body-size: 36px;
+  --hero-size: 82px;
+  overflow-wrap: anywhere;
+  gap: calc(32px * var(--xhs-density));
+  padding: 16px 0;
+}
+.spread-main > * { flex: none; }
+.spread-main.is-opening { --hero-size: 108px; justify-content: space-evenly; }
+.spread-main.is-dense { --hero-size: 66px; --body-size: 30px; gap: 20px; }
+.spread-main .spread-title {
+  font-size: calc(var(--hero-size) * var(--xhs-scale));
+  line-height: 1.17;
+  letter-spacing: -.035em;
+  font-weight: 900;
+  text-wrap: balance;
+}
+.spread-lead { font-size: calc(var(--body-size) * 1.23 * var(--xhs-scale)); color: var(--xhs-accent); font-weight: 700; margin-top: 22px; }
+.spread-main .spread-image { overflow: hidden; }
+.spread-image .cd-shot-img { display: block; width: 100%; height: 420px; max-height: none; }
+.is-dense .spread-image img { height: 290px; }
+.spread-main .spread-rows { display: grid; gap: 0; flex: 1 0 auto; align-content: space-evenly; }
+.is-opening .spread-rows { flex: none; }
+.spread-main .spread-row {
+  padding: 22px 0;
+  border-top: 1px solid var(--xhs-line);
+  font-size: calc(var(--body-size) * var(--xhs-scale));
+  color: var(--xhs-ink2);
+}
+.spread-row strong { color: var(--xhs-ink); font-weight: 800; }
+.spread-main .spread-pairs { grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 36px; }
+.spread-pairs strong { display: block; margin-bottom: 12px; }
+.spread-pairs .spread-row:only-child { grid-column: 1 / -1; }
+.spread-pairs .spread-value {
+  display: block;
+  font-size: 1.55em;
+  font-weight: 800;
+  color: var(--xhs-accent);
+  font-variant-numeric: tabular-nums;
+}
+.spread-main .spread-note { font-size: calc(var(--body-size) * var(--xhs-scale)); font-weight: 650; }
+.tc-head::before { content: ""; width: 48px; height: 21px; background: var(--xhs-accent); transform: skew(-18deg); }
+.tc-head > :first-child { margin-right: auto; }
+.tc-report .spread-title { max-width: 10em; }
+.tc-report .tc-term { padding: 36px 40px; gap: 0; border-radius: 6px; box-shadow: none; }
+.tc-report .tc-term-bar { font-size: 22px; border: none; padding-bottom: 24px; letter-spacing: .09em; }
+.tc-report .tc-term-bar::after { content: ""; width: 144px; height: 16px; background: repeating-linear-gradient(90deg,#93c5fd 0 2px, transparent 2px 12px); }
+.tc-report .tc-term .spread-row { color: #f8fafc; border-color: #334155; }
+.tc-report .tc-term strong { color: #93c5fd; }
+.tc-report .spread-rows:not(.spread-pairs) > .spread-row { display: grid; grid-template-columns: 26% 1fr; gap: 24px; }
+.tc-report .spread-note { padding-left: 24px; border-left: 9px solid var(--xhs-accent); }
+.ed-feature .spread-title { max-width: 9em; }
+.ed-feature.is-opening .spread-title::before {
+  content: "“";
+  display: block;
+  font: 180px/.58 Georgia, serif;
+  margin-left: -.06em;
+  color: var(--xhs-accent);
+}
+.ed-feature .spread-lead { font-weight: 500; }
+.ed-feature .ed-asym strong { font-size: .88em; padding-top: .13em; }
+.ed-feature .spread-note { margin-left: 34%; padding-top: 18px; border-top: 3px solid var(--xhs-accent); }
+.is-dense .spread-row { padding: 14px 0; }
+.is-dense.ed-feature .spread-title::before { font-size: 112px; }
+
+/* Three print families. Keep their type and rules local to each spread. */
+.print-head, .print-foot {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  font: 600 22px/1.35 var(--xhs-mono);
+  color: var(--xhs-ink);
+  overflow-wrap: anywhere;
+}
+.print-foot { border-top: 1px solid var(--xhs-ink); padding-top: 14px; }
+.print-head > :last-child, .print-foot > :last-child { flex: none; }
+.print-sheet { --body-size: 34px; --hero-size: 78px; }
+.print-sheet .print-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr);
+  align-items: baseline;
+  gap: 28px;
+}
+.print-sheet .print-entry strong { line-height: 1.32; }
+.print-sheet .print-entry > * { min-width: 0; }
+.print-sheet .spread-pairs .print-entry { display: block; }
+.print-sheet .spread-pairs .print-entry:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.print-sheet .spread-image img { flex: none; }
+.print-sheet.is-dense .spread-image img { height: 260px; }
+.print-sheet.is-dense .spread-lead { margin-top: 12px; }
+.print-sheet .spread-title { margin: 0; }
+.print-sheet .spread-rows { min-width: 0; }
+.print-sheet .print-index { font: 700 .78em/1 var(--xhs-mono); margin-right: .7em; }
+.print-sheet .print-quote { text-wrap: balance; }
+.print-sheet .print-quote::before { content: '“'; color: var(--xhs-accent); }
+.print-sheet .print-quote::after { content: '”'; color: var(--xhs-accent); }
+
+/* Swiss proof: one typographic focal point, one stroke of ink. */
+.sw-head { border-top: 12px solid var(--xhs-ink); padding-top: 16px; }
+.sw-proof .sw-folio {
+  position: relative;
+  display: inline-block;
+  padding: 0 22px;
+  font: 900 40px/1.2 var(--xhs-font);
+}
+.sw-proof .sw-folio::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+  border: 5px solid var(--xhs-accent);
+  border-radius: 53% 47% 55% 45%;
+  transform: rotate(-9deg);
+}
+.sw-poster .sw-heavy-rule { border-top-width: 7px; }
+.sw-poster .sw-anchor { font-size: calc(138px * var(--xhs-scale)); line-height: 1.07; text-wrap: balance; }
+.sw-poster.is-dense .sw-anchor { font-size: calc(88px * var(--xhs-scale)); }
+.sw-poster .sw-anchor + h1 { margin-top: 22px; font-size: calc(var(--hero-size) * .72 * var(--xhs-scale)); }
+.sw-poster .hl-mark {
+  background: linear-gradient(176deg, transparent 55%, #ffdf42 55% 88%, transparent 88%);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.sw-poster .sw-grid { column-gap: 40px; }
+.sw-poster .sw-grid:not(.spread-pairs) { grid-template-columns: 1fr; }
+.sw-poster .sw-cell { border-color: var(--xhs-ink); }
+.sw-poster .sw-cell strong { font-weight: 900; }
+.sw-poster .sw-note { background: transparent; padding: 0 0 0 26px; border-left-width: 12px; }
+.sw-poster .spread-lead { color: var(--xhs-ink); }
+.sw-poster .print-index { color: var(--xhs-accent); }
+
+/* Pocket journal: folio and marginalia own their space. */
+.mo-journal { font-family: "Noto Sans SC", "PingFang SC", sans-serif; }
+.mo-journal .mo-pull { border-block: 1px solid var(--xhs-line); padding-block: 32px; }
+.mo-journal .mo-title-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 24px;
+}
+.mo-journal .spread-title {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: .015em;
+}
+.mo-journal .mo-giant-num { font-size: 146px; font-variant-numeric: lining-nums; }
+.mo-journal.is-dense .mo-giant-num { font-size: 100px; }
+.mo-journal .spread-lead { font-size: calc(var(--body-size) * var(--xhs-scale)); font-weight: 500; }
+.mo-journal .mo-body-with-rail { flex: none; grid-template-columns: 60px minmax(0, 1fr); gap: 42px; }
+.mo-journal .spread-rows { flex: none; align-content: start; }
+.mo-journal:not(.is-opening) { justify-content: safe center; }
+.mo-journal .mo-column .spread-image img { height: auto; max-height: 440px; }
+.mo-journal.is-dense .mo-column .spread-image img { max-height: 320px; }
+.mo-journal .mo-column .print-entry { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); }
+.mo-journal .mo-column .spread-pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mo-journal .mo-column .spread-pairs .print-entry { display: block; }
+.mo-journal .mo-column .mo-stacked { display: block; }
+.mo-journal .mo-stacked strong { display: block; margin-bottom: 10px; }
+.mo-journal .mo-rail {
+  align-self: start;
+  max-height: 360px;
+  padding-right: 18px;
+  font-size: 23px;
+  color: var(--xhs-accent);
+}
+.mo-journal .mo-column { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.mo-journal .mo-hairline-item strong { color: var(--xhs-accent); font-weight: 600; }
+.mo-journal .mo-ledger { border-block: 1px solid var(--xhs-ink); }
+.mo-journal .mo-ledger .print-entry { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.mo-journal .mo-ledger .spread-value { text-align: right; font-family: Georgia, "Songti SC", serif; }
+.mo-journal .mo-letter-end { background: transparent; padding: 22px 0; }
+.mo-journal .mo-letter-end .spread-row { border: 0; }
+.mo-journal .spread-note { font-family: "Songti SC", "Noto Serif SC", serif; font-weight: 600; margin-left: 102px; }
+
+/* Instrument manual: machined header, module number and ruled specification plate. */
+.ind-head { border-bottom: 4px solid var(--xhs-ink); padding-bottom: 18px; }
+.ind-head .ind-tag { font-size: 25px; padding: 8px 18px; }
+.ind-head::after {
+  content: '';
+  flex: 0 0 156px;
+  height: 32px;
+  background: repeating-linear-gradient(120deg, var(--xhs-accent) 0 11px, transparent 11px 18px);
+}
+.ind-head > :last-child { flex: 1; font-weight: 700; }
+.ind-manual .ind-title-block { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 32px; }
+.ind-manual .ind-giant-num { font-size: calc(158px * var(--xhs-scale)); }
+.ind-manual.is-dense .ind-giant-num { font-size: calc(110px * var(--xhs-scale)); }
+.ind-manual .spread-title { font-size: calc(var(--hero-size) * .85 * var(--xhs-scale)); }
+.ind-manual .spread-lead { color: var(--xhs-ink2); font-weight: 500; font-size: calc(var(--body-size) * var(--xhs-scale)); }
+.ind-manual:not(.is-opening) { justify-content: space-evenly; }
+.ind-manual .ind-frame {
+  padding: 0;
+  gap: 0;
+  border: 3px solid var(--xhs-ink);
+  align-content: stretch;
+  background: transparent;
+  flex: none;
+}
+.ind-manual .ind-spec-row { padding: 0; gap: 0; border: 0; align-items: stretch; }
+.ind-manual .ind-spec-row + .ind-spec-row { border-top: 2px solid var(--xhs-ink); }
+.ind-manual .ind-spec-row > * { padding: 24px; align-self: stretch; align-content: center; }
+.ind-manual .ind-spec-row strong { background: var(--xhs-card); border-right: 2px solid var(--xhs-ink); }
+.ind-manual .spread-pairs .ind-spec-row strong { margin: 0; border: 0; background: var(--xhs-ink); color: var(--xhs-card); padding-block: 14px; }
+.ind-manual .spread-pairs .ind-spec-row:nth-child(even) { border-left: 2px solid var(--xhs-ink); }
+.ind-manual .spread-pairs .ind-spec-row:nth-child(2) { border-top: 0; }
+.ind-manual.is-dense .ind-spec-row > * { padding: 14px 20px; }
+.ind-manual .ind-tear-note { border-top: 3px dashed var(--xhs-ink); background: transparent; color: var(--xhs-ink); padding: 20px 0 0; }
+.ind-manual .ind-tear-note::before { content: ''; display: inline-block; width: .65em; height: .65em; background: var(--xhs-accent); margin-right: .65em; }
+
 /* ==================== 5. 工程实测报告原语 (.tc-*) ==================== */
 .tc-term {
   background: #0F172A;
@@ -1683,7 +1922,62 @@ ${notebookCss}
   border-top: 1px solid var(--xhs-line);
   font-size: 22px;
 }
+/* Newspaper columns keep the reading order across the page. */
+.ny-masthead > b { font: 900 36px/1.1 Georgia, serif; letter-spacing: -.035em; color: var(--xhs-ink); }
+.ny-masthead > :last-child { white-space: nowrap; }
+.ny-press { justify-content: safe center; gap: 40px; }
+.ny-press .ny-serif-title { line-height: 1.24; letter-spacing: -.015em; }
+.ny-press .ny-quotation { border-block: 3px double var(--xhs-ink); padding: 36px 0; }
+.ny-press .ny-deck { margin-top: 22px; font-size: calc(var(--body-size) * var(--xhs-scale)); color: var(--xhs-ink2); }
+.ny-press .ny-cols { flex: none; gap: 0; }
+.ny-press .ny-col { border-top: 2px solid var(--xhs-ink); padding-block: 22px; gap: 10px; font-size: calc(var(--body-size) * var(--xhs-scale)); }
+.ny-press .ny-col strong { color: var(--xhs-accent); font-size: .94em; }
+.ny-press .ny-col p { line-height: 1.55; }
+.ny-press .ny-cols .ny-col:nth-child(odd) { border-left: 0; padding-inline: 0 28px; }
+.ny-press .ny-cols .ny-col:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.ny-press .ny-figures .ny-col { flex-direction: row; justify-content: space-between; align-items: baseline; gap: 32px; }
+.ny-press .ny-figures p { font-weight: 700; font-variant-numeric: tabular-nums; }
+.ny-press.is-dense .ny-col { padding-block: 14px; }
+.ny-press .ny-pullquote { padding: 14px 0; border-block: 3px double var(--xhs-ink); }
+.nb-paper .nb-head-row { flex-direction: row; }
+.nb-paper .nb-notes { justify-content: safe center; gap: 32px; overflow-wrap: anywhere; }
+.nb-notes .nb-washi { align-self: flex-start; }
+.nb-notes .nb-highlight { box-decoration-break: clone; }
+.nb-notes .nb-check-item { gap: 22px; padding-block: 20px; }
+.vn-sleeve .vn-record { flex: none; width: 320px; height: 320px; margin-right: -115px; }
+.vn-sleeve .vn-playlist { overflow-wrap: anywhere; }
+.vn-playlist > * { flex: none; }
+.vn-playlist:has(.vn-record) .vn-sleeve-shot img { max-height: 340px; }
+.vn-playlist:has(.vn-sleeve-shot) .vn-track { padding-block: 12px; }
+.vn-playlist .vn-track { border-color: rgba(255,255,255,.28); padding-block: 22px; gap: 30px; }
+.vn-playlist .vn-track-no { font: 900 36px/1 var(--xhs-mono); }
+.vn-playlist .vn-reading { display: flex; justify-content: space-between; align-items: baseline; gap: 36px; border-top: 1px solid #ffffff59; padding: 24px 0; font-size: 32px; }
+.vn-reading strong { font: 800 42px/1.3 var(--xhs-mono); text-align: right; }
+
+/* Short comparisons read across the page. Longer notes use the full measure. */
+.nb-notes .nb-duo, .vn-playlist .vn-duo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 36px;
+  font-size: calc(30px * var(--xhs-scale, 1));
+}
+.nb-notes .duo-pairs, .vn-playlist .duo-pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.duo-pairs > .duo-item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.nb-duo .duo-item, .vn-duo .duo-item { padding: 20px 0; overflow-wrap: anywhere; }
+.nb-duo .duo-item { border-top: 2px dashed #cbbda5; }
+.nb-duo strong { color: var(--xhs-accent); font-weight: 800; }
+.nb-duo p, .vn-duo p { line-height: 1.5; }
+.nb-duo strong + p, .vn-duo strong + p { margin-top: 8px; }
+.vn-playlist .vn-side-title { font-size: 64px; line-height: 1.18; color: white; }
+.vn-duo .duo-item { display: flex; gap: 18px; border-top: 1px solid #ffffff59; }
+.vn-duo .vn-cut { flex: none; font: 800 24px/1.6 var(--xhs-mono); border-top: 6px solid var(--xhs-accent); }
+.vn-duo strong { color: white; font-size: 1.1em; }
+.vn-duo p { color: #e2e1e7; }
+.nb-notes:has(.nb-duo) .nb-photo img, .vn-playlist:has(.vn-duo) .vn-sleeve-shot img { max-height: 300px; }
+.vn-finale-light .vn-sleeve-shot img { max-height: 260px; }
+.ny-press.is-dense .ny-stories .ny-col { padding-block: 12px; gap: 4px; }
 ${alpineCss}
+${shanshuiCss}
 `
 
 function highlightHeadingHtml(text, hlClass = 'cd-hl') {
@@ -2343,8 +2637,15 @@ function synthesizeEndHtml(card, { index, total, author }) {
   `
 }
 
-export function resolveArtboardClassName() {
-  return 'xhs-artboard'
+export function resolveArtboardClassName(card, options) {
+  const kit = resolveXhsLayoutStyle(options?.designPrompt)
+  if (!kit && card?.html && (card.heading || card.lines?.length)) {
+    const art = ['cover', 'quote'].includes(card.kind) ? ' is-free-art' : ''
+    const light = card.kind === 'end' && options?.artDirection?.endMood === 'light' ? ' is-free-letter' : ''
+    const original = options?.tweaks?.smartLayout === false ? ' is-free-original' : ''
+    return 'xhs-artboard is-free' + art + light + original
+  }
+  return kit?.id === 'monocle' ? 'xhs-artboard is-monocle' : 'xhs-artboard'
 }
 
 export function buildCardStyleText({ customCss = '', pageCss = '' } = {}) {
@@ -2364,11 +2665,26 @@ const MONOCLE_KIT_RE = /monocle|知日|日系.*杂志|暖纸/i
 const SWISS_KIT_RE = /瑞士.*荧光笔|瑞士海报|大字报|荧光笔批注/i
 const MANUAL_KIT_RE = /工业.*说明书|工具说明书|规格参数/i
 
-function splitFallbackLine(line, fallbackTitle) {
-  const parts = String(line || '').split(/[：:|｜]/).map(s => s.trim()).filter(Boolean)
-  return parts.length > 1
-    ? { title: parts[0], desc: parts.slice(1).join(' · ') }
-    : { title: fallbackTitle, desc: String(line || '').trim() }
+function splitFallbackLine(line, fallbackTitle = '') {
+  const parts = splitPipeParts(line)
+  if (parts.length > 1) return { title: parts[0], desc: parts.slice(1).join(' · ') }
+  // Split the label once, keeping times, URLs and punctuation in the copy.
+  const match = line.match(/^([^：:]{1,12})(?:：|:\s+)(.+)$/)
+  return match ? { title: match[1].trim(), desc: match[2].trim() } : { title: fallbackTitle, desc: line }
+}
+
+function compactComparison(lines) {
+  return lines.length >= 2 && lines.every(line => [...line].length <= 26)
+}
+
+function comparisonHtml(lines, family) {
+  if (!lines.length) return ''
+  const entries = lines.map((line, i) => {
+    const { title, desc } = splitFallbackLine(line)
+    const marker = family === 'vn' ? `<span class="vn-cut">${String(i + 1).padStart(2, '0')}</span>` : ''
+    return `<div class="duo-item">${marker}<div>${title ? `<strong>${escapeHtml(title)}</strong>` : ''}<p>${escapeHtml(desc)}</p></div></div>`
+  }).join('')
+  return `<div class="${family}-duo${compactComparison(lines) ? ' duo-pairs' : ''}">${entries}</div>`
 }
 
 function synthesizeNotebookCardHtml(card, { index = 0, total = 1, author = '' } = {}) {
@@ -2376,57 +2692,57 @@ function synthesizeNotebookCardHtml(card, { index = 0, total = 1, author = '' } 
   const kind = card?.kind || 'list'
   const pageNo = `${String(index + 1).padStart(2, '0')} / ${String(Math.max(1, total)).padStart(2, '0')}`
   const heading = esc(card?.heading || '备课本实测笔记')
-  const badge = esc(card?.badge || `实测笔记 · ${String(index + 1).padStart(2, '0')}`)
+  const badge = esc(card?.badge || '实测笔记')
   const accent = esc(card?.accent || '')
   const callout = esc(card?.callout || '')
   const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
   const tags = Array.isArray(card?.tags) ? card.tags.map(t => String(t || '').trim()).filter(Boolean).slice(0, 3) : []
   const imgTag = renderImageTag(card, 'contain')
   const photoHtml = imgTag
-    ? `<div class="nb-photo" data-xhs-slot="image">${imgTag}${accent ? `<div class="nb-photo-cap">${accent}</div>` : ''}</div>`
+    ? `<div class="nb-photo" data-xhs-slot="image">${imgTag}</div>`
     : ''
   const ink = 'var(--xhs-ink, #242730)'
   const ink2 = 'var(--xhs-ink2, #4B4740)'
 
   let bodyHtml = ''
   if (kind === 'cover') {
-    const bulletHtml = (lines.length ? lines.slice(0, 3) : [accent || '划重点：先跑通再精修']).map(
-      line => `<div class="nb-check-item"><span class="nb-margin-tag">☑</span><div style="font-size:25px;font-weight:700;line-height:1.45;color:${ink}">${esc(line)}</div></div>`,
+    const bulletHtml = lines.map(line =>
+      `<div class="nb-check-item"><span class="nb-margin-tag">☑</span><div style="font-size:32px;font-weight:700;line-height:1.45;color:${ink}">${esc(line)}</div></div>`
     ).join('')
-    const tagsHtml = (tags.length ? tags : ['实测手账', '备课本']).map(t => `<span class="nb-washi">${esc(t)}</span>`).join('')
-    bodyHtml = `<div style="display:flex;flex-direction:column;gap:16px"><span class="nb-washi">${badge}</span><h1 style="margin:0;font-size:66px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div>${bulletHtml}</div><div class="nb-summary-box"><div style="display:flex;gap:10px;flex-wrap:wrap">${tagsHtml}</div><div style="font-size:23px;font-weight:800;color:${ink}">${callout || '翻开下一页看完整实测记录'}</div></div>`
+    const tagsHtml = tags.map(t => `<span class="nb-washi">${esc(t)}</span>`).join('')
+    const summary = tagsHtml || callout
+      ? `<div class="nb-summary-box"><div style="display:flex;gap:10px;flex-wrap:wrap">${tagsHtml}</div><strong>${callout}</strong></div>` : ''
+    bodyHtml = `<div style="display:flex;flex-direction:column;gap:16px"><span class="nb-washi">${badge}</span><h1 style="margin:0;font-size:82px;line-height:1.18;font-weight:900;color:${ink}">${highlightHeadingHtml(card.heading || '备课本实测笔记', 'nb-highlight')}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}${bulletHtml ? `<div>${bulletHtml}</div>` : ''}${summary}`
   } else if (kind === 'grid') {
     const cells = (lines.length ? lines.slice(0, 4) : ['重点一', '重点二', '重点三', '重点四']).map((line, i) => {
       const { title, desc } = splitFallbackLine(line, `重点 0${i + 1}`)
-      return `<div class="nb-index-card"><span class="nb-margin-tag">0${i + 1}</span><div style="font-size:27px;font-weight:900;color:${ink};line-height:1.25">${esc(title)}</div><div style="font-size:21px;line-height:1.5;color:${ink2}">${esc(desc)}</div></div>`
+      return `<div class="nb-index-card"><span class="nb-margin-tag">0${i + 1}</span><div style="font-size:27px;font-weight:900;color:${ink};line-height:1.25">${esc(title)}</div><div style="font-size:28px;line-height:1.5;color:${ink2}">${esc(desc)}</div></div>`
     }).join('')
-    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div class="nb-index-grid">${cells}</div>${callout ? `<div class="nb-sticky"><div style="font-size:22px;font-weight:800">${callout}</div></div>` : ''}`
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div class="nb-index-grid">${cells}</div>${callout ? `<div class="nb-sticky"><div style="font-size:28px;font-weight:800">${callout}</div></div>` : ''}`
   } else if (kind === 'compare') {
-    const left = splitFallbackLine(lines[0] || '以前的做法与痛点', '以前')
-    const right = splitFallbackLine(lines[1] || '现在的实测方案', '现在')
-    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div class="nb-cornell"><div><span class="nb-stamp">${esc(left.title)}</span><p style="margin:16px 0 0;font-size:23px;line-height:1.55;color:${ink2}">${esc(left.desc)}</p></div><div><span class="nb-washi">${esc(right.title)}</span><p style="margin:16px 0 0;font-size:24px;font-weight:700;line-height:1.55;color:${ink}">${esc(right.desc)}</p></div></div>${callout ? `<div class="nb-summary-box"><span class="nb-margin-tag">课后批注</span><div style="font-size:23px;font-weight:800">${callout}</div></div>` : ''}`
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}${comparisonHtml(lines, 'nb')}${callout ? `<div class="nb-summary-box"><span class="nb-margin-tag">课后批注</span><div style="font-size:30px;font-weight:800">${callout}</div></div>` : ''}`
   } else if (kind === 'metrics') {
     const rows = (lines.length ? lines.slice(0, 4) : ['关键实测指标']).map((line, i) => {
       const { title, desc } = splitFallbackLine(line, `指标 0${i + 1}`)
-      return `<div class="nb-check-item"><span class="nb-margin-tag">☑</span><div style="font-size:23px;line-height:1.48;color:${ink}"><b>${esc(title)}</b> · ${esc(desc)}</div></div>`
+      return `<div class="nb-check-item"><span class="nb-margin-tag">☑</span><div style="font-size:30px;line-height:1.48;color:${ink}"><b>${esc(title)}</b> · ${esc(desc)}</div></div>`
     }).join('')
-    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 8px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-fill-blank"><span>实测关键数</span><span class="nb-blank-line">${accent}</span></div>` : ''}</div>${photoHtml}<div>${rows}</div>${callout ? `<div class="nb-summary-box"><span class="nb-margin-tag">课后批注</span><div style="font-size:22px;font-weight:800">${callout}</div></div>` : ''}`
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 8px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-fill-blank"><span>实测关键数</span><span class="nb-blank-line">${accent}</span></div>` : ''}</div>${photoHtml}<div>${rows}</div>${callout ? `<div class="nb-summary-box"><span class="nb-margin-tag">课后批注</span><div style="font-size:28px;font-weight:800">${callout}</div></div>` : ''}`
   } else if (kind === 'quote') {
-    bodyHtml = `<div><span class="nb-washi">${badge}</span></div><div style="padding:20px 0"><h1 style="margin:0;font-size:52px;line-height:1.34;font-weight:900;color:${ink}"><span class="nb-red-circle">划重点</span> ${heading}</h1>${accent ? `<p style="margin:24px 0 0;font-size:28px;font-weight:800;line-height:1.5;color:${ink2}">${accent}</p>` : ''}</div>${lines.length ? `<div class="nb-sticky">${lines.slice(0, 3).map(l => `<div style="font-size:22px;font-weight:700;line-height:1.48">• ${esc(l)}</div>`).join('')}</div>` : ''}${callout ? `<div class="nb-summary-box"><div style="font-size:22px;font-weight:800">${callout}</div></div>` : ''}`
+    bodyHtml = `<div><span class="nb-washi">${badge}</span></div><div style="padding:20px 0"><h1 style="margin:0;font-size:52px;line-height:1.34;font-weight:900;color:${ink}"><span class="nb-red-circle">划重点</span> ${heading}</h1>${accent ? `<p style="margin:24px 0 0;font-size:28px;font-weight:800;line-height:1.5;color:${ink2}">${accent}</p>` : ''}</div>${photoHtml}${lines.length ? `<div class="nb-sticky">${lines.slice(0, 3).map(l => `<div style="font-size:28px;font-weight:700;line-height:1.48">• ${esc(l)}</div>`).join('')}</div>` : ''}${callout ? `<div class="nb-summary-box"><div style="font-size:28px;font-weight:800">${callout}</div></div>` : ''}`
   } else if (kind === 'end') {
-    const items = (lines.length ? lines.slice(0, 4) : ['今晚就拿手头素材试试看']).map(
+    const items = lines.map(
       (line, i) => `<div class="nb-check-item"><span class="nb-margin-tag">□ 0${i + 1}</span><div style="font-size:24px;font-weight:700;line-height:1.48;color:${ink}">${esc(line)}</div></div>`,
     ).join('')
-    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 8px;font-size:58px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div><div>${items}</div><div class="nb-tear-cta"><div style="font-size:24px;font-weight:900;color:${ink}">${callout || '觉得有收获，欢迎点赞收藏'}</div><span class="nb-stamp">完结归档</span></div>`
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 8px;font-size:58px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div>${items}</div><div class="nb-tear-cta"><div style="font-size:24px;font-weight:900;color:${ink}">${callout || '觉得有收获，欢迎点赞收藏'}</div><span class="nb-stamp">完结归档</span></div>`
   } else {
-    const items = (lines.length ? lines.slice(0, 4) : [accent || '实测核心步骤']).map((line, i) => {
-      const { title, desc } = splitFallbackLine(line, `${kind === 'steps' ? '步骤' : '要点'} 0${i + 1}`)
-      return `<div class="nb-check-item"><span class="nb-margin-tag">${kind === 'steps' ? `0${i + 1}` : '☑'}</span><div style="display:flex;flex-direction:column;gap:4px"><div style="font-size:26px;font-weight:900;color:${ink};line-height:1.3">${esc(title)}</div><div style="font-size:21px;line-height:1.5;color:${ink2}">${esc(desc)}</div></div></div>`
+    const items = lines.map((line, i) => {
+      const [title, ...details] = line.split(/\s*[|｜：]\s*/)
+      return `<div class="nb-check-item"><span class="nb-margin-tag">${kind === 'steps' ? `0${i + 1}` : '☑'}</span><div style="display:flex;flex-direction:column;gap:4px"><div style="font-size:32px;font-weight:900;color:${ink};line-height:1.3">${esc(title)}</div>${details.length ? `<div style="font-size:28px;line-height:1.5;color:${ink2}">${esc(details.join(' · '))}</div>` : ''}</div></div>`
     }).join('')
-    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div>${items}</div>${callout ? `<div class="nb-sticky is-blush"><span class="nb-margin-tag">备课批注</span><div style="font-size:22px;font-weight:800;line-height:1.45">${callout}</div></div>` : ''}`
+    bodyHtml = `<div><span class="nb-washi">${badge}</span><h1 style="margin:14px 0 6px;font-size:54px;line-height:1.18;font-weight:900;color:${ink}">${heading}</h1>${accent ? `<div class="nb-red-note">${accent}</div>` : ''}</div>${photoHtml}<div>${items}</div>${callout ? `<div class="nb-sticky is-blush"><span class="nb-margin-tag">备课批注</span><div style="font-size:28px;font-weight:800;line-height:1.45">${callout}</div></div>` : ''}`
   }
 
-  return `<div class="nb-paper"><div class="cd-header nb-head-row"><span>${esc(author || '手账备课本')} · ${badge}</span><span>${pageNo}</span></div><div class="cd-main">${bodyHtml}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;font-size:18px;color:var(--xhs-ink3,#736C60);padding-top:10px;border-top:1px solid #DDD4C1"><span>红笔手账备课本</span><span>${pageNo}</span></div></div>`
+  return `<div class="nb-paper"><div class="cd-header nb-head-row"><span>FIELD NOTES</span><span>${pageNo}</span></div><div class="cd-main nb-notes">${bodyHtml}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;font-size:18px;color:var(--xhs-ink3,#736C60);padding-top:10px;border-top:1px solid #DDD4C1"><span>${esc(author || '红笔手账')}</span><span>✎</span></div></div>`
 }
 
 function synthesizeVinylCardHtml(card, { index = 0, total = 1 } = {}) {
@@ -2435,38 +2751,34 @@ function synthesizeVinylCardHtml(card, { index = 0, total = 1 } = {}) {
   const num = String(index + 1).padStart(2, '0')
   const pageNo = `${num} / ${String(Math.max(1, total)).padStart(2, '0')}`
   const heading = esc(card?.heading || '黑胶实测记录')
-  const badge = esc(card?.badge || `SIDE A · TRACK ${num}`)
+  const badge = esc(card?.badge || 'SIDE A')
   const accent = esc(card?.accent || '')
   const callout = esc(card?.callout || '')
   const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
   const imgTag = renderImageTag(card, 'contain')
   const photoHtml = imgTag
-    ? `<div class="vn-polaroid" data-xhs-slot="image">${imgTag}${accent ? `<div style="margin-top:10px;font-size:19px;font-weight:700;color:#141416">${accent}</div>` : ''}</div>`
+    ? `<div class="vn-sleeve-shot" data-xhs-slot="image">${imgTag}</div>`
     : ''
-  const tracksHtml = (lines.length ? lines.slice(0, 4) : [accent || '核心实测要点']).map((line, i) => {
-    const { title, desc } = splitFallbackLine(line, `${kind === 'steps' ? 'STEP' : 'TRACK'} 0${i + 1}`)
-    return `<div class="vn-track"><span class="vn-track-no">0${i + 1}</span><div style="flex:1"><div style="font-size:26px;font-weight:900;line-height:1.3">${esc(title)}</div><div style="font-size:21px;opacity:.78;line-height:1.45;margin-top:4px">${esc(desc)}</div></div></div>`
+  const tracksHtml = lines.map((line, i) => {
+    const [title, ...details] = line.split(/\s*[|｜：]\s*/)
+    return `<div class="vn-track"><span class="vn-track-no">${String(i + 1).padStart(2, '0')}</span><div style="flex:1"><div style="font-size:34px;font-weight:900;line-height:1.3">${esc(title)}</div>${details.length ? `<div style="font-size:29px;opacity:.78;line-height:1.45;margin-top:4px">${esc(details.join(' · '))}</div>` : ''}</div></div>`
   }).join('')
 
   if (kind === 'end') {
-    return `<div class="vn-finale"><div class="vn-dark-top"><span class="vn-sticker">LAST TRACK · ${pageNo}</span><h1 style="margin:24px 0 0;font-size:62px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1>${accent ? `<p style="margin:14px 0 0;font-size:23px;color:rgba(255,255,255,.8)">${accent}</p>` : ''}</div><div class="vn-finale-light"><div class="cd-main">${tracksHtml}</div><div class="vn-ribbon">${callout || '点赞收藏，下张唱片见'}</div></div></div>`
+    return `<div class="vn-finale"><div class="vn-dark-top"><span class="vn-sticker">LAST TRACK · ${pageNo}</span><h1 style="margin:24px 0 0;font-size:62px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1>${accent ? `<p style="margin:14px 0 0;font-size:23px;color:rgba(255,255,255,.8)">${accent}</p>` : ''}</div><div class="vn-finale-light"><div class="cd-main">${photoHtml}${tracksHtml}</div><div class="vn-ribbon">${callout || '点赞收藏，下张唱片见'}</div></div></div>`
   }
 
   let mainBody = ''
   if (kind === 'metrics') {
-    const widths = [92, 74, 62]
-    const bars = (lines.length ? lines.slice(0, 3) : [accent || '核心实测响度']).map((line, i) => {
-      const { title, desc } = splitFallbackLine(line, `DATA 0${i + 1}`)
-      const tone = i === 1 ? ' is-dark' : i === 2 ? ' is-soft' : ''
-      return `<div class="vn-bar-row"><div style="display:flex;justify-content:space-between;font-size:22px;font-weight:800;color:#FFFFFF"><span>${esc(title)}</span><span>${esc(desc)}</span></div><div class="vn-bar-track"><div class="vn-bar-fill${tone}" style="width:${widths[i] || 68}%">${esc(title)}</div></div></div>`
+    const readings = lines.map(line => {
+      const [key, ...values] = line.split(/\s*[|｜：]\s*/)
+      return `<div class="vn-reading"><span>${esc(key)}</span>${values.length ? `<strong>${esc(values.join(' · '))}</strong>` : ''}</div>`
     }).join('')
-    mainBody = `<h1 style="margin:0;font-size:56px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1><div style="display:flex;flex-direction:column;gap:18px">${bars}</div>${accent || callout ? `<div class="vn-ribbon">${accent || callout}</div>` : ''}`
+    mainBody = `<h1 style="font-size:68px;line-height:1.16;color:white">${heading}</h1>${photoHtml}<div>${readings}</div>${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}`
   } else if (kind === 'compare') {
-    const left = splitFallbackLine(lines[0] || '传统做法', 'SIDE A · BEFORE')
-    const right = splitFallbackLine(lines[1] || '升级方案', 'SIDE B · AFTER')
-    mainBody = `<h1 style="margin:0;font-size:56px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1>${photoHtml}<div style="display:grid;grid-template-columns:1fr 1fr;gap:22px"><div style="padding:22px;border:1.5px solid rgba(255,255,255,.22);border-radius:8px"><div style="font-family:var(--xhs-mono);font-size:18px;opacity:.7">${esc(left.title)}</div><p style="margin:10px 0 0;font-size:22px;line-height:1.5;color:#FFFFFF">${esc(left.desc)}</p></div><div style="padding:22px;background:var(--xhs-accent);border-radius:8px"><div style="font-family:var(--xhs-mono);font-size:18px;font-weight:800;color:#FFFFFF">${esc(right.title)}</div><p style="margin:10px 0 0;font-size:22px;font-weight:800;line-height:1.5;color:#FFFFFF">${esc(right.desc)}</p></div></div>`
+    mainBody = `<h1 class="vn-side-title">${heading}</h1>${photoHtml}${comparisonHtml(lines, 'vn')}${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}`
   } else if (kind === 'quote') {
-    mainBody = `<blockquote style="margin:0;font-size:48px;line-height:1.34;font-weight:900;color:#FFFFFF;border-left:6px solid var(--xhs-accent);padding-left:24px">“${heading}”</blockquote>${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}<div>${tracksHtml}</div>`
+    mainBody = `<blockquote style="margin:0;font-size:48px;line-height:1.34;font-weight:900;color:#FFFFFF;border-left:6px solid var(--xhs-accent);padding-left:24px">“${heading}”</blockquote>${photoHtml}${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}<div>${tracksHtml}</div>`
   } else if (kind === 'grid') {
     const cells = (lines.length ? lines.slice(0, 4) : ['模块一', '模块二', '模块三', '模块四']).map((line, i) => {
       const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
@@ -2475,97 +2787,144 @@ function synthesizeVinylCardHtml(card, { index = 0, total = 1 } = {}) {
     mainBody = `<h1 style="margin:0;font-size:56px;line-height:1.14;font-weight:900;color:#FFFFFF">${heading}</h1>${photoHtml}<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">${cells}</div>`
   } else {
     const discSvg = kind === 'cover'
-      ? `<svg width="160" height="160" viewBox="0 0 160 160" style="align-self:flex-end;margin-top:-20px"><circle cx="80" cy="80" r="76" fill="#18181D" stroke="rgba(255,255,255,.22)" stroke-width="3"/><circle cx="80" cy="80" r="52" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2"/><circle cx="80" cy="80" r="26" fill="var(--xhs-accent)"/><circle cx="80" cy="80" r="6" fill="#0E0E12"/></svg>`
+      ? `<svg class="vn-record" viewBox="0 0 320 320" aria-hidden="true">
+          <circle cx="160" cy="160" r="158" fill="#17171C" stroke="#65656B" stroke-width="3"/>
+          ${Array.from({ length: 16 }, (_, i) => `<circle cx="160" cy="160" r="${61 + i * 6}" fill="none" stroke="#fff" stroke-opacity="${i % 5 ? .09 : .28}"/>`).join('')}
+          <circle cx="160" cy="160" r="54" fill="var(--xhs-accent)"/><circle cx="160" cy="160" r="10" fill="#141118"/>
+        </svg>`
       : ''
-    mainBody = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px"><h1 style="margin:0;font-size:${kind === 'cover' ? 74 : 56}px;line-height:1.14;font-weight:900;color:#FFFFFF;flex:1">${heading}</h1>${discSvg}</div>${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}${photoHtml}<div>${tracksHtml}</div>`
+    mainBody = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px"><h1 style="margin:0;font-size:${kind === 'cover' ? 92 : 64}px;line-height:1.14;font-weight:900;color:#FFFFFF;flex:1">${heading}</h1>${discSvg}</div>${accent ? `<div class="vn-ribbon">${accent}</div>` : ''}${photoHtml}<div>${tracksHtml}</div>`
   }
 
-  return `<div class="vn-sleeve"><div class="vn-wm">${num}</div><div class="cd-header" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center"><span class="vn-sticker">${kind === 'metrics' ? 'LOUDNESS DATA' : badge}</span><span style="font-family:var(--xhs-mono);font-size:20px;color:rgba(255,255,255,.72)">${pageNo}</span></div><div class="cd-main" style="display:flex;flex-direction:column;gap:22px;flex:1;justify-content:center">${mainBody}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(255,255,255,.22);padding-top:16px;font-size:20px;color:rgba(255,255,255,.78)"><span>${callout || 'VINYL ZINE EDITION'}</span><span>${pageNo}</span></div></div>`
+  return `<div class="vn-sleeve">${kind === 'cover' ? '' : `<div class="vn-wm">${num}</div>`}<div class="cd-header" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center"><span class="vn-sticker">${kind === 'metrics' ? 'LOUDNESS DATA' : badge}</span><span style="font-family:var(--xhs-mono);font-size:20px;color:rgba(255,255,255,.72)">VINYL ZINE</span></div><div class="cd-main vn-playlist" style="display:flex;flex-direction:column;gap:32px;flex:1;justify-content:safe center">${mainBody}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(255,255,255,.22);padding-top:16px;font-size:20px;color:rgba(255,255,255,.78)"><span>${callout || 'VINYL ZINE EDITION'}</span><span>${pageNo}</span></div></div>`
 }
 
-function synthesizeStyledKitCardHtml(kitId, card, { index = 0, total = 1 } = {}) {
+function synthesizeSpreadHtml(kit, card, { index, total, author }) {
+  const report = kit === 'tech'
+  const opening = card.kind === 'cover' || card.kind === 'quote'
+  const pairs = ['grid', 'compare', 'metrics'].includes(card.kind)
+  const terminal = report && !pairs
+  const page = n => String(n).padStart(2, '0')
+  const image = renderImageTag(card, 'contain')
+  const lines = (Array.isArray(card.lines) ? card.lines : []).map(l => String(l).trim()).filter(Boolean)
+  const dense = (image && lines.length >= 2) || lines.join('').length > 95 || [...String(card.heading || '')].length > 20
+  const rows = lines.map((line, i) => {
+    const parts = splitPipeParts(line)
+    const label = parts.length > 1 ? parts.shift() : page(i + 1)
+    const body = parts.join(' · ') || line
+    const value = card.kind === 'metrics' && body.length <= 12 && /\d/.test(body)
+    return `<div class="spread-row${!report && !pairs ? ' ed-asym' : ''}"><strong>${escapeHtml(label)}</strong><span${value ? ' class="spread-value"' : ''}>${escapeHtml(body)}</span></div>`
+  }).join('')
+  const section = report ? 'LAB REPORT' : 'FEATURE'
+  const note = card.callout || (Array.isArray(card.tags) ? card.tags.join('　/　') : '')
+  return `
+    <div class="cd-header spread-head ${report ? 'tc-head' : 'ed-head'}">
+      <span class="${report ? 'tc-label' : 'ed-kicker'}">${escapeHtml(card.badge || section)}</span>
+      <span>${page(index + 1)} / ${page(total)}</span>
+    </div>
+    <div class="cd-main spread-main ${report ? 'tc-report' : 'ed-feature'}${opening ? ' is-opening' : ''}${dense ? ' is-dense' : ''}">
+      <div>
+        <h1 class="spread-title${report ? '' : ' ed-serif-hero'}">${escapeHtml(card.heading || '')}</h1>
+        ${card.accent && card.accent !== card.heading ? `<p class="spread-lead">${escapeHtml(card.accent)}</p>` : ''}
+      </div>
+      ${image ? `<div class="spread-image ${report ? 'cd-shot-window' : 'ed-fig'}" data-xhs-slot="image">${image}</div>` : ''}
+      ${rows ? `<div class="spread-rows${pairs ? ' spread-pairs' : ''}${terminal ? ' tc-term' : ''}">
+        ${terminal ? '<div class="tc-term-bar">›_　NOTES</div>' : ''}${rows}
+      </div>` : ''}
+      ${note && note !== card.accent ? `<div class="spread-note">${escapeHtml(note)}</div>` : ''}
+    </div>
+    <div class="cd-footer spread-foot"><span>${section}</span><span>${escapeHtml(author || '')}</span></div>`
+}
+
+function synthesizePrintCardHtml(kit, card, { index, total, author }) {
   const esc = escapeHtml
-  const kind = card?.kind || 'list'
   const num = String(index + 1).padStart(2, '0')
-  const pageNo = `${num} / ${String(Math.max(1, total)).padStart(2, '0')}`
-  const heading = esc(card?.heading || '实测观察')
-  const badge = esc(card?.badge || `SEC ${num}`)
-  const accent = esc(card?.accent || '')
-  const callout = esc(card?.callout || '')
-  const lines = Array.isArray(card?.lines) ? card.lines.map(l => String(l || '').trim()).filter(Boolean) : []
-  const imgTag = renderImageTag(card, 'contain')
-  const shotHtml = imgTag
-    ? `<div class="cd-shot-window" data-xhs-slot="image" style="border:1.5px solid var(--xhs-line);overflow:hidden;border-radius:8px;background:var(--xhs-card);max-height:380px">${imgTag}</div>`
-    : ''
+  const count = String(total).padStart(2, '0')
+  const swiss = kit === 'swiss'
+  const journal = kit === 'monocle'
+  const kind = card.kind || 'list'
+  const heading = String(card.heading || '').trim()
+  const accent = card.accent && !heading.includes(card.accent) ? String(card.accent).trim() : ''
+  const note = card.callout || (Array.isArray(card.tags) ? card.tags.join('　/　') : '')
+  const lines = (Array.isArray(card.lines) ? card.lines : []).map(l => String(l || '').trim()).filter(Boolean)
+  const image = renderImageTag(card, 'contain')
+  const opening = kind === 'cover' || kind === 'quote'
+  const dense = (image && lines.length > 1) || lines.length > 4 || [...heading].length > 18 ||
+    (heading + accent + note + lines.join('')).length > 126
+  const pairs = journal
+    ? ['compare', 'grid'].includes(kind) && lines.every(line => [...line].length <= 38)
+    : ['compare', 'grid', 'metrics'].includes(kind) || (swiss && kind === 'cover')
+  const layout = `cd-main spread-main print-sheet${opening ? ' is-opening' : ''}${dense ? ' is-dense' : ''}`
+  const titleClass = !journal && kind === 'quote' && !/^[“「『"]/.test(heading) ? 'spread-title print-quote' : 'spread-title'
+  const lead = accent ? `<p class="spread-lead">${esc(accent)}</p>` : ''
+  const figure = image ? `<div class="spread-image" data-xhs-slot="image">${image}</div>` : ''
+  const rowClass = swiss ? 'sw-cell' : journal ? 'mo-hairline-item' : 'ind-spec-row'
+  const rows = lines.map((line, i) => {
+    // A Chinese label or an explicit pipe separates fields. Preserve times and URLs.
+    const parts = splitPipeParts(line)
+    const match = parts.length === 1 && line.match(/^([^：]{1,12})：(.+)$/)
+    const label = parts.length > 1 ? parts.shift() : match ? match[1] : ''
+    const body = match ? match[2] : parts.join(' · ') || line
+    const seq = String(i + 1).padStart(2, '0')
+    const prefix = kind === 'steps' && label && !/^\d/.test(label) ? `<span class="print-index">${seq}</span>` : ''
+    const stack = journal && !pairs && [...label].length > 8
+    const metric = kind === 'metrics' && body.length <= 14 && /\d/.test(body)
+    return `<div class="spread-row print-entry ${rowClass}${stack ? ' mo-stacked' : ''}"><strong>${prefix}${esc(label || seq)}</strong><span${metric ? ' class="spread-value"' : ''}>${esc(body)}</span></div>`
+  }).join('')
+  const journalGrid = kind === 'end' ? 'mo-letter-end' : kind === 'metrics' ? 'mo-ledger' : 'mo-list'
+  const grid = swiss ? 'sw-grid' : journal ? journalGrid : 'ind-frame'
+  const entries = rows ? `<div class="spread-rows ${grid}${pairs ? ' spread-pairs' : ''}">${rows}</div>` : ''
+  const closing = note && note !== accent && note !== heading
+    ? `<div class="spread-note ${swiss ? 'sw-note' : journal ? 'mo-signature' : 'ind-tear-note'}">${esc(note)}</div>` : ''
+  const sectionName = swiss ? 'SWISS GRID' : journal ? 'JOURNAL' : 'FIELD MANUAL'
+  const footer = `<div class="cd-footer print-foot"><span>${esc(author || sectionName)}</span><span>共 ${count} 页</span></div>`
 
-  const buildKindSection = itemRenderer => {
-    if (kind === 'compare') {
-      const left = splitFallbackLine(lines[0] || '传统做法与痛点', 'BEFORE')
-      const right = splitFallbackLine(lines[1] || '升级后的实测表现', 'AFTER')
-      return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:18px 0;border-top:2px solid var(--xhs-ink);border-bottom:1px solid var(--xhs-line)"><div><div style="font-family:var(--xhs-mono);font-size:18px;font-weight:800;color:var(--xhs-ink3)">${esc(left.title)}</div><p style="margin:10px 0 0;font-size:22px;line-height:1.52;color:var(--xhs-ink2)">${esc(left.desc)}</p></div><div style="border-left:1px solid var(--xhs-line);padding-left:24px"><div style="font-family:var(--xhs-mono);font-size:18px;font-weight:800;color:var(--xhs-accent)">${esc(right.title)}</div><p style="margin:10px 0 0;font-size:23px;font-weight:800;line-height:1.52;color:var(--xhs-ink)">${esc(right.desc)}</p></div></div>`
-    }
-    if (kind === 'metrics') {
-      const kpis = (lines.length ? lines.slice(0, 3) : ['关键指标：实测表现稳定']).map((line, i) => {
-        const { title, desc } = splitFallbackLine(line, `KPI 0${i + 1}`)
-        const pct = [88, 72, 60][i] || 70
-        return `<div style="padding:14px 0;border-top:1px solid var(--xhs-line)"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:16px"><strong style="font-size:25px;color:var(--xhs-ink)">${esc(title)}</strong><span style="font-size:21px;color:var(--xhs-ink2)">${esc(desc)}</span></div><div style="margin-top:10px;height:10px;background:var(--xhs-muted-bg);border-radius:999px;overflow:hidden"><div style="width:${pct}%;height:100%;background:var(--xhs-accent)"></div></div></div>`
-      }).join('')
-      return `${accent ? `<div style="font-family:var(--xhs-mono);font-size:64px;font-weight:900;line-height:1;color:var(--xhs-accent)">${accent}</div>` : ''}<div>${kpis}</div>`
-    }
-    if (kind === 'quote') {
-      const subRows = lines.slice(0, 2).map((l, i) => itemRenderer(l, i)).join('')
-      return `<blockquote style="margin:0;padding:24px 0;border-top:2px solid var(--xhs-ink);border-bottom:2px solid var(--xhs-accent);font-family:Georgia,'Noto Serif SC',serif;font-size:38px;font-weight:800;line-height:1.42;color:var(--xhs-ink)">“${heading}”</blockquote>${subRows ? `<div>${subRows}</div>` : ''}`
-    }
-    if (kind === 'grid') {
-      const cells = (lines.length ? lines.slice(0, 4) : ['维度一', '维度二', '维度三', '维度四']).map((line, i) => {
-        const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
-        return `<div style="padding:18px;border:1px solid var(--xhs-line);background:var(--xhs-card);border-top:3px solid var(--xhs-accent)"><div style="font-family:var(--xhs-mono);font-size:18px;color:var(--xhs-accent);font-weight:800">0${i + 1}</div><div style="margin-top:6px;font-size:25px;font-weight:900;color:var(--xhs-ink)">${esc(title)}</div><div style="margin-top:6px;font-size:20px;line-height:1.48;color:var(--xhs-ink2)">${esc(desc)}</div></div>`
-      }).join('')
-      return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px">${cells}</div>`
-    }
-    return `<div>${(lines.length ? lines.slice(0, 4) : [accent || '核心观察要点']).map((l, i) => itemRenderer(l, i)).join('')}</div>`
+  if (swiss) {
+    const short = accent && [...accent].length <= 7 && kind !== 'quote'
+    const hero = short
+      ? `<div class="sw-anchor"><span class="hl-mark">${esc(accent)}</span></div><h1 class="spread-title">${esc(heading)}</h1>`
+      : `<h1 class="${titleClass}">${highlightHeadingHtml(heading, 'hl-mark')}</h1>${lead}`
+    return `<div class="cd-header print-head sw-head sw-proof"><span>${esc(card.badge || '大字报')}</span><span class="sw-folio">${num}</span></div>
+      <div class="${layout} sw-poster"><div>${hero}</div><hr class="sw-heavy-rule" />${figure}${entries}${closing}</div>${footer}`
   }
-
-  if (kitId === 'newyorker') {
-    const content = buildKindSection((line, i) => {
-      const { title, desc } = splitFallbackLine(line, `${kind === 'steps' ? 'STEP' : 'SEC'} 0${i + 1}`)
-      return `<div style="padding:18px 0;border-top:1px solid var(--xhs-line)"><div class="ny-kicker">${esc(title)}</div><p style="margin:6px 0 0;font-size:23px;line-height:1.52;color:var(--xhs-ink2)">${esc(desc)}</p></div>`
-    })
-    return `<div class="cd-header"><div class="ny-masthead"><span>FIELD DISPATCH</span><span>${badge}</span><span>PAGE ${pageNo}</span></div></div><div class="cd-main" style="display:flex;flex-direction:column;gap:22px;flex:1"><div class="ny-kicker">${badge}</div>${kind !== 'quote' ? `<h1 class="ny-serif-title">${heading}</h1>` : ''}${accent && kind !== 'metrics' ? `<blockquote class="ny-pullquote">${accent}</blockquote>` : ''}${shotHtml}${content}</div><div class="cd-footer" style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--xhs-ink);padding-top:14px;font-size:20px;color:var(--xhs-ink2)"><span>${callout || '专栏实测'}</span><span class="ny-endmark">■</span></div>`
+  if (journal) {
+    const rail = card.badge && [...String(card.badge)].length <= 12 ? card.badge : '专题手记'
+    const section = card.badge && card.badge !== rail ? card.badge : 'JOURNAL'
+    const body = figure || entries ? `<div class="mo-body-with-rail"><div class="mo-rail">${esc(rail)}</div><div class="mo-column">${figure}${entries}</div></div>` : ''
+    return `<div class="cd-header print-head mo-issue-bar"><span>${esc(body ? section : card.badge || section)}</span><span>特集</span></div>
+      <div class="${layout} mo-journal"><div class="mo-title-block${kind === 'quote' ? ' mo-pull' : ''}"><div><h1 class="${titleClass}">${esc(heading)}</h1>${lead}</div><span class="mo-giant-num">${num}</span></div>${body}${closing}</div>${footer}`
   }
+  return `<div class="cd-header print-head ind-head"><span class="ind-tag">UNIT</span><span>${esc(card.badge || '操作手册')}</span></div>
+    <div class="${layout} ind-manual"><div class="ind-title-block"><span class="ind-giant-num">${num}</span><div><h1 class="${titleClass}">${esc(heading)}</h1>${lead}</div></div>${figure}${entries}${closing}</div>${footer}`
+}
 
-  if (kitId === 'monocle') {
-    const content = buildKindSection((line, i) => {
-      const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
-      return `<div class="mo-hairline-item"><div style="font-size:26px;font-weight:800;color:var(--xhs-ink)">${esc(title)}</div><div style="font-size:21px;line-height:1.52;color:var(--xhs-ink2);margin-top:6px">${esc(desc)}</div></div>`
-    })
-    return `<div class="cd-header"><div class="mo-issue-bar"><span>ISSUE · ${badge}</span><span>${pageNo}</span></div></div><div class="cd-main mo-body-with-rail"><div class="mo-rail">${badge}</div><div style="display:flex;flex-direction:column;gap:20px;min-width:0"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px"><h1 style="margin:0;font-family:Georgia,'Noto Serif SC',serif;font-size:54px;line-height:1.18;font-weight:800;color:var(--xhs-ink)">${heading}</h1><span class="mo-giant-num">${num}</span></div>${accent && kind !== 'metrics' ? `<p style="margin:0;font-size:23px;line-height:1.5;color:var(--xhs-ink2)">${accent}</p>` : ''}${shotHtml}${content}${callout || kind === 'end' ? `<div class="mo-letter-end"><div style="font-size:22px;font-weight:700;color:var(--xhs-ink)">${callout || '编者按 · 欢迎收藏交流'}</div></div>` : ''}</div></div><div class="cd-footer" style="display:flex;justify-content:space-between;font-size:19px;color:var(--xhs-ink3);border-top:1px solid var(--xhs-line);padding-top:14px"><span>MONOCLE FIELD NOTE</span><span>${pageNo}</span></div>`
-  }
-
-  if (kitId === 'swiss') {
-    const content = kind === 'list' || kind === 'steps' || kind === 'end'
-      ? `<div class="sw-grid">${(lines.length ? lines.slice(0, 4) : [accent || '核心观察']).map((line, i) => {
-        const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
-        return `<div class="sw-cell"><div style="font-size:26px;font-weight:900;color:var(--xhs-ink)">${esc(title)}</div><div style="font-size:21px;line-height:1.48;color:var(--xhs-ink2)">${esc(desc)}</div></div>`
-      }).join('')}</div>`
-      : buildKindSection((line, i) => {
-        const { title, desc } = splitFallbackLine(line, `0${i + 1}`)
-        return `<div class="sw-cell"><div style="font-size:26px;font-weight:900;color:var(--xhs-ink)">${esc(title)}</div><div style="font-size:21px;line-height:1.48;color:var(--xhs-ink2)">${esc(desc)}</div></div>`
-      })
-    return `<div class="cd-header" style="display:flex;flex-direction:row;justify-content:space-between;align-items:baseline"><span style="font-family:var(--xhs-mono);font-size:20px;font-weight:800;color:var(--xhs-accent)">${badge}</span><span style="font-family:var(--xhs-mono);font-size:20px;color:var(--xhs-ink3)">${pageNo}</span></div><div class="cd-main" style="display:flex;flex-direction:column;gap:22px;flex:1"><div class="sw-anchor">${num}</div>${kind !== 'quote' ? `<h1 style="margin:0;font-size:56px;line-height:1.15;font-weight:900;color:var(--xhs-ink)"><span class="hl-mark">${heading}</span></h1>` : ''}<hr class="sw-heavy-rule" />${shotHtml}${content}${callout || accent ? `<div class="sw-note">${callout || accent}</div>` : ''}</div><div class="cd-footer" style="display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-top:12px"><hr class="sw-rule" /><div style="display:flex;justify-content:space-between;font-size:19px;color:var(--xhs-ink3)"><span>SWISS GRID EDITION</span><span>${pageNo}</span></div></div>`
-  }
-
-  // manual (工业工具说明书)
-  const content = kind === 'list' || kind === 'steps' || kind === 'end'
-    ? `<div class="ind-frame">${(lines.length ? lines.slice(0, 4) : [accent || '规格说明']).map((line, i) => {
-      const { title, desc } = splitFallbackLine(line, `SPEC 0${i + 1}`)
-      return `<div class="ind-spec-row"><span class="ind-tag ind-tag-tint">${esc(title)}</span><div style="font-size:22px;line-height:1.48;color:var(--xhs-ink)">${esc(desc)}</div></div>`
-    }).join('')}</div>`
-    : buildKindSection((line, i) => {
-      const { title, desc } = splitFallbackLine(line, `SPEC 0${i + 1}`)
-      return `<div class="ind-spec-row"><span class="ind-tag ind-tag-tint">${esc(title)}</span><div style="font-size:22px;line-height:1.48;color:var(--xhs-ink)">${esc(desc)}</div></div>`
-    })
-  return `<div class="cd-header" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center"><span class="ind-tag">UNIT ${num}</span><span class="ind-tag ind-tag-accent">${badge}</span></div><div class="cd-main" style="display:flex;flex-direction:column;gap:20px;flex:1"><div style="display:flex;align-items:baseline;gap:20px"><span class="ind-giant-num">${num}</span>${kind !== 'quote' ? `<h1 style="margin:0;font-size:52px;line-height:1.16;font-weight:900;color:var(--xhs-ink)">${heading}</h1>` : ''}</div>${shotHtml}${content}<div class="ind-tear-note">${callout || accent || `SPEC SHEET · ${pageNo}`}</div></div><div class="cd-footer" style="display:flex;justify-content:space-between;font-family:var(--xhs-mono);font-size:18px;color:var(--xhs-ink3)"><span>TECHNICAL MANUAL</span><span>${pageNo}</span></div>`
+function synthesizeNewyorkerCardHtml(card, { index, total, author }) {
+  const esc = escapeHtml
+  const { kind, heading = '', badge, accent, callout } = card
+  const lines = (Array.isArray(card.lines) ? card.lines : []).map(l => String(l || '').trim()).filter(Boolean)
+  const image = renderImageTag(card, 'contain')
+  const dense = (image && lines.length > 1) || lines.join('').length > 110 || [...heading].length > 18
+  const pair = kind === 'compare' ? compactComparison(lines)
+    : ['grid', 'cover'].includes(kind) && lines.length >= 2 && lines.every(l => [...l].length <= 46)
+  const columns = pair ? 'ny-cols' : kind === 'metrics' ? 'ny-figures' : 'ny-stories'
+  const stories = lines.map((line, i) => {
+    const { title: label, desc: body } = splitFallbackLine(line)
+    const first = [...body][0]
+    const drop = !i && !label && !dense && kind === 'cover' && /^[一-龥]/.test(first) && body.length > 14
+    const copy = drop ? `<span class="ny-dropcap">${first}</span>${esc(body.slice(1))}` : esc(body)
+    const title = kind === 'steps' ? `${i + 1} / ${label}` : label
+    return `<div class="ny-col">${title ? `<strong>${esc(title)}</strong>` : ''}<p>${copy}</p></div>`
+  }).join('')
+  const page = n => String(n).padStart(2, '0')
+  return `<div class="cd-header"><div class="ny-masthead"><span>${esc(badge || '特稿')}</span><b>THE DISPATCH</b><span>${page(index + 1)} / ${page(total)}</span></div></div>
+    <div class="cd-main spread-main ny-press${dense ? ' is-dense' : ''}${kind === 'cover' || kind === 'quote' ? ' is-opening' : ''}">
+      <div><h1 class="ny-serif-title spread-title${kind === 'quote' ? ' ny-quotation' : ''}">${esc(heading)}</h1>
+      ${accent && accent !== heading ? `<p class="ny-deck">${esc(accent)}</p>` : ''}</div>
+      ${image ? `<div class="ny-fig spread-image" data-xhs-slot="image">${image}</div>` : ''}
+      ${stories ? `<div class="${columns}">${stories}</div>` : ''}
+      ${callout && callout !== accent && callout !== heading ? `<blockquote class="ny-pullquote">${esc(callout)}</blockquote>` : ''}
+    </div>
+    <div class="cd-footer print-foot"><span>${esc(author || '专栏')}</span><span class="ny-endmark">■</span></div>`
 }
 
 function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
@@ -2588,32 +2947,25 @@ function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
   const panoSvg = `<svg class="p2-pano" viewBox="0 0 1080 500"><rect width="1080" height="500" fill="var(--alpine-sky)" /><path d="M0 500 L0 330 L260 150 L470 300 L730 60 L1080 250 L1080 500 Z" fill="var(--alpine-blue)" /><path d="M470 300 L730 60 L860 160 L1080 250 L1080 500 L640 500 Z" fill="var(--xhs-dark)" opacity="0.28" /><path d="M690 108 L730 60 L800 128 L768 152 L742 118 L716 152 Z" fill="var(--alpine-sky)" /><path d="M226 180 L260 150 L298 182 L276 196 L258 172 L238 198 Z" fill="var(--alpine-sky)" /><path d="M40 440 L1040 90" stroke="var(--alpine-rail)" stroke-width="5" fill="none" /><circle cx="40" cy="440" r="11" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="5" /><circle cx="520" cy="272" r="9" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="4" /><circle cx="860" cy="153" r="9" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="4" /></svg>`
 
   if (kind === 'cover') {
-    const rawHeading = String(card?.heading || '瑞士山岳海报').trim()
-    const hLen = rawHeading.length
-    const splitAt = hLen > 7 ? Math.ceil(hLen * 0.45) : hLen
-    const t1 = esc(rawHeading.slice(0, splitAt))
-    const t2 = esc(rawHeading.slice(splitAt))
-    const t1Size = hLen <= 10 ? 54 : hLen <= 16 ? 46 : 40
-    const t2Size = hLen <= 10 ? 92 : hLen <= 16 ? 74 : 60
-    const bulletHtml = (lines.length ? lines.slice(0, 3) : [accent || '从山脚到山顶，一站一站看实测']).map(
+    const rawHeading = String(card?.heading || '').trim() || '瑞士山岳海报'
+    // Keep product names and decimals intact, and punctuation off the next line.
+    const chars = Array.from(rawHeading)
+    const hLen = chars.length
+    const split = chars.map((_, i) => i).filter(i => i >= 2 && i <= hLen - 2 &&
+      !/[，。！？、：；）】」》,.!?%]/.test(chars[i]) && !/[（【「《]/.test(chars[i - 1]) &&
+      !/^[a-z0-9.+_-]{2}$/i.test(chars[i - 1] + chars[i]))
+      .sort((a, b) => Math.abs(a - hLen * .45) - Math.abs(b - hLen * .45))[0]
+    const cut = hLen > 7 && split ? split : hLen
+    const t1 = esc(chars.slice(0, cut).join('').trim())
+    const t2 = esc(chars.slice(cut).join('').trim())
+    const t1Size = t2 ? Math.min(62, Math.max(40, Math.floor(788 / cut))) : Math.min(108, Math.max(44, Math.floor(788 / hLen)))
+    const t2Size = Math.min(104, Math.max(44, Math.floor(788 / Math.max(1, hLen - cut))))
+    const bulletHtml = lines.filter(line => line !== card.accent && line !== card.callout).map(
       line => `<div class="p1-line"><i></i>${esc(line)}</div>`,
     ).join('')
-    const tagsHtml = (tags.length ? tags : ['实测', '复盘']).map(t => `<span>${esc(t)}</span>`).join('')
+    const tagsHtml = tags.map(t => `<span>${esc(t)}</span>`).join('')
     return `<div class="ap-layout p1-scene">
-<svg viewBox="0 0 1080 1440">
-<rect width="1080" height="1440" fill="var(--alpine-sky)" />
-<path d="M0,1440 L0,1180 L240,1000 L460,1100 L720,840 L960,700 L1080,560 L1080,1440 Z" fill="var(--alpine-far)" opacity="0.45" />
-<path d="M0,1440 L0,1080 L260,840 L480,920 L700,640 L900,560 L1080,320 L1080,1440 Z" fill="var(--alpine-blue)" />
-<path d="M210,880 L260,840 L312,884 L286,878 L296,908 L264,884 L238,908 Z" fill="var(--alpine-sky)" />
-<path d="M648,682 L700,640 L754,684 L726,678 L738,710 L702,684 L674,712 Z" fill="var(--alpine-sky)" />
-<path d="M1024,366 L1080,320 L1080,420 L1052,392 L1036,420 Z" fill="var(--alpine-sky)" />
-<circle cx="940" cy="1030" r="160" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.16" stroke-width="2" />
-<circle cx="940" cy="1030" r="230" fill="none" stroke="var(--alpine-sky)" stroke-opacity="0.11" stroke-width="2" />
-<line x1="-20" y1="820" x2="1100" y2="460" stroke="var(--alpine-rail)" stroke-width="6" />
-<line x1="-20" y1="832" x2="1100" y2="472" stroke="var(--alpine-rail)" stroke-width="2" opacity="0.55" />
-<circle cx="60" cy="794" r="14" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="6" />
-<g><line x1="620" y1="614" x2="620" y2="656" stroke="var(--alpine-rail)" stroke-width="5" /><rect x="592" y="656" width="56" height="42" rx="8" fill="var(--alpine-rail)" /><rect x="602" y="666" width="16" height="14" rx="2" fill="var(--alpine-sky)" /><rect x="622" y="666" width="16" height="14" rx="2" fill="var(--alpine-sky)" /></g>
-</svg>
+${alpineCoverSvg}
 <div class="p1-head"><span class="p1-badge">${badge}</span><span class="p1-no">NO.${pageNo}</span></div>
 <div class="p1-hero"><span class="p1-kicker">ALPINE FIELD REPORT</span><h1 class="p1-title"><span class="t1" style="font-size:${t1Size}px">${t1}</span>${t2 ? `<span class="t2" style="font-size:${t2Size}px">${t2}</span>` : ''}</h1>${accent ? `<div class="p1-accent"><u>${accent}</u></div>` : ''}</div>
 <div class="p1-foot"><div class="p1-lines">${bulletHtml}</div><div class="p1-bottom"><span class="p1-callout">${callout || '沿缆车线，一站一站看'}</span><span class="p1-tags">${tagsHtml}</span></div></div>
@@ -2692,13 +3044,13 @@ function synthesizeAlpineCardHtml(card, { index = 0, total = 1 } = {}) {
   }
 
   if (kind === 'end') {
-    const itemsHtml = (lines.length ? lines.slice(0, 4) : ['把经验沉淀下来，下一次直接复用']).map(
+    const itemsHtml = lines.map(
       (line, i) => `<div class="p7-item"><div class="p7-no">${String(i + 1).padStart(2, '0')}</div><div class="p7-txt">${esc(line)}</div></div>`,
     ).join('')
     return `<div class="ap-layout p7-wrap">
 <div class="p7-mountain"><svg viewBox="0 0 1080 470"><path d="M0 470 L0 318 L150 220 L330 292 L540 92 L760 258 L930 158 L1080 268 L1080 470 Z" fill="var(--alpine-blue)" opacity="0.95" /><path d="M540 92 L608 158 L566 142 L760 258 L690 232 Z" fill="var(--alpine-sky)" opacity="0.97" /><path d="M-20 118 C 230 38, 430 28, 560 66" fill="none" stroke="var(--alpine-rail)" stroke-width="7" stroke-linecap="round" /><circle cx="560" cy="66" r="12" fill="var(--alpine-sky)" stroke="var(--alpine-rail)" stroke-width="7" /><rect x="598" y="48" width="54" height="38" rx="8" fill="var(--alpine-rail)" /><rect x="610" y="57" width="30" height="17" rx="4" fill="var(--alpine-sky)" opacity="0.94" /></svg></div>
 <div class="cd-header p7-head"><div class="p7-badge">${badge}</div><div class="p7-page">${pageNo}</div></div>
-<div class="cd-main p7-main"><div class="p7-kicker">SUMMIT · 结论</div><h1 class="p7-title">${heading}</h1>${accent ? `<p class="p7-sub">${accent}</p>` : ''}<div class="p7-list">${itemsHtml}</div></div>
+<div class="cd-main p7-main"><div class="p7-kicker">SUMMIT · 结论</div><h1 class="p7-title">${heading}</h1>${accent ? `<p class="p7-sub">${accent}</p>` : ''}${itemsHtml ? `<div class="p7-list">${itemsHtml}</div>` : ''}</div>
 <div class="cd-footer p7-foot"><div class="p7-call">${callout || '觉得有收获，欢迎点赞收藏'}</div><div class="p7-end"><i></i>登顶完结</div></div>
 </div>`
   }
@@ -2727,6 +3079,17 @@ export function synthesizeCardHtml(card, opts = {}) {
     String(opts.artDirection?.genre || ''),
     String(opts.artDirection?.visualLanguage || ''),
   ].filter(Boolean).join(' ')
+  const kit = resolveXhsStyleKit(opts.designPrompt, opts.artDirection)
+  if (kit?.id === 'shanshui') return shanshuiHtml(card, ctx, escapeHtml, renderImageTag(card, 'contain'))
+  if (kit?.id === 'tech' || kit?.id === 'editorial') {
+    return synthesizeSpreadHtml(kit.id, card, ctx).trim()
+  }
+  if (kit?.id === 'newyorker') return synthesizeNewyorkerCardHtml(card, ctx).trim()
+  if (kit?.id === 'vinyl') return synthesizeVinylCardHtml(card, ctx).trim()
+  if (kit?.id === 'notebook') return synthesizeNotebookCardHtml(card, ctx).trim()
+  if (['swiss', 'manual', 'monocle'].includes(kit?.id)) {
+    return synthesizePrintCardHtml(kit.id, card, ctx).trim()
+  }
   if (ALPINE_KIT_RE.test(promptText)) {
     return synthesizeAlpineCardHtml(card, ctx).trim()
   }
@@ -2737,16 +3100,16 @@ export function synthesizeCardHtml(card, opts = {}) {
     return synthesizeVinylCardHtml(card, ctx).trim()
   }
   if (NEWYORKER_KIT_RE.test(promptText)) {
-    return synthesizeStyledKitCardHtml('newyorker', card, ctx).trim()
+    return synthesizeNewyorkerCardHtml(card, ctx).trim()
   }
   if (MONOCLE_KIT_RE.test(promptText)) {
-    return synthesizeStyledKitCardHtml('monocle', card, ctx).trim()
+    return synthesizePrintCardHtml('monocle', card, ctx).trim()
   }
   if (SWISS_KIT_RE.test(promptText)) {
-    return synthesizeStyledKitCardHtml('swiss', card, ctx).trim()
+    return synthesizePrintCardHtml('swiss', card, ctx).trim()
   }
   if (MANUAL_KIT_RE.test(promptText)) {
-    return synthesizeStyledKitCardHtml('manual', card, ctx).trim()
+    return synthesizePrintCardHtml('manual', card, ctx).trim()
   }
 
   switch (kind) {
@@ -2770,8 +3133,41 @@ export function synthesizeCardHtml(card, opts = {}) {
   }
 }
 
+// Legacy full-page SVGs lost their text coordinates on save. Keep the original
+// landscape, and rebuild the reading layer from editable fields at render time.
+function restoreIllustratedEnd(card, svg, { index = 0, total = 1 }) {
+  const lines = (card.lines || []).filter(Boolean)
+  const title = escapeHtml(card.heading).replace(/([，。！？])(?=.)/, '$1<br>')
+  const folio = n => String(n).padStart(2, '0')
+  const tags = (card.tags || []).map(tag => '#' + escapeHtml(tag.replace(/^#/, ''))).join('　')
+  return `<div class="xhs-restored-end">
+    <div class="xhs-restored-art">${svg}</div>
+    <main class="cd-main">
+      <header>${escapeHtml(card.accent)}<span>${folio(index + 1)} / ${folio(total)}</span></header>
+      <h1>${title}</h1>
+      ${lines.map(line => /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/i.test(line)
+        ? `<strong>${escapeHtml(line)}</strong>` : `<p>${escapeHtml(line)}</p>`).join('')}
+    </main>
+    <footer>${escapeHtml(card.callout)}<small>${tags}</small></footer>
+  </div>`
+}
+
 export function ensureCardHtml(card, opts = {}) {
   const custom = sanitizeXhsCardHtml(card?.html)
+  // Upgrade only an untouched native finale. A saved DOM edit always wins.
+  if (card?.kind === 'end' && !card.pageCss && !card.imageUrl &&
+      /class="cd-main ss-page ss-end(?: ss-dense)?"/.test(custom) &&
+      resolveXhsStyleKit(opts.designPrompt, opts.artDirection)?.id === 'shanshui') {
+    const ctx = { index:opts.index ?? 0, total:opts.total ?? 1, author:opts.author ?? '', legacyEnd:true }
+    if (custom === sanitizeXhsCardHtml(shanshuiHtml(card, ctx, escapeHtml, ''))) return synthesizeCardHtml(card, opts)
+  }
+  if (custom && card.heading && missingXhsSvgCopy(custom)) {
+    const art = custom.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi)
+    if (card.kind === 'end' && art?.length === 1 && /viewBox="0 0 1080 1440"/.test(art[0])) {
+      return restoreIllustratedEnd(card, art[0].replace(/>[^<]+</g, '><'), opts)
+    }
+    return synthesizeCardHtml(card, opts)
+  }
   if (custom) return custom
   return synthesizeCardHtml(card, opts)
 }

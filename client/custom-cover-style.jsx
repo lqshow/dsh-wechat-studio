@@ -127,7 +127,7 @@ export function CustomCoverStyleCard() {
               ) : (
                 <div className="ws-sk-thumb-art is-empty" title={item.description}><span>{item.name}</span></div>
               )}
-              <span className="ws-sk-thumb-name">{item.name}</span>
+              <span className="ws-sk-thumb-name" title={item.name}>{item.name}</span>
               <span className="ws-sk-thumb-meta">
                 {item.usePortrait ? '含博主出镜' : item.useStyleReference ? '纯视觉 · 风格参考图' : '纯视觉/无真人'}
               </span>

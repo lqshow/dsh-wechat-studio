@@ -28,7 +28,8 @@ test('CLI derive xhs --options returns full style, theme, and ambient decor cata
   assert.equal(code, 0)
   const data = JSON.parse(io.read().out)
   assert.equal(data.ok, true)
-  assert.equal(data.styles.length, 10)
+  assert.equal(data.styles.length, 11)
+  assert.ok(data.styles.some(s => s.id === 'shanshui' && s.label === '青绿山水 · 数字长卷'))
   assert.ok(data.styles.some(s => s.id === 'vinyl'))
   assert.ok(data.styles.some(s => s.id === 'alpine' && s.label === '瑞士山岳海报'))
   assert.equal(data.themes.length, 10)
@@ -56,7 +57,7 @@ test('CLI derive xhs without style/design-prompt/ref-image triggers NEEDS_STYLE_
     assert.match(data.requiredQuestions[0].question, /swiss\(/)
     assert.match(data.requiredQuestions[0].question, /newyorker\(/)
     assert.match(data.requiredQuestions[0].question, /vinyl\(/)
-    assert.equal(data.options.styles.length, 10)
+    assert.equal(data.options.styles.length, 11)
 
     // Partial selection (only --style, missing --theme and --decor) is still gated for remaining 2 steps
     const ioPartial = makeIo()
@@ -106,6 +107,10 @@ test('CLI derive xhs without API key automatically returns agent_generate bundle
     assert.equal(bundle.articleImages.length, 1)
     assert.equal(bundle.articleImages[0].url, 'https://example.com/shot-1.png')
     assert.match(bundle.applyCommand, /derive xhs apply/)
+
+    const scrollIo = makeIo({ env: {} })
+    assert.equal(await runCli(['derive', 'xhs', mdPath, '--data-dir', dir, '--style', 'shanshui', '--theme', 'ink', '--decor', 'auto', '--json'], scrollIo), 0)
+    assert.match(JSON.parse(scrollIo.read().out).htmlDesignContract, /数字长卷模板自动绘制/)
 
     const alpineIo = makeIo({ env: {} })
     assert.equal(await runCli([
@@ -201,6 +206,18 @@ test('CLI derive xhs without API key automatically returns agent_generate bundle
     const appliedAgain = JSON.parse(io3.read().out)
     assert.equal(appliedAgain.id, applied.id)
     assert.equal(appliedAgain.imported, false)
+    const scrollDeck = JSON.parse(await readFile(deckPath, 'utf8'))
+    for (const card of scrollDeck.cards) delete card.html
+    await writeFile(deckPath, JSON.stringify(scrollDeck))
+    const applyIo = makeIo({ env: {} })
+    assert.equal(await runCli(['derive', 'xhs', 'apply', mdPath, deckPath, '--data-dir', dir,
+      '--style', 'shanshui', '--theme', 'ink', '--out-dir', outDir, '--no-png', '--json'], applyIo), 0)
+    const scroll = JSON.parse(applyIo.read().out).payload
+    assert.equal(scroll.tweaks.preset, 'ink')
+    assert.ok(!scroll.tweaks.accent)
+    assert.match(scroll.cards[0].html, /ss-cover/)
+    assert.match(scroll.cards.at(-1).html, /ss-end/)
+    assert.match(await readFile(join(outDir, 'preview.html'), 'utf8'), /ss-art/)
     const storeAfter = await new Store(dir).read()
     assert.equal(storeAfter.articles.length, 1)
     assert.equal(storeAfter.articles[0].derivatives.xhs.platform, 'xhs')

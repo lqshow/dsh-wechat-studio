@@ -16,6 +16,7 @@ import {
   prepareDerivePrompt,
   redesignXhsCard,
   selectXhsRun,
+  siblingStyleSamples,
   updateDerivative,
   xhsRunsView,
 } from '../src/derive.js'
@@ -905,7 +906,7 @@ test('extractJson 遇到 <xhs-meta> 后紧跟 <xhs-style> 时不被 CSS 花括�
   // 应能观察到中间态（已完成 1、2、3、4、5 张逐步增长，而不是 0 直接跳到 5）
   const designingSteps = snapshots.filter(s => s.stage === 'designing').map(s => s.completed)
   assert.ok(designingSteps.includes(0), '阶段 1 完成后应立刻上报 0/5 骨架态')
-  assert.ok(snapshots.some(s => s.stage === 'designing' && s.activeCount === 5), '并发阶段应通过 activeCardIndices 上报所有并行精绘页')
+  assert.ok(snapshots.some(s => s.stage === 'designing' && s.activeCount === 1 && s.completed === 0), '先用一张内页定调')
   assert.ok(designingSteps.includes(1), '第 1 张闭合后应立刻上报 1/5')
   assert.ok(designingSteps.includes(2), '第 2 张闭合后应立刻上报 2/5')
   assert.ok(designingSteps.includes(5), '全部完成后应上报 5/5')
@@ -1201,6 +1202,7 @@ test('小红书性能优化：阶段 2 并发池提速、按页切片 blocks、�
   let peakDedup = 0
   let saveImageCalls = 0
   const stage2Systems = []
+  const stage2Samples = new Map()
   const stage2BlockCounts = new Map()
 
   const attachments = {
@@ -1226,6 +1228,7 @@ test('小红书性能优化：阶段 2 并发池提速、按页切片 blocks、�
             stage2Systems.push(system)
             const user = JSON.parse(messages[0].content[0].text)
             const page = user.targetCards[0].page
+            stage2Samples.set(page, user.styleSamples || [])
             stage2BlockCounts.set(page, user.blocks.map(b => b.id))
             await new Promise(r => setTimeout(r, 90))
             activeStage2--
@@ -1265,6 +1268,10 @@ test('小红书性能优化：阶段 2 并发池提速、按页切片 blocks、�
     referenceImages: [tinyPng],
   })
 
+  assert.equal(stage2Samples.keys().next().value, 2)
+  for (const [page, samples] of stage2Samples) {
+    if (page !== 2) assert.ok(samples.some(sample => sample.page === 2))
+  }
   // 1. 阶段 2 真正并发执行且遵守并发上限 4
   assert.equal(peakStage2, 4, `阶段 2 峰值并发应为 4（实际 ${peakStage2}）`)
   // 2. 阶段 3 将第 3、4 两页同构冲突在一轮内并发修复
@@ -1406,4 +1413,101 @@ test('小红书多版本历史：存量单槽位兼容迁移、风格标签推�
   assert.equal(cleared.derivatives?.xhs, undefined)
   assert.equal(cleared.xhsRuns, undefined)
   assert.deepEqual(xhsRunsView(cleared), [])
+})
+
+test('补绘缺失页带同套样式参考，拒绝覆盖成稿和跨版本写入', async () => {
+  const { store, article } = setupStore()
+  await store.update(state => { state.articles.push(article); state.currentId = article.id })
+  const fake = makeFakeCtx({
+    title: '自由模式补绘测试',
+    artDirection: { continuity:'松烟宋体，页脚与左边距保持一致' },
+    body: '这是一段符合一百字要求的测试小红书正文内容，重点记录我们在做公众号拆解和最小可用版本验证时的真实心得体会。'.repeat(2),
+    tags: ['实操复盘', '最小版本', '个人经验'],
+    cards: ['cover', 'list', 'steps', 'grid', 'end'].map((kind, i) => ({
+      kind, heading: '手记' + i, lines: i === 0 ? [] : ['以前 | 手动', '现在 | 自动', '结果 | 省心'],
+      source: [article.blocks[0].id],
+      ...(i < 2 ? {} : { html: '<div class="landscape"><h2>远山</h2></div>', pageCss: '.landscape {color: green;}' }),
+    })),
+  })
+  await generateDerivative(fake.ctx, store, { id: article.id, platform: 'xhs', stagedHtml: false })
+  const record = (await store.read()).articles[0].derivatives.xhs
+  const options = { id: article.id, runId: record.id, repairOnly: true, cardIndex: 0, baseCardHash: cardContentVersion(record.payload.cards[0]) }
+  const repair = makeFakeCtx('<xhs-card page="1"><div class="repaired"><h1>封面</h1></div></xhs-card>')
+  await assert.rejects(redesignXhsCard(repair.ctx, store, { ...options, runId: 'wrong' }), { code: 'card_conflict' })
+  await assert.rejects(redesignXhsCard(repair.ctx, store, { ...options, cardIndex: 2, baseCardHash: cardContentVersion(record.payload.cards[2]) }), { code: 'card_conflict' })
+  assert.equal(repair.calls.length, 0)
+  const updated = await redesignXhsCard(repair.ctx, store, options)
+  assert.match(JSON.stringify(repair.calls), /styleSamples/)
+  assert.match(updated.payload.cards[0].html, /repaired/)
+  assert.deepEqual(updated.payload.cards.slice(1), record.payload.cards.slice(1))
+  assert.match(updated.warnings.join(''), /第 2 页精绘未完成/)
+  const redraw = makeFakeCtx('<xhs-card page="3"><main><h1>重做内页</h1></main></xhs-card>')
+  await redesignXhsCard(redraw.ctx, store, { id:article.id, runId:updated.id, cardIndex:2, styleReferenceIndex:3 })
+  const request = JSON.parse(redraw.calls[0].messages[0].content[0].text)
+  assert.equal(request.styleSamples[0].page,4)
+  assert.equal(request.styleSamples[0].preferred,true)
+  assert.match(JSON.stringify(redraw.calls), /松烟宋体，页脚与左边距保持一致/)
+  assert.match(JSON.stringify(redraw.calls), /landscape/)
+  assert.match(JSON.stringify(redraw.calls), /styleSamples/)
+
+})
+
+test('SVG 文字保留排版属性并过滤事件，区分裸文字、插画和有效文案', async () => {
+  const { missingXhsSvgCopy } = await import('../src/derive-shared.js')
+  const html = sanitizeXhsCardHtml('<svg><text x="20" y="80" text-anchor="middle" font-size="58" onclick="bad()"><tspan dy="12">山水</tspan></text></svg>')
+  assert.equal(html, '<svg><text x="20" y="80" text-anchor="middle" font-size="58"><tspan dy="12">山水</tspan></text></svg>')
+  assert.equal(missingXhsSvgCopy(html), false)
+  assert.equal(missingXhsSvgCopy('<div><svg><g>山水</g></svg></div>'), true)
+  assert.equal(missingXhsSvgCopy('<svg><path /></svg>'), true)
+  assert.equal(missingXhsSvgCopy('<h1>山水</h1><svg><path /></svg>'), false)
+})
+
+test('自由精绘优先完整内页，长插图保留页脚，用户指定样本优先', () => {
+  const full = '<header>本期</header><main><h1>定调</h1><svg>' + 'M0 0'.repeat(500) + '</svg></main><footer>02 / 08</footer>'
+  const deck = ['cover','list','grid','list','steps'].map((kind,i)=>({kind,html:i<2 ? full : '<p>短页面</p>'}))
+  const samples = siblingStyleSamples(deck,4)
+  assert.equal(samples[0].page,2)
+  assert.match(samples[0].structure,/<footer>/)
+  assert.ok(samples[0].structure.length<=1600)
+  assert.equal(siblingStyleSamples(deck,4,2)[0].page,3)
+})
+
+test('单页重设计：支持 11000+ 字符的复杂 SVG 网点卡片且失败时给出具体原因诊断', async () => {
+  const { store, article } = setupStore()
+  await store.update(state => { state.articles.push(article); state.currentId = article.id })
+  const [b1, b2] = article.blocks
+  const initialXhs = {
+    title: '网点重设计测试',
+    body: '这是一段符合一百字要求的测试小红书正文内容，重点记录我们在做公众号拆解和双色网点实验性设计时的真实心得体会。'.repeat(2),
+    tags: ['实操复盘', '视觉设计', '小红书'],
+    cards: [
+      { kind: 'cover', heading: '封面', lines: ['先做最小版本'], source: [b1.id] },
+      { kind: 'list', heading: '步骤', lines: ['一步', '二步'], source: [b2.id] },
+      { kind: 'quote', heading: '金句', lines: ['用最苛刻的眼光重做'], source: [b1.id] },
+      { kind: 'steps', heading: '流程', lines: ['一', '二', '三'], source: [b2.id] },
+      { kind: 'end', heading: '收尾', lines: ['收藏备用'], source: [] },
+    ],
+  }
+  await generateDerivative(makeFakeCtx(initialXhs).ctx, store, { id: article.id, platform: 'xhs', stagedHtml: false })
+
+  // 1. 超过旧 9000 字符上限但 <= 16000 的复杂 Risograph SVG 卡片不应再被误判截断而拒绝
+  const richHalftoneHtml = `<xhs-card page="3" kind="quote"><div class="riso-wrap"><svg viewBox="0 0 1000 800"><defs><pattern id="p1" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r="3" fill="var(--xhs-accent)" /></pattern></defs><rect width="1000" height="800" fill="url(#p1)" />${'<circle cx="10" cy="10" r="2" fill="var(--xhs-accent)" />'.repeat(170)}</svg><main><h1>我没写设计文档</h1><p>用你最苛刻挑剔的眼光重做这个布局</p></main></div></xhs-card>`
+  assert.ok(richHalftoneHtml.length > 9500 && richHalftoneHtml.length < 15000)
+  const okFake = makeFakeCtx(richHalftoneHtml)
+  const updated = await redesignXhsCard(okFake.ctx, store, { id: article.id, cardIndex: 2, cardPrompt: '强化双色网点层次' })
+  assert.equal(okFake.calls.length, 1)
+  assert.ok(updated.payload.cards[2].html.includes('<pattern id="p1"'))
+  assert.ok(updated.payload.cards[2].html.includes('fill="url(#p1)"'))
+
+  // 2. 两轮都截断未闭合时，报错应明确带出「输出截断未闭合」而非笼统提示
+  const truncFake = makeFakeCtx([
+    '<xhs-card page="3" kind="quote"><div><h1>半截输出',
+    '<xhs-card page="3" kind="quote"><div><h1>二次依然半截',
+  ])
+  await assert.rejects(
+    () => redesignXhsCard(truncFake.ctx, store, { id: article.id, cardIndex: 2, cardPrompt: '再试一次' }),
+    err => err.status === 502 && err.message.includes('输出截断未闭合'),
+  )
+  assert.equal(truncFake.calls.length, 2)
+  assert.match(truncFake.calls[1].messages[0].content[0].text, /pattern/)
 })

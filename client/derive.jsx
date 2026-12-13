@@ -1,9 +1,13 @@
-import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
+import { XHS_DESIGN_STYLE_OPTIONS, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
+import { XhsProofPanel } from './xhs-proof-panel.jsx'
+import { applyDeckMatches } from './xhs-deck-style.js'
+import { readXhsProofPage } from './xhs-free-layout.js'
+import { auditXhsDeck, qualityPrompt, groupXhsWarnings } from './xhs-quality.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
-import { fitGrid } from './xhs-editor-model.js'
+import { fitGrid, fitPreview } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
-import { apiUrl, resolveHtmlAssetUrls } from './runtime.js'
+import { apiUrl, getHostKind, resolveHtmlAssetUrls } from './runtime.js'
 import { animateValues, SlidingTabs, useDirection, usePresence, usePresenceValue } from './motion.jsx'
 import {
   DERIVE_LIMITS,
@@ -11,6 +15,7 @@ import {
   XHS_DECK_STYLES,
   cardContentVersion,
   charCount,
+  measureXhsPromptPaste,
   threadClipboardText,
   weightedLength,
   xhsClipboardText,
@@ -540,194 +545,210 @@ function StyleTemplateThumbnail({ id }) {
     case 'swiss':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FAF9F5" />
-          <rect x="8" y="10" width="74" height="2.2" fill="#18181B" />
-          <text x="8" y="34" fontSize="20" fontWeight="900" fill="#18181B" fontFamily="system-ui">03</text>
-          <rect x="38" y="21" width="38" height="7" rx="1" fill="#FACC15" opacity="0.6" />
-          <rect x="38" y="19" width="42" height="4" rx="1" fill="#18181B" />
-          <ellipse cx="21" cy="27" rx="14" ry="10" fill="none" stroke="#C9643E" strokeWidth="1.6" />
-          <line x1="8" y1="43" x2="82" y2="43" stroke="#E4E1D8" strokeWidth="1" />
-          <rect x="8" y="50" width="33" height="3.5" fill="#18181B" />
-          <rect x="8" y="57" width="30" height="2.2" fill="#9A968E" />
-          <rect x="8" y="62" width="26" height="2.2" fill="#9A968E" />
-          <rect x="49" y="50" width="33" height="3.5" fill="#18181B" />
-          <rect x="49" y="57" width="28" height="2.2" fill="#9A968E" />
-          <rect x="49" y="62" width="31" height="2.2" fill="#9A968E" />
-          <line x1="8" y1="73" x2="82" y2="73" stroke="#E4E1D8" strokeWidth="1" />
-          <rect x="8" y="80" width="74" height="20" fill="#F7EFE4" />
-          <rect x="8" y="80" width="3" height="20" fill="#C9643E" />
-          <rect x="16" y="86" width="52" height="3" fill="#18181B" />
-          <rect x="16" y="92" width="38" height="2.2" fill="#78716C" />
-          <line x1="8" y1="109" x2="82" y2="109" stroke="#E4E1D8" strokeWidth="0.8" />
+          <rect width="90" height="120" fill="#FAFAFA" />
+          <path d="M6 6h78v1.5H6z M6 57h78v1H6z" fill="#141414" />
+          <text x="6" y="14" fontSize="4" fontWeight="800" letterSpacing=".5">SWISS GRID</text>
+          <text x="76" y="14" fontSize="5" fontWeight="900" textAnchor="middle">03</text>
+          <path d="M80 9C74 7 66 11 69 15S86 15 83 11Q81 8 74 10" fill="none" stroke="#E03131" strokeWidth=".85" />
+          <path d="M6 34l63-4 1 10-64 3z" fill="#FFDF42" />
+          <text x="5" y="40" fontFamily="Arial, sans-serif" fontWeight="900" letterSpacing="-1.6" fontSize="25" fill="#131313">3.5×</text>
+          <path d="M6 47h69v5H6z" fill="#131313" />
+          {[6, 47].map(x => (
+            <g key={x} transform={`translate(${x} 70)`}>
+              <path d="M0 0h37" stroke="#181818" strokeWidth=".5" />
+              <path d="M0 4h25v3H0z" fill="#131313" />
+              <path d="M0 12h35M0 16h29" stroke="#646464" strokeWidth="2" />
+            </g>
+          ))}
+          <path d="M7 97v9" stroke="#E03131" strokeWidth="2" />
+          <path d="M11 99h55v2H11z M11 103h36v2H11z" fill="#181818" />
+          <path d="M6 113h78" stroke="#181818" strokeWidth=".5" />
         </svg>
       )
     case 'newyorker':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
           <rect width="90" height="120" fill="#FBF9F4" />
-          <rect x="8" y="9" width="74" height="2" fill="#1C1917" />
-          <rect x="8" y="16" width="74" height="0.8" fill="#1C1917" />
-          <rect x="8" y="12.2" width="24" height="2" fill="#78716C" />
-          <rect x="64" y="12.2" width="18" height="2" fill="#78716C" />
-          <rect x="8" y="22" width="22" height="2.2" fill="#C9643E" />
-          <rect x="8" y="27" width="66" height="5.5" fill="#1C1917" />
-          <rect x="8" y="35" width="48" height="4.5" fill="#1C1917" />
-          <line x1="8" y1="44" x2="82" y2="44" stroke="#1C1917" strokeWidth="1" />
-          <rect x="8" y="50" width="11" height="13" fill="#1C1917" />
-          <rect x="22" y="51" width="19" height="2.2" fill="#78716C" />
-          <rect x="22" y="56" width="17" height="2.2" fill="#78716C" />
-          <rect x="22" y="61" width="18" height="2.2" fill="#78716C" />
-          <rect x="8" y="67" width="33" height="2.2" fill="#78716C" />
-          <rect x="8" y="72" width="29" height="2.2" fill="#78716C" />
-          <line x1="45" y1="49" x2="45" y2="103" stroke="#DDD6C7" strokeWidth="1" />
-          <rect x="50" y="50" width="32" height="24" fill="#EFECE4" stroke="#D6CFC2" strokeWidth="0.8" />
-          <rect x="54" y="55" width="24" height="12" fill="#C9643E" opacity="0.22" />
-          <rect x="50" y="79" width="30" height="2.8" fill="#1C1917" />
-          <line x1="50" y1="84" x2="80" y2="84" stroke="#C9643E" strokeWidth="1.4" />
-          <rect x="50" y="89" width="32" height="4" fill="#EAE4D7" />
-          <rect x="50" y="89" width="24" height="4" fill="#C9643E" />
-          <line x1="8" y1="108" x2="82" y2="108" stroke="#DDD6C7" strokeWidth="0.8" />
-          <rect x="78" y="111" width="4" height="4" fill="#1C1917" />
+          <path d="M6 6h78M6 19h78M6 55h78M6 110h78" stroke="#25201C" strokeWidth=".7" />
+          <text x="45" y="16" textAnchor="middle" fontSize="8.4" fontWeight="900" fontFamily="Georgia, serif" fill="#211F1A">THE DISPATCH</text>
+          <path d="M6 25h18" stroke="#AF442B" strokeWidth="2" />
+          <path d="M6 30h77v7H6z M6 40h60v7H6z" fill="#211F1A" />
+          <path d="M45 55v37M6 97h78M6 99h78" stroke="#938A7D" strokeWidth=".45" />
+          <text x="5" y="73" fontSize="18" fontFamily="Georgia, serif" fontWeight="900" fill="#211F1A">T</text>
+          {[61, 66, 71, 76, 81, 86, 91].map((y, i) => (
+            <path key={y} d={`M${i < 3 ? 20 : 6} ${y}H${i === 6 ? 31 : 41} M49 ${y}H${i === 5 ? 73 : 84}`} stroke="#504A43" strokeWidth="1.8" />
+          ))}
+          <path d="M6 104h46" stroke="#AF442B" strokeWidth="2.4" />
+          <rect x="80" y="112" width="4" height="4" fill="#211F1A" />
         </svg>
       )
     case 'monocle':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FBF7F0" />
-          <line x1="8" y1="14" x2="82" y2="14" stroke="#E5DDD0" strokeWidth="0.9" />
-          <text x="60" y="38" fontSize="22" fontFamily="Georgia, serif" fill="#E3D9C8">02</text>
-          <rect x="8" y="21" width="40" height="4.5" fill="#1C1917" />
-          <rect x="8" y="28" width="32" height="4" fill="#1C1917" />
-          <line x1="18" y1="44" x2="18" y2="104" stroke="#E5DDD0" strokeWidth="0.9" />
-          <rect x="11" y="48" width="2.2" height="24" fill="#B5AA99" />
-          <rect x="25" y="47" width="57" height="0.9" fill="#E5DDD0" />
-          <rect x="25" y="53" width="16" height="2.4" fill="#C9643E" />
-          <rect x="46" y="53" width="34" height="2.8" fill="#1C1917" />
-          <rect x="46" y="59" width="30" height="2" fill="#8C8376" />
-          <rect x="25" y="69" width="57" height="0.9" fill="#E5DDD0" />
-          <rect x="25" y="75" width="16" height="2.4" fill="#C9643E" />
-          <rect x="46" y="75" width="32" height="2.8" fill="#1C1917" />
-          <rect x="46" y="81" width="28" height="2" fill="#8C8376" />
-          <rect x="25" y="91" width="57" height="14" fill="#FFFFFF" stroke="#E5DDD0" strokeWidth="0.8" />
-          <rect x="30" y="96" width="44" height="2.4" fill="#1C1917" />
+          <rect width="90" height="120" fill="#FAF6EE" />
+          <text x="6" y="9" fontFamily="Georgia, serif" fontSize="4.6" letterSpacing="1" fill="#42362C">JOURNAL</text>
+          <path d="M6 12H84M6 111H84" stroke="#887760" strokeWidth=".4" />
+          <text x="84" y="35" textAnchor="end" fontFamily="Georgia, serif" fontSize="21" fill="#D8CFC3">02</text>
+          <g fill="#282219" fontSize="10" fontWeight="700" fontFamily="Songti SC, serif">
+            <text x="6" y="28">日常的</text>
+            <text x="6" y="41">小观察</text>
+          </g>
+          <path d="M6 47h32" stroke="#8C5A2B" strokeWidth="1.6" />
+          <path d="M12 60v29" stroke="#D8CFC3" strokeWidth=".6" />
+          <text transform="translate(7 60) rotate(90)" fontSize="4" letterSpacing=".7" fill="#8C5A2B">NOTES</text>
+          {[60, 78].map(y => (
+            <g key={y} transform={`translate(16 ${y})`}>
+              <path d="M0 0h68" stroke="#C4B5A5" strokeWidth=".45" />
+              <path d="M0 5h14" stroke="#8C5A2B" strokeWidth="2" />
+              <path d="M21 5h47M21 9h41M21 13h33" stroke="#504A42" strokeWidth="1.6" />
+            </g>
+          ))}
+          <path d="M16 102h43" stroke="#282219" strokeWidth="2.2" />
         </svg>
       )
     case 'manual':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#F8FAFC" />
-          <rect x="8" y="9" width="28" height="8" fill="#0F172A" />
-          <rect x="12" y="12" width="18" height="2" fill="#FFFFFF" />
-          <rect x="64" y="11" width="18" height="3" fill="#94A3B8" />
-          <line x1="8" y1="21" x2="82" y2="21" stroke="#0F172A" strokeWidth="1.6" />
-          <text x="8" y="45" fontSize="22" fontWeight="900" fill="#2563EB" fontFamily="monospace">01</text>
-          <rect x="39" y="29" width="42" height="4.5" fill="#0F172A" />
-          <rect x="39" y="36" width="32" height="3" fill="#64748B" />
-          <rect x="8" y="53" width="74" height="16" fill="#0F172A" />
-          <rect x="12" y="57" width="18" height="2.4" fill="#60A5FA" />
-          <rect x="36" y="57" width="18" height="2.4" fill="#60A5FA" />
-          <rect x="60" y="57" width="18" height="2.4" fill="#60A5FA" />
-          <rect x="12" y="62" width="15" height="2" fill="#CBD5E1" />
-          <rect x="36" y="62" width="16" height="2" fill="#CBD5E1" />
-          <rect x="60" y="62" width="15" height="2" fill="#CBD5E1" />
-          <line x1="8" y1="77" x2="82" y2="77" stroke="#CBD5E1" strokeWidth="0.9" />
-          <rect x="8" y="81" width="20" height="2.5" fill="#2563EB" />
-          <rect x="33" y="81" width="46" height="2.5" fill="#334155" />
-          <line x1="8" y1="89" x2="82" y2="89" stroke="#CBD5E1" strokeWidth="0.9" />
-          <rect x="8" y="96" width="74" height="15" fill="#0F172A" />
-          <line x1="8" y1="96" x2="82" y2="96" stroke="#FFFFFF" strokeWidth="1" strokeDasharray="3 2" />
-          <rect x="14" y="102" width="44" height="2.6" fill="#FFFFFF" />
+          <rect width="90" height="120" fill="#F1F0EB" />
+          <rect x="6" y="6" width="18" height="7" fill="#14181D" />
+          <text x="15" y="11" fontSize="4.5" textAnchor="middle" fill="white" fontWeight="700" fontFamily="monospace">UNIT</text>
+          <path d="M28 9h19" stroke="#14181D" strokeWidth="2" />
+          {[66, 71, 76, 81].map(x => <path key={x} d={`M${x} 6l-3 7`} stroke="#EA580C" strokeWidth="2.7" />)}
+          <path d="M6 16H84M6 111H84" stroke="#14181D" strokeWidth=".7" />
+          <text x="5" y="38" fill="#EA580C" fontFamily="monospace" letterSpacing="-1" fontSize="22" fontWeight="900">01</text>
+          <path d="M34 23h50v5H34z M34 31h38v5H34z" fill="#14181D" />
+          <rect x="6" y="50" width="78" height="40" fill="none" stroke="#14181D" strokeWidth=".8" />
+          <path d="M27 50v40M6 63h78M6 76h78" stroke="#14181D" strokeWidth=".55" />
+          {[56, 69, 82].map(y => (
+            <g key={y} transform={`translate(10 ${y})`}>
+              <path d="M0 0h12" stroke="#14181D" strokeWidth="2.6" />
+              <path d="M21 -1h46M21 3h35" stroke="#52555A" strokeWidth="1.7" />
+            </g>
+          ))}
+          <path d="M6 97h78" stroke="#14181D" strokeDasharray="2 1.4" strokeWidth=".7" />
+          <path d="M6 101h4v4H6z" fill="#EA580C" />
+          <path d="M13 103h54" stroke="#14181D" strokeWidth="2.5" />
         </svg>
       )
     case 'notebook':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FDFBF7" />
-          {[22, 34, 46, 58, 70, 82, 94, 106].map(y => (
-            <line key={y} x1="0" y1={y} x2="90" y2={y} stroke="#ECE7DC" strokeWidth="0.8" />
+          <rect width="90" height="120" fill="#FCF9F0" />
+          {Array.from({ length: 12 }, (_, i) => <path key={i} d={`M0 ${11 + 9*i}h90`} stroke="#DCD6C9" strokeWidth=".5" />)}
+          <path d="M14 0v120" stroke="#D99181" strokeWidth=".9" />
+          {[14, 37, 60, 83, 106].map(y => <circle key={y} cx="6" cy={y} r="2.2" fill="#DFD9CF" />)}
+          <text x="20" y="10" fontSize="4" fontWeight="700" fontFamily="monospace" fill="#605A50">FIELD NOTES</text>
+          <path d="M19 31l43-1" stroke="#F7DB7B" strokeWidth="6" />
+          <path d="M20 16h61v6H20z M20 26h43v6H20z" fill="#282627" />
+          <path d="M59 24C41 22 35 36 53 35S74 22 54 23" fill="none" stroke="#C83E31" strokeWidth="1.1" />
+          {[45, 54, 63].map(y => (
+            <g key={y} transform={`translate(20 ${y})`}>
+              <path d="M0 -2l2 2 4-5" stroke="#C83E31" fill="none" strokeWidth="1.2" />
+              <path d="M10 -2h45" stroke="#42403D" strokeWidth="2.2" />
+            </g>
           ))}
-          <line x1="16" y1="0" x2="16" y2="120" stroke="#E09A84" strokeWidth="1.2" />
-          <rect x="22" y="13" width="42" height="5" fill="#1C1917" />
-          <rect x="22" y="21" width="32" height="4" fill="#2563EB" opacity="0.22" />
-          <rect x="62" y="10" width="20" height="9" fill="#FFFFFF" stroke="#2563EB" strokeWidth="1" transform="rotate(-3 72 14)" />
-          <rect x="22" y="38" width="54" height="3" fill="#44403C" />
-          <rect x="22" y="50" width="48" height="3" fill="#44403C" />
-          <g transform="rotate(-2 50 76)">
-            <rect x="24" y="64" width="54" height="24" fill="#EEF4FF" stroke="#93C5FD" strokeWidth="0.9" />
-            <rect x="30" y="70" width="36" height="3" fill="#1E3A8A" />
-            <rect x="30" y="77" width="28" height="2.4" fill="#475569" />
+          <g transform="rotate(-3 51 87)">
+            <rect x="20" y="75" width="61" height="25" fill="#F6E5DD" />
+            <rect x="39" y="72" width="22" height="6" fill="#E4D4AD" opacity=".8" />
+            <path d="M25 84h30" stroke="#AE382B" strokeWidth="3" />
+            <path d="M25 90h48M25 95h37" stroke="#594641" strokeWidth="2" />
           </g>
-          <rect x="22" y="98" width="6" height="6" rx="1" fill="#2563EB" />
-          <rect x="32" y="99.5" width="40" height="3" fill="#1C1917" />
         </svg>
       )
     case 'tech':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#F8FAFC" />
-          <rect x="8" y="12" width="24" height="3" fill="#2563EB" />
-          <rect x="8" y="19" width="58" height="5.5" fill="#0F172A" />
-          <rect x="8" y="31" width="74" height="40" rx="4" fill="#111827" />
-          <circle cx="15" cy="37" r="1.8" fill="#EF4444" />
-          <circle cx="21" cy="37" r="1.8" fill="#F59E0B" />
-          <circle cx="27" cy="37" r="1.8" fill="#22C55E" />
-          <rect x="14" y="45" width="46" height="2.5" fill="#93C5FD" />
-          <rect x="14" y="52" width="58" height="2.2" fill="#94A3B8" />
-          <rect x="14" y="58" width="40" height="2.2" fill="#94A3B8" />
-          <rect x="8" y="79" width="74" height="5" rx="2" fill="#E2E8F0" />
-          <rect x="8" y="79" width="56" height="5" rx="2" fill="#2563EB" />
-          <rect x="8" y="89" width="74" height="5" rx="2" fill="#E2E8F0" />
-          <rect x="8" y="89" width="42" height="5" rx="2" fill="#0F172A" />
-          <line x1="8" y1="106" x2="82" y2="106" stroke="#E2E8F0" strokeWidth="1" />
+          <rect width="90" height="120" fill="#F3F6FB" />
+          <path d="M7 6h5l-1 2H6z M14 6h13v2H14z" fill="#2563EB" />
+          <path d="M6 10H84M6 112H84" stroke="#0F172A" strokeWidth=".55" />
+          <text x="84" y="8" textAnchor="end" fontFamily="monospace" fontSize="4">01 / 08</text>
+          <path d="M6 18h71v8H6z M6 29h51v8H6z" fill="#0F172A" />
+          <path d="M6 42h38v3H6z" fill="#2563EB" />
+          <rect x="6" y="53" width="78" height="41" rx=".6" fill="#0F172A" />
+          <text x="10" y="61" fill="#BCD6FF" fontFamily="monospace" fontSize="5">›_ NOTES</text>
+          <path d="M64 59h16" stroke="#93C5FD" strokeWidth="2" strokeDasharray=".5 1.5" />
+          {[66,75,84].map(y => (
+            <g key={y} transform={`translate(10 ${y})`}>
+              <path d="M0 0h70" stroke="#334155" strokeWidth=".5" />
+              <path d="M0 4h13" stroke="#93C5FD" strokeWidth="2.4" />
+              <path d={y === 75 ? 'M19 4h38' : 'M19 4h50'} stroke="#F8FAFC" strokeWidth="2.4" />
+            </g>
+          ))}
+          <path d="M7 101v6" stroke="#2563EB" strokeWidth="2" />
+          <path d="M11 104h53" stroke="#0F172A" strokeWidth="3" />
         </svg>
       )
     case 'editorial':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FAF8F5" />
-          <rect x="8" y="14" width="24" height="2.4" fill="#C9643E" />
-          <text x="12" y="48" fontSize="28" fontFamily="Georgia, serif" fill="#C9643E" opacity="0.35">“</text>
-          <rect x="14" y="46" width="62" height="5" fill="#18181B" />
-          <rect x="14" y="55" width="54" height="5" fill="#18181B" />
-          <rect x="14" y="64" width="38" height="5" fill="#C9643E" />
-          <line x1="14" y1="80" x2="76" y2="80" stroke="#E4DDD3" strokeWidth="1" />
-          <rect x="14" y="87" width="26" height="2.6" fill="#18181B" />
-          <rect x="14" y="93" width="24" height="2" fill="#8C8376" />
-          <rect x="48" y="87" width="28" height="2.6" fill="#18181B" />
-          <rect x="48" y="93" width="24" height="2" fill="#8C8376" />
+          <rect width="90" height="120" fill="#FAF7F2" />
+          <path d="M6 10H84M6 110H84" stroke="#35291F" strokeWidth=".5" />
+          <text x="6" y="8" fontFamily="Georgia, serif" fontSize="5" letterSpacing=".75" fill="#AD4726">FEATURE</text>
+          <text x="84" y="8" textAnchor="end" fontFamily="Georgia, serif" fontSize="4">01 / 08</text>
+          <text x="5" y="47" fontSize="35" fontFamily="Georgia, serif" fill="#C85A32">“</text>
+          <path d="M6 39h75v7H6z M6 49h54v7H6z" fill="#2A221D" />
+          <path d="M6 62h36v3H6z" fill="#C85A32" />
+          <path d="M6 75H84M6 87H84" stroke="#BBAFA3" strokeWidth=".45" />
+          <path d="M6 80h16M6 92h12" stroke="#35291F" strokeWidth="2.8" />
+          <path d="M34 80h48M34 84h33M34 92h43M34 96h36" stroke="#83756B" strokeWidth="1.8" />
+          <path d="M34 103h50" stroke="#C85A32" />
+        </svg>
+      )
+    case 'shanshui':
+      return (
+        <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
+          <rect width="90" height="120" fill="#F6FAF7" />
+          <path d="M8 10h15m3 0h7M8 106h31m3 0h12" stroke="#789C91" strokeWidth="1.3" />
+          <text x="7" y="28" fontFamily="Songti SC,serif" fontSize="12" fontWeight="700" fill="#153D34">青绿山水</text>
+          <text x="8" y="40" fontFamily="Songti SC,serif" fontSize="7" letterSpacing="2" fill="#087B61">数字长卷</text>
+          <circle cx="70" cy="39" r="7" fill="#C64D38" />
+          <path d="M0 65L18 51 30 61 47 42 74 67 90 54V98H0Z" fill="#C9E6DE" />
+          <path d="M0 73L11 62 24 71 42 56 64 75 80 61 90 68V98H0Z" fill="#84BBAA" />
+          <path d="M0 98V77L21 69 39 81 62 76 90 70V98Z" fill="#247B68" />
+          <path d="M49 62Q65 69 46 77T68 98H27Q19 85 43 76T49 62" fill="#F6FAF7" />
+          <path d="M38 89h12l-3 2h-6zM44 88v-8l-5 8z" fill="#AC402C" />
         </svg>
       )
     case 'alpine':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#F5EFDE" />
-          <path d="M8 15h31v4H8z M8 23h53v6H8z" fill="#18283E" />
-          <path d="M0 95l25-27 14 12 37-45 14 18v67H0z" fill="#204E96" />
-          <path d="M66 47l10-12 9 12-8-5-3 4-2-4z" fill="#FCFAF2" />
-          <path d="M0 81l90-28 M49 66v5" stroke="#3267F7" fill="none" />
-          <rect x="44" y="70" width="11" height="8" rx="1" fill="#3267F7" />
-          <path d="M46 72h3v3h-3z M50 72h3v3h-3z" fill="#F5EFDE" />
+          <rect width="90" height="120" fill="#F4EEDF" />
+          <circle cx="7" cy="6" r="1.4" stroke="#D94826" fill="none" />
+          <path d="M11 6h18M72 6h12" stroke="#18283E" strokeWidth="1.4" />
+          <path d="M6 15h37v5H6z M6 23h57v8H6z" fill="#18283E" />
+          <path d="M6 37h28" stroke="#D94826" strokeWidth="1.3" />
+          <path d="M0 80 14 65 25 69 38 54 47 61 59 48 80 57V120H0Z" fill="#C6BEB3" />
+          <path d="M0 90 22 70 40 77 58 53 75 47 90 27V120H0Z" fill="#0E1B38" />
+          <path d="M58 53 75 47 65 71 41 90ZM90 27V69L75 47Z" fill="#25314A" />
+          <path d="M17 75l5-5 6 2-4 1 1 3-3-2-2 2z M53 60l5-7 9-3-6 6v3l-3-3-2 3z M84 35l6-8v10l-2-4-2 3z" fill="#F4EEDF" />
+          <path d="M0 68l90-29M51 52v5" stroke="#D94826" fill="none" />
+          <rect x="46" y="56" width="10" height="7" rx="1.5" fill="#D94826" />
+          <path d="M47 58h3v2h-3z M52 58h3v2h-3z" fill="#F4EEDF" />
+          <path d="M6 99h53M6 104h39M6 114h30" stroke="#F4EEDF" strokeWidth="1.7" />
+          <path d="M6 109h78" stroke="#F4EEDF" strokeWidth=".4" />
         </svg>
       )
     case 'vinyl':
       return (
         <svg viewBox="0 0 90 120" className="ws-style-thumb-svg" aria-hidden="true">
-          <rect width="90" height="120" fill="#FAF8FA" />
-          <rect width="90" height="58" fill="#141118" />
-          <circle cx="72" cy="36" r="24" fill="#1E1B24" stroke="#FFFFFF" strokeOpacity="0.24" strokeWidth="1" />
-          <circle cx="72" cy="36" r="16" fill="none" stroke="#FFFFFF" strokeOpacity="0.18" strokeWidth="0.8" />
-          <circle cx="72" cy="36" r="8" fill="#E11D48" />
-          <circle cx="72" cy="36" r="2" fill="#141118" />
-          <rect x="9" y="13" width="24" height="7" fill="#E11D48" transform="rotate(-3 9 13)" />
-          <rect x="9" y="28" width="38" height="5" fill="#FFFFFF" />
-          <rect x="9" y="37" width="28" height="5" fill="#FFFFFF" />
-          <rect x="9" y="67" width="72" height="11" fill="#E11D48" transform="skewY(-2)" />
-          <line x1="9" y1="88" x2="81" y2="88" stroke="#E5E3EC" strokeWidth="1" />
-          <rect x="9" y="93" width="10" height="3" fill="#E11D48" />
-          <rect x="23" y="93" width="46" height="3" fill="#18181B" />
-          <line x1="9" y1="101" x2="81" y2="101" stroke="#E5E3EC" strokeWidth="1" />
-          <rect x="9" y="106" width="10" height="3" fill="#E11D48" />
-          <rect x="23" y="106" width="38" height="3" fill="#52505B" />
+          <rect width="90" height="120" fill="#111015" />
+          <circle cx="82" cy="33" r="30" fill="#1B191E" stroke="#67616C" />
+          {[12,15,18,21,24,27].map(r => <circle key={r} cx="82" cy="33" r={r} fill="none" stroke="#49434F" strokeWidth=".55" />)}
+          <circle cx="82" cy="33" r="10" fill="#E11D48" />
+          <circle cx="82" cy="33" r="2.4" fill="#111015" />
+          <g transform="rotate(-4 20 13)">
+            <rect x="6" y="8" width="26" height="9" fill="#E11D48" />
+            <text x="9" y="14" fontSize="5" fontWeight="900" fill="#FFF">SIDE A</text>
+          </g>
+          <path d="M6 26h42v8H6z M6 38h34v8H6z M6 50h24v8H6z" fill="#FFF" />
+          <path d="M6 73l78-4" stroke="#E11D48" strokeWidth="9" />
+          {[87,98,109].map((y,i) => (
+            <g key={y} transform={`translate(6 ${y})`}>
+              <path d="M0 -4h78" stroke="#544D5A" strokeWidth=".5" />
+              <text y="3" fontSize="5" fontFamily="monospace" fontWeight="900" fill="#FF466A">0{i+1}</text>
+              <path d={i === 1 ? 'M12 1h61' : 'M12 1h45'} stroke="#F2EEF5" strokeWidth="2.6" />
+            </g>
+          ))}
         </svg>
       )
     default:
@@ -968,8 +989,9 @@ function resolveShadowTarget(event, rootEl) {
   return event?.target || rootEl
 }
 
-function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, themeVars, styleText, fallbackStyleText = '', onArtboardReady }) {
+function XhsArtboardShadow({ visualMatch, html, fallbackHtml = '', decorSvg = '', className, themeVars, styleText, fallbackStyleText = '', onArtboardReady }) {
   const hostRef = React.useRef(null)
+  const trackArtboard = Boolean(onArtboardReady)
   const onReadyRef = React.useRef(onArtboardReady)
   onReadyRef.current = onArtboardReady
 
@@ -1000,7 +1022,7 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
       rootEl.style.cssText = cssVars
     }
     const combinedHtml = decorSvg ? `${decorSvg}${html}` : html
-    if (rootEl.dataset.renderedHtml !== combinedHtml) {
+    if (rootEl.dataset.renderedHtml !== combinedHtml || rootEl.dataset.fallbackApplied === '1') {
       rootEl.innerHTML = resolveHtmlAssetUrls(combinedHtml)
       rootEl.dataset.renderedHtml = combinedHtml
       rootEl.dataset.fallbackApplied = '0'
@@ -1012,7 +1034,7 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
       shadow.appendChild(balanceSheet)
     }
     const balance = () => {
-      let finalReport = balanceXhsArtboard(rootEl, balanceSheet)
+      let finalReport = balanceXhsArtboard(rootEl, balanceSheet, rootEl.dataset.fallbackApplied === '1' ? null : visualMatch)
       if (finalReport?.shouldFallback && fallbackHtml && fallbackHtml !== html && rootEl.dataset.fallbackApplied !== '1') {
         rootEl.dataset.fallbackApplied = '1'
         if (fallbackStyleText) styleEl.textContent = fallbackStyleText
@@ -1021,6 +1043,8 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
         finalReport = balanceXhsArtboard(rootEl, balanceSheet)
       }
       if (finalReport) {
+        host.closest('.ws-cd-card-unit')?.toggleAttribute('data-wide-gap', Boolean(finalReport.metrics?.wideGap))
+        rootEl.dataset.layoutChanges = finalReport.metrics?.layoutChanges || ''
         rootEl.dataset.balanceOk = finalReport.ok ? '1' : '0'
         rootEl.dataset.balanceViolations = finalReport.violations.join(',')
         if (!finalReport.ok) {
@@ -1029,16 +1053,133 @@ function XhsArtboardShadow({ html, fallbackHtml = '', decorSvg = '', className, 
       }
     }
     balance()
+    let disposed = false
+    if (document.fonts?.status === 'loading') document.fonts.ready.then(() => {
+      if (!disposed) balance()
+    })
     rootEl.addEventListener('load', balance, true)
+    rootEl.addEventListener('error', balance, true)
     onReadyRef.current?.(rootEl)
-    return () => rootEl.removeEventListener('load', balance, true)
-  }, [html, fallbackHtml, decorSvg, className, themeVars, styleText, fallbackStyleText])
+    return () => {
+      disposed = true
+      rootEl.removeEventListener('load', balance, true)
+      rootEl.removeEventListener('error', balance, true)
+    }
+  }, [visualMatch, html, fallbackHtml, decorSvg, className, themeVars, styleText, fallbackStyleText, trackArtboard])
 
   React.useLayoutEffect(() => () => {
     onReadyRef.current?.(null)
   }, [])
 
   return <div ref={hostRef} className="ws-cd-shadow-host" />
+}
+
+// Only mount visible covers. Keep the original 1080 × 1440 layout inside the crop.
+const HistoryCover = React.memo(function HistoryCover({ payload, styleId, author, palette }) {
+  const ref = React.useRef(null)
+  const [visible, setVisible] = React.useState(false)
+  const card = payload?.cards?.[0]
+  React.useEffect(() => {
+    if (!card || visible) return
+    if (typeof IntersectionObserver === 'undefined') return setVisible(true)
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true)
+        observer.disconnect()
+      }
+    })
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [card, visible])
+
+  const renderCover = () => {
+    const deckStyle = XHS_DECK_STYLES.includes(payload.deckStyle) ? payload.deckStyle : 'tech'
+    const tweaks = { ...DEFAULT_XHS_TWEAKS, ...payload.tweaks }
+    const designPrompt = payload.designPrompt || ''
+    const artDirection = payload.artDirection || null
+    const options = { index: 0, total: payload.cards.length, author, palette, deckStyle, tweaks, designPrompt, artDirection }
+    const customCss = payload.customCss || ''
+    return (
+      <div className="ws-cd-scale-layer">
+        <XhsArtboardShadow visualMatch={card?.visualMatch}
+          html={ensureCardHtml(card, options)}
+          fallbackHtml={card.html ? synthesizeCardHtml(card, options) : ''}
+          decorSvg={renderCardAmbientDecor({
+            preset: tweaks.decor || 'auto', scope: tweaks.decorScope || 'smart',
+            cardKind: card.kind, deckStyle, designPrompt, artDirection,
+          })}
+          className={resolveArtboardClassName(card, options)}
+          themeVars={resolveXhsThemeVars({ deckStyle, palette, tweaks })}
+          styleText={buildCardStyleText({ customCss, pageCss: card.pageCss || '' })}
+          fallbackStyleText={buildCardStyleText({ customCss, pageCss: '' })}
+        />
+      </div>
+    )
+  }
+  return (
+    <div className="ws-cd-history-cover" ref={ref} aria-hidden="true" inert="">
+      {visible && card ? renderCover() : <StyleTemplateThumbnail id={styleId} />}
+    </div>
+  )
+})
+
+function PreviewStage({ children }) {
+  const ref = React.useRef(null)
+  const [frame, setFrame] = React.useState(null)
+  React.useLayoutEffect(() => {
+    const stage = ref.current
+    const measure = () => {
+      const next = fitPreview(stage.clientWidth, stage.clientHeight)
+      setFrame(prev => prev?.zoom === next.zoom ? prev : next)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(stage)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div className="ws-derive-lightbox-body">
+      <div className="ws-lb-stage" ref={ref}>
+        {frame?.zoom > 0 && children(frame)}
+      </div>
+    </div>
+  )
+}
+
+function PreviewEditions({ runs, selectedId, order, payloadFor, onSelect, author, palette }) {
+  const list = React.useRef(null)
+  React.useLayoutEffect(() => {
+    const node = list.current
+    const selected = node.querySelector('[aria-pressed="true"]')
+    if (!selected || !node.clientHeight) return
+    if (node.contains(document.activeElement)) selected.focus({ preventScroll: true })
+    const top = selected.offsetTop
+    const bottom = top + selected.offsetHeight
+    if (top < node.scrollTop) node.scrollTop = top
+    else if (bottom > node.scrollTop + node.clientHeight) node.scrollTop = bottom - node.clientHeight
+  }, [selectedId, runs])
+  return (
+    <aside className="ws-lb-editions" aria-label="切换版本对比同页">
+      <div className="ws-lb-title">风格版本 <span>{runs.length}</span></div>
+      <div className="ws-cd-lightbox-runs" ref={list}>
+        {runs.map(run => {
+          const payload = payloadFor(run)
+          const ord = order.get(run.id) ?? 1
+          const label = run.styleLabel || '未命名'
+          return (
+            <button key={run.id} type="button" className="ws-lb-edition"
+              aria-pressed={run.id === selectedId}
+              title={run.styleId === 'custom' ? payload?.designPrompt || label : label}
+              onClick={() => onSelect(run.id)}>
+              <HistoryCover payload={payload} styleId={run.styleId} author={author} palette={palette} />
+              <span><small>#{String(ord).padStart(2, '0')}　{payload?.cards?.length || 0} 页</small><b>{label}</b></span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="ws-lb-keys">↑ ↓ 切换风格　 ← → 翻页</div>
+    </aside>
+  )
 }
 
 const XE_ICON = {
@@ -1057,6 +1198,45 @@ function XeIcon({ d, size = 15 }) {
       <path d={d} />
     </svg>
   )
+}
+
+function usePageQuality(draft, refs, stageMode, zoom, palette, comparedRuns, reference) {
+  const [snapshot, setSnapshot] = React.useState(null)
+  React.useEffect(() => {
+    if (!draft) {
+      setSnapshot(null)
+      return
+    }
+    const roots = draft.cards.map((_, index) => refs.current[index])
+    let disposed = false
+    let timeout
+    const schedule = () => {
+      if (disposed) return
+      clearTimeout(timeout)
+      timeout = setTimeout(() => {
+        const pages = roots.map(root => root?.isConnected ? readXhsProofPage(root) : null)
+        setSnapshot({ draft, pages })
+      }, 120)
+    }
+    for (const root of roots) {
+      root?.addEventListener('load', schedule, true)
+      root?.addEventListener('error', schedule, true)
+    }
+    schedule()
+    document.fonts?.ready.then(schedule)
+    return () => {
+      disposed = true
+      clearTimeout(timeout)
+      for (const root of roots) {
+        root?.removeEventListener('load', schedule, true)
+        root?.removeEventListener('error', schedule, true)
+      }
+    }
+  }, [draft, refs, stageMode, zoom, palette, comparedRuns])
+  return React.useMemo(() => {
+    if (!draft) return null
+    return snapshot?.draft === draft ? auditXhsDeck(draft.cards, snapshot.pages, reference) : { pending:true, pages:[] }
+  }, [snapshot, draft, reference])
 }
 
 function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
@@ -1099,14 +1279,18 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const [paletteOpen, setPaletteOpen] = React.useState(false)
   const [comparedRunIds, setComparedRunIds] = React.useState(null)
   const [runDeleteConfirm, setRunDeleteConfirm] = React.useState(null)
+  const [styleSource, setStyleSource] = React.useState(null)
+  const reference = styleSource && styleSource.articleId === article.id && styleSource.run === activeRunId ? styleSource.index : null
   const [warningsOpen, setWarningsOpen] = React.useState(false)
   const [layerTree, setLayerTree] = React.useState(null)
   const [inspector, setInspector] = React.useState(null)
   const [tagInput, setTagInput] = React.useState('')
   const [coverTagInput, setCoverTagInput] = React.useState('')
   const [designPrompt, setDesignPrompt] = React.useState(draft?.designPrompt || '')
+  const [designPasteOver, setDesignPasteOver] = React.useState(null)
   const [deckRefImages, setDeckRefImages] = React.useState([])
   const [cardPrompt, setCardPrompt] = React.useState('')
+  const [cardPasteOver, setCardPasteOver] = React.useState(null)
   const [cardRefImages, setCardRefImages] = React.useState([])
   const [redesignConfirm, setRedesignConfirm] = React.useState(null)
   const [pendingRedesignOffer, setPendingRedesignOffer] = React.useState(null)
@@ -1152,7 +1336,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const { mounted: historyPopoverMounted, closing: historyPopoverClosing } = usePresence(historyPopoverOpen)
   const { mounted: paletteMounted, closing: paletteClosing } = usePresence(paletteOpen)
   const { mounted: exportMenuMounted, closing: exportMenuClosing } = usePresence(exportMenuOpen)
-  const { mounted: warningsMounted, closing: warningsClosing } = usePresence(Boolean(warningsOpen && record?.warnings?.length))
   const { mounted: redesignConfirmMounted, closing: redesignConfirmClosing, value: activeRedesignConfirm } = usePresenceValue(redesignConfirm)
   const { mounted: runDeleteMounted, closing: runDeleteClosing, value: activeRunDelete } = usePresenceValue(runDeleteConfirm)
 
@@ -1336,6 +1519,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     setTagInput('')
     setCoverTagInput('')
     setCardPrompt('')
+    setCardPasteOver(null)
     setDeckRefImages([])
     setCardRefImages([])
     setPromptPopoverOpen(false)
@@ -1346,6 +1530,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     setRedesignConfirm(null)
     setPendingRedesignOffer(null)
     setDesignPrompt(record?.payload?.designPrompt || '')
+    setDesignPasteOver(null)
     setLightboxIndex(null)
     setLightboxRunId(null)
     setCropImageSrc('')
@@ -1358,6 +1543,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   React.useEffect(() => {
     if (record?.payload?.designPrompt !== undefined) {
       setDesignPrompt(record.payload.designPrompt || '')
+      setDesignPasteOver(null)
     }
   }, [record?.id, record?.createdAt])
 
@@ -1370,6 +1556,14 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     () => resolveXhsThemeVars({ deckStyle, palette, tweaks }),
     [deckStyle, palette, draft?.tweaks],
   )
+  const allRunsStale = xhsRuns.every(run => run.stale)
+  React.useLayoutEffect(() => {
+    if (!historyPopoverOpen || !historyPopoverMounted) return
+    const current = historyPopoverRef.current?.querySelector('[aria-current="true"]')
+    current?.focus({ preventScroll: true })
+    current?.scrollIntoView({ block: 'nearest' })
+  }, [historyPopoverOpen, historyPopoverMounted])
+
   const maxCompareRuns = DERIVE_LIMITS.xhs.maxCompareRuns ?? 4
   const comparedRuns = React.useMemo(
     () => resolveComparedXhsRuns(xhsRuns, comparedRunIds, maxCompareRuns),
@@ -1412,6 +1606,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   React.useEffect(() => {
     setCoverTagInput('')
     setCardPrompt('')
+    setCardPasteOver(null)
     setCardRefImages([])
     setSelectedElId('root')
     setCollapsedTreeIds(new Set())
@@ -1447,12 +1642,15 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   React.useEffect(() => {
     if (safeLightbox === null) return undefined
     const onKeyDown = event => {
+      if (event.defaultPrevented || (event.target?.tagName === 'SELECT' && event.key !== 'Escape')) return
       if (event.key === 'Escape') {
         closeLightbox()
       } else if (event.key === 'ArrowLeft') {
-        setLightboxIndex(i => (i !== null && i > 0 ? i - 1 : i))
+        event.preventDefault()
+        setLightboxIndex(Math.max(0, safeLightbox - 1))
       } else if (event.key === 'ArrowRight') {
-        setLightboxIndex(i => (i !== null && i < lightboxCards.length - 1 ? i + 1 : i))
+        event.preventDefault()
+        setLightboxIndex(Math.min(lightboxCards.length - 1, safeLightbox + 1))
       } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && lightboxRuns.length > 1) {
         event.preventDefault()
         const curIdx = lightboxRuns.findIndex(r => r.id === activeLightboxRun?.id)
@@ -1522,7 +1720,27 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     collab: true,
   } : null)
   const xhsError = visibleXhsError(article, dismissedXhsErrors)
-  const busy = pending === 'derive/xhs'
+  const singleRepair = getHostKind() === 'antigravity' && !getState().data?.model
+  const [repair, setRepair] = React.useState(null)
+  const repairGuard = React.useRef(null)
+  React.useEffect(() => () => { repairGuard.current = null }, [article.id, activeRunId])
+  const activeVisible = stageMode !== 'compare' || comparedRuns.some(run => run.id === activeRunId)
+  const freeDesign = activeVisible && cards.length > 0 && !resolveXhsLayoutStyle(draft.designPrompt)
+  const quality = usePageQuality(freeDesign && !xhsJob ? draft : null, artboardRefs, stageMode, zoom, palette, comparedRuns, reference)
+  const pageIssues = index => quality?.pages.find(p => p.index === index)?.issues
+  const qualityMark = index => {
+    const issues = pageIssues(index)
+    if (!issues?.length || !cards[index]?.html) return null
+    const tip = issues.map(issue => issue.label).join('、')
+    return <span className={`ws-xq-mark ${issues.some(issue => issue.critical) ? 'is-critical' : ''}`} title={tip} aria-label={tip} />
+  }
+  const adviceGroups = React.useMemo(() => groupXhsWarnings(record?.warnings || [], record?.payload?.cards || []), [record])
+  const hasAdvice = Boolean(quality || adviceGroups.length)
+  const { mounted: warningsMounted, closing: warningsClosing } = usePresence(warningsOpen && hasAdvice)
+  const missingPages = xhsJob ? [] : cards.flatMap((card, i) => card?.html ? [] : [i])
+  const repairable = missingPages.filter(i => record?.payload?.cards?.[i] &&
+    !record.payload.cards[i].html && !hasUnsavedXhsCardDraft(record, draftEntry, i))
+  const busy = Boolean(repair) || pending === 'derive/xhs'
     || Boolean(xhsJob)
     || Boolean(pending?.startsWith('derive/xhs/card/'))
     || pending === 'derive/xhs/select'
@@ -1603,6 +1821,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       id: article.id,
       cardIndex: index,
       cardPrompt: customPrompt,
+      styleReferenceIndex: reference === index ? null : reference,
       referenceImages,
       baseCardHash: cardContentVersion(targetServerCard),
       expectedDraftCardHash,
@@ -1612,6 +1831,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       setSelectedIndex(index)
       setSelectedElId('root')
       setCardPrompt('')
+      setCardPasteOver(null)
       setCardRefImages([])
       if (res.localChanged && res.card) {
         setPendingRedesignOffer({ index, card: res.card })
@@ -1626,11 +1846,55 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const handleRedesignCard = async (index, customPrompt = '', referenceImages = []) => {
     const serverCard = record?.payload?.cards?.[index] || cards[index]
     if (!serverCard || busy || archived) return
+    const promptLen = charCount(customPrompt)
+    if (promptLen > DERIVE_LIMITS.xhs.cardPrompt) {
+      toast(`单页重绘提示词超出 ${DERIVE_LIMITS.xhs.cardPrompt} 字上限（当前 ${promptLen} 字，多出 ${promptLen - DERIVE_LIMITS.xhs.cardPrompt} 字），未自动截断，请精简后再重做。`, true)
+      return
+    }
     if (hasUnsavedXhsCardDraft(record, draftEntry, index)) {
       setRedesignConfirm({ index, cardPrompt: customPrompt, referenceImages })
       return
     }
     await executeRedesignCard(index, customPrompt, { referenceImages })
+  }
+
+  const repairMissingPages = async () => {
+    if (busy || archived || repairGuard.current || !repairable.length) return
+    const batch = {}
+    if (singleRepair) {
+      await executeRedesignCard(repairable[0])
+      return
+    }
+    repairGuard.current = batch
+    let completed = 0
+    try {
+      for (const index of repairable) {
+        const state = getState()
+        const current = state.data?.current
+        const live = current?.derivatives?.find(item => item.platform === 'xhs')
+        if (repairGuard.current !== batch || current?.id !== article.id || live?.id !== activeRunId || current.archivedAt) break
+        const target = live.payload.cards[index]
+        const local = state.deriveDrafts?.[deriveDraftKey(article.id, 'xhs', activeRunId)]
+        if (!target || target.html || hasUnsavedXhsCardDraft(live, local, index)) continue
+        setRepair({ page: index + 1 })
+        const result = await redesignXhsCard({
+          id: article.id, cardIndex: index, runId: activeRunId,
+          repairOnly: true, baseCardHash: cardContentVersion(target),
+          expectedDraftCardHash: xhsCardDraftSignature(local?.payload?.cards?.[index] || target),
+        })
+        if (result.collab || result.conflict || repairGuard.current !== batch) break
+        if (result.localChanged) {
+          setPendingRedesignOffer({ index, card: result.card })
+          toast('补绘期间有本地修改，已暂停并保留草稿')
+          return
+        }
+        if (result.ok) completed++
+      }
+      if (repairGuard.current === batch) toast(`已补绘 ${completed} / ${repairable.length} 页`, completed !== repairable.length)
+    } finally {
+      if (repairGuard.current === batch) repairGuard.current = null
+      setRepair(null)
+    }
   }
 
   const mutateSelectedElement = mutation => {
@@ -1657,7 +1921,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       designPrompt: draft?.designPrompt || '',
       artDirection: draft?.artDirection || null,
     })
-    updateCard(idx, { ...(overrideCard || {}), html: freshHtml })
+    updateCard(idx, { ...(overrideCard || {}), html: freshHtml, visualMatch:undefined })
     setSelectedElId('root')
   }
 
@@ -1667,6 +1931,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       ...prev,
       cards: prev.cards.map((card, idx) => ({
         ...card,
+        visualMatch:undefined,
         html: synthesizeCardHtml(card, {
           index: idx,
           total: prev.cards.length,
@@ -2232,7 +2497,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     if (!record && !xhsJob) return
     if (event.target?.closest?.('.ws-cd-hud')) return
     const isHand = canvasTool === 'hand' || spacePressed
-    const onEmptyBg = !event.target?.closest?.('.ws-cd-viewport, .ws-cd-card-head, button, input, select, textarea, a')
+    const onEmptyBg = !event.target?.closest?.('.ws-cd-viewport, .ws-cd-card-head, .ws-cd-card-foot, button, input, select, textarea, a')
     const shouldPan = event.button === 1 || (event.button === 0 && (isHand || onEmptyBg))
     if (!shouldPan) return
 
@@ -2277,21 +2542,30 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     ? zoomPresets
     : [...zoomPresets, roundedZoom].sort((a, b) => a - b)
 
+  const selectedStyle = resolveXhsLayoutStyle(designPrompt)?.id || 'auto'
+  const designPromptCount = charCount(designPrompt)
+  const designPromptOver = designPromptCount > DERIVE_LIMITS.xhs.designPrompt
+  const cardPromptCount = charCount(cardPrompt)
+  const cardPromptOver = cardPromptCount > DERIVE_LIMITS.xhs.cardPrompt
   const renderPromptBar = () => (
     <div className="ws-cd-prompt-bar" aria-label="视觉设计想法">
       <span className="ws-cd-prompt-label">版式</span>
       <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
         {DESIGN_PROMPT_CHIPS.map(chip => {
-          const active = designPrompt.trim() === chip.value
+          const active = selectedStyle === chip.id
           return (
             <button
               key={chip.id}
+              data-style={chip.id}
               type="button"
               role="radio"
               aria-checked={active}
               className={`ws-style-card ${active ? 'is-on' : ''}`}
               disabled={busy || archived}
-              onClick={() => setDesignPrompt(chip.value)}
+              onClick={() => {
+                setDesignPrompt(chip.value)
+                setDesignPasteOver(null)
+              }}
             >
               <div className="ws-style-thumb-frame">
                 <StyleTemplateThumbnail id={chip.id} />
@@ -2302,28 +2576,66 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 ) : null}
               </div>
               <span className="ws-style-card-title">{chip.label}</span>
+              {chip.id === 'auto' && <span className="ws-style-auto-note">{chip.tagline}</span>}
             </button>
           )
         })}
       </div>
-      <span className="ws-cd-prompt-label is-section">设计想法（可选）</span>
+      <div className="ws-cd-prompt-head">
+        <span className="ws-cd-prompt-label is-section">设计想法（可选）</span>
+        <span
+          className={`ws-derive-count ${designPromptOver ? 'is-over' : ''}`}
+          aria-live="polite"
+        >
+          {designPromptCount} / {DERIVE_LIMITS.xhs.designPrompt} 字
+        </span>
+      </div>
       <textarea
         aria-label="设计想法（可选）"
-        className="ws-cd-prompt-input"
+        aria-invalid={designPromptOver || undefined}
+        className={`ws-cd-prompt-input ${designPromptOver ? 'is-over' : ''}`}
         rows={3}
-        maxLength={DERIVE_LIMITS.xhs.designPrompt}
         placeholder="比如：深色底，大号数字，少用图标。不写就按文章内容自己定。"
         value={designPrompt}
         disabled={busy || archived}
-        onChange={e => setDesignPrompt(e.target.value)}
+        onChange={e => {
+          const nextValue = e.target.value
+          setDesignPrompt(nextValue)
+          if (charCount(nextValue) <= DERIVE_LIMITS.xhs.designPrompt) {
+            setDesignPasteOver(null)
+          }
+        }}
         onPaste={event => {
           const files = extractClipboardImageFiles(event)
           if (files.length) {
             event.preventDefault()
             void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
+            return
+          }
+          const pastedText = event.clipboardData?.getData('text/plain') || ''
+          if (!pastedText) return
+          const check = measureXhsPromptPaste({
+            currentValue: designPrompt,
+            pastedText,
+            selectionStart: event.currentTarget.selectionStart,
+            selectionEnd: event.currentTarget.selectionEnd,
+            limit: DERIVE_LIMITS.xhs.designPrompt,
+          })
+          if (check.exceeded) {
+            setDesignPasteOver({ count: check.count, over: check.over })
+            toast(`粘贴内容超出整套设计提示词 ${check.limit} 字上限（当前 ${check.count} 字，多出 ${check.over} 字），已完整保留未截断，请精简后再生成。`, true)
+          } else {
+            setDesignPasteOver(null)
           }
         }}
       />
+      {designPromptOver ? (
+        <p className="ws-cd-prompt-alert" role="alert">
+          {designPasteOver
+            ? `粘贴内容超出 ${DERIVE_LIMITS.xhs.designPrompt} 字上限（当前 ${designPromptCount} 字，多出 ${designPromptCount - DERIVE_LIMITS.xhs.designPrompt} 字），已完整保留未截断，请精简后再生成。`
+            : `设计想法超出 ${DERIVE_LIMITS.xhs.designPrompt} 字上限（当前 ${designPromptCount} 字，多出 ${designPromptCount - DERIVE_LIMITS.xhs.designPrompt} 字），请精简后再生成。`}
+        </p>
+      ) : null}
       <div className="ws-cd-prompt-row">
         <input
           ref={deckRefInputRef}
@@ -2348,7 +2660,15 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         </button>
         <span className="ws-cd-vision-hint">{`最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可以直接粘贴截图`}</span>
         {designPrompt ? (
-          <button type="button" className="ws-link" disabled={busy} onClick={() => setDesignPrompt('')}>
+          <button
+            type="button"
+            className="ws-link"
+            disabled={busy}
+            onClick={() => {
+              setDesignPrompt('')
+              setDesignPasteOver(null)
+            }}
+          >
             清空
           </button>
         ) : null}
@@ -2401,7 +2721,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               ref={historyTriggerRef}
               type="button"
               className={`ws-xe-btn ws-xe-ver ${historyPopoverOpen ? 'is-on' : ''}`}
-              aria-haspopup="menu"
+              aria-haspopup="dialog"
               aria-expanded={historyPopoverOpen}
               onClick={() => setHistoryPopoverOpen(v => !v)}
             >
@@ -2439,7 +2759,16 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               {designPrompt.trim() || deckRefImages.length ? <span className="ws-xe-dot" aria-hidden="true" /> : null}
             </button>
 
-            {record?.warnings?.length ? (
+            {(missingPages.length > 0 || repair) && (
+              <button type="button" className="ws-xe-btn ws-xe-repair"
+                disabled={busy || archived || !repairable.length}
+                title={!repairable.length ? '请先保存本地修改' : `调用模型补绘第 ${repairable.map(i => i + 1).join('、')} 页，保留已完成页和未保存的修改`}
+                onClick={repairMissingPages}>
+                <XeIcon d={XE_ICON.refresh} />
+                {repair ? `补绘第 ${repair.page} 页…` : singleRepair && repairable.length ? `补绘第 ${repairable[0] + 1} 页` : `一键补绘 · ${repairable.length || missingPages.length} 页`}
+              </button>
+            )}
+            {hasAdvice ? (
               <button
                 ref={warningsTriggerRef}
                 type="button"
@@ -2447,7 +2776,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 aria-expanded={warningsOpen}
                 onClick={() => setWarningsOpen(v => !v)}
               >
-                {record.warnings.length} 条建议
+                {quality ? (quality.pending ? '质检中…' : quality.pages.length ? `质检 · ${quality.pages.length} 页待核对` : '质检完成') : `${adviceGroups.length} 组建议`}
               </button>
             ) : null}
 
@@ -2730,7 +3059,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               <button
                 type="button"
                 className="ws-xe-btn is-outline"
-                disabled={busy || archived}
+                disabled={busy || archived || designPromptOver}
                 onClick={() => {
                   setPromptPopoverOpen(false)
                   onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })
@@ -2746,12 +3075,22 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           <div
             ref={historyPopoverRef}
             className={`ws-cd-history-popover ws-xe-menu ws-cd-hud-scrollable${historyPopoverClosing ? ' is-closing' : ''}`}
-            role="menu"
-            aria-label="版本"
+            role="dialog"
+            aria-label="生成历史"
           >
             <div className="ws-cd-history-popover-head">
-              <strong>生成历史（{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套）</strong>
-              <span className="ws-xe-menu-sub">每次生成都会留下，点一下就能切换</span>
+              <div>
+                <strong>生成历史</strong>
+                <span className="ws-cd-history-count">{xhsRuns.length} / {DERIVE_LIMITS.xhs.maxRuns} 套</span>
+              </div>
+              <button type="button" aria-label="关闭生成历史" onClick={() => {
+                setHistoryPopoverOpen(false)
+                historyTriggerRef.current?.focus()
+              }}><XeIcon d={XE_ICON.close} size={17} /></button>
+            </div>
+            <div className="ws-cd-history-guide">
+              <span>{allRunsStale ? '原文已改，以下版本均基于旧稿' : '点击封面或标题切换版本'}</span>
+              {xhsRuns.length >= 2 && <span>勾选对比 · 最多 {maxCompareRuns} 套</span>}
             </div>
             <div className="ws-cd-history-list">
               {[...xhsRuns].reverse().map(run => {
@@ -2766,102 +3105,92 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       type="button"
                       className="ws-cd-history-item-main"
                       disabled={busy || archived}
-                      onClick={() => void handleSelectRun(run.id)}
+                      aria-current={isActive ? 'true' : undefined}
+                      title={run.styleLabel}
+                      onClick={() => void handleSelectRun(run.id, { exitCompare: stageMode === 'compare' })}
                     >
-                      <div className="ws-cd-history-item-top">
-                        <span className="ws-cd-history-seq">#{order}</span>
+                      <HistoryCover payload={runPayload} styleId={run.styleId} author={author} palette={palette} />
+                      <span className="ws-cd-history-copy">
+                        <span className="ws-cd-history-item-top">
+                          <span>第 {String(order).padStart(2, '0')} 套</span>
+                          {isActive && <b>当前</b>}
+                          {runHasUnsaved ? <em>未保存</em> : run.editedAt ? <span>改过</span> : null}
+                          {run.stale && !allRunsStale && <em>原文已改</em>}
+                        </span>
                         <strong className="ws-cd-history-style">{run.styleLabel || '未命名风格'}</strong>
-                        {isActive ? <span className="ws-cd-badge is-active">当前</span> : null}
-                        {runHasUnsaved ? <span className="ws-cd-badge is-dirty">未保存</span> : null}
-                        {!runHasUnsaved && run.editedAt ? <span className="ws-cd-badge is-edited">改过</span> : null}
-                        {run.stale ? <span className="ws-cd-badge is-stale">原文已改</span> : null}
-                      </div>
-                      <div className="ws-cd-history-item-sub">
-                        {formatXhsRunTime(run.createdAt)} · {runPayload?.cards?.length ?? run.cardCount ?? 0} 页
-                      </div>
+                        <span className="ws-cd-history-item-sub">
+                          {formatXhsRunTime(run.createdAt)}　·　{runPayload?.cards?.length ?? run.cardCount ?? 0} 页
+                        </span>
+                      </span>
                     </button>
-                    <div className="ws-cd-history-item-ops">
-                      {xhsRuns.length >= 2 ? (
-                        <button
-                          type="button"
-                          className={`ws-cd-history-compare-btn ${inCompare ? 'is-on' : ''}`}
-                          onClick={() => toggleCompareRun(run.id)}
-                        >
-                          {inCompare ? '已加入' : '加入对比'}
-                        </button>
-                      ) : null}
+                    <button
+                      type="button"
+                      className="ws-cd-history-delete"
+                      aria-label={`删除第 ${order} 套`}
+                      title={isActive ? '删除这一套' : `删除第 ${order} 套`}
+                      disabled={busy || archived}
+                      onClick={() => {
+                        setHistoryPopoverOpen(false)
+                        if (xhsRuns.length === 1) onDelete('xhs', { dirty, record })
+                        else setRunDeleteConfirm({ mode: isActive ? 'topbar' : 'single', run })
+                      }}
+                    >
+                      <XeIcon d={XE_ICON.trash} size={16} />
+                    </button>
+                    {xhsRuns.length >= 2 && (
                       <button
                         type="button"
-                        className="ws-cd-icon-btn"
-                        aria-label={`删除第 ${order} 套`}
-                        disabled={busy || archived}
-                        onClick={() => {
-                          setHistoryPopoverOpen(false)
-                          setRunDeleteConfirm({ mode: 'single', run })
-                        }}
+                        className="ws-cd-history-compare-btn"
+                        role="checkbox"
+                        aria-checked={inCompare}
+                        aria-label={`第 ${order} 套加入对比`}
+                        title={inCompare ? '取消对比' : '加入对比'}
+                        onClick={() => toggleCompareRun(run.id)}
                       >
-                        <XeIcon d={XE_ICON.trash} size={14} />
+                        <span>{inCompare && <XeIcon d="m5 12 4.5 4.5L19 7" size={14} />}</span>
                       </button>
-                    </div>
+                    )}
                   </div>
                 )
               })}
             </div>
-            <div className="ws-xe-menu-sep" role="separator" />
-            {xhsRuns.length >= 2 ? (
+            <div className="ws-cd-history-foot">
               <button
                 type="button"
-                role="menuitem"
-                className="ws-xe-menu-item"
+                title="按默认模板重排这一套"
+                disabled={busy || archived}
                 onClick={() => {
                   setHistoryPopoverOpen(false)
-                  switchStageMode('compare')
+                  rebuildAllCardsHtml()
                 }}
               >
-                <XeIcon d={XE_ICON.compare} />上下并排对比（{comparedRuns.length} 套）
+                <XeIcon d={XE_ICON.refresh} />重排当前套
               </button>
-            ) : null}
-            <button
-              type="button"
-              role="menuitem"
-              className="ws-xe-menu-item"
-              disabled={busy || archived}
-              onClick={() => {
-                setHistoryPopoverOpen(false)
-                rebuildAllCardsHtml()
-              }}
-            >
-              <XeIcon d={XE_ICON.refresh} />按默认模板重排这一套
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="ws-xe-menu-item"
-              disabled={busy || archived}
-              onClick={() => {
-                setHistoryPopoverOpen(false)
-                setPromptPopoverOpen(true)
-              }}
-            >
-              <XeIcon d={XE_ICON.plus} />再做一套
-            </button>
-            <div className="ws-xe-menu-sep" role="separator" />
-            <button
-              type="button"
-              role="menuitem"
-              className="ws-xe-menu-item is-danger"
-              disabled={busy || archived}
-              onClick={() => {
-                setHistoryPopoverOpen(false)
-                if (xhsRuns.length > 1) {
-                  setRunDeleteConfirm({ mode: 'topbar', run: activeRun })
-                } else {
-                  onDelete('xhs', { dirty, record })
-                }
-              }}
-            >
-              <XeIcon d={XE_ICON.trash} />删除这一套
-            </button>
+              <button
+                type="button"
+                disabled={busy || archived}
+                onClick={() => {
+                  setHistoryPopoverOpen(false)
+                  setPromptPopoverOpen(true)
+                }}
+              >
+                <XeIcon d={XE_ICON.plus} />再做一套
+              </button>
+              {xhsRuns.length >= 2 && (
+                <button
+                  type="button"
+                  className="is-compare"
+                  title="上下并排对比"
+                  disabled={comparedRuns.length < 2}
+                  onClick={() => {
+                    setHistoryPopoverOpen(false)
+                    switchStageMode('compare')
+                  }}
+                >
+                  <XeIcon d={XE_ICON.compare} />{comparedRuns.length < 2 ? '再选一套' : `对比 ${comparedRuns.length} 套`}
+                </button>
+              )}
+            </div>
           </div>
         ) : null}
 
@@ -2925,7 +3254,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               {record?.stale ? (
                 <div className="ws-banner ws-derive-stale" role="status">
                   <span>母稿已修改，这份小红书笔记可能已过期。</span>
-                  <button type="button" className="ws-btn" disabled={busy || archived} onClick={() => onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })}>
+                  <button type="button" className="ws-btn" disabled={busy || archived || designPromptOver} onClick={() => onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })}>
                     按最新母稿生成新版
                   </button>
                 </div>
@@ -2959,38 +3288,25 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 </div>
               ) : null}
 
-              {warningsMounted && record?.warnings?.length ? (
-                <div ref={warningsPopoverRef} className={`ws-cd-warnings-popover ws-cd-hud-scrollable${warningsClosing ? ' is-closing' : ''}`} role="status">
-                  <div className="ws-cd-warnings-head">
-                    <span>排版建议（可选，不影响导出）</span>
-                    <button type="button" className="ws-cd-icon-btn" aria-label="关闭建议" onClick={() => setWarningsOpen(false)}>×</button>
-                  </div>
-                  <ul>
-                    {record.warnings.map(w => {
-                      const pageMatch = /第\s*(\d+)\s*页/.exec(w)
-                      const pageIdx = pageMatch ? Number(pageMatch[1]) - 1 : -1
-                      return (
-                        <li key={w} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span>{w}</span>
-                          {pageIdx >= 0 && pageIdx < cards.length ? (
-                            <button
-                              type="button"
-                              className="ws-link"
-                              style={{ fontSize: '11.5px' }}
-                              onClick={() => {
-                                setSelectedIndex(pageIdx)
-                                setPanelMode('card')
-                                setInspectorOpen(true)
-                                setWarningsOpen(false)
-                              }}
-                            >
-                              定位到第 {pageIdx + 1} 页
-                            </button>
-                          ) : null}
-                        </li>
-                      )
-                    })}
-                  </ul>
+              {warningsMounted && hasAdvice ? (
+                <div ref={warningsPopoverRef} className={`ws-cd-warnings-popover ws-cd-hud-scrollable${warningsClosing ? ' is-closing' : ''}`} role="dialog" aria-label="版面质检">
+                  <XhsProofPanel key={activeRunId} report={quality} groups={adviceGroups} cards={cards}
+                    selectReference={index => setStyleSource({ articleId:article.id, run:activeRunId, index })}
+                    align={(pages, reset) => updateDraft(prev => ({ ...prev, cards:applyDeckMatches(prev.cards, pages, reset) }))}
+                    smartLayout={tweaks.smartLayout !== false}
+                    toggleLayout={cards.some(card => resolveArtboardClassName(card, draft).includes('is-free')) ?
+                      () => updateTweaks({ smartLayout: tweaks.smartLayout === false }) : null}
+                    disabled={busy || archived}
+                    close={() => { setWarningsOpen(false); warningsTriggerRef.current?.focus() }}
+                    inspect={index => { setWarningsOpen(false); openLightbox(index) }}
+                    edit={index => {
+                      setSelectedIndex(index)
+                      setSelectedElId('root')
+                      setPanelMode('card')
+                      setInspectorOpen(true)
+                      setWarningsOpen(false)
+                    }}
+                  />
                 </div>
               ) : null}
             </div>
@@ -3041,7 +3357,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     <button
                       type="button"
                       className="ws-btn is-primary"
-                      disabled={busy || archived}
+                      disabled={busy || archived || designPromptOver}
                       onClick={() => onGenerate('xhs', undefined, { dirty: false, record: null, designPrompt, referenceImages: deckRefImages })}
                     >
                       {pending === 'derive/xhs' ? '正在启动…' : '生成小红书图文'}
@@ -3264,11 +3580,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                   pageCss: card.pageCss || '',
                                 })
 
+                              const isMissing = !card.html && !isCardPending && !(isActiveRun && xhsJob)
                               return (
                                 <div
                                   key={`${run.id}-${index}`}
                                   role="listitem"
-                                  className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${isCompactHead ? 'is-compact' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
+                                  className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${isCompactHead ? 'is-compact' : ''} ${isMissing ? 'is-missing' : ''} ${isCardRedesigning ? 'is-redesigning' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
                                   style={{ width: `${scaledW}px` }}
                                 >
                                   <div
@@ -3279,8 +3596,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                     }}
                                     title="双击放大检视，按上下方向键可切换风格对比同页"
                                   >
+                                    {isActiveRun && qualityMark(index)}
                                     <span className="ws-cd-card-title" title={`${pageNo} ${card.heading || CARD_KIND_LABELS[card.kind] || card.kind}`}>
-                                      {pageNo} {CARD_KIND_LABELS[card.kind] ?? card.kind}{card.heading ? ` · ${card.heading}` : ''}
+                                      <b className="ws-cd-card-no">{pageNo}</b> {CARD_KIND_LABELS[card.kind] ?? card.kind}{card.heading ? ` · ${card.heading}` : ''}
                                     </span>
                                     <div className="ws-cd-card-actions">
                                       {isActiveRun ? (
@@ -3361,7 +3679,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                         className="ws-cd-scale-layer"
                                         style={{ transform: `scale(${zoom})` }}
                                       >
-                                        <XhsArtboardShadow
+                                        <XhsArtboardShadow visualMatch={card?.visualMatch}
                                           html={cardHtml}
                                           fallbackHtml={card?.html ? synthesizeCardHtml(card, {
                                             index,
@@ -3381,7 +3699,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                             designPrompt: runPayload.designPrompt || '',
                                             artDirection: runPayload.artDirection || null,
                                           })}
-                                          className={resolveArtboardClassName(card)}
+                                          className={resolveArtboardClassName(card, runPayload)}
                                           themeVars={runThemeVars}
                                           styleText={cardStyleText}
                                           fallbackStyleText={buildCardStyleText({ customCss: runPayload.customCss || '', pageCss: '' })}
@@ -3406,6 +3724,23 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       </div>
                                     </div>
                                   )}
+                                  {isMissing ? (
+                                    <div className="ws-cd-card-foot">
+                                      <span className="ws-xe-missing" title="此页未完成 AI 精绘，正在使用打底模板">
+                                        <i className="ws-xe-missing-dot" aria-hidden="true" />
+                                        <span>精绘未完成</span>
+                                      </span>
+                                      {isActiveRun && !busy && !archived ? (
+                                        <button
+                                          type="button"
+                                          className="ws-xe-missing-action"
+                                          onClick={() => handleRedesignCard(index, '')}
+                                        >
+                                          补绘
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
                                 </div>
                               )
                             })}
@@ -3453,12 +3788,13 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         const scaledW = Math.round(1080 * zoom)
                         const scaledH = Math.round(1440 * zoom)
                         const isCompactHead = scaledW < 235
+                        const isMissing = !card.html && !isCardPending && !xhsJob
 
                         return (
                           <div
                             key={index}
                             role="listitem"
-                            className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${inspectorOpen && panelMode === 'card' && !isSelected && !isCardPending ? 'is-dimmed' : ''} ${isCompactHead ? 'is-compact' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
+                            className={`ws-cd-card-unit ${isSelected ? 'is-selected' : ''} ${inspectorOpen && panelMode === 'card' && !isSelected && !isCardPending ? 'is-dimmed' : ''} ${isCompactHead ? 'is-compact' : ''} ${isMissing ? 'is-missing' : ''} ${isCardRedesigning ? 'is-redesigning' : ''} ${isCardPending ? 'is-pending' : 'ws-cd-card-ready'}`}
                             style={{ width: `${scaledW}px` }}
                           >
                             <div
@@ -3470,6 +3806,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               }}
                               title="双击放大检视"
                             >
+                              {qualityMark(index)}
                               <span className="ws-cd-card-title" title={`${pageNo} ${card.heading || CARD_KIND_LABELS[card.kind] || card.kind}`}>
                                 <b className="ws-cd-card-no">{pageNo}</b> {card.heading || CARD_KIND_LABELS[card.kind] || card.kind}
                               </span>
@@ -3545,7 +3882,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                   className="ws-cd-scale-layer"
                                   style={{ transform: `scale(${zoom})` }}
                                 >
-                                  <XhsArtboardShadow
+                                  <XhsArtboardShadow visualMatch={card?.visualMatch}
                                     html={cardHtml}
                                     fallbackHtml={card?.html ? synthesizeCardHtml(card, {
                                       index,
@@ -3565,7 +3902,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       designPrompt: draft?.designPrompt || '',
                                       artDirection: draft?.artDirection || null,
                                     })}
-                                    className={resolveArtboardClassName(card)}
+                                    className={resolveArtboardClassName(card, draft)}
                                     themeVars={themeVars}
                                     styleText={cardStyleText}
                                     fallbackStyleText={buildCardStyleText({ customCss: draft?.customCss || '', pageCss: '' })}
@@ -3590,6 +3927,23 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 </div>
                               </div>
                             )}
+                            {isMissing ? (
+                              <div className="ws-cd-card-foot">
+                                <span className="ws-xe-missing" title="此页未完成 AI 精绘，正在使用打底模板">
+                                  <i className="ws-xe-missing-dot" aria-hidden="true" />
+                                  <span>精绘未完成</span>
+                                </span>
+                                {!busy && !archived ? (
+                                  <button
+                                    type="button"
+                                    className="ws-xe-missing-action"
+                                    onClick={() => handleRedesignCard(index, '')}
+                                  >
+                                    补绘
+                                  </button>
+                                ) : null}
+                              </div>
+                            ) : null}
                           </div>
                         )
                       })}
@@ -3764,6 +4118,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     value={st.widthMode}
                     onChange={e => mutateSelectedElement({ type: 'size-mode', axis: 'width', mode: e.target.value, value: st.width })}
                   >
+                    <option value="auto">自动</option>
                     <option value="hug">随内容</option>
                     <option value="fill">撑满（100%）</option>
                     <option value="fixed">固定</option>
@@ -3781,6 +4136,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     value={st.heightMode}
                     onChange={e => mutateSelectedElement({ type: 'size-mode', axis: 'height', mode: e.target.value, value: st.height })}
                   >
+                    <option value="auto">自动</option>
                     <option value="hug">随内容</option>
                     <option value="fill">撑满（100%）</option>
                     <option value="fixed">固定</option>
@@ -4275,20 +4631,60 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           const submitRedesign = () => handleRedesignCard(safeSelected, cardPrompt, cardRefImages)
           const redesignBody = (
             <>
-              <span className="ws-xe-panel-hint">只改这一页，其他页不动</span>
+              <div className="ws-cd-prompt-head">
+                <span className="ws-xe-panel-hint">只改这一页，其他页不动</span>
+                <span
+                  className={`ws-derive-count ${cardPromptOver ? 'is-over' : ''}`}
+                  aria-live="polite"
+                >
+                  {cardPromptCount} / {DERIVE_LIMITS.xhs.cardPrompt} 字
+                </span>
+              </div>
+              {selectedCard.html && pageIssues(safeSelected)?.length && !cardPrompt && (
+                <button type="button" className="ws-link" disabled={busy || archived}
+                  onClick={() => {
+                    setCardPrompt(qualityPrompt(pageIssues(safeSelected)))
+                    setCardPasteOver(null)
+                  }}>
+                  填入质检建议
+                </button>
+              )}
               <textarea
                 rows={3}
                 aria-label="这一页想怎么改"
-                maxLength={DERIVE_LIMITS.xhs.designPrompt}
-                placeholder="想怎么改？比如：标题再大一点，换成左右对比"
+                aria-invalid={cardPromptOver || undefined}
+                className={cardPromptOver ? 'is-over' : undefined}
+                placeholder="想怎么改？比如：标题再大一点，换成左右对比（Shift+Enter 换行）"
                 value={cardPrompt}
                 disabled={busy || archived}
-                onChange={e => setCardPrompt(e.target.value)}
+                onChange={e => {
+                  const nextValue = e.target.value
+                  setCardPrompt(nextValue)
+                  if (charCount(nextValue) <= DERIVE_LIMITS.xhs.cardPrompt) {
+                    setCardPasteOver(null)
+                  }
+                }}
                 onPaste={event => {
                   const files = extractClipboardImageFiles(event)
                   if (files.length) {
                     event.preventDefault()
                     void appendRefImages(files, { max: 2, currentCount: cardRefImages.length, setter: setCardRefImages, label: '单页重设计' })
+                    return
+                  }
+                  const pastedText = event.clipboardData?.getData('text/plain') || ''
+                  if (!pastedText) return
+                  const check = measureXhsPromptPaste({
+                    currentValue: cardPrompt,
+                    pastedText,
+                    selectionStart: event.currentTarget.selectionStart,
+                    selectionEnd: event.currentTarget.selectionEnd,
+                    limit: DERIVE_LIMITS.xhs.cardPrompt,
+                  })
+                  if (check.exceeded) {
+                    setCardPasteOver({ count: check.count, over: check.over })
+                    toast(`粘贴内容超出单页重绘提示词 ${check.limit} 字上限（当前 ${check.count} 字，多出 ${check.over} 字），已完整保留未截断，请精简后再重做。`, true)
+                  } else {
+                    setCardPasteOver(null)
                   }
                 }}
                 onKeyDown={e => {
@@ -4298,6 +4694,13 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                   }
                 }}
               />
+              {cardPromptOver ? (
+                <p className="ws-cd-prompt-alert" role="alert">
+                  {cardPasteOver
+                    ? `粘贴内容超出 ${DERIVE_LIMITS.xhs.cardPrompt} 字上限（当前 ${cardPromptCount} 字，多出 ${cardPromptCount - DERIVE_LIMITS.xhs.cardPrompt} 字），已完整保留未截断，请精简后再重做。`
+                    : `单页重绘提示词超出 ${DERIVE_LIMITS.xhs.cardPrompt} 字上限（当前 ${cardPromptCount} 字，多出 ${cardPromptCount - DERIVE_LIMITS.xhs.cardPrompt} 字），请精简后再重做。`}
+                </p>
+              ) : null}
               <input
                 ref={cardRefInputRef}
                 type="file"
@@ -4351,7 +4754,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 <button
                   type="button"
                   className="ws-xe-btn is-outline"
-                  disabled={busy || archived}
+                  disabled={busy || archived || cardPromptOver}
                   onClick={submitRedesign}
                 >
                   {pending === `derive/xhs/card/${safeSelected}` ? '正在重做…' : '重做这页'}
@@ -4704,127 +5107,128 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           : resolveXhsThemeVars({ deckStyle: lbDeckStyle, palette, tweaks: lbTweaks })
         const lbRunOrder = runOrderMap.get(activeLightboxRun?.id) ?? 1
         const lbIsActive = activeLightboxRun?.id === activeRunId
+        const multiple = lightboxRuns.length > 1
+        const label = activeLightboxRun?.styleLabel || '图文预览'
         return (
-          <div className={`ws-scrim${lightboxClosing ? ' is-closing' : ''}`} onClick={closeLightbox}>
+          <div className={`ws-scrim ws-lb-scrim${lightboxClosing ? ' is-closing' : ''}`} onClick={closeLightbox}>
             <div
-              className="ws-dialog ws-derive-lightbox"
+              className={`ws-dialog ws-derive-lightbox${multiple ? ' has-editions' : ''}`}
               role="dialog"
               aria-modal="true"
               aria-label={`第 ${activeLightbox + 1} 页卡片大图预览`}
+              onKeyDown={event => {
+                if (event.key !== 'Tab') return
+                const stops = [...event.currentTarget.querySelectorAll('button:enabled, select:enabled')]
+                  .filter(el => el.offsetWidth > 0)
+                const first = stops[0]
+                const last = stops[stops.length - 1]
+                if (event.target === (event.shiftKey ? first : last)) {
+                  event.preventDefault()
+                  ;(event.shiftKey ? last : first).focus()
+                }
+              }}
               onClick={event => event.stopPropagation()}
             >
-              <div className="ws-dialog-head">
-                <strong className="ws-dialog-title">
-                  #{lbRunOrder} {activeLightboxRun?.styleLabel || ''} · 第 {activeLightbox + 1} / {lightboxCards.length} 页 · {CARD_KIND_LABELS[lightboxCard.kind] ?? lightboxCard.kind}
-                </strong>
-                <button type="button" className="ws-btn" onClick={closeLightbox}>关闭</button>
-              </div>
-              {lightboxRuns.length > 1 ? (
-                <div className="ws-cd-lightbox-runs" role="tablist" aria-label="切换版本对比同页">
-                  {lightboxRuns.map(run => {
-                    const ord = runOrderMap.get(run.id) ?? 1
-                    const isCurrent = run.id === activeLightboxRun?.id
-                    return (
-                      <button
-                        key={run.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isCurrent}
-                        className={`ws-cd-compare-toggle ${isCurrent ? 'is-on' : ''}`}
-                        onClick={() => setLightboxRunId(run.id)}
-                      >
-                        #{ord} {run.styleLabel || '未命名'}
-                      </button>
-                    )
-                  })}
-                  <span className="ws-muted ws-small" style={{ marginLeft: 'auto' }}>上下键切风格 · 左右键翻页</span>
-                </div>
-              ) : null}
-              <div className="ws-derive-lightbox-body">
-                <div key={`${activeLightboxRun?.id ?? 'active'}-${activeLightbox}`} className={lightboxSlideClass}>
-                {lightboxPending ? (
-                  <div
-                    className={`ws-cd-skeleton-card ${isCardActiveAt(activeLightbox) ? 'is-active' : ''}`}
-                    style={{ width: `${Math.round(1080 * 0.44)}px`, height: `${Math.round(1440 * 0.44)}px` }}
-                    aria-label={`第 ${activeLightbox + 1} 页正在精绘`}
-                  >
-                    <span className="ws-cd-skel-badge">{CARD_KIND_LABELS[lightboxCard.kind] ?? lightboxCard.kind}</span>
-                    <strong className="ws-cd-skel-heading" style={{ fontSize: '20px' }}>{lightboxCard.heading || `第 ${activeLightbox + 1} 页`}</strong>
-                    <div className="ws-cd-skel-line is-short" />
-                    <div className="ws-cd-skel-block" />
-                    <div className="ws-cd-skel-status" style={{ fontSize: '14px' }}>
-                      {isCardActiveAt(activeLightbox)
-                        ? `正在精绘第 ${activeLightbox + 1} 页，完成后自动展示…`
-                        : `排队等待精绘（第 ${activeLightbox + 1} 页），完成后自动展示…`}
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    className="ws-cd-viewport"
-                    style={{ width: `${Math.round(1080 * 0.44)}px`, height: `${Math.round(1440 * 0.44)}px` }}
-                  >
-                    <div className="ws-cd-scale-layer" style={{ transform: 'scale(0.44)' }}>
-                      <XhsArtboardShadow
-                        html={ensureCardHtml(lightboxCard, {
-                          index: activeLightbox,
-                          total: lightboxCards.length,
-                          author,
-                          palette,
-                          deckStyle: lbDeckStyle,
-                          tweaks: lbTweaks,
-                          designPrompt: lightboxPayload.designPrompt || '',
-                          artDirection: lightboxPayload.artDirection || null,
-                        })}
-                        fallbackHtml={lightboxCard?.html ? synthesizeCardHtml(lightboxCard, {
-                          index: activeLightbox,
-                          total: lightboxCards.length,
-                          author,
-                          palette,
-                          deckStyle: lbDeckStyle,
-                          tweaks: lbTweaks,
-                          designPrompt: lightboxPayload.designPrompt || '',
-                          artDirection: lightboxPayload.artDirection || null,
-                        }) : ''}
-                        decorSvg={renderCardAmbientDecor({
-                          preset: lbTweaks.decor || 'auto',
-                          scope: lbTweaks.decorScope || 'smart',
-                          cardKind: lightboxCard.kind,
-                          deckStyle: lbDeckStyle,
-                          designPrompt: lightboxPayload.designPrompt || '',
-                          artDirection: lightboxPayload.artDirection || null,
-                        })}
-                        className={resolveArtboardClassName(lightboxCard)}
-                        themeVars={lbThemeVars}
-                        styleText={buildCardStyleText({
-                          customCss: lightboxPayload.customCss || '',
-                          pageCss: lightboxCard.pageCss || '',
-                        })}
-                        fallbackStyleText={buildCardStyleText({
-                          customCss: lightboxPayload.customCss || '',
-                          pageCss: '',
-                        })}
-                      />
-                    </div>
-                  </div>
+              <header className="ws-lb-head">
+                <strong title={label}>#{lbRunOrder}　{label}</strong>
+                {multiple && (
+                  <select aria-label="选择风格版本" value={activeLightboxRun?.id}
+                    onChange={event => {
+                      setLightboxRunId(event.target.value)
+                      event.currentTarget.closest('header').querySelector('button').focus({ preventScroll: true })
+                    }}>
+                    {lightboxRuns.map(run => (
+                      <option key={run.id} value={run.id}>#{runOrderMap.get(run.id)}　{run.styleLabel || '未命名'}</option>
+                    ))}
+                  </select>
                 )}
-                </div>
-              </div>
-              <div className="ws-dialog-foot">
-                <button
-                  type="button"
-                  className="ws-btn"
-                  disabled={activeLightbox === 0}
-                  onClick={() => setLightboxIndex(i => Math.max(0, (i ?? 0) - 1))}
-                >
-                  上一页
+                <span className="ws-lb-kind">{CARD_KIND_LABELS[lightboxCard.kind] ?? lightboxCard.kind}</span>
+                <button type="button" className="ws-lb-icon" aria-label="关闭" title="关闭 (Esc)" autoFocus onClick={closeLightbox}>
+                  <XeIcon d={XE_ICON.close} size={18} />
                 </button>
-                <button
-                  type="button"
-                  className="ws-btn"
-                  disabled={activeLightbox >= lightboxCards.length - 1}
-                  onClick={() => setLightboxIndex(i => Math.min(lightboxCards.length - 1, (i ?? 0) + 1))}
-                >
-                  下一页
+              </header>
+              {multiple && <PreviewEditions runs={lightboxRuns} selectedId={activeLightboxRun?.id}
+                order={runOrderMap} payloadFor={getRunDisplayPayload} onSelect={setLightboxRunId} author={author} palette={palette} />}
+              <PreviewStage>{frame => (
+                <div key={`${activeLightboxRun?.id ?? 'active'}-${activeLightbox}`} className={lightboxSlideClass}>
+                  {lightboxPending ? (
+                    <div
+                      className={`ws-cd-skeleton-card ${isCardActiveAt(activeLightbox) ? 'is-active' : ''}`}
+                      style={{ width: frame.width, height: frame.height }}
+                      aria-label={`第 ${activeLightbox + 1} 页正在精绘`}
+                    >
+                      <span className="ws-cd-skel-badge">{CARD_KIND_LABELS[lightboxCard.kind] ?? lightboxCard.kind}</span>
+                      <strong className="ws-cd-skel-heading" style={{ fontSize: '20px' }}>{lightboxCard.heading || `第 ${activeLightbox + 1} 页`}</strong>
+                      <div className="ws-cd-skel-line is-short" />
+                      <div className="ws-cd-skel-block" />
+                      <div className="ws-cd-skel-status" style={{ fontSize: '14px' }}>
+                        {isCardActiveAt(activeLightbox)
+                          ? `正在精绘第 ${activeLightbox + 1} 页，完成后自动展示…`
+                          : `排队等待精绘（第 ${activeLightbox + 1} 页），完成后自动展示…`}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className="ws-cd-viewport"
+                      style={{ width: frame.width, height: frame.height }}
+                    >
+                      <div className="ws-cd-scale-layer" style={{ transform: `scale(${frame.zoom})` }}>
+                        <XhsArtboardShadow visualMatch={lightboxCard?.visualMatch}
+                          html={ensureCardHtml(lightboxCard, {
+                            index: activeLightbox,
+                            total: lightboxCards.length,
+                            author,
+                            palette,
+                            deckStyle: lbDeckStyle,
+                            tweaks: lbTweaks,
+                            designPrompt: lightboxPayload.designPrompt || '',
+                            artDirection: lightboxPayload.artDirection || null,
+                          })}
+                          fallbackHtml={lightboxCard?.html ? synthesizeCardHtml(lightboxCard, {
+                            index: activeLightbox,
+                            total: lightboxCards.length,
+                            author,
+                            palette,
+                            deckStyle: lbDeckStyle,
+                            tweaks: lbTweaks,
+                            designPrompt: lightboxPayload.designPrompt || '',
+                            artDirection: lightboxPayload.artDirection || null,
+                          }) : ''}
+                          decorSvg={renderCardAmbientDecor({
+                            preset: lbTweaks.decor || 'auto',
+                            scope: lbTweaks.decorScope || 'smart',
+                            cardKind: lightboxCard.kind,
+                            deckStyle: lbDeckStyle,
+                            designPrompt: lightboxPayload.designPrompt || '',
+                            artDirection: lightboxPayload.artDirection || null,
+                          })}
+                          className={resolveArtboardClassName(lightboxCard, lightboxPayload)}
+                          themeVars={lbThemeVars}
+                          styleText={buildCardStyleText({
+                            customCss: lightboxPayload.customCss || '',
+                            pageCss: lightboxCard.pageCss || '',
+                          })}
+                          fallbackStyleText={buildCardStyleText({
+                            customCss: lightboxPayload.customCss || '',
+                            pageCss: '',
+                          })}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}</PreviewStage>
+              <div className="ws-lb-foot">
+                <button type="button" className="ws-lb-icon" aria-label="上一页" title="上一页 (←)"
+                  disabled={activeLightbox === 0} onClick={() => setLightboxIndex(activeLightbox - 1)}>
+                  <XeIcon d="m15 5-7 7 7 7" size={17} />
+                </button>
+                <span className="ws-lb-page" aria-live="polite">
+                  <b>{String(activeLightbox + 1).padStart(2, '0')}</b> / {String(lightboxCards.length).padStart(2, '0')}
+                </span>
+                <button type="button" className="ws-lb-icon" aria-label="下一页" title="下一页 (→)"
+                  disabled={activeLightbox >= lightboxCards.length - 1} onClick={() => setLightboxIndex(activeLightbox + 1)}>
+                  <XeIcon d="m9 5 7 7-7 7" size={17} />
                 </button>
                 <span className="ws-grow" />
                 {!lbIsActive && activeLightboxRun ? (
@@ -4913,6 +5317,13 @@ export function DeriveView({ article, brand }) {
   }
 
   const handleGenerate = async (platform, variant, { dirty = false, record = null, draft = null, runId = '', designPrompt = '', referenceImages = [] } = {}) => {
+    if (platform === 'xhs') {
+      const promptLen = charCount(designPrompt)
+      if (promptLen > DERIVE_LIMITS.xhs.designPrompt) {
+        toast(`整套设计提示词超出 ${DERIVE_LIMITS.xhs.designPrompt} 字上限（当前 ${promptLen} 字，多出 ${promptLen - DERIVE_LIMITS.xhs.designPrompt} 字），未自动截断，请精简后再生成。`, true)
+        return
+      }
+    }
     const check = shouldConfirmDeriveAction({ action: 'generate', platform, dirty, record })
     if (check.confirm) {
       setConfirmState({

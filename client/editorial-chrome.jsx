@@ -1,10 +1,19 @@
 import React from 'react'
+import { mastheadArt } from './desk-art.jsx'
 import { formatColophon } from './ui-skin.js'
+import { useStudio } from './state.js'
+
+export function MastheadArt({ title }) {
+  const skin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
+  const Art = mastheadArt[skin]
+  return Art ? <Art title={title} /> : null
+}
 
 export function EditorialMasthead({ title, meta, actions, drag }) {
   return (
     <header className="ws-ed-masthead" data-window-drag={drag ? '' : undefined}>
       <div>
+        <MastheadArt title={title} />
         <h1>{title}</h1>
         {meta ? <div className="ws-ed-meta">{meta}</div> : null}
       </div>

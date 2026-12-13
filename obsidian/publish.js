@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { renderWechatHtml } from '../src/layout.js'
 import { detectImageFormat, transferFeishuImages, uploadLocalImage } from '../src/cloudinary.js'
 import { feishuImageUrls, replaceFeishuImages } from '../src/markdown-images.js'
-import { pushWechatDraft } from '../src/wechat.js'
+import { contentImageUrls, pushWechatDraft } from '../src/wechat.js'
 import { toArticle } from './meta.js'
 import { createVaultFetch } from './request-adapter.js'
 
@@ -125,15 +125,50 @@ export function coverFrom(bytes) {
   return { cover: null, warnings: ['封面只支持 PNG/JPG，已用占位图'] }
 }
 
-export async function pushDraft({ markdown, images, prefs, brand, settings, title, frontmatter, cover, readLocal, fetchImpl }) {
+export async function pushDraft({
+  markdown,
+  images,
+  prefs,
+  brand,
+  settings,
+  title,
+  frontmatter,
+  cover,
+  readLocal,
+  fetchImpl,
+  onProgress,
+  uploadedCache,
+  existingMediaId,
+  imageConcurrency,
+  imageRetries,
+  retryDelayMs,
+}) {
   const html = await render(markdown, prefs, brand)
+  const urls = contentImageUrls(html)
+  if (typeof onProgress === 'function') {
+    try {
+      onProgress({ type: 'images:init', total: urls.length, urls })
+    } catch {
+      // 进度回调异常不影响实际推送流程
+    }
+  }
   const result = await pushWechatDraft({
     article: toArticle({ title, frontmatter, markdown }),
     html,
     settings: { mp: settings.mp },
     cover,
     fetchImpl: createVaultFetch(fetchImpl, readLocal),
+    onProgress,
+    uploadedCache,
+    existingMediaId,
+    imageConcurrency,
+    imageRetries,
+    retryDelayMs,
   })
   const missing = imageSummary(images).missing.map(i => `找不到图片 ${i.link}，草稿里这张图是空的。`)
-  return { mediaId: result.mediaId, warnings: [...result.warnings, ...missing] }
+  return {
+    mediaId: result.mediaId,
+    updated: Boolean(result.updated),
+    warnings: [...result.warnings, ...missing],
+  }
 }

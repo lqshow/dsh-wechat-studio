@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { fitGrid } from '../client/xhs-editor-model.js'
+import { buildLayerTree, readElementInspectorState } from '../client/xhs-dom-inspector.js'
+import { fitGrid, fitPreview } from '../client/xhs-editor-model.js'
 import { XHS_STYLE_PRESETS as CLIENT } from '../client/xhs-card-html.js'
 import { XHS_STYLE_PRESETS as SERVER } from '../src/derive-shared.js'
 
@@ -66,6 +67,16 @@ test('卡片悬停操作为白话加线条图标', async () => {
   assert.ok(actions.includes('放大第'))
   assert.ok(actions.includes('下载第'))
   assert.match(actions, /<svg/)
+
+  // 「精绘未完成」放在卡片底缘的 ws-cd-card-foot，不挤占顶部标题栏
+  const headStart = s.lastIndexOf('className="ws-cd-card-head"')
+  const headSlice = s.slice(headStart, i)
+  assert.ok(!headSlice.includes('ws-xe-missing'), '顶部标题栏不应塞入「精绘未完成」以免单行重叠')
+  assert.ok(s.includes('className="ws-cd-card-foot"'))
+  assert.ok(s.includes('ws-xe-missing-dot'))
+  const cssText = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  assert.match(cssText, /\.ws-cd-card-actions\s*\{[^}]*position:\s*absolute/)
+  assert.match(cssText, /\.ws-cd-card-unit\.is-missing\s+\.ws-cd-viewport\s*\{[^}]*dashed/)
 })
 
 async function topbar() {
@@ -76,7 +87,7 @@ async function topbar() {
 
 test('工具栏一行：版本、配色、换个风格、建议、笔记文案、导出', async () => {
   const bar = await topbar()
-  for (const t of ['第 {activeRunOrder} 套', '换个风格', '条建议', '笔记文案', '导出', '有未保存的修改', '保存修改', '下载全部图片（.zip）', '复制笔记文案', '正在设计…']) {
+  for (const t of ['第 {activeRunOrder} 套', '换个风格', '组建议', '笔记文案', '导出', '有未保存的修改', '保存修改', '下载全部图片（.zip）', '复制笔记文案', '正在设计…']) {
     assert.ok(bar.includes(t), t)
   }
   for (const t of ['单行 (', '单页 (', '对比 (', '+ 再生成一套', '展开属性面板', '复制文案', '⚠']) {
@@ -195,7 +206,9 @@ test('生成后编辑器整体无 emoji 和英文标签', async () => {
   assert.ok(start > 0 && end > start)
   const body = s.slice(start, end)
   assert.doesNotMatch(body, /✨|⚠|✓ |✂️|🗑|↖|✋|⊡|🖼|⤢|\bProperties\b|\bTweaks\b|Live Knobs|\(Layers\)|Text style/)
-  assert.ok(body.includes('排版建议（可选，不影响导出）'))
+  assert.ok(body.includes('<XhsProofPanel'))
+  const proof = await readFile(new URL('../client/xhs-proof-panel.jsx', import.meta.url), 'utf8')
+  for (const label of ['版面质检', '当前排版', '生成建议', '不影响导出', '看大图', '调整']) assert.ok(proof.includes(label), label)
   // 对比视图卡片头不再用文字符号当图标
   const cmp = body.slice(body.indexOf('ws-cd-compare-stack'), body.indexOf('ws-cd-compare-row-head'))
   assert.ok(body.includes('ws-cd-compare-row'))
@@ -285,4 +298,38 @@ test('改版后遗留的样式已删除', async () => {
   const left = c.match(/\.ws-cd-(preset-(grid|card|top|sub)|redesign-(box|row|tools)|sec|sec-head|tree-section|tree-head|artboard-grid)\b(?!-)/g) || []
   assert.deepEqual(left, [])
   assert.ok(!c.includes('.ws-cd-zoom-pill button[data-tip'))
+})
+
+test('大图预览按可用宽高等比完整显示，横竖窗口均不裁切', () => {
+  for (const [w, h] of [[551, 548], [366, 760], [642.5, 856.75], [950, 370], [1080, 1440], [0, 0]]) {
+    const { width, height, zoom } = fitPreview(w, h)
+    assert.ok(width <= w && height <= h)
+    assert.equal(width * 4, height * 3)
+    assert.ok(Math.abs(1080 * zoom - width) < 1e-6)
+    assert.ok(Math.abs(1440 * zoom - height) < 1e-6)
+    assert.ok(w - width < 3 || h - height < 4)
+  }
+})
+
+test('小红书入口初始化整页属性时，宽高模式独立读取，未设置尺寸默认为自动', () => {
+  const attrs = new Map()
+  const root = {
+    tagName:'DIV', children:[], style:{},
+    getAttribute:key => attrs.get(key),
+    setAttribute:(key,value) => attrs.set(key,value),
+    querySelector:() => null,
+  }
+  const tree = buildLayerTree(root)
+  assert.equal(tree.id, 'root')
+  for (const [width,height,w,h] of [
+    [undefined,undefined,'auto','auto'],
+    ['100%','320px','fill','fixed'],
+    ['fit-content','100%','hug','fill'],
+    ['400px','fit-content','fixed','hug'],
+    ['auto','auto','auto','auto'],
+  ]) {
+    root.style = { width, height }
+    const { styles } = readElementInspectorState(root,tree.id)
+    assert.deepEqual([styles.widthMode, styles.heightMode], [w,h])
+  }
 })

@@ -24,7 +24,7 @@ export const XHS_DECOR_SCOPES = Object.freeze([
 
 function matchDecorFromText(text) {
   if (!text) return ''
-  if (/瑞士山岳|山岳铁路|alpine railway/i.test(text)) return 'none'
+  if (/青绿山水\s*[·・]\s*数字长卷|瑞士山岳|山岳铁路|alpine railway/i.test(text)) return 'none'
   if (/手账|备课本|笔记线条/i.test(text)) return 'none'
   if (/黑胶|唱片|vinyl|潮流.*zine/i.test(text)) return 'orbital-arc'
   if (/工业.*说明书|工具说明书/i.test(text)) return 'blueprint-tech'
