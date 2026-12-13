@@ -24857,6 +24857,10 @@ body[data-ds-dark-theme] .ws-root .ws-cp-item.is-on {
   padding: 14px 0;
   border-top: 1px solid var(--line);
 }
+.ws-chrome-backup-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
 .ws-chrome-backup-row p {
   margin: 4px 0 0;
 }
