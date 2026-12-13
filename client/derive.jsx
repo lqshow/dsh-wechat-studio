@@ -4,7 +4,9 @@ import { applyDeckMatches } from './xhs-deck-style.js'
 import { readXhsProofPage } from './xhs-free-layout.js'
 import { auditXhsDeck, qualityPrompt, groupXhsWarnings } from './xhs-quality.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
-import { fitGrid, fitPreview } from './xhs-editor-model.js'
+import { DraftPushLedger, useDraftElapsedClock } from './draft-push-ledger.jsx'
+import { resolveDraftPushView } from './draft-push-model.js'
+import { fitGrid, fitPreview, hasSameAccountNewspic, newspicMenuActionLabel } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
 import { apiUrl, getHostKind, resolveHtmlAssetUrls } from './runtime.js'
@@ -19,6 +21,7 @@ import {
   threadClipboardText,
   weightedLength,
   xhsClipboardText,
+  xhsNewspicContent,
 } from '../src/derive-shared.js'
 import {
   buildMarkdownRefreshKey,
@@ -39,6 +42,7 @@ import {
   copyText,
   deleteDerivative,
   deleteXhsRun,
+  dismissWechatNewspicDraft,
   dismissXhsError,
   downloadBlob,
   generateDerivative,
@@ -48,6 +52,8 @@ import {
   saveDerivative,
   selectXhsRun,
   setDeriveDraft,
+  setState,
+  startWechatNewspicDraft,
   toast,
   useStudio,
   visibleXhsError,
@@ -1244,6 +1250,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const dismissedXhsErrors = useStudio(s => s.dismissedXhsErrors)
   const collabWatch = useStudio(s => s.collabWatch)
   const modelSupportsImages = useStudio(s => s.data?.modelSupportsImages ?? null)
+  const mpData = useStudio(s => s.data?.mp)
+  const mpSettings = useStudio(s => s.settings?.mp)
+  const mpAppId = mpSettings?.appId ?? mpData?.appId ?? ''
+  const mpReady = Boolean(mpSettings ? (mpSettings.appId && mpSettings.appSecretSet) : mpData?.ready)
   const record = article.derivatives?.find(item => item.platform === 'xhs') ?? null
   const xhsHistorySupported = Array.isArray(article.xhsRuns)
   const xhsRuns = React.useMemo(() => {
@@ -1304,6 +1314,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const [packing, setPacking] = React.useState(false)
   const [exportingRunId, setExportingRunId] = React.useState(null)
   const [downloadingCard, setDownloadingCard] = React.useState(null)
+  const [newspicRender, setNewspicRender] = React.useState(null)
+  const [newspicPreviews, setNewspicPreviews] = React.useState([])
+  const newspicPreviewsRef = React.useRef([])
+  const newspicSessionRef = React.useRef(0)
+  const lastNewspicRunIdRef = React.useRef('')
   const exportingCards = packing || downloadingCard !== null
   const imageInputRef = React.useRef(null)
   const deckRefInputRef = React.useRef(null)
@@ -1506,10 +1521,27 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     }
   }, [])
 
+  const revokeNewspicPreviews = React.useCallback(() => {
+    for (const u of newspicPreviewsRef.current) {
+      if (u && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(u) } catch {}
+      }
+    }
+    newspicPreviewsRef.current = []
+    setNewspicPreviews([])
+  }, [])
+
   React.useEffect(() => () => {
     stopCanvasAnim()
     cancelAnimationFrame(panRafRef.current)
     clearTimeout(wheelCommitTimerRef.current)
+    newspicSessionRef.current += 1
+    for (const u of newspicPreviewsRef.current) {
+      if (u && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(u) } catch {}
+      }
+    }
+    newspicPreviewsRef.current = []
   }, [stopCanvasAnim])
 
   React.useEffect(() => {
@@ -1536,6 +1568,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     setCropImageSrc('')
     setInspectorOpen(false)
     setPanelMode('card')
+    newspicSessionRef.current += 1
+    setNewspicRender(null)
+    revokeNewspicPreviews()
   }, [article.id])
 
   React.useEffect(() => () => dismissXhsError(errorOnExit.articleId, errorOnExit.text), [errorOnExit])
@@ -1740,6 +1775,36 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const missingPages = xhsJob ? [] : cards.flatMap((card, i) => card?.html ? [] : [i])
   const repairable = missingPages.filter(i => record?.payload?.cards?.[i] &&
     !record.payload.cards[i].html && !hasUnsavedXhsCardDraft(record, draftEntry, i))
+  const newspicJob = article.newspicJob ?? null
+  const pushingNewspic = Boolean(newspicRender?.active)
+    || pending === 'wechat/newspic/start'
+    || newspicJob?.status === 'running'
+  const newspicView = React.useMemo(
+    () => resolveDraftPushView(newspicJob, {
+      pending,
+      kind: 'newspic',
+      clientRender: newspicRender,
+      previewUrls: newspicPreviews,
+    }),
+    [newspicJob, pending, newspicRender, newspicPreviews],
+  )
+  const newspicElapsed = useDraftElapsedClock(
+    newspicView?.job?.id || (newspicRender?.active ? 'newspic-render' : null),
+    Boolean(newspicView?.isRunning),
+  )
+  const handledNewspicJobRef = React.useRef(newspicJob?.status === 'succeeded' ? newspicJob.id : null)
+  const lastNewspicArticleIdRef = React.useRef(article.id)
+  if (lastNewspicArticleIdRef.current !== article.id) {
+    lastNewspicArticleIdRef.current = article.id
+    handledNewspicJobRef.current = newspicJob?.status === 'succeeded' ? newspicJob.id : null
+  }
+  React.useEffect(() => {
+    if (!newspicJob?.id || newspicJob.status !== 'succeeded') return
+    if (handledNewspicJobRef.current === newspicJob.id) return
+    handledNewspicJobRef.current = newspicJob.id
+    toast(newspicJob.updated ? '已更新公众号小绿书草稿，去后台「草稿箱」查看' : '已推送到公众号小绿书草稿箱，去后台「草稿箱」查看')
+  }, [newspicJob?.id, newspicJob?.status, newspicJob?.updated])
+
   const busy = Boolean(repair) || pending === 'derive/xhs'
     || Boolean(xhsJob)
     || Boolean(pending?.startsWith('derive/xhs/card/'))
@@ -1748,6 +1813,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     || pending === 'derive/update'
     || pending === 'derive/delete'
     || packing
+    || pushingNewspic
   const archived = Boolean(article.archivedAt)
 
   const updateDraft = updater => {
@@ -2229,6 +2295,166 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   }
 
   const downloadAllZip = () => downloadRunZip(activeRun, draft)
+
+  const handleDismissNewspic = React.useCallback(() => {
+    newspicSessionRef.current += 1
+    setNewspicRender(null)
+    revokeNewspicPreviews()
+    if (newspicJob?.id) {
+      void dismissWechatNewspicDraft({ id: article.id, jobId: newspicJob.id })
+    }
+  }, [article.id, newspicJob?.id, revokeNewspicPreviews])
+
+  const pushRunToNewspic = async (targetRun = activeRun, targetPayload = draft) => {
+    const targetCards = targetPayload?.cards ?? []
+    if (!targetCards.length || busy || archived || exportingCards) return
+    if (!mpReady) {
+      toast('请先在「设置 → 公众号凭证」里填写并保存 AppID 和 AppSecret')
+      setState({ dialog: 'settings', settingsPage: 'mp' })
+      return
+    }
+    if (targetCards.length > 20) {
+      toast('微信小绿书最多支持 20 张图片，请精简卡片页数后再推送', true)
+      return
+    }
+    const targetRunId = targetRun?.id || activeRunId || ''
+    lastNewspicRunIdRef.current = targetRunId
+    const hasUnsaved = Boolean(deriveDrafts[deriveDraftKey(article.id, 'xhs', targetRunId)])
+    if (hasUnsaved) {
+      const saved = await saveDerivative({
+        id: article.id,
+        platform: 'xhs',
+        payload: targetPayload,
+        runId: targetRunId,
+      })
+      if (!saved) return
+    }
+    if (newspicJob?.id && newspicJob.status !== 'running') {
+      void dismissWechatNewspicDraft({ id: article.id, jobId: newspicJob.id })
+    }
+    revokeNewspicPreviews()
+
+    const session = ++newspicSessionRef.current
+    const targetDeckStyle = XHS_DECK_STYLES.includes(targetPayload?.deckStyle) ? targetPayload.deckStyle : 'tech'
+    const targetTweaks = { ...DEFAULT_XHS_TWEAKS, ...(targetPayload?.tweaks || {}) }
+    const labels = targetCards.map((card, idx) => `${String(idx + 1).padStart(2, '0')} · ${CARD_KIND_LABELS[card?.kind] || '卡片'}`)
+    const sizes = new Array(targetCards.length).fill(null)
+    const previewList = new Array(targetCards.length).fill('')
+    const startedAt = Date.now()
+    let completedCount = 0
+
+    setNewspicRender({
+      active: true,
+      failed: false,
+      error: null,
+      startedAt,
+      runId: targetRunId,
+      done: 0,
+      total: targetCards.length,
+      labels,
+      sizes: [...sizes],
+    })
+
+    const files = new Array(targetCards.length)
+    const concurrency = Math.min(3, targetCards.length)
+    let cursor = 0
+    try {
+      await Promise.all(Array.from({ length: concurrency }, async () => {
+        while (cursor < targetCards.length) {
+          const i = cursor++
+          if (newspicSessionRef.current !== session) return
+          const { blob, extension } = await renderCardDownload(targetCards[i], {
+            index: i,
+            total: targetCards.length,
+            palette,
+            author,
+            deckStyle: targetDeckStyle,
+            tweaks: targetTweaks,
+            customCss: targetPayload?.customCss || '',
+            designPrompt: targetPayload?.designPrompt || '',
+            artDirection: targetPayload?.artDirection || null,
+          })
+          if (newspicSessionRef.current !== session) return
+          const data = new Uint8Array(await blob.arrayBuffer())
+          const objUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+            ? URL.createObjectURL(blob)
+            : ''
+          if (newspicSessionRef.current !== session) {
+            if (objUrl) {
+              try { URL.revokeObjectURL(objUrl) } catch {}
+            }
+            return
+          }
+          previewList[i] = objUrl
+          newspicPreviewsRef.current = [...previewList]
+          sizes[i] = data.byteLength
+          completedCount += 1
+          const num = String(i + 1).padStart(2, '0')
+          files[i] = { file: `card-${num}.${extension}`, label: labels[i], data }
+          setNewspicPreviews([...previewList])
+          setNewspicRender({
+            active: true,
+            failed: false,
+            error: null,
+            startedAt,
+            runId: targetRunId,
+            done: completedCount,
+            total: targetCards.length,
+            labels,
+            sizes: [...sizes],
+          })
+        }
+      }))
+      if (newspicSessionRef.current !== session) return
+
+      const missingPagesList = targetCards.flatMap((c, idx) => (c?.html ? [] : [idx + 1]))
+      const clientWarnings = missingPagesList.length
+        ? [`第 ${missingPagesList.join('、')} 页尚未生成自由 HTML，已按默认结构化卡片光栅化推送。`]
+        : []
+      const resolvedTitle = String(targetPayload?.title || article.title || '未命名').trim()
+      const content = xhsNewspicContent({
+        body: targetPayload?.body ?? '',
+        tags: targetPayload?.tags ?? [],
+        fallbackTitle: resolvedTitle,
+      })
+      const manifestBytes = new TextEncoder().encode(JSON.stringify({
+        id: article.id,
+        runId: targetRunId,
+        title: resolvedTitle,
+        content,
+        warnings: clientWarnings,
+        cards: files.map(item => ({ file: item.file, label: item.label })),
+      }))
+      const zipBytes = createZip([
+        { name: 'manifest.json', data: manifestBytes },
+        ...files.map(item => ({ name: item.file, data: item.data })),
+      ])
+      if (newspicSessionRef.current !== session) return
+      setNewspicRender(null)
+      await startWechatNewspicDraft(new Blob([zipBytes], { type: 'application/zip' }), { id: article.id })
+    } catch (err) {
+      if (newspicSessionRef.current !== session) return
+      setNewspicRender({
+        active: false,
+        failed: true,
+        error: err?.message || '卡片光栅化失败，请重试',
+        startedAt,
+        runId: targetRunId,
+        done: completedCount,
+        total: targetCards.length,
+        labels,
+        sizes: [...sizes],
+      })
+    }
+  }
+
+  const handleRetryNewspic = () => {
+    const retryRunId = newspicJob?.runId || lastNewspicRunIdRef.current || activeRunId
+    const retryRun = xhsRuns.find(r => r.id === retryRunId) || activeRun
+    const retryPayload = getRunDisplayPayload(retryRun) || draft
+    void pushRunToNewspic(retryRun, retryPayload)
+  }
+
   const generatingXhs = Boolean(xhsJob) || pending === 'derive/xhs'
   const openNotes = () => {
     setPanelMode('notes')
@@ -3001,6 +3227,21 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               type="button"
               role="menuitem"
               className="ws-xe-menu-item"
+              disabled={busy || archived || exportingCards}
+              onClick={() => {
+                setExportMenuOpen(false)
+                void pushRunToNewspic(activeRun, draft)
+              }}
+            >
+              <span>
+                <strong>{newspicMenuActionLabel(activeRun, mpAppId)}</strong>
+                <span className="ws-xe-menu-sub">{cards.length} 张 3:4 卡片 · 标题与话题文案</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="ws-xe-menu-item"
               disabled={busy || exportingCards}
               onClick={() => {
                 setExportMenuOpen(false)
@@ -3201,8 +3442,18 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           onMouseDown={handleCanvasMouseDown}
         >
           {/* 悬浮通知栈（进度条、冲突提示、排版建议弹层等，不挤压画布空间） */}
-          {(archived || (record && !xhsHistorySupported) || pendingRedesignOffer || (dirty && baseChanged && !pendingRedesignOffer) || record?.stale || (xhsError && !xhsJob) || xhsJob || warningsMounted) ? (
+          {(archived || Boolean(newspicView) || (record && !xhsHistorySupported) || pendingRedesignOffer || (dirty && baseChanged && !pendingRedesignOffer) || record?.stale || (xhsError && !xhsJob) || xhsJob || warningsMounted) ? (
             <div className="ws-cd-canvas-notices ws-cd-hud">
+              {newspicView ? (
+                <DraftPushLedger
+                  view={newspicView}
+                  elapsed={newspicElapsed}
+                  onRetry={handleRetryNewspic}
+                  onDismiss={handleDismissNewspic}
+                  onCopyIp={ip => copyText(ip, `已复制白名单 IP：${ip}`)}
+                />
+              ) : null}
+
               {archived ? <div className="ws-banner is-error"><span>归档稿件不能生成或修改派生，请先恢复。</span></div> : null}
 
               {record && !xhsHistorySupported ? (
@@ -3529,6 +3780,14 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 onClick={() => copyText(xhsClipboardText(runPayload), `已复制「${run.styleLabel || `#${runOrder}`}」笔记文案`)}
                               >
                                 复制文案
+                              </button>
+                              <button
+                                type="button"
+                                className="ws-btn"
+                                disabled={busy || archived || exportingCards}
+                                onClick={() => void pushRunToNewspic(run, runPayload)}
+                              >
+                                {hasSameAccountNewspic(run, mpAppId) ? '更新小绿书' : '推小绿书'}
                               </button>
                               <button
                                 type="button"

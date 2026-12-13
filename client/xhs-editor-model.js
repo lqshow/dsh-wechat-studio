@@ -14,3 +14,15 @@ export function fitPreview(width, height) {
   const unit = Math.max(0, Math.floor(Math.min(width / 3, height / 4)))
   return { width: unit * 3, height: unit * 4, zoom: unit / 360 }
 }
+
+export function hasSameAccountNewspic(run, mpAppId = '') {
+  const saved = run?.wechatNewspic
+  if (!saved?.mediaId) return false
+  const cleanAppId = String(mpAppId ?? '').trim()
+  if (!saved.appId || !cleanAppId) return true
+  return saved.appId === cleanAppId
+}
+
+export function newspicMenuActionLabel(run, mpAppId = '') {
+  return hasSameAccountNewspic(run, mpAppId) ? '更新公众号小绿书草稿' : '推送公众号小绿书草稿'
+}

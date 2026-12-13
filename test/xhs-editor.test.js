@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { buildLayerTree, readElementInspectorState } from '../client/xhs-dom-inspector.js'
-import { fitGrid, fitPreview } from '../client/xhs-editor-model.js'
+import { fitGrid, fitPreview, hasSameAccountNewspic, newspicMenuActionLabel } from '../client/xhs-editor-model.js'
 import { XHS_STYLE_PRESETS as CLIENT } from '../client/xhs-card-html.js'
 import { XHS_STYLE_PRESETS as SERVER } from '../src/derive-shared.js'
 
@@ -332,4 +332,23 @@ test('小红书入口初始化整页属性时，宽高模式独立读取，未�
     const { styles } = readElementInspectorState(root,tree.id)
     assert.deepEqual([styles.widthMode, styles.heightMode], [w,h])
   }
+})
+
+test('小红书画布直推公众号小绿书：按同账号识别首推与更新标签、挂载导出菜单与悬浮送印单', async () => {
+  assert.equal(hasSameAccountNewspic(null, 'wx1'), false)
+  assert.equal(hasSameAccountNewspic({ wechatNewspic: { mediaId: 'M1', appId: 'wx1' } }, 'wx1'), true)
+  assert.equal(hasSameAccountNewspic({ wechatNewspic: { mediaId: 'M1', appId: 'wx1' } }, 'wx2'), false)
+  assert.equal(newspicMenuActionLabel(null, 'wx1'), '推送公众号小绿书草稿')
+  assert.equal(newspicMenuActionLabel({ wechatNewspic: { mediaId: 'M1', appId: 'wx1' } }, 'wx1'), '更新公众号小绿书草稿')
+
+  const s = await jsx()
+  const bar = await topbar()
+  assert.ok(bar.includes('newspicMenuActionLabel(activeRun, mpAppId)'))
+  assert.ok(bar.includes('pushRunToNewspic(activeRun, draft)'))
+  assert.ok(s.includes('<DraftPushLedger'))
+  assert.ok(s.includes('pushRunToNewspic(run, runPayload)'))
+
+  const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  assert.match(css, /\.ws-dp-ledger\.is-newspic\s+\.ws-dp-tile\s*\{[^}]*aspect-ratio:\s*3\s*\/\s*4/)
+  assert.match(css, /\.ws-cd-canvas-notices\s*>\s*\.ws-dp-ledger\b/)
 })

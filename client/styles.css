@@ -4459,6 +4459,13 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 /* 悬浮画布控件（顶部通知栈、右上角缩放胶囊、底部中央工具坞） */
 .ws-cd-canvas-notices { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 24; width: min(640px, calc(100% - 210px)); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .ws-cd-canvas-notices > * { pointer-events: auto; box-shadow: 0 8px 24px rgb(0 0 0 / .1); }
+.ws-cd-canvas-notices > .ws-dp-ledger {
+  width: min(440px, 100%);
+  align-self: center;
+  margin: 0;
+  max-height: min(460px, 68dvh);
+  overflow-y: auto;
+}
 .ws-cd-canvas-notices:has(.ws-cd-warnings-popover) {
   width: min(568px, calc(100% - 24px));
   max-height: calc(100% - 24px);
@@ -23673,6 +23680,15 @@ body[data-ds-dark-theme] .ws-svg-wb-frame-wrap {
 .ws-dp-grid.is-compact {
   grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
   gap: 4px;
+}
+
+.ws-dp-ledger.is-newspic .ws-dp-grid {
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+  gap: 6px;
+}
+
+.ws-dp-ledger.is-newspic .ws-dp-tile {
+  aspect-ratio: 3 / 4;
 }
 
 .ws-dp-tile {
