@@ -18,6 +18,7 @@
     <a href="#六大工坊">六大工坊</a> &nbsp;·&nbsp;
     <a href="#外部-agent-与-cli">外部 Agent 与 CLI</a> &nbsp;·&nbsp;
     <a href="#配置与架构">配置与架构</a> &nbsp;·&nbsp;
+    <a href="docs/cloud-sync-guide.md">云端同步指南</a> &nbsp;·&nbsp;
     <a href="#作者与交流">作者与交流</a> &nbsp;·&nbsp;
     <a href="SPONSOR.md">赞赏支持</a>
   </p>
@@ -392,6 +393,8 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 
 ## 配置与架构
 
+> **多设备云端同步与备份**：支持通过 **Cloudflare R2 私有桶** 或 **Google Drive（`drive.file`）** 在 Chrome 扩展、DSH 与 Antigravity 之间进行文件级增量同步、历史整包快照备份与可选端到端加密密钥同步。完整配置步骤、费用说明与常见问题排查见 [**云端同步与备份配置指南**](docs/cloud-sync-guide.md)。
+
 <details>
 <summary><strong>按需配置模型、朱雀质检、7 大生图引擎与图床</strong></summary>
 
@@ -405,7 +408,8 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 | **火山方舟 / 阿里云百炼 / MiniMax / Google Gemini / OpenAI** | 封面、正文插图与图库生图 / 局部重绘 | 「设置 → 生图模型」按需切换提供方并填写 API Key |
 | **ChatGPT 订阅通道** | 通过本机 OAuth 登录直接调用订阅额度生图 | 「设置 → 生图模型 → ChatGPT 订阅」（凭证仅存于本机） |
 | **自定义生图接口（OpenAI 兼容）** | 接入任意兼容 `/images/generations` 的网关、中转站或本地服务 | 「设置 → 生图模型 → 自定义（OpenAI 兼容）」，支持分设封面/插图尺寸、附加 JSON 参数、拉取模型列表、按需开启 `/images/edits` 图生图，亦支持 `OPENAI_COMPAT_API_KEY` 与 `OPENAI_COMPAT_BASE_URL` |
-| **Cloudinary 图床** | 转存飞书图片、上传本地图片、图库「用到文章」回写正文 | 「设置 → 图片图床」填写 Cloud Name、API Key、API Secret |
+| **Cloudinary / Cloudflare R2 图床** | 转存飞书图片、上传本地图片、图库「用到文章」回写正文 | 「设置 → 图片图床」配置 Cloudinary 或公网 R2 图床 |
+| **云端同步与快照（R2 私有桶 / Google Drive）** | 三端文件级增量同步、整包快照备份与可选端到端加密密钥同步 | 「设置 → 工作区备份与恢复」，详见 [云端同步与备份配置指南](docs/cloud-sync-guide.md) |
 
 **封面人物与服装**：开源版默认不带人物参考照。如需本人出镜，可在「设置 → 人物形象」上传正脸半身照（需先配置 Cloudinary）或填写公网 HTTPS 图片地址，服装支持沿用参考图、简约纯色上衣或自定义描述。
 
