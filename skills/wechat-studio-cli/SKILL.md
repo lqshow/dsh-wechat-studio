@@ -110,6 +110,8 @@ wechat-studio derive xhs article.md --design-prompt "杂志暖纸感，克制留
 wechat-studio derive xhs apply article.md deck.json --style monocle --theme editorial --decor silk-dots --decor-scope smart --out-dir ./xhs-out --json
 # 零模型成本换配色 / 换背景氛围装饰重新出图：
 wechat-studio derive xhs render <articleId> --theme bold --decor orbital-arc --decor-scope cover --out-dir ./xhs-out --json
+# 一键直推公众号「小绿书（newspic 图片消息）」草稿箱（支持 --dry-run 本地预检、--run 指定版本、--new 强制新建）：
+wechat-studio derive xhs push <articleId> --json
 ```
 
 ## 小红书图文对话式交互协议（外部 Agent 必读）

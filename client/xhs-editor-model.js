@@ -19,8 +19,9 @@ export function hasSameAccountNewspic(run, mpAppId = '') {
   const saved = run?.wechatNewspic
   if (!saved?.mediaId) return false
   const cleanAppId = String(mpAppId ?? '').trim()
-  if (!saved.appId || !cleanAppId) return true
-  return saved.appId === cleanAppId
+  if (cleanAppId && saved.appId) return saved.appId === cleanAppId
+  if (typeof saved.sameAccount === 'boolean') return saved.sameAccount
+  return !saved.appId
 }
 
 export function newspicMenuActionLabel(run, mpAppId = '') {

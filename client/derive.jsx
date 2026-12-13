@@ -1250,10 +1250,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const dismissedXhsErrors = useStudio(s => s.dismissedXhsErrors)
   const collabWatch = useStudio(s => s.collabWatch)
   const modelSupportsImages = useStudio(s => s.data?.modelSupportsImages ?? null)
-  const mpData = useStudio(s => s.data?.mp)
+  const dataMpReady = useStudio(s => s.data?.mpReady)
   const mpSettings = useStudio(s => s.settings?.mp)
-  const mpAppId = mpSettings?.appId ?? mpData?.appId ?? ''
-  const mpReady = Boolean(mpSettings ? (mpSettings.appId && mpSettings.appSecretSet) : mpData?.ready)
+  const mpAppId = mpSettings?.appId ?? ''
+  const mpReady = Boolean(mpSettings ? (mpSettings.appId && mpSettings.appSecretSet) : dataMpReady)
   const record = article.derivatives?.find(item => item.platform === 'xhs') ?? null
   const xhsHistorySupported = Array.isArray(article.xhsRuns)
   const xhsRuns = React.useMemo(() => {

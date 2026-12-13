@@ -2268,16 +2268,24 @@ export async function deleteDerivative(store, { id, platform } = {}) {
   })
 }
 
-export function xhsRunsView(article) {
+export function xhsRunsView(article, options = {}) {
   const runs = xhsRunsOf(article)
   if (!runs.length) return []
   const currentHash = articleSourceHash(article)
+  const hasAppContext = Boolean(options && typeof options === 'object' && Object.hasOwn(options, 'currentAppId'))
+  const cleanAppId = hasAppContext ? String(options.currentAppId ?? '').trim() : ''
   const rawActiveId = article?.derivatives?.xhs?.id ?? null
   const activeId = rawActiveId && runs.some(run => run.id === rawActiveId)
     ? rawActiveId
     : runs.at(-1).id
   return runs.map(run => ({
     ...run,
+    ...(hasAppContext && run.wechatNewspic ? {
+      wechatNewspic: {
+        ...run.wechatNewspic,
+        sameAccount: Boolean(!run.wechatNewspic.appId || (cleanAppId && run.wechatNewspic.appId === cleanAppId)),
+      },
+    } : {}),
     active: run.id === activeId,
     stale: run.sourceHash !== currentHash,
     cardCount: run.payload?.cards?.length ?? 0,

@@ -1,7 +1,8 @@
 // 微信公众号成稿台独立 CLI：复用 src/*.js 核心能力，供外部 Agent 与脚本调用。
 // 不修改 DSH 插件逻辑；默认共享 <DSH_HOME>/wechat-studio 数据目录，也可通过 --data-dir 隔离。
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { skillSources } from './ai.js'
@@ -12,9 +13,9 @@ import { buildCoverPromptRequest } from './cover-prompt.js'
 import { COVER_STYLES } from './cover-styles.js'
 import { listCoverStyles, resolveCoverReferenceImage, resolveCoverStyle } from './custom-cover-styles.js'
 import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
-import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
+import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, recordXhsNewspicPush, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
-import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, normalizeXhsTweaks, threadClipboardText, xhsClipboardText } from './derive-shared.js'
+import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, normalizeXhsTweaks, threadClipboardText, xhsClipboardText, xhsNewspicContent } from './derive-shared.js'
 import { XHS_DESIGN_STYLE_OPTIONS, isStandardShanshui, resolveXhsDesignPromptOption, resolveXhsStyleKit } from './xhs-style-kits.js'
 import { exportXhsDeckToDir } from './xhs-cli-export.js'
 import { XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
@@ -36,7 +37,7 @@ import {
 } from './prep.js'
 import { hasImageProviderAuth, imageProviderConfig, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { dshHome, JsonStore, Store } from './store.js'
-import { pushWechatDraft, verifyCredentials } from './wechat.js'
+import { pushWechatDraft, pushWechatNewspicDraft, verifyCredentials } from './wechat.js'
 import { analyzeWritingStyle, applyWritingStyle, buildAnalyzePrompt, buildPreviewPrompt, previewWritingStyle, readStyleState, restoreDefaultStyle } from './writing-style.js'
 import { DEFAULT_ENDPOINT, detect, mapSegments } from './zhuque.js'
 
@@ -260,6 +261,7 @@ push 选项:
                                 [--out-dir <dir>] [--no-png] [--force] [--prompt-only]
   wechat-studio derive xhs apply <articleId|file.md|-> <deck.json|-> [--style <id>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--out-dir <dir>] [--no-png]
   wechat-studio derive xhs render <articleId> --out-dir <dir> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--no-png]
+  wechat-studio derive xhs push   <articleId> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--out-dir <dir>] [--new] [--dry-run]
   wechat-studio derive xhs history <articleId>
   wechat-studio derive xhs use <articleId> <runId>
 说明:
@@ -1631,6 +1633,11 @@ async function handleDeriveXhs(rest, io, secrets) {
     'decor-scope': { type: 'string' },
     'out-dir': { type: 'string' },
     run: { type: 'string' },
+    'app-id': { type: 'string' },
+    'app-secret': { type: 'string' },
+    author: { type: 'string' },
+    new: { type: 'boolean', default: false },
+    'dry-run': { type: 'boolean', default: false },
     'no-png': { type: 'boolean', default: false },
     yes: { type: 'boolean', default: false },
     force: { type: 'boolean', default: false },
@@ -1719,12 +1726,13 @@ async function handleDeriveXhs(rest, io, secrets) {
       createdAt: run.createdAt,
       editedAt: run.editedAt,
       stale: run.stale,
+      wechatNewspic: run.wechatNewspic || null,
     }))
     const human = summaryRuns.length
       ? summaryRuns
         .slice()
         .reverse()
-        .map(r => `${r.active ? '* ' : '  '}#${r.index} ${r.id} · ${r.styleLabel} · 《${r.title || '未命名'}》(${r.cardCount} 页) · ${r.createdAt}${r.editedAt ? ' · 已手改' : ''}`)
+        .map(r => `${r.active ? '* ' : '  '}#${r.index} ${r.id} · ${r.styleLabel} · 《${r.title || '未命名'}》(${r.cardCount} 页) · ${r.createdAt}${r.editedAt ? ' · 已手改' : ''}${r.wechatNewspic?.mediaId ? ' · 已推小绿书' : ''}`)
         .join('\n')
       : `稿件 ${id} 还没有小红书图文生成记录。`
     return emitSuccess(io, values.json, { id, count: summaryRuns.length, runs: summaryRuns }, human)
@@ -1808,6 +1816,225 @@ async function handleDeriveXhs(rest, io, secrets) {
         : `图片未生成：${exported.pngSkippedReason}`,
     ].join('\n')
     return emitSuccess(io, values.json, { id, ...(requestedRunId ? { runId: requestedRunId } : {}), exported, tweaks: nextPayload.tweaks || null }, summary)
+  }
+
+  // 子动作：一键直推已有小红书卡片组到微信公众号「小绿书（newspic）」草稿箱
+  if (positionals[0] === 'push') {
+    const usage = '用法：wechat-studio derive xhs push <articleId> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--out-dir <dir>] [--app-id <id>] [--app-secret <secret>] [--author <name>] [--new] [--dry-run] [--json]'
+    const id = positionals[1]
+    if (!id) throw new UsageError(usage)
+    const state = await store.read()
+    const article = state.articles.find(a => a.id === id)
+    if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
+    const requestedRunId = typeof values.run === 'string' ? values.run.trim() : ''
+    const runs = xhsRunsView(article)
+    const existing = requestedRunId
+      ? runs.find(run => run.id === requestedRunId)
+      : (runs.find(run => run.active) ?? article.derivatives?.xhs)
+    if (!existing?.payload?.cards?.length) {
+      throw Object.assign(
+        new Error(requestedRunId
+          ? `稿件 ${id} 中找不到小红书版本 ${requestedRunId}。`
+          : `稿件 ${id} 还没有已生成的小红书图文，请先运行 derive xhs 生成。`),
+        { status: 404 },
+      )
+    }
+    if (existing.payload.cards.length > 20) {
+      throw new UsageError(`微信小绿书最多支持 20 张图片，当前有 ${existing.payload.cards.length} 张。`)
+    }
+
+    let nextPayload = existing.payload
+    if (tweakOverrides) {
+      const mergedTweaks = normalizeXhsTweaks({ ...(existing.payload.tweaks || {}), ...tweakOverrides })
+      nextPayload = { ...existing.payload, tweaks: mergedTweaks }
+      await store.update(s => {
+        const target = s.articles.find(a => a.id === id)
+        if (!target) return
+        if (requestedRunId && Array.isArray(target.xhsRuns)) {
+          const runItem = target.xhsRuns.find(r => r.id === requestedRunId)
+          if (runItem?.payload) runItem.payload.tweaks = mergedTweaks
+          if (target.derivatives?.xhs?.id === requestedRunId && target.derivatives.xhs.payload) {
+            target.derivatives.xhs.payload.tweaks = mergedTweaks
+          }
+        } else if (target.derivatives?.xhs?.payload) {
+          target.derivatives.xhs.payload.tweaks = mergedTweaks
+          syncActiveXhsRun(target)
+        }
+      })
+    }
+
+    const settings = await readSettings(dataDir)
+    const author = String(values.author ?? settings.mp?.author ?? '').trim()
+    const resolvedTitle = String(nextPayload.title || article.title || '未命名').trim()
+    const resolvedContent = xhsNewspicContent({
+      body: nextPayload.body ?? '',
+      tags: nextPayload.tags ?? [],
+      fallbackTitle: resolvedTitle,
+    })
+
+    let appId = ''
+    let appSecret = ''
+    if (!values['dry-run']) {
+      appId = String(values['app-id'] ?? io.env[ENV_WECHAT_APP_ID] ?? settings.mp?.appId ?? '').trim()
+      appSecret = String(values['app-secret'] ?? io.env[ENV_WECHAT_APP_SECRET] ?? settings.mp?.appSecret ?? '').trim()
+      if (appSecret) secrets.push(appSecret)
+      if (!appId || !appSecret) {
+        throw new UsageError(`缺少公众号 AppID 或 AppSecret，请通过 --app-id/--app-secret、环境变量 ${ENV_WECHAT_APP_ID}/${ENV_WECHAT_APP_SECRET} 或 wechat-studio settings set 配置。`)
+      }
+    }
+
+    const exportFn = typeof io.exportXhsDeckImpl === 'function' ? io.exportXhsDeckImpl : exportXhsDeckToDir
+    const customOutDir = typeof values['out-dir'] === 'string' && values['out-dir'].trim() ? values['out-dir'].trim() : ''
+    const tempOutDir = customOutDir ? '' : await mkdtemp(join(tmpdir(), 'wechat-studio-newspic-'))
+    const targetOutDir = customOutDir || tempOutDir
+
+    try {
+      const exported = await exportFn({
+        payload: nextPayload,
+        author: settings.brand?.author || settings.author || '',
+        tweaks: nextPayload.tweaks || {},
+        outDir: targetOutDir,
+        renderPng: true,
+        env: io.env,
+      })
+      if (!exported?.mediaFiles?.length) {
+        throw new UsageError(`未能无头渲染小红书卡片图片：${exported?.pngSkippedReason || '请确认本机已安装 Chrome/Chromium/Edge，或通过 WECHAT_STUDIO_CHROME 指定浏览器可执行文件路径。'}`)
+      }
+      const images = await Promise.all(
+        exported.mediaFiles.map(async (filePath, idx) => ({
+          buffer: await readFile(filePath),
+          label: `${String(idx + 1).padStart(2, '0')} · ${nextPayload.cards[idx]?.kind || 'card'}`,
+          file: basename(filePath),
+        })),
+      )
+      const totalBytes = images.reduce((sum, item) => sum + item.buffer.length, 0)
+
+      if (values['dry-run']) {
+        const payload = {
+          dryRun: true,
+          id,
+          runId: existing.id ?? null,
+          title: resolvedTitle,
+          author,
+          content: resolvedContent,
+          cardCount: images.length,
+          totalBytes,
+          files: images.map(item => ({ file: item.file, bytes: item.buffer.length })),
+          ...(customOutDir ? { outDir: exported.outDir } : {}),
+        }
+        const human = [
+          `小绿书本地预检完成（未推送）：《${resolvedTitle}》（${images.length} 张 3:4 卡片，共 ${(totalBytes / 1024).toFixed(1)} KB）`,
+          `正文预览：\n${resolvedContent}`,
+        ].join('\n\n')
+        return emitSuccess(io, values.json, payload, human)
+      }
+
+      const cacheStore = new JsonStore(dataDir, { file: 'wechat-media-cache.json', empty: { entries: {} } })
+      const cachePrefix = `${appId}\u0000`
+      const localCacheMap = new Map()
+      try {
+        const persisted = await cacheStore.read()
+        const entries = persisted?.entries && typeof persisted.entries === 'object' ? persisted.entries : {}
+        for (const [key, value] of Object.entries(entries)) {
+          if (key.startsWith(cachePrefix) && value?.mediaId) {
+            localCacheMap.set(key.slice(cachePrefix.length), value)
+          }
+        }
+      } catch {}
+      const pendingWrites = new Map()
+      const pendingDeletes = new Set()
+      const uploadedMaterialCache = {
+        get: key => localCacheMap.get(key) ?? null,
+        set: (key, entry) => {
+          const record = { ...entry, updatedAt: Date.now() }
+          localCacheMap.set(key, record)
+          pendingDeletes.delete(key)
+          pendingWrites.set(key, record)
+        },
+        delete: key => {
+          localCacheMap.delete(key)
+          pendingWrites.delete(key)
+          pendingDeletes.add(key)
+        },
+      }
+      const flushCache = async () => {
+        if (!pendingWrites.size && !pendingDeletes.size) return
+        const writeSnap = new Map(pendingWrites)
+        const deleteSnap = new Set(pendingDeletes)
+        pendingWrites.clear()
+        pendingDeletes.clear()
+        await cacheStore.update(s => {
+          const entries = s.entries && typeof s.entries === 'object' ? { ...s.entries } : {}
+          for (const key of deleteSnap) delete entries[`${cachePrefix}${key}`]
+          for (const [key, rec] of writeSnap) entries[`${cachePrefix}${key}`] = rec
+          const pairs = Object.entries(entries)
+          if (pairs.length > 600) {
+            pairs.sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0))
+            s.entries = Object.fromEntries(pairs.slice(0, 600))
+          } else {
+            s.entries = entries
+          }
+        }).catch(() => {})
+      }
+
+      const savedNewspic = existing.wechatNewspic ?? null
+      const existingMediaId = !values.new
+        && savedNewspic?.mediaId
+        && (!savedNewspic.appId || savedNewspic.appId === appId)
+        ? savedNewspic.mediaId
+        : null
+
+      let result
+      try {
+        result = await pushWechatNewspicDraft({
+          article,
+          title: resolvedTitle,
+          content: resolvedContent,
+          images,
+          settings: {
+            ...settings,
+            mp: { ...settings.mp, author, appId, appSecret },
+          },
+          uploadedMaterialCache,
+          existingMediaId,
+          fetchImpl: io.fetchImpl,
+        })
+      } finally {
+        await flushCache()
+      }
+
+      if (existing.id) {
+        await recordXhsNewspicPush(store, {
+          id,
+          runId: existing.id,
+          mediaId: result.mediaId,
+          appId,
+          pushedAt: new Date().toISOString(),
+        })
+      }
+
+      const payload = {
+        mediaId: result.mediaId,
+        updated: result.updated,
+        id,
+        runId: existing.id ?? null,
+        title: resolvedTitle,
+        author,
+        cardCount: images.length,
+        cachedCount: result.cachedCount,
+        compressedCount: result.compressedCount,
+        warnings: result.warnings,
+        ...(customOutDir ? { outDir: exported.outDir } : {}),
+      }
+      const actionVerb = result.updated ? '已更新公众号小绿书草稿' : '已推送到公众号小绿书草稿箱'
+      const cacheNote = result.cachedCount > 0 ? `，复用永久素材 ${result.cachedCount} 张` : ''
+      const human = `${actionVerb}：${result.mediaId}（《${resolvedTitle}》，共 ${images.length} 张 3:4 卡片${cacheNote}）`
+      return emitSuccess(io, values.json, payload, human)
+    } finally {
+      if (tempOutDir) {
+        await rm(tempOutDir, { recursive: true, force: true }).catch(() => {})
+      }
+    }
   }
 
   const usage = '用法：wechat-studio derive xhs <articleId|file.md|-> [--style <id>] [--design-prompt <text>] [--ref-image <path>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--out-dir <dir>] [--no-png] [--force] [--prompt-only]'
@@ -2239,6 +2466,7 @@ export async function runCli(argv = [], rawIo = {}) {
     env: rawIo.env ?? process.env,
     fetchImpl: rawIo.fetchImpl ?? fetch,
     ctx: rawIo.ctx ?? null,
+    exportXhsDeckImpl: rawIo.exportXhsDeckImpl ?? null,
   }
   const isJson = hasJsonFlag(argv)
   const secrets = []
