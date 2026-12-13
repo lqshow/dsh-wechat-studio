@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { publicSettings, readSettings, updateSettings } from '../src/settings.js'
+import { Store } from '../src/store.js'
+import { xhsNewspicContent } from '../src/derive-shared.js'
+import { applyXhsDerivative, derivativesView, recordXhsNewspicPush, selectXhsRun, updateDerivative, xhsRunsView } from '../src/derive.js'
 import { contentImageUrls, friendlyWechatError, latestCover, placeholderPng, pushWechatDraft, rewriteContentImages, verifyCredentials } from '../src/wechat.js'
 import { computeWechatCrop1x1, coverSquareFocusLabel, coverSquareObjectPosition, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
 
@@ -438,5 +441,135 @@ test('computeWechatCrop1x1 按焦点精确算出 1:1 归一化坐标，pushWecha
   for (const crop of sentCrops) {
     const [x1, y1, x2, y2] = crop.split('_').map(Number)
     assert.ok(Math.abs((x2 - x1) * 900 - (y2 - y1) * 383) < 0.01, `比例应严格 1:1：${crop}`)
+  }
+})
+
+test('xhsNewspicContent 组装小绿书纯文本正文与 #话题 标签，空内容回退标题', () => {
+  assert.equal(
+    xhsNewspicContent({
+      title: '不该重复进正文的标题',
+      body: '  第一段核心观点。\n第二段补充细节。  ',
+      tags: ['AI写作', '#公众号运营', '  ', '小红书排版'],
+    }),
+    '第一段核心观点。\n第二段补充细节。\n\n#AI写作 #公众号运营 #小红书排版',
+  )
+  assert.equal(
+    xhsNewspicContent({ body: '只有正文没有标签', tags: [] }),
+    '只有正文没有标签',
+  )
+  assert.equal(
+    xhsNewspicContent({ body: '   ', tags: ['AI工具', '效率'], fallbackTitle: '兜底标题' }),
+    '#AI工具 #效率',
+  )
+  assert.equal(
+    xhsNewspicContent({ body: '   ', tags: [], fallbackTitle: '  兜底标题  ' }),
+    '兜底标题',
+  )
+})
+
+test('recordXhsNewspicPush 按 runId 记录小绿书回执，且编辑保存与切换版本后不丢失', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ws-newspic-meta-'))
+  try {
+    const store = new Store(dir)
+    const articleId = 'art_newspic_1'
+    await store.update(state => {
+      state.articles.push({
+        id: articleId,
+        title: '母稿标题',
+        summary: '',
+        blocks: [
+          { id: 'b1', kind: 'para', text: '这是一段充足的母稿测试正文，用来校验小红书多套版本回执持久化与指定版本编辑。' },
+        ],
+        history: [],
+        chat: [],
+      })
+      state.currentId = articleId
+    })
+
+    const makeDeck = (title, bodyText) => ({
+      deckStyle: 'editorial',
+      title,
+      body: bodyText,
+      tags: ['AI写作', '公众号', '小绿书'],
+      cards: [
+        { kind: 'cover', heading: '封面主标题', lines: ['副标题说明'] },
+        { kind: 'list', heading: '要点一', lines: ['第一条 | 说明文字', '第二条 | 说明文字'] },
+        { kind: 'steps', heading: '三步落地', lines: ['第一步 | 准备素材', '第二步 | 一键光栅化', '第三步 | 直推草稿箱'] },
+        { kind: 'quote', heading: '核心金句', lines: ['一套卡片资产，双份公域流量。'] },
+        { kind: 'end', heading: '收藏备用', lines: ['下篇写完直接推'] },
+      ],
+    })
+
+    const run1 = await applyXhsDerivative(store, {
+      id: articleId,
+      payload: makeDeck('第一套标题', '这是第一套小红书正文，字数超过一百字下限。'.repeat(6)),
+    })
+    const run2 = await applyXhsDerivative(store, {
+      id: articleId,
+      payload: makeDeck('第二套标题', '这是第二套小红书正文，字数超过一百字下限。'.repeat(6)),
+    })
+    assert.notEqual(run1.id, run2.id)
+
+    // 先给非当前活动版本 run1 记录推送回执
+    await recordXhsNewspicPush(store, {
+      id: articleId,
+      runId: run1.id,
+      mediaId: 'MEDIA_RUN_1',
+      appId: 'wx_app_1',
+      pushedAt: '2026-12-13T10:00:00.000Z',
+    })
+    // 再给当前活动版本 run2 记录不同的推送回执
+    await recordXhsNewspicPush(store, {
+      id: articleId,
+      runId: run2.id,
+      mediaId: 'MEDIA_RUN_2',
+      appId: 'wx_app_1',
+      pushedAt: '2026-12-13T10:05:00.000Z',
+    })
+
+    // 按指定 runId 更新非当前版本 run1 的文案，不应覆盖活动版本为 run1，且保留 run1 的 wechatNewspic
+    await updateDerivative(store, {
+      id: articleId,
+      platform: 'xhs',
+      runId: run1.id,
+      payload: makeDeck('第一套改后标题', '这是第一套修改后的小红书正文，字数同样充足。'.repeat(6)),
+    })
+
+    // 更新当前活动版本 run2 的文案，也应保留 run2 的 wechatNewspic
+    await updateDerivative(store, {
+      id: articleId,
+      platform: 'xhs',
+      runId: run2.id,
+      payload: makeDeck('第二套改后标题', '这是第二套修改后的小红书正文，字数同样充足。'.repeat(6)),
+    })
+
+    const afterEdit = (await store.read()).articles[0]
+    const runs = xhsRunsView(afterEdit)
+    const r1 = runs.find(r => r.id === run1.id)
+    const r2 = runs.find(r => r.id === run2.id)
+    assert.equal(r1.payload.title, '第一套改后标题')
+    assert.deepEqual(r1.wechatNewspic, {
+      mediaId: 'MEDIA_RUN_1',
+      appId: 'wx_app_1',
+      pushedAt: '2026-12-13T10:00:00.000Z',
+    })
+    assert.equal(r2.active, true)
+    assert.equal(r2.payload.title, '第二套改后标题')
+    assert.deepEqual(r2.wechatNewspic, {
+      mediaId: 'MEDIA_RUN_2',
+      appId: 'wx_app_1',
+      pushedAt: '2026-12-13T10:05:00.000Z',
+    })
+    const activeView = derivativesView(afterEdit).find(d => d.platform === 'xhs')
+    assert.deepEqual(activeView.wechatNewspic, r2.wechatNewspic)
+
+    // 切换活动版本回 run1 后，活动版本回执同步变成 MEDIA_RUN_1
+    await selectXhsRun(store, { id: articleId, runId: run1.id })
+    const afterSwitch = (await store.read()).articles[0]
+    const switchedActive = derivativesView(afterSwitch).find(d => d.platform === 'xhs')
+    assert.equal(switchedActive.id, run1.id)
+    assert.equal(switchedActive.wechatNewspic.mediaId, 'MEDIA_RUN_1')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })

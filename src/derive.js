@@ -1107,6 +1107,21 @@ function clampOverlongXhsTitle(parsed) {
   }
 }
 
+function normalizeWechatNewspicMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const mediaId = typeof raw.mediaId === 'string' ? raw.mediaId.trim() : ''
+  if (!mediaId) return null
+  const appId = typeof raw.appId === 'string' ? raw.appId.trim() : ''
+  const pushedAt = typeof raw.pushedAt === 'string' && raw.pushedAt.trim()
+    ? raw.pushedAt.trim()
+    : null
+  return {
+    mediaId,
+    ...(appId ? { appId } : {}),
+    ...(pushedAt ? { pushedAt } : {}),
+  }
+}
+
 function buildXhsRunRecord({
   id,
   sourceHash,
@@ -1117,11 +1132,13 @@ function buildXhsRunRecord({
   referenceImageCount = 0,
   styleId = '',
   styleLabel = '',
+  wechatNewspic = null,
 }) {
   const inferred = resolveXhsRunStyleMeta({
     designPrompt: payload?.designPrompt || '',
     artDirection: payload?.artDirection || null,
   })
+  const cleanNewspic = normalizeWechatNewspicMeta(wechatNewspic)
   return {
     id,
     platform: 'xhs',
@@ -1132,6 +1149,7 @@ function buildXhsRunRecord({
     styleId: styleId || inferred.styleId,
     styleLabel: styleLabel || inferred.styleLabel,
     referenceImageCount: Number.isInteger(referenceImageCount) && referenceImageCount > 0 ? referenceImageCount : 0,
+    ...(cleanNewspic ? { wechatNewspic: cleanNewspic } : {}),
     payload,
     warnings: Array.isArray(warnings) ? warnings : [],
   }
@@ -1168,6 +1186,7 @@ export function ensureXhsRuns(article) {
         active.styleId = matched.styleId
         active.styleLabel = matched.styleLabel
         if (!Number.isInteger(active.referenceImageCount)) active.referenceImageCount = matched.referenceImageCount
+        if (matched.wechatNewspic && !active.wechatNewspic) active.wechatNewspic = structuredClone(matched.wechatNewspic)
       }
     }
   } else {
@@ -1213,6 +1232,7 @@ export function syncActiveXhsRun(article) {
     styleId: active.styleId || prev?.styleId || '',
     styleLabel: active.styleLabel || prev?.styleLabel || '',
     referenceImageCount: active.referenceImageCount ?? prev?.referenceImageCount ?? 0,
+    wechatNewspic: active.wechatNewspic ?? prev?.wechatNewspic ?? null,
   })
   const idx = runs.findIndex(r => r.id === targetId)
   if (idx >= 0) runs[idx] = synced
@@ -2151,17 +2171,22 @@ export async function deleteXhsRun(store, { id, runId } = {}) {
   })
 }
 
-export async function updateDerivative(store, { id, platform, payload, root } = {}) {
+export async function updateDerivative(store, { id, platform, payload, runId = '', root } = {}) {
   if (!DERIVE_PLATFORMS.includes(platform)) {
     throw fail(`不支持的派生平台：${platform}（可选：${DERIVE_PLATFORMS.join('、')}）。`, 400)
   }
   const dataDir = root ?? store.root
   const settings = dataDir ? await readSettings(dataDir) : { fixedLines: [] }
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
 
   return store.update(state => {
     const article = findArticle(state, id)
     const existing = article.derivatives?.[platform]
-    if (!existing) throw fail('尚未生成该平台的派生稿。', 404)
+    const runs = platform === 'xhs' ? ensureXhsRuns(article) : []
+    const targetXhsRun = platform === 'xhs' && cleanRunId
+      ? runs.find(run => run.id === cleanRunId) ?? null
+      : null
+    if (!existing && !targetXhsRun) throw fail('尚未生成该平台的派生稿。', 404)
 
     const { blocks } = portableBlocks(article, { target: 'blog', fixedLines: settings.fixedLines })
     const blockIds = blocks.map(block => block.id)
@@ -2172,9 +2197,19 @@ export async function updateDerivative(store, { id, platform, payload, root } = 
       : normalizeXhs(payload, { blockIds, sourceText, status: 400, strictCardLength: false })
 
     const { payload: cleanPayload, warnings } = splitPayloadAndWarnings(normalized)
+    const editedAt = new Date().toISOString()
+
+    if (platform === 'xhs' && targetXhsRun && existing?.id !== targetXhsRun.id) {
+      targetXhsRun.payload = cleanPayload
+      targetXhsRun.warnings = warnings
+      targetXhsRun.editedAt = editedAt
+      touch(article)
+      return structuredClone(targetXhsRun)
+    }
+
     existing.payload = cleanPayload
     existing.warnings = warnings
-    existing.editedAt = new Date().toISOString()
+    existing.editedAt = editedAt
     if (platform === 'xhs') {
       const synced = syncActiveXhsRun(article)
       touch(article)
@@ -2182,6 +2217,35 @@ export async function updateDerivative(store, { id, platform, payload, root } = 
     }
     touch(article)
     return existing
+  })
+}
+
+export async function recordXhsNewspicPush(store, {
+  id,
+  runId = '',
+  mediaId,
+  appId = '',
+  pushedAt = new Date().toISOString(),
+} = {}) {
+  const meta = normalizeWechatNewspicMeta({ mediaId, appId, pushedAt })
+  if (!meta) throw fail('无效的公众号小绿书草稿 mediaId。', 400)
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
+  return store.update(state => {
+    const article = findArticle(state, id)
+    const runs = ensureXhsRuns(article)
+    const active = article.derivatives?.xhs ?? null
+    const targetRun = (cleanRunId ? runs.find(r => r.id === cleanRunId) : null)
+      || (active?.id ? runs.find(r => r.id === active.id) : null)
+      || runs.at(-1)
+      || null
+    if (targetRun) {
+      targetRun.wechatNewspic = structuredClone(meta)
+    }
+    if (active && (!targetRun || active.id === targetRun.id || (!cleanRunId && !active.id))) {
+      active.wechatNewspic = structuredClone(meta)
+    }
+    touch(article)
+    return structuredClone(meta)
   })
 }
 
@@ -2242,6 +2306,7 @@ export function derivativesView(article) {
           ...(matched && !item.id ? { id: matched.id } : {}),
           ...(matched && !item.styleId ? { styleId: matched.styleId } : {}),
           ...(matched && !item.styleLabel ? { styleLabel: matched.styleLabel } : {}),
+          ...(matched?.wechatNewspic && !item.wechatNewspic ? { wechatNewspic: matched.wechatNewspic } : {}),
           stale: item.sourceHash !== currentHash,
         }
       }

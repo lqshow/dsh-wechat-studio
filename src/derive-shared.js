@@ -1510,3 +1510,16 @@ export function xhsClipboardText({ title = '', body = '', tags = [] } = {}) {
     : ''
   return [String(title).trim(), String(body).trim(), tagLine].filter(Boolean).join('\n\n')
 }
+
+export function xhsNewspicContent({ body = '', tags = [], fallbackTitle = '' } = {}) {
+  const tagLine = Array.isArray(tags) && tags.length
+    ? tags
+      .map(tag => String(tag ?? '').trim())
+      .filter(Boolean)
+      .map(tag => (tag.startsWith('#') ? tag : `#${tag}`))
+      .join(' ')
+    : ''
+  const joined = [String(body ?? '').trim(), tagLine].filter(Boolean).join('\n\n')
+  if (joined) return joined
+  return String(fallbackTitle ?? '').trim()
+}
