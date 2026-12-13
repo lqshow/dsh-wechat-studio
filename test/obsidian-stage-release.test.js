@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { stageObsidianRelease } from '../scripts/stage-obsidian-release.mjs'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+
+test('stageObsidianRelease 产出精简自包含仓库，可独立构建出逐字节一致的 main.js', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'ws-obs-stage-'))
+  try {
+    const stagedDir = join(work, 'repo')
+    const assetsDir = join(work, 'assets')
+    const prevVersionsPath = join(work, 'prev-versions.json')
+    writeFileSync(prevVersionsPath, JSON.stringify({ '0.4.13': '1.11.4' }, null, 2))
+
+    const res = await stageObsidianRelease({
+      rootDir: ROOT,
+      outDir: stagedDir,
+      assetsDir,
+      version: 'v0.4.15',
+      existingVersionsPath: prevVersionsPath,
+    })
+
+    assert.equal(res.version, '0.4.15')
+    for (const file of ['manifest.json', 'versions.json', 'styles.css', 'README.md', 'README.zh-CN.md', 'icon.svg', 'LICENSE', 'package.json', '.gitignore', 'scripts/build.mjs']) {
+      assert.ok(existsSync(join(stagedDir, file)), `missing staged file: ${file}`)
+    }
+    for (const asset of ['main.js', 'manifest.json', 'styles.css']) {
+      assert.ok(existsSync(join(assetsDir, asset)), `missing release asset: ${asset}`)
+    }
+
+    // manifest.json 与 versions.json 严格符合 Obsidian 审核要求（无 v 前缀、合并历史版本）
+    const manifest = JSON.parse(readFileSync(join(stagedDir, 'manifest.json'), 'utf8'))
+    const versions = JSON.parse(readFileSync(join(stagedDir, 'versions.json'), 'utf8'))
+    assert.equal(manifest.version, '0.4.15')
+    assert.equal(manifest.id, 'wechat-studio')
+    assert.equal(manifest.isDesktopOnly, true)
+    assert.deepEqual(versions, { '0.4.13': '1.11.4', '0.4.15': manifest.minAppVersion })
+
+    // 精简快照不包含无关的 monorepo 目录
+    for (const excluded of ['chrome', 'antigravity', 'bin', 'docs']) {
+      assert.equal(existsSync(join(stagedDir, excluded)), false, `should not copy ${excluded}/`)
+    }
+
+    // 源码安全红线：obsidian/*.js 不含任何 innerHTML 赋值
+    for (const rel of res.sourceFiles.filter(f => f.startsWith('obsidian/') && f.endsWith('.js'))) {
+      const code = readFileSync(join(stagedDir, rel), 'utf8')
+      assert.doesNotMatch(code, /\.\s*innerHTML\s*=/, `innerHTML assignment found in ${rel}`)
+    }
+
+    // 独立复现构建：挂载 node_modules 后直接跑 staged 仓库自带的 scripts/build.mjs
+    symlinkSync(join(ROOT, 'node_modules'), join(stagedDir, 'node_modules'))
+    const buildRes = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: stagedDir, encoding: 'utf8' })
+    assert.equal(buildRes.status, 0, buildRes.stderr)
+    assert.equal(buildRes.stderr.trim(), '', buildRes.stderr)
+
+    const reproducedMain = readFileSync(join(stagedDir, 'main.js'))
+    const assetMain = readFileSync(join(assetsDir, 'main.js'))
+    assert.equal(Buffer.compare(reproducedMain, assetMain), 0, 'reproduced main.js must match release asset byte-for-byte')
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+})

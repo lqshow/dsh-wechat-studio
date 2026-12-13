@@ -3,10 +3,25 @@
 import { STYLE_NAMES, STYLES, THEME_NAMES, THEMES, themeColors } from '../src/layout.js'
 import { normalizeHex } from '../src/custom-theme.js'
 import { DARK_STYLES, SERIF_STYLES, STYLE_BADGE, STYLE_DESC } from './style-meta.js'
+import { createSvg } from './svg.js'
 
-const CHEVRON_SVG = '<svg class="ws-pv-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>'
-const CHECK_SVG = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.3 5 8.8 9.6 3.5"/></svg>'
-const RESET_SVG = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5A4.6 4.6 0 1 1 3.8 10"/><path d="M2.4 2.8v3h3"/></svg>'
+const chevronSvg = doc => createSvg(doc, {
+  class: 'ws-pv-chev', viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [['path', { d: 'M3 4.5 6 7.5 9 4.5' }]])
+
+const checkSvg = doc => createSvg(doc, {
+  viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [['path', { d: 'M2.5 6.3 5 8.8 9.6 3.5' }]])
+
+const resetSvg = doc => createSvg(doc, {
+  viewBox: '0 0 14 14', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.45, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [
+  ['path', { d: 'M3 5.5A4.6 4.6 0 1 1 3.8 10' }],
+  ['path', { d: 'M2.4 2.8v3h3' }],
+])
 
 function make(doc, tag, cls = '', attrs = null) {
   const node = doc.createElement(tag)
@@ -96,7 +111,7 @@ export function createToolbarPickers({
   const styleValEl = make(doc, 'span', 'ws-pv-seg-val')
   styleBtn.append(styleMiniChip, styleValEl)
   const styleChevWrap = make(doc, 'span', 'ws-pv-chev-wrap')
-  styleChevWrap.innerHTML = CHEVRON_SVG
+  styleChevWrap.appendChild(chevronSvg(doc))
   styleBtn.appendChild(styleChevWrap)
 
   const seam = make(doc, 'span', 'ws-pv-seam', { 'aria-hidden': 'true' })
@@ -110,7 +125,7 @@ export function createToolbarPickers({
   const themeWellEl = make(doc, 'span', 'ws-pv-ink-well', { 'aria-hidden': 'true' })
   const themeValEl = make(doc, 'span', 'ws-pv-seg-val')
   const themeChevWrap = make(doc, 'span', 'ws-pv-chev-wrap')
-  themeChevWrap.innerHTML = CHEVRON_SVG
+  themeChevWrap.appendChild(chevronSvg(doc))
   themeBtn.append(themeWellEl, themeValEl, themeChevWrap)
 
   capsule.append(styleBtn, seam, themeBtn)
@@ -119,7 +134,9 @@ export function createToolbarPickers({
     type: 'button',
     title: '当前笔记已单独指定版式，点击恢复跟随全局默认设置',
   })
-  resetBtn.innerHTML = `${RESET_SVG}<span>恢复默认</span>`
+  const resetText = make(doc, 'span')
+  resetText.textContent = '恢复默认'
+  resetBtn.append(resetSvg(doc), resetText)
   resetBtn.hidden = true
 
   controlsEl.append(capsule, resetBtn)
@@ -171,7 +188,7 @@ export function createToolbarPickers({
     const name = make(doc, 'span', 'ws-pv-card-name')
     name.textContent = STYLE_NAMES[id]
     const check = make(doc, 'span', 'ws-pv-card-check', { 'aria-hidden': 'true' })
-    check.innerHTML = CHECK_SVG
+    check.appendChild(checkSvg(doc))
     foot.append(name, check)
     card.append(thumb, foot)
 

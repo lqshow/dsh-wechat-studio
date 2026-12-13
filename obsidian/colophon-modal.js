@@ -5,10 +5,25 @@ import { composeSlip, drawSlip } from '../client/colophon-canvas.js'
 import { formatColophonPlainText, PAPER_STOCKS, SLIP_LAYOUTS } from '../client/colophon-model.js'
 import { isCraftSoundEnabled, playStampThud, primeCraftAudio, setCraftSoundEnabled } from '../client/sound-craft.js'
 import { writePlainText, writePngClipboard } from './clipboard.js'
+import { createSvg, setChildren } from './svg.js'
 
-const REPLAY_SVG = '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v5h5M3.5 8a7 7 0 1 1 1 6"/></svg>'
-const CLOSE_SVG = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m3 3 10 10M13 3 3 13"/></svg>'
-const SOUND_SVG = on => `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7h3l5-4v14l-5-4H2z"/><path d="${on ? 'M13 7q3 3 0 6M16 4q5 6 0 12' : 'M13 8l5 5m0-5-5 5'}"/></svg>`
+const replaySvg = doc => createSvg(doc, {
+  'aria-hidden': 'true', width: 15, height: 15, viewBox: '0 0 20 20',
+  fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+}, [['path', { d: 'M3 4v5h5M3.5 8a7 7 0 1 1 1 6' }]])
+
+const closeSvg = doc => createSvg(doc, {
+  'aria-hidden': 'true', width: 14, height: 14, viewBox: '0 0 16 16',
+  stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round',
+}, [['path', { d: 'm3 3 10 10M13 3 3 13' }]])
+
+const soundSvg = (doc, on) => createSvg(doc, {
+  'aria-hidden': 'true', width: 16, height: 16, viewBox: '0 0 20 20',
+  fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+}, [
+  ['path', { d: 'M2 7h3l5-4v14l-5-4H2z' }],
+  ['path', { d: on ? 'M13 7q3 3 0 6M16 4q5 6 0 12' : 'M13 8l5 5m0-5-5 5' }],
+])
 
 let activeClose = null
 
@@ -130,7 +145,9 @@ export function openColophonModal(payload) {
   }
 
   const replayBtn = make(doc, 'button', 'ws-colophon-pill', { type: 'button' })
-  replayBtn.innerHTML = `${REPLAY_SVG}<span>重演落印</span>`
+  const replayLabel = make(doc, 'span')
+  replayLabel.textContent = '重演落印'
+  replayBtn.append(replaySvg(doc), replayLabel)
   replayBtn.addEventListener('click', () => {
     primeCraftAudio()
     redraw(true)
@@ -142,14 +159,14 @@ export function openColophonModal(payload) {
     'aria-pressed': String(soundOn),
     title: soundOn ? '关闭落印声' : '开启落印声',
   })
-  soundBtn.innerHTML = SOUND_SVG(soundOn)
+  setChildren(soundBtn, soundSvg(doc, soundOn))
   soundBtn.addEventListener('click', () => {
     soundOn = !soundOn
     setCraftSoundEnabled(soundOn)
     soundBtn.classList.toggle('is-on', soundOn)
     soundBtn.setAttribute('aria-pressed', String(soundOn))
     soundBtn.title = soundOn ? '关闭落印声' : '开启落印声'
-    soundBtn.innerHTML = SOUND_SVG(soundOn)
+    setChildren(soundBtn, soundSvg(doc, soundOn))
     if (soundOn) {
       primeCraftAudio()
       playStampThud()
@@ -167,7 +184,7 @@ export function openColophonModal(payload) {
     'aria-label': '收起',
     title: '收起 (Esc)',
   })
-  closeBtn.innerHTML = CLOSE_SVG
+  closeBtn.appendChild(closeSvg(doc))
 
   const sep = () => make(doc, 'span', 'ws-colophon-sep', { 'aria-hidden': 'true' })
   bar.append(stockGroup, sep(), layoutGroup, sep(), replayBtn, soundBtn, sep(), copyBtn, exportBtn, closeBtn)

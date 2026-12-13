@@ -11,13 +11,34 @@ import { copyToWechat, openSettings, pushToDraft, transferFeishuInNote } from '.
 import { writePlainText } from './clipboard.js'
 import { closeColophonModal, openColophonModal } from './colophon-modal.js'
 import { createDraftPushLedger } from './draft-push-ledger.js'
+import { createSvg } from './svg.js'
 import { createToolbarPickers } from './toolbar-pickers.js'
 
 export const VIEW_TYPE = 'wechat-studio-preview'
 
-const COPY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5V3.8A1.8 1.8 0 0 0 8.7 2H3.8A1.8 1.8 0 0 0 2 3.8v4.9a1.8 1.8 0 0 0 1.8 1.8h1.7"/></svg>'
-const SEND_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2L7.2 8.8"/><path d="M14 2l-4.2 12-2.6-5.2L2 6.2 14 2Z"/></svg>'
-const GEAR_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M13.2 9.6a1.1 1.1 0 0 0 .22 1.2l.04.04a1.3 1.3 0 1 1-1.84 1.84l-.04-.04a1.1 1.1 0 0 0-1.2-.22 1.1 1.1 0 0 0-.66 1v.12a1.3 1.3 0 1 1-2.6 0v-.06a1.1 1.1 0 0 0-.72-1 1.1 1.1 0 0 0-1.2.22l-.04.04a1.3 1.3 0 1 1-1.84-1.84l.04-.04a1.1 1.1 0 0 0 .22-1.2 1.1 1.1 0 0 0-1-.66h-.12a1.3 1.3 0 1 1 0-2.6h.06a1.1 1.1 0 0 0 1-.72 1.1 1.1 0 0 0-.22-1.2l-.04-.04a1.3 1.3 0 1 1 1.84-1.84l.04.04a1.1 1.1 0 0 0 1.2.22h.05a1.1 1.1 0 0 0 .66-1v-.12a1.3 1.3 0 1 1 2.6 0v.06a1.1 1.1 0 0 0 .66 1 1.1 1.1 0 0 0 1.2-.22l.04-.04a1.3 1.3 0 1 1 1.84 1.84l-.04.04a1.1 1.1 0 0 0-.22 1.2v.05a1.1 1.1 0 0 0 1 .66h.12a1.3 1.3 0 1 1 0 2.6h-.06a1.1 1.1 0 0 0-1 .66Z"/></svg>'
+const copySvg = doc => createSvg(doc, {
+  viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [
+  ['rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.8 }],
+  ['path', { d: 'M10.5 5.5V3.8A1.8 1.8 0 0 0 8.7 2H3.8A1.8 1.8 0 0 0 2 3.8v4.9a1.8 1.8 0 0 0 1.8 1.8h1.7' }],
+])
+
+const sendSvg = doc => createSvg(doc, {
+  viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [
+  ['path', { d: 'M14 2L7.2 8.8' }],
+  ['path', { d: 'M14 2l-4.2 12-2.6-5.2L2 6.2 14 2Z' }],
+])
+
+const gearSvg = doc => createSvg(doc, {
+  viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.45, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [
+  ['circle', { cx: 8, cy: 8, r: 2.2 }],
+  ['path', { d: 'M13.2 9.6a1.1 1.1 0 0 0 .22 1.2l.04.04a1.3 1.3 0 1 1-1.84 1.84l-.04-.04a1.1 1.1 0 0 0-1.2-.22 1.1 1.1 0 0 0-.66 1v.12a1.3 1.3 0 1 1-2.6 0v-.06a1.1 1.1 0 0 0-.72-1 1.1 1.1 0 0 0-1.2.22l-.04.04a1.3 1.3 0 1 1-1.84-1.84l.04-.04a1.1 1.1 0 0 0 .22-1.2 1.1 1.1 0 0 0-1-.66h-.12a1.3 1.3 0 1 1 0-2.6h.06a1.1 1.1 0 0 0 1-.72 1.1 1.1 0 0 0-.22-1.2l-.04-.04a1.3 1.3 0 1 1 1.84-1.84l.04.04a1.1 1.1 0 0 0 1.2.22h.05a1.1 1.1 0 0 0 .66-1v-.12a1.3 1.3 0 1 1 2.6 0v.06a1.1 1.1 0 0 0 .66 1 1.1 1.1 0 0 0 1.2-.22l.04-.04a1.3 1.3 0 1 1 1.84 1.84l-.04.04a1.1 1.1 0 0 0-.22 1.2v.05a1.1 1.1 0 0 0 1 .66h.12a1.3 1.3 0 1 1 0 2.6h-.06a1.1 1.1 0 0 0-1 .66Z' }],
+])
 
 export class PreviewView extends ItemView {
   constructor(leaf, plugin) {
@@ -57,7 +78,7 @@ export class PreviewView extends ItemView {
       cls: 'ws-pv-icon-btn',
       attr: { type: 'button', title: '打开公众号成稿台设置', 'aria-label': '打开公众号成稿台设置' },
     })
-    this.settingsButton.innerHTML = GEAR_SVG
+    this.settingsButton.appendChild(gearSvg(root.ownerDocument))
     this.settingsButton.addEventListener('click', () => {
       this.pickers?.close(false)
       openSettings(this.plugin)
@@ -86,10 +107,11 @@ export class PreviewView extends ItemView {
     this.statusEl = dock.createDiv({ cls: 'wechat-studio-status' })
     const actions = dock.createDiv({ cls: 'wechat-studio-actions' })
     this.pushButton = actions.createEl('button', { cls: 'ws-pv-btn ws-pv-btn-sec', attr: { type: 'button' } })
-    this.pushButton.innerHTML = `${SEND_SVG}<span class="ws-pv-push-label">推送草稿箱</span>`
-    this.pushLabelEl = this.pushButton.querySelector('.ws-pv-push-label')
+    this.pushButton.appendChild(sendSvg(root.ownerDocument))
+    this.pushLabelEl = this.pushButton.createSpan({ cls: 'ws-pv-push-label', text: '推送草稿箱' })
     this.copyButton = actions.createEl('button', { cls: 'ws-pv-btn ws-pv-btn-pri', attr: { type: 'button' } })
-    this.copyButton.innerHTML = `${COPY_SVG}<span>复制到公众号</span>`
+    this.copyButton.appendChild(copySvg(root.ownerDocument))
+    this.copyButton.createSpan({ text: '复制到公众号' })
     this.copyButton.addEventListener('click', () => this.run(copyToWechat))
     this.pushButton.addEventListener('click', () => this.startDraftPush())
 

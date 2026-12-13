@@ -7,15 +7,25 @@ import {
   resolveDraftPushView,
 } from '../client/draft-push-model.js'
 import { isLocalPlaceholderUrl } from './draft-push-tracker.js'
+import { createSvg, setChildren } from './svg.js'
 
-const CHECK_SVG = size =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 5.3L4.1 7.4L8.2 2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+const checkSvg = (doc, size) => createSvg(doc, {
+  width: size, height: size, viewBox: '0 0 10 10', fill: 'none', 'aria-hidden': 'true',
+}, [['path', { d: 'M2 5.3L4.1 7.4L8.2 2.8', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }]])
 
-const CROSS_SVG = size =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.6 2.6L7.4 7.4M7.4 2.6L2.6 7.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`
+const crossSvg = (doc, size) => createSvg(doc, {
+  width: size, height: size, viewBox: '0 0 10 10', fill: 'none', 'aria-hidden': 'true',
+}, [['path', { d: 'M2.6 2.6L7.4 7.4M7.4 2.6L2.6 7.4', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round' }]])
 
-const CHEVRON_SVG = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>'
-const COLOPHON_SVG = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h12V18l-3-2-3 2-3-2-3 2zM7 7h6M7 10.5h4"/></svg>'
+const chevronSvg = doc => createSvg(doc, {
+  width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [['path', { d: 'm2.5 4.5 3.5 3.5 3.5-3.5' }]])
+
+const colophonSvg = doc => createSvg(doc, {
+  width: 15, height: 15, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.5, 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [['path', { d: 'M4 2.5h12V18l-3-2-3 2-3-2-3 2zM7 7h6M7 10.5h4' }]])
 
 const ACTIVE_IMAGE_STATUSES = new Set(['fetching', 'compressing', 'uploading', 'retrying'])
 
@@ -124,7 +134,7 @@ export function createDraftPushLedger(mountEl, {
       'aria-label': '收起送印单',
       title: '收起',
     })
-    closeBtn.innerHTML = CROSS_SVG(12)
+    closeBtn.appendChild(crossSvg(doc, 12))
     closeBtn.addEventListener('click', () => {
       if (currentView && !currentView.isRunning && onDismiss) {
         onDismiss(currentView.job)
@@ -153,7 +163,9 @@ export function createDraftPushLedger(mountEl, {
 
     const footEl = el(doc, 'div', 'ws-dp-foot')
     const colophonBtn = el(doc, 'button', 'ws-dp-colophon-btn', { type: 'button' })
-    colophonBtn.innerHTML = `${COLOPHON_SVG}<span>查看校样单</span>`
+    const colophonLabel = el(doc, 'span')
+    colophonLabel.textContent = '查看校样单'
+    colophonBtn.append(colophonSvg(doc), colophonLabel)
     colophonBtn.addEventListener('click', () => {
       if (currentJob?.colophon && onOpenColophon) onOpenColophon(currentJob)
     })
@@ -228,11 +240,11 @@ export function createDraftPushLedger(mountEl, {
       slot.appendChild(el(doc, 'span', 'ws-dp-beacon'))
     } else if (status === 'succeeded') {
       const seal = el(doc, 'span', 'ws-dp-seal is-ok')
-      seal.innerHTML = CHECK_SVG(13)
+      seal.appendChild(checkSvg(doc, 13))
       slot.appendChild(seal)
     } else {
       const seal = el(doc, 'span', 'ws-dp-seal is-bad')
-      seal.innerHTML = CROSS_SVG(8)
+      seal.appendChild(crossSvg(doc, 8))
       slot.appendChild(seal)
     }
   }
@@ -266,10 +278,14 @@ export function createDraftPushLedger(mountEl, {
       if (item.lastState !== step.state) {
         item.lastState = step.state
         item.li.className = `ws-dp-step is-${step.state}`
-        if (step.state === 'done') item.node.innerHTML = CHECK_SVG(9)
-        else if (step.state === 'failed') item.node.innerHTML = CROSS_SVG(8)
-        else if (step.state === 'active') item.node.innerHTML = '<i class="ws-dp-node-core"></i>'
-        else item.node.innerHTML = `<span class="ws-dp-node-num">${step.num}</span>`
+        if (step.state === 'done') setChildren(item.node, checkSvg(doc, 9))
+        else if (step.state === 'failed') setChildren(item.node, crossSvg(doc, 8))
+        else if (step.state === 'active') setChildren(item.node, el(doc, 'i', 'ws-dp-node-core'))
+        else {
+          const num = el(doc, 'span', 'ws-dp-node-num')
+          num.textContent = step.num
+          setChildren(item.node, num)
+        }
         if (item.connector) {
           item.connector.className = `ws-dp-connector${step.state === 'done' ? ' is-done' : ''}`
         }
@@ -517,7 +533,7 @@ export function createDraftPushLedger(mountEl, {
     setVisible(refs.toggleBtn, canToggle)
     if (canToggle) {
       refs.toggleBtn.setAttribute('aria-expanded', sheetExpanded ? 'true' : 'false')
-      refs.toggleBtn.innerHTML = `${sheetExpanded ? '收起图片' : '图片明细'}${CHEVRON_SVG}`
+      setChildren(refs.toggleBtn, doc.createTextNode(sheetExpanded ? '收起图片' : '图片明细'), chevronSvg(doc))
     }
 
     setVisible(refs.retryFailedBtn, showRetry)

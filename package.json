@@ -1,6 +1,6 @@
 {
   "name": "dsh-wechat-studio",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "description": "DeepSeek Harness 插件「公众号成稿台」：写稿、按段改稿、朱雀报告质检、公众号排版预览和一键复制。",
   "type": "module",
   "main": "src/host.js",
@@ -55,7 +55,8 @@
     "prepack": "npm run build",
     "check:package": "node scripts/check-package.mjs",
     "smoke:package": "node scripts/smoke-package.mjs",
-    "build:obsidian": "node scripts/build-obsidian.mjs"
+    "build:obsidian": "node scripts/build-obsidian.mjs",
+    "stage:obsidian": "node scripts/stage-obsidian-release.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4",

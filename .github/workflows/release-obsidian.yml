@@ -1,0 +1,164 @@
+name: Release Obsidian Plugin
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: 'Target Obsidian community plugin repository (owner/name)'
+        required: false
+        default: 'lqshow/wechat-studio-obsidian'
+        type: string
+      version:
+        description: 'Plugin version without leading v (defaults to package.json version)'
+        required: false
+        default: ''
+        type: string
+      create_release:
+        description: 'Create or update GitHub Release with main.js / manifest.json / styles.css'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-obsidian-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync-and-release:
+    name: Stage, verify & sync Obsidian plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET_REPO: ${{ inputs.target_repo || 'lqshow/wechat-studio-obsidian' }}
+      CREATE_RELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.create_release }}
+      OBSIDIAN_TOKEN: ${{ secrets.OBSIDIAN_RELEASE_TOKEN }}
+    steps:
+      - name: Check target repository token
+        id: guard
+        shell: bash
+        run: |
+          if [[ -z "$OBSIDIAN_TOKEN" ]]; then
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+              echo "::error::Secret OBSIDIAN_RELEASE_TOKEN is not set. Add a Fine-grained PAT with Contents: Read & Write on ${TARGET_REPO}."
+              exit 1
+            fi
+            echo "::notice::Skipping Obsidian plugin sync because secret OBSIDIAN_RELEASE_TOKEN is not configured yet."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies and run Obsidian tests
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          npm ci
+          node --test test/obsidian-*.test.js
+
+      - name: Resolve Obsidian plugin version
+        if: steps.guard.outputs.ready == 'true'
+        id: meta
+        shell: bash
+        run: |
+          input_ver="${{ inputs.version }}"
+          if [[ -n "$input_ver" ]]; then
+            ver="${input_ver#v}"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver=$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Clone target Obsidian plugin repository
+        if: steps.guard.outputs.ready == 'true'
+        shell: bash
+        run: |
+          git clone "https://x-access-token:${OBSIDIAN_TOKEN}@github.com/${TARGET_REPO}.git" target-repo
+          cd target-repo
+          if git rev-parse --verify origin/main >/dev/null 2>&1; then
+            git checkout -B main origin/main
+          else
+            git checkout -B main
+          fi
+
+      - name: Stage self-contained Obsidian repository snapshot
+        if: steps.guard.outputs.ready == 'true'
+        shell: bash
+        run: |
+          node scripts/stage-obsidian-release.mjs \
+            --out staged-repo \
+            --assets release-assets \
+            --version "${{ steps.meta.outputs.version }}" \
+            --existing-versions target-repo/versions.json \
+            --repo "${TARGET_REPO}"
+
+      - name: Verify independent reproducible build in staged repository
+        if: steps.guard.outputs.ready == 'true'
+        shell: bash
+        run: |
+          cd staged-repo
+          npm install --no-audit --no-fund
+          npm run build
+          cmp -s main.js ../release-assets/main.js
+          cmp -s styles.css ../release-assets/styles.css
+          rm -rf node_modules package-lock.json main.js
+
+      - name: Sync source snapshot to target repository
+        if: steps.guard.outputs.ready == 'true'
+        shell: bash
+        run: |
+          rsync -a --delete --exclude '.git' staged-repo/ target-repo/
+          cd target-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "release: sync Obsidian plugin ${{ steps.meta.outputs.version }} from dsh-wechat-studio@${{ steps.meta.outputs.source_sha }}"
+            git push -u origin main
+          else
+            echo "No repository file changes to commit."
+          fi
+
+      - name: Create or update GitHub Release on target repository
+        if: steps.guard.outputs.ready == 'true' && env.CREATE_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.OBSIDIAN_RELEASE_TOKEN }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
+        shell: bash
+        run: |
+          if gh release view "$RELEASE_VERSION" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_VERSION" \
+              release-assets/main.js \
+              release-assets/manifest.json \
+              release-assets/styles.css \
+              --repo "$TARGET_REPO" \
+              --clobber
+          else
+            min_app=$(node -p 'JSON.parse(require("node:fs").readFileSync("release-assets/manifest.json", "utf8")).minAppVersion')
+            printf 'Synced automatically from `lqshow/dsh-wechat-studio@%s`.\n\n- Full changelog & issue tracker: https://github.com/lqshow/dsh-wechat-studio/releases\n- Minimum Obsidian version: `%s`\n' "$SOURCE_SHA" "$min_app" > release-notes.md
+            args=(--repo "$TARGET_REPO" --target main --title "$RELEASE_VERSION" --notes-file release-notes.md)
+            [[ "$RELEASE_VERSION" != *-* ]] || args+=(--prerelease)
+            gh release create "$RELEASE_VERSION" \
+              release-assets/main.js \
+              release-assets/manifest.json \
+              release-assets/styles.css \
+              "${args[@]}"
+          fi

@@ -4,26 +4,43 @@ import { uploadLocalImage } from '../src/cloudinary.js'
 import { placeholderPng, verifyCredentials } from '../src/wechat.js'
 import { hasCloudinary, hasMp } from './settings.js'
 import { DARK_STYLES, SERIF_STYLES, STYLE_DESC } from './style-meta.js'
+import { createSvg, setChildren } from './svg.js'
 
-const BRAND_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true" class="ws-set-mark">
-  <defs>
-    <linearGradient id="ws-set-bg" x1="20" y1="16" x2="236" y2="244" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#272624"/><stop offset="1" stop-color="#111110"/>
-    </linearGradient>
-    <clipPath id="ws-set-nib">
-      <path d="M128 36C153 68 185 108 189 135C191 149 179 165 165 177H91C77 165 65 149 67 135C71 108 103 68 128 36Z"/>
-    </clipPath>
-  </defs>
-  <rect width="256" height="256" rx="58" fill="url(#ws-set-bg)"/>
-  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity=".12" stroke-width="2"/>
-  <path d="M128 36C153 68 185 108 189 135C191 149 179 165 165 177H91C77 165 65 149 67 135C71 108 103 68 128 36Z" fill="#FAF7F2"/>
-  <rect x="123" y="36" width="10" height="82" fill="#171716" clip-path="url(#ws-set-nib)"/>
-  <path d="M128 102C130.6 116.5 137.5 123.4 152 126C137.5 128.6 130.6 135.5 128 150C125.4 135.5 118.5 128.6 104 126C118.5 123.4 125.4 116.5 128 102Z" fill="#FF5A2C"/>
-  <rect x="86" y="193" width="84" height="22" rx="11" fill="#FF5A2C"/>
-</svg>`
+const brandSvg = doc => createSvg(doc, { viewBox: '0 0 256 256', 'aria-hidden': 'true', class: 'ws-set-mark' }, [
+  ['defs', {}, [
+    ['linearGradient', { id: 'ws-set-bg', x1: 20, y1: 16, x2: 236, y2: 244, gradientUnits: 'userSpaceOnUse' }, [
+      ['stop', { 'stop-color': '#272624' }],
+      ['stop', { offset: 1, 'stop-color': '#111110' }],
+    ]],
+    ['clipPath', { id: 'ws-set-nib' }, [
+      ['path', { d: 'M128 36C153 68 185 108 189 135C191 149 179 165 165 177H91C77 165 65 149 67 135C71 108 103 68 128 36Z' }],
+    ]],
+  ]],
+  ['rect', { width: 256, height: 256, rx: 58, fill: 'url(#ws-set-bg)' }],
+  ['rect', { x: 2, y: 2, width: 252, height: 252, rx: 56, fill: 'none', stroke: '#FFFFFF', 'stroke-opacity': '.12', 'stroke-width': 2 }],
+  ['path', { d: 'M128 36C153 68 185 108 189 135C191 149 179 165 165 177H91C77 165 65 149 67 135C71 108 103 68 128 36Z', fill: '#FAF7F2' }],
+  ['rect', { x: 123, y: 36, width: 10, height: 82, fill: '#171716', 'clip-path': 'url(#ws-set-nib)' }],
+  ['path', { d: 'M128 102C130.6 116.5 137.5 123.4 152 126C137.5 128.6 130.6 135.5 128 150C125.4 135.5 118.5 128.6 104 126C118.5 123.4 125.4 116.5 128 102Z', fill: '#FF5A2C' }],
+  ['rect', { x: 86, y: 193, width: 84, height: 22, rx: 11, fill: '#FF5A2C' }],
+])
 
-const EYE_SHOW_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 10s2.9-5 7.8-5 7.8 5 7.8 5-2.9 5-7.8 5-7.8-5-7.8-5Z"/><circle cx="10" cy="10" r="2.3"/></svg>'
-const EYE_HIDE_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l14 14"/><path d="M8.4 8.5a2.3 2.3 0 0 0 3.1 3.1"/><path d="M5.7 6C3.6 7.3 2.2 10 2.2 10s2.9 5 7.8 5c1.5 0 2.9-.4 4-.9"/><path d="M8.2 5.2c.6-.1 1.2-.2 1.8-.2 4.9 0 7.8 5 7.8 5a12.5 12.5 0 0 1-2.1 2.6"/></svg>'
+const eyeShowSvg = doc => createSvg(doc, {
+  viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [
+  ['path', { d: 'M2.2 10s2.9-5 7.8-5 7.8 5 7.8 5-2.9 5-7.8 5-7.8-5-7.8-5Z' }],
+  ['circle', { cx: 10, cy: 10, r: 2.3 }],
+])
+
+const eyeHideSvg = doc => createSvg(doc, {
+  viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
+  'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+}, [
+  ['path', { d: 'M3 3l14 14' }],
+  ['path', { d: 'M8.4 8.5a2.3 2.3 0 0 0 3.1 3.1' }],
+  ['path', { d: 'M5.7 6C3.6 7.3 2.2 10 2.2 10s2.9 5 7.8 5c1.5 0 2.9-.4 4-.9' }],
+  ['path', { d: 'M8.2 5.2c.6-.1 1.2-.2 1.8-.2 4.9 0 7.8 5 7.8 5a12.5 12.5 0 0 1-2.1 2.6' }],
+])
 
 function make(tag, cls, text) {
   const node = document.createElement(tag)
@@ -82,7 +99,7 @@ export class WechatStudioSettingTab extends PluginSettingTab {
     const masthead = el(root, 'header', 'ws-set-head')
     const brand = el(masthead, 'div', 'ws-set-brand')
     const markWrap = el(brand, 'div', 'ws-set-mark-wrap')
-    markWrap.innerHTML = BRAND_SVG
+    markWrap.appendChild(brandSvg(containerEl.ownerDocument))
     const brandText = el(brand, 'div', 'ws-set-brand-copy')
     const titleRow = el(brandText, 'div', 'ws-set-title-row')
     const h1 = el(titleRow, 'div', 'ws-set-h1', '公众号成稿台')
@@ -248,12 +265,12 @@ export class WechatStudioSettingTab extends PluginSettingTab {
         toggle.type = 'button'
         toggle.title = '显示或隐藏密钥'
         toggle.setAttribute('aria-label', `显示或隐藏 ${label}`)
-        toggle.innerHTML = EYE_SHOW_SVG
+        setChildren(toggle, eyeShowSvg(containerEl.ownerDocument))
         toggle.addEventListener('click', e => {
           e.preventDefault()
           const show = input.type === 'password'
           input.type = show ? 'text' : 'password'
-          toggle.innerHTML = show ? EYE_HIDE_SVG : EYE_SHOW_SVG
+          setChildren(toggle, show ? eyeHideSvg(containerEl.ownerDocument) : eyeShowSvg(containerEl.ownerDocument))
         })
       }
       return input
