@@ -1,6 +1,6 @@
 // 右侧预览面板：精简顶部排版工具栏、公众号排版预览 iframe、一体化底部状态与操作坞。
 import { debounce, FileView, ItemView, MarkdownView, TFile } from 'obsidian'
-import { renderLayout, STYLE_NAMES, STYLES, THEME_NAMES, THEMES, themeColors } from '../src/layout.js'
+import { renderLayout } from '../src/layout.js'
 import { applyLayoutPrefs, clearLayoutPrefs, hasLayoutOverride } from './meta.js'
 import { loadNote } from './note.js'
 import { errorState, panelState, prefsEditable, snapshotAction } from './panel-state.js'
@@ -10,6 +10,7 @@ import { hasCloudinary, hasMp } from './settings.js'
 import { copyToWechat, openSettings, pushToDraft, transferFeishuInNote } from './actions.js'
 import { writePlainText } from './clipboard.js'
 import { createDraftPushLedger } from './draft-push-ledger.js'
+import { createToolbarPickers } from './toolbar-pickers.js'
 
 export const VIEW_TYPE = 'wechat-studio-preview'
 
@@ -39,36 +40,25 @@ export class PreviewView extends ItemView {
     root.empty()
     root.addClass('wechat-studio-view')
 
-    // ── 顶部精简排版条 ──
+    // ── 顶部铅字调色台（联排胶囊 + 悬浮样张盒/墨色盘 + 设置按钮） ──
     const bar = root.createDiv({ cls: 'wechat-studio-bar' })
     const controls = bar.createDiv({ cls: 'ws-pv-controls' })
-    this.styleSelect = controls.createEl('select', { cls: 'ws-pv-select' })
-    for (const id of STYLES) this.styleSelect.createEl('option', { value: id, text: STYLE_NAMES[id] })
-
-    const themeWrap = controls.createDiv({ cls: 'ws-pv-theme-wrap' })
-    this.themeDot = themeWrap.createSpan({ cls: 'ws-pv-ink' })
-    this.themeSelect = themeWrap.createEl('select', { cls: 'ws-pv-select ws-pv-select-theme' })
-    for (const id of [...THEMES, 'custom']) this.themeSelect.createEl('option', { value: id, text: THEME_NAMES[id] })
-
-    this.colorInput = controls.createEl('input', { type: 'color', cls: 'ws-pv-color' })
-    this.resetButton = controls.createEl('button', {
-      text: '恢复默认',
-      cls: 'ws-pv-reset',
-      attr: { type: 'button', title: '当前笔记已单独指定版式，点击恢复跟随全局默认设置' },
+    this.pickers = createToolbarPickers({
+      rootEl: root,
+      controlsEl: controls,
+      onChange: prefs => void this.savePrefs(prefs),
+      onReset: () => void this.resetPrefs(),
     })
-    this.resetButton.toggle(false)
 
     this.settingsButton = bar.createEl('button', {
       cls: 'ws-pv-icon-btn',
       attr: { type: 'button', title: '打开公众号成稿台设置', 'aria-label': '打开公众号成稿台设置' },
     })
     this.settingsButton.innerHTML = GEAR_SVG
-    this.settingsButton.addEventListener('click', () => openSettings(this.plugin))
-
-    this.styleSelect.addEventListener('change', () => this.savePrefs())
-    this.themeSelect.addEventListener('change', () => this.savePrefs())
-    this.colorInput.addEventListener('change', () => this.savePrefs())
-    this.resetButton.addEventListener('click', () => this.resetPrefs())
+    this.settingsButton.addEventListener('click', () => {
+      this.pickers?.close(false)
+      openSettings(this.plugin)
+    })
 
     this.hintEl = root.createDiv({ cls: 'wechat-studio-hint' })
     this.frame = root.createEl('iframe', { cls: 'wechat-studio-frame', attr: { sandbox: 'allow-scripts', title: '公众号排版预览' } })
@@ -116,6 +106,8 @@ export class PreviewView extends ItemView {
   async onClose() {
     this.unsubDraftPush?.()
     this.unsubDraftPush = null
+    this.pickers?.destroy()
+    this.pickers = null
     this.ledger?.destroy()
   }
 
@@ -131,7 +123,10 @@ export class PreviewView extends ItemView {
   }
 
   setFile(file) {
-    if (file !== this.file) this.scrollTop = 0
+    if (file !== this.file) {
+      this.scrollTop = 0
+      this.pickers?.close(false)
+    }
     this.file = file instanceof TFile ? file : null
     this.hint = ''
     this.syncDraftLedger()
@@ -176,16 +171,11 @@ export class PreviewView extends ItemView {
     }
     if (this.feishuButton) this.feishuButton.disabled = this.busy || !ready
     const editable = prefsEditable(this.state, this.file)
-    for (const el of [this.styleSelect, this.themeSelect, this.colorInput]) el.disabled = !editable
-    this.resetButton.toggle(editable && this.hasOverride)
-    this.resetButton.disabled = this.busy || !editable
+    this.pickers?.setAvailability({ editable, hasOverride: this.hasOverride, busy: this.busy })
   }
 
-  async savePrefs() {
-    if (!prefsEditable(this.state, this.file)) return
-    const theme = this.themeSelect.value
-    const prefs = { style: this.styleSelect.value, theme, color: theme === 'custom' ? this.colorInput.value.toUpperCase() : null }
-    this.colorInput.toggle(theme === 'custom')
+  async savePrefs(prefs) {
+    if (!prefs || !prefsEditable(this.state, this.file)) return
     await snapshotAction(this.file, f => this.app.fileManager.processFrontMatter(f, fm => applyLayoutPrefs(fm, prefs)))
   }
 
@@ -230,13 +220,7 @@ export class PreviewView extends ItemView {
     const note = await loadNote(this.plugin, file)
     const { prefs } = note
     this.hasOverride = hasLayoutOverride(note.frontmatter)
-    const mainColor = themeColors(prefs).main
-    this.contentEl.style.setProperty('--ws-pv-accent', mainColor)
-    this.themeDot.style.backgroundColor = mainColor
-    this.styleSelect.value = prefs.style
-    this.themeSelect.value = prefs.theme
-    this.colorInput.value = (prefs.color ?? mainColor).toLowerCase()
-    this.colorInput.toggle(prefs.theme === 'custom')
+    this.pickers?.setPrefs(prefs)
     this.updateButtons()
 
     const { html } = await renderLayout(note.markdown, { style: prefs.style, theme: prefs.theme, color: prefs.color ?? undefined, brand: note.brand })
