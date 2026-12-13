@@ -1746,6 +1746,28 @@
   padding-top: 7px;
   border-top: 1px solid var(--dp-line);
 }
+.wechat-studio-view button.ws-dp-colophon-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 4px;
+  margin: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ws-pv-ui-accent, var(--dp-accent));
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: none;
+  cursor: pointer;
+  transition: opacity 140ms var(--dp-ease), color 140ms var(--dp-ease);
+}
+.wechat-studio-view button.ws-dp-colophon-btn:hover {
+  opacity: 0.82;
+}
 .wechat-studio-view button.ws-dp-sheet-toggle {
   appearance: none;
   display: inline-flex;
@@ -2369,4 +2391,208 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ws-set *, .ws-set *::before, .ws-set *::after { transition: none !important; }
+}
+
+/* ── 付梓校样单全屏弹窗（对齐 DSH 活字校样单 / 藏书票、三纸色与朱砂落印动效） ── */
+@keyframes ws-colophon-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ws-colophon-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes ws-colophon-slip-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes ws-colophon-stamp-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-22px) scale(1.62) rotate(-6deg);
+    filter: blur(1.4px);
+  }
+  58% {
+    opacity: 1;
+    transform: translateY(1px) scale(0.95);
+    filter: blur(0);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ws-colophon-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 18px;
+  overflow-y: auto;
+  background: rgba(20, 21, 20, 0.76);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  outline: none;
+  animation: ws-colophon-fade-in 180ms ease both;
+}
+.ws-colophon-backdrop *,
+.ws-colophon-backdrop *::before,
+.ws-colophon-backdrop *::after {
+  box-sizing: border-box;
+}
+.ws-colophon-backdrop.is-closing {
+  animation: ws-colophon-fade-out 160ms ease both;
+}
+.ws-colophon-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 780px;
+  margin: auto;
+}
+.ws-colophon-slip {
+  position: relative;
+  width: min(100%, 456px, 69vh);
+  min-width: min(100%, 320px);
+  border-radius: 3px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34), 0 3px 10px rgba(0, 0, 0, 0.18);
+  animation: ws-colophon-slip-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ws-colophon-slip.is-layout-exlibris {
+  width: min(100%, 760px);
+}
+.ws-colophon-paper {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.ws-colophon-seal {
+  position: absolute;
+  height: auto;
+  pointer-events: none;
+  animation: ws-colophon-stamp-drop 340ms cubic-bezier(0.22, 0.9, 0.3, 1) both;
+}
+
+/* 底部悬浮工艺操作条（显式覆写 Obsidian 全局 button 样式） */
+.ws-colophon-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px;
+  border-radius: 15px;
+  background: rgba(28, 29, 28, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  color: #f9f6ef;
+  font-family: var(--font-interface, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+}
+.ws-colophon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ws-colophon-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.15);
+  margin: 0 4px;
+}
+.ws-colophon-bar button.ws-colophon-swatch,
+.ws-colophon-bar button.ws-colophon-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 9px;
+  margin: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #d3d1cb;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ws-colophon-bar button.ws-colophon-swatch i {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  flex-shrink: 0;
+}
+.ws-colophon-format {
+  display: inline-block;
+  width: 9px;
+  height: 13px;
+  border: 1px solid currentColor;
+  border-radius: 1.5px;
+  flex-shrink: 0;
+}
+.ws-colophon-format.is-exlibris {
+  width: 14px;
+  height: 9px;
+}
+.ws-colophon-bar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+.ws-colophon-bar button:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+.ws-colophon-bar button.is-on {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+.ws-colophon-bar button.is-primary {
+  background: #f5efe2;
+  color: #28241e;
+  font-weight: 600;
+  padding-inline: 13px;
+}
+.ws-colophon-bar button.is-primary:hover:not(:disabled) {
+  background: #ffffff;
+  color: #1f1c17;
+}
+.ws-colophon-bar button.ws-colophon-pill.is-quiet {
+  color: #bdb9b0;
+}
+.ws-colophon-bar button.ws-colophon-pill:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 760px) {
+  .ws-colophon-sep,
+  .ws-colophon-swatch span { display: none; }
+  .ws-colophon-bar button.ws-colophon-swatch { padding: 0 8px; }
+}
+@media (max-height: 720px) {
+  .ws-colophon-backdrop { padding: 12px 16px; }
+  .ws-colophon-stage { gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-colophon-backdrop,
+  .ws-colophon-slip,
+  .ws-colophon-seal {
+    animation: none;
+  }
 }

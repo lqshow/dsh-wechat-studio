@@ -9,6 +9,7 @@ import { imageSummary } from './publish.js'
 import { hasCloudinary, hasMp } from './settings.js'
 import { copyToWechat, openSettings, pushToDraft, transferFeishuInNote } from './actions.js'
 import { writePlainText } from './clipboard.js'
+import { closeColophonModal, openColophonModal } from './colophon-modal.js'
 import { createDraftPushLedger } from './draft-push-ledger.js'
 import { createToolbarPickers } from './toolbar-pickers.js'
 
@@ -28,6 +29,8 @@ export class PreviewView extends ItemView {
     this.seq = 0
     this.busy = false
     this.hasOverride = false
+    this.handledColophonJobs = new Set()
+    this.colophonTimer = null
     this.refresh = debounce(() => this.render(), 300, true)
   }
 
@@ -73,6 +76,9 @@ export class PreviewView extends ItemView {
         if (this.file) this.plugin.draftPush?.dismiss(this.file.path, job?.id)
       },
       onCopyIp: ip => writePlainText(ip),
+      onOpenColophon: job => {
+        if (job?.colophon) openColophonModal(job.colophon)
+      },
     })
 
     // ── 底部一体化操作坞（左状态 + 右主按钮） ──
@@ -106,6 +112,11 @@ export class PreviewView extends ItemView {
   async onClose() {
     this.unsubDraftPush?.()
     this.unsubDraftPush = null
+    if (this.colophonTimer != null) {
+      window.clearTimeout(this.colophonTimer)
+      this.colophonTimer = null
+    }
+    closeColophonModal()
     this.pickers?.destroy()
     this.pickers = null
     this.ledger?.destroy()
@@ -145,6 +156,15 @@ export class PreviewView extends ItemView {
     const view = this.ledger.update(job)
     this.pushView = view
     this.updateButtons()
+    if (job?.id && job.status === 'succeeded' && job.colophon?.isFirstPush && !this.handledColophonJobs.has(job.id)) {
+      this.handledColophonJobs.add(job.id)
+      if (this.colophonTimer != null) window.clearTimeout(this.colophonTimer)
+      const colophon = job.colophon
+      this.colophonTimer = window.setTimeout(() => {
+        this.colophonTimer = null
+        openColophonModal(colophon)
+      }, 720)
+    }
   }
 
   async run(action) {

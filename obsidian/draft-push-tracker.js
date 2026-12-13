@@ -80,6 +80,7 @@ export function createDraftJob({ id = nextJobId(), filePath = '', cover = null, 
     mediaId: null,
     updated: false,
     warnings: [],
+    colophon: null,
     error: null,
     errcode: null,
   }
@@ -243,7 +244,7 @@ export function createDraftPushTracker() {
       if (changed) emit(filePath)
     },
 
-    succeed(filePath, jobId, { mediaId = null, updated = false, warnings = [] } = {}) {
+    succeed(filePath, jobId, { mediaId = null, updated = false, warnings = [], colophon = null } = {}) {
       const job = jobs.get(filePath)
       if (!job || job.id !== jobId) return
       const now = Date.now()
@@ -254,6 +255,7 @@ export function createDraftPushTracker() {
       job.mediaId = mediaId
       job.updated = Boolean(updated)
       job.warnings = Array.isArray(warnings) ? warnings.filter(Boolean).map(String) : []
+      job.colophon = colophon ?? null
       emit(filePath)
     },
 

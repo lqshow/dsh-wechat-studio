@@ -15,6 +15,7 @@ const CROSS_SVG = size =>
   `<svg width="${size}" height="${size}" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.6 2.6L7.4 7.4M7.4 2.6L2.6 7.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`
 
 const CHEVRON_SVG = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>'
+const COLOPHON_SVG = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h12V18l-3-2-3 2-3-2-3 2zM7 7h6M7 10.5h4"/></svg>'
 
 const ACTIVE_IMAGE_STATUSES = new Set(['fetching', 'compressing', 'uploading', 'retrying'])
 
@@ -45,6 +46,7 @@ export function createDraftPushLedger(mountEl, {
   onRetryFailed = null,
   onDismiss = null,
   onCopyIp = null,
+  onOpenColophon = null,
 } = {}) {
   const doc = mountEl.ownerDocument
   const win = doc.defaultView ?? globalThis
@@ -150,6 +152,11 @@ export function createDraftPushLedger(mountEl, {
     const tipEl = el(doc, 'p', 'ws-dp-tip')
 
     const footEl = el(doc, 'div', 'ws-dp-foot')
+    const colophonBtn = el(doc, 'button', 'ws-dp-colophon-btn', { type: 'button' })
+    colophonBtn.innerHTML = `${COLOPHON_SVG}<span>查看校样单</span>`
+    colophonBtn.addEventListener('click', () => {
+      if (currentJob?.colophon && onOpenColophon) onOpenColophon(currentJob)
+    })
     const toggleBtn = el(doc, 'button', 'ws-dp-sheet-toggle', { type: 'button', 'aria-expanded': 'false' })
     toggleBtn.addEventListener('click', () => {
       sheetExpanded = !sheetExpanded
@@ -164,7 +171,7 @@ export function createDraftPushLedger(mountEl, {
       if (onRetryFailed) onRetryFailed(currentView.job)
       else if (onRetry) onRetry(currentView.job)
     })
-    footEl.append(toggleBtn, retryFailedBtn)
+    footEl.append(colophonBtn, toggleBtn, retryFailedBtn)
 
     ledgerEl.append(
       srEl,
@@ -205,6 +212,7 @@ export function createDraftPushLedger(mountEl, {
       warningsEl,
       tipEl,
       footEl,
+      colophonBtn,
       toggleBtn,
       retryFailedBtn,
     }
@@ -497,11 +505,14 @@ export function createDraftPushLedger(mountEl, {
 
   function renderFooter(view) {
     const { isSucceeded, imageStats } = view
+    const showProof = Boolean(isSucceeded && currentJob?.colophon && onOpenColophon)
     const canToggle = isSucceeded && imageStats.total > 0 && !imageStats.failed
     const showRetry = isSucceeded && imageStats.failed > 0 && Boolean(onRetryFailed || onRetry)
-    const showFoot = canToggle || showRetry
+    const showFoot = showProof || canToggle || showRetry
     setVisible(refs.footEl, showFoot)
     if (!showFoot) return
+
+    setVisible(refs.colophonBtn, showProof)
 
     setVisible(refs.toggleBtn, canToggle)
     if (canToggle) {

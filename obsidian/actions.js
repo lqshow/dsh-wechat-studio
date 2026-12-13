@@ -1,6 +1,8 @@
 // 复制与推送两个动作：面板按钮和命令共用。动作发起时固定文件（snapshotAction）。
 import { Modal, Notice } from 'obsidian'
 import { feishuImageUrls, replaceFeishuImages } from '../src/markdown-images.js'
+import { primeCraftAudio } from '../client/sound-craft.js'
+import { buildObsidianColophonPayload, recordObsidianDraftPush } from './colophon-data.js'
 import { coverFrom, prepareCopy, pushDraft, transferNoteFeishuImages } from './publish.js'
 import { resolveTitle } from './meta.js'
 import { loadNote, readCover } from './note.js'
@@ -130,6 +132,7 @@ function hasOpenPreview(plugin) {
 }
 
 export function pushToDraft(plugin, file, { existingMediaId = null, revealPreview = true } = {}) {
+  primeCraftAudio()
   return snapshotAction(file, async f => {
     const tracker = plugin.draftPush
     if (tracker?.isRunning(f.path)) return
@@ -161,10 +164,11 @@ export function pushToDraft(plugin, file, { existingMediaId = null, revealPrevie
           return tf?.stat ? `${tf.stat.mtime}:${tf.stat.size}` : ''
         },
       }) ?? null
+      const noteTitle = resolveTitle(note.frontmatter, note.markdown, f.basename)
       const result = await pushDraft({
         ...note,
         settings: plugin.settings,
-        title: resolveTitle(note.frontmatter, note.markdown, f.basename),
+        title: noteTitle,
         cover,
         fetchImpl: plugin.fetchImpl,
         uploadedCache,
@@ -174,11 +178,29 @@ export function pushToDraft(plugin, file, { existingMediaId = null, revealPrevie
           : undefined,
       })
       const allWarnings = [...coverWarnings, ...result.warnings]
+      plugin.settings.colophonHistory ??= {}
+      const now = Date.now()
+      const { isFirstPush, rounds } = recordObsidianDraftPush(plugin.settings.colophonHistory, f.path, now)
+      await plugin.saveSettings?.()
+      const colophon = buildObsidianColophonPayload({
+        filePath: f.path,
+        title: noteTitle,
+        markdown: note.markdown,
+        createdAt: f.stat?.ctime ?? null,
+        prefs: note.prefs,
+        settings: plugin.settings,
+        cover,
+        history: plugin.settings.colophonHistory,
+        isFirstPush,
+        rounds,
+        now,
+      })
       if (tracker && job) {
         tracker.succeed(f.path, job.id, {
           mediaId: result.mediaId,
           updated: result.updated,
           warnings: allWarnings,
+          colophon,
         })
       }
       fallbackNotice?.hide()
