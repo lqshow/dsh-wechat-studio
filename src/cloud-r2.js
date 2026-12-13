@@ -7,8 +7,11 @@ const SERVICE = 's3'
 const DEFAULT_PREFIX = 'wechat-studio-sync'
 const DEFAULT_TIMEOUT_MS = 30_000
 const GET_TIMEOUT_MS = 120_000
-const PART_TIMEOUT_MS = 60_000
+const PUT_TIMEOUT_MS = 120_000
+const PART_TIMEOUT_MS = 120_000
 const DEFAULT_PART_SIZE = 8 * 1024 * 1024
+const DEFAULT_PART_MAX_RETRIES = 2
+const DEFAULT_RETRY_DELAY_MS = 500
 const HEADER_KEY_RE = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/
 
 const enc = new TextEncoder()
@@ -156,6 +159,18 @@ function toNetworkCloudError(err) {
     `连接 R2 失败或超时：${err?.message || '网络错误'}`,
     502,
   )
+}
+
+function isRetryableR2Error(err) {
+  return (
+    err instanceof CloudError
+    && err.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR
+    && (err.status === 408 || err.status === 429 || err.status >= 500)
+  )
+}
+
+function sleepMs(ms) {
+  return ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve()
 }
 
 async function readBodyText(res) {
@@ -416,12 +431,13 @@ export function createR2Backend(config, fetchImpl = fetch) {
     async put(key, bytes, opts = {}) {
       const objectKey = `${cleanPrefix}/${normalizeRelativeKey(key)}`
       const body = toBytes(bytes)
+      const timeoutMs = Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : PUT_TIMEOUT_MS
       const headers = applyConditionHeaders({
         'content-type': opts.contentType || 'application/octet-stream',
         ...buildMetadataHeaders(opts.metadata),
       }, opts)
 
-      const res = await sendRequest({ method: 'PUT', objectKey, headers, body })
+      const res = await sendRequest({ method: 'PUT', objectKey, headers, body, timeoutMs })
       if (!res.ok) await throwHttpError(res)
       await res.body?.cancel().catch(() => {})
       return { etag: res.headers.get('etag') ?? undefined }
@@ -462,24 +478,42 @@ export function createR2Backend(config, fetchImpl = fetch) {
       try {
         const parts = []
         let sent = 0
+        const maxPartRetries = Number.isInteger(opts.maxRetries) && opts.maxRetries >= 0
+          ? opts.maxRetries
+          : DEFAULT_PART_MAX_RETRIES
+        const retryDelayMs = Number.isFinite(opts.retryDelayMs) && opts.retryDelayMs >= 0
+          ? opts.retryDelayMs
+          : DEFAULT_RETRY_DELAY_MS
+        const partTimeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+          ? opts.timeoutMs
+          : PART_TIMEOUT_MS
         for (let offset = 0, partNumber = 1; offset < total; offset += partSize, partNumber += 1) {
           const end = Math.min(offset + partSize, total)
           const chunk = body.subarray(offset, end)
-          const partRes = await sendRequest({
-            method: 'PUT',
-            objectKey,
-            queryEntries: [
-              ['partNumber', String(partNumber)],
-              ['uploadId', uploadId],
-            ],
-            body: chunk,
-            timeoutMs: PART_TIMEOUT_MS,
-          })
-          if (!partRes.ok) await throwHttpError(partRes)
-          const partEtag = partRes.headers.get('etag')
-          await partRes.body?.cancel().catch(() => {})
-          if (!partEtag) {
-            throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, `R2 分片 ${partNumber} 未返回 ETag。`, 502)
+          let partEtag = null
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              const partRes = await sendRequest({
+                method: 'PUT',
+                objectKey,
+                queryEntries: [
+                  ['partNumber', String(partNumber)],
+                  ['uploadId', uploadId],
+                ],
+                body: chunk,
+                timeoutMs: partTimeoutMs,
+              })
+              if (!partRes.ok) await throwHttpError(partRes)
+              partEtag = partRes.headers.get('etag')
+              await partRes.body?.cancel().catch(() => {})
+              if (!partEtag) {
+                throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, `R2 分片 ${partNumber} 未返回 ETag。`, 502)
+              }
+              break
+            } catch (err) {
+              if (!isRetryableR2Error(err) || attempt >= maxPartRetries) throw err
+              await sleepMs(retryDelayMs * (2 ** attempt))
+            }
           }
           parts.push({ partNumber, etag: partEtag })
           sent = end

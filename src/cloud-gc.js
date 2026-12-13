@@ -355,7 +355,11 @@ async function tryRepairFromCandidates(backend, missingBySha, repairedBySha, can
     const actualSha = await sha256Hex(bytes)
     const matched = missingBySha.get(actualSha)
     if (!matched) continue
-    await backend.put(`${BLOB_PREFIX}${actualSha}`, bytes, { contentType: 'application/octet-stream' })
+    if (bytes.byteLength > 8 * 1024 * 1024 && typeof backend.putMultipart === 'function') {
+      await backend.putMultipart(`${BLOB_PREFIX}${actualSha}`, bytes, { contentType: 'application/octet-stream' })
+    } else {
+      await backend.put(`${BLOB_PREFIX}${actualSha}`, bytes, { contentType: 'application/octet-stream' })
+    }
     repairedBySha.set(actualSha, {
       sha256: actualSha,
       paths: [...matched.paths],

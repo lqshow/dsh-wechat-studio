@@ -100,7 +100,7 @@ test('R2 putMultipart splits payload into 8MB parts and aborts upload on part fa
   }
   const r2 = createR2Backend({ accountId: 'acc1', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'priv' }, fakeFetch)
   assert.equal(r2.identity, 'r2:acc1:priv:wechat-studio-sync')
-  await assert.rejects(() => r2.putMultipart('snapshots/big.zip', new Uint8Array(100), { partSize: 60 }))
+  await assert.rejects(() => r2.putMultipart('snapshots/big.zip', new Uint8Array(100), { partSize: 60, retryDelayMs: 0 }))
   assert.ok(calls.some(c => c.method === 'DELETE' && c.url.includes('uploadId=u1')))
 })
 
@@ -420,6 +420,71 @@ test('R2 rejects CR/LF in metadata and header values before collapsing whitespac
   await r2.put('k.txt', new Uint8Array([1]), { metadata: { note: '  hello\t  world  ' } })
   assert.equal(fetchCalled, true)
   assert.equal(seenHeaders['x-amz-meta-note'], 'hello world')
+})
+
+test('R2 put uses 120s upload timeout and putMultipart retries transient part failures without aborting', async () => {
+  // 1. put() passes AbortSignal timeout and accepts custom timeoutMs
+  let seenSignal = null
+  const r2Put = createR2Backend({ accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' }, async (_url, init) => {
+    seenSignal = init.signal
+    return new Response('', { status: 200, headers: { etag: '"ok"' } })
+  })
+  await r2Put.put('blobs/sample.bin', new Uint8Array([1, 2, 3]), { timeoutMs: 90_000 })
+  assert.ok(seenSignal instanceof AbortSignal)
+
+  // 2. putMultipart() retries a part that fails once with TimeoutError and once with 502, then succeeds
+  let part2Attempts = 0
+  let aborted = false
+  const r2Retry = createR2Backend({ accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' }, async (url, init) => {
+    if (init.method === 'POST' && url.includes('?uploads=')) {
+      return new Response('<InitiateMultipartUploadResult><UploadId>u-retry</UploadId></InitiateMultipartUploadResult>', { status: 200 })
+    }
+    if (init.method === 'PUT' && url.includes('partNumber=2')) {
+      part2Attempts += 1
+      if (part2Attempts === 1) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      if (part2Attempts === 2) return new Response('bad gateway', { status: 502 })
+      return new Response('', { status: 200, headers: { etag: '"p2-ok"' } })
+    }
+    if (init.method === 'PUT' && url.includes('partNumber=1')) {
+      return new Response('', { status: 200, headers: { etag: '"p1-ok"' } })
+    }
+    if (init.method === 'POST' && url.includes('uploadId=u-retry')) {
+      return new Response('<CompleteMultipartUploadResult><ETag>&quot;mp-ok&quot;</ETag></CompleteMultipartUploadResult>', { status: 200 })
+    }
+    if (init.method === 'DELETE') {
+      aborted = true
+      return new Response(null, { status: 204 })
+    }
+    return new Response('', { status: 200 })
+  })
+  const res = await r2Retry.putMultipart('snapshots/retry.zip', new Uint8Array(100), { partSize: 60, retryDelayMs: 0 })
+  assert.equal(res.etag, '"mp-ok"')
+  assert.equal(part2Attempts, 3)
+  assert.equal(aborted, false)
+
+  // 3. putMultipart() does NOT retry non-retryable 403 auth errors
+  let authAttempts = 0
+  let authAborted = false
+  const r2NoRetryAuth = createR2Backend({ accountId: 'a', accessKeyId: 'ak', secretAccessKey: 'sk', bucket: 'b' }, async (url, init) => {
+    if (init.method === 'POST' && url.includes('?uploads=')) {
+      return new Response('<InitiateMultipartUploadResult><UploadId>u-auth</UploadId></InitiateMultipartUploadResult>', { status: 200 })
+    }
+    if (init.method === 'PUT' && url.includes('partNumber=1')) {
+      authAttempts += 1
+      return new Response('denied', { status: 403 })
+    }
+    if (init.method === 'DELETE') {
+      authAborted = true
+      return new Response(null, { status: 204 })
+    }
+    return new Response('', { status: 200 })
+  })
+  await assert.rejects(
+    () => r2NoRetryAuth.putMultipart('snapshots/auth.zip', new Uint8Array(100), { partSize: 60, retryDelayMs: 0 }),
+    err => err instanceof CloudError && err.code === CLOUD_ERROR_CODES.CLOUD_AUTH_ERROR,
+  )
+  assert.equal(authAttempts, 1)
+  assert.equal(authAborted, true)
 })
 
 test('src/cloud-r2.js has zero node: imports', async () => {

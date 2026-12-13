@@ -1273,3 +1273,98 @@ test('Final Fix Wave (2 & 6): sibling Store invalidates cache via index.json tou
   assert.deepEqual(finalState.lastSecretsFieldHashes, secResult.fieldHashes)
 })
 
+test('runCloudSync retries transient blob upload/download network timeouts, skips retry on auth errors, and uses putMultipart for >8MB blobs', async () => {
+  // 1. Transient upload & download timeout retries succeed
+  const devA = memVfs()
+  const devB = memVfs()
+  const baseBackend = createMemoryBackend('mem:retry-blobs')
+  await writeWsJson(devA, 'index.json', { format: 2, order: ['r1'], currentId: 'r1' })
+  await writeWsJson(devA, 'articles/r1/article.json', createArticle({ id: 'r1', markdown: '# 重试测试\n\n内容。' }))
+  await writeWsJson(devA, 'articles/r1/history.json', [])
+  await writeWsBytes(devA, 'images/img-big.bin', new Uint8Array(8 * 1024 * 1024 + 64).fill(7))
+
+  const uploadFailures = new Map()
+  const multipartKeys = []
+  const flakyUploadBackend = {
+    ...baseBackend,
+    async put(key, bytes, opts) {
+      if (key.startsWith('blobs/')) {
+        const count = uploadFailures.get(key) ?? 0
+        if (count < 1) {
+          uploadFailures.set(key, count + 1)
+          throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, '连接 R2 失败或超时：The operation was aborted due to timeout', 502)
+        }
+      }
+      return baseBackend.put(key, bytes, opts)
+    },
+    async putMultipart(key, bytes, opts) {
+      multipartKeys.push(key)
+      const count = uploadFailures.get(key) ?? 0
+      if (count < 1) {
+        uploadFailures.set(key, count + 1)
+        throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, '连接 R2 失败或超时：The operation was aborted due to timeout', 502)
+      }
+      return baseBackend.putMultipart(key, bytes, opts)
+    },
+  }
+
+  const pushRes = await runCloudSync({
+    vfs: devA,
+    backend: flakyUploadBackend,
+    host: 'dsh',
+    deviceName: 'DevA',
+    transferRetryDelayMs: 0,
+  })
+  assert.equal(pushRes.status, 'synced')
+  assert.equal(new Set(multipartKeys).size, 1, '>8MB blob must use putMultipart')
+  assert.equal(multipartKeys.length, 2, 'timed-out >8MB blob must be retried via putMultipart')
+
+  // 2. Transient download timeout retries succeed on DevB
+  const downloadFailures = new Map()
+  const flakyDownloadBackend = {
+    ...baseBackend,
+    async get(key, opts) {
+      if (key.startsWith('blobs/')) {
+        const count = downloadFailures.get(key) ?? 0
+        if (count < 1) {
+          downloadFailures.set(key, count + 1)
+          throw new CloudError(CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR, '连接 R2 失败或超时：The operation was aborted due to timeout', 502)
+        }
+      }
+      return baseBackend.get(key, opts)
+    },
+  }
+  const pullRes = await runCloudSync({
+    vfs: devB,
+    backend: flakyDownloadBackend,
+    host: 'dsh',
+    deviceName: 'DevB',
+    transferRetryDelayMs: 0,
+  })
+  assert.equal(pullRes.status, 'synced')
+  const pulledBig = await devB.readFile('/workspace/images/img-big.bin')
+  assert.equal(pulledBig.byteLength, 8 * 1024 * 1024 + 64)
+
+  // 3. Non-retryable CLOUD_AUTH_ERROR fails immediately (1 attempt)
+  const devC = memVfs()
+  await writeWsJson(devC, 'index.json', { format: 2, order: ['c1'], currentId: 'c1' })
+  await writeWsJson(devC, 'articles/c1/article.json', createArticle({ id: 'c1', markdown: '# 鉴权失败\n\n测试。' }))
+  await writeWsJson(devC, 'articles/c1/history.json', [])
+  let authPutAttempts = 0
+  const authFailBackend = {
+    ...createMemoryBackend('mem:auth-fail'),
+    async put(key, bytes, opts) {
+      if (key.startsWith('blobs/')) {
+        authPutAttempts += 1
+        throw new CloudError(CLOUD_ERROR_CODES.CLOUD_AUTH_ERROR, 'R2 鉴权失败（HTTP 403）', 403)
+      }
+      return { etag: '"e"' }
+    },
+  }
+  await assert.rejects(
+    () => runCloudSync({ vfs: devC, backend: authFailBackend, host: 'dsh', deviceName: 'DevC', transferRetryDelayMs: 0 }),
+    err => err instanceof CloudError && err.code === CLOUD_ERROR_CODES.CLOUD_AUTH_ERROR,
+  )
+  assert.ok(authPutAttempts <= 4, 'auth errors must not be retried per blob')
+})
+

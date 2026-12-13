@@ -15,7 +15,8 @@ const FIXED_DIR_SET = new Set(FIXED_DIRS)
 const DEFAULT_ROOT_FOLDER = 'WeChat Studio Sync'
 const DEFAULT_TIMEOUT_MS = 30_000
 const GET_TIMEOUT_MS = 120_000
-const PART_TIMEOUT_MS = 60_000
+const PUT_TIMEOUT_MS = 120_000
+const PART_TIMEOUT_MS = 120_000
 const DEFAULT_PART_SIZE = 8 * 1024 * 1024
 export const GDRIVE_RESUMABLE_CHUNK_GRANULARITY = 256 * 1024
 
@@ -555,7 +556,7 @@ export async function createGDriveBackend(
         q,
         pageSize: '1000',
         spaces: 'drive',
-        orderBy: 'createdTime,id',
+        orderBy: 'createdTime',
         fields: `nextPageToken,files(${fields})`,
       })
       if (pageToken) params.set('pageToken', pageToken)
@@ -811,6 +812,7 @@ export async function createGDriveBackend(
       const hasIfMatch = opts.ifMatch !== undefined && opts.ifMatch !== null
 
       const prep = await prepareConditionalTarget({ folderId, name, opts })
+      const timeoutMs = Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : PUT_TIMEOUT_MS
 
       if (prep.mode === 'create') {
         const { contentTypeHeader, body } = buildMultipartRelatedBody(
@@ -825,6 +827,7 @@ export async function createGDriveBackend(
             headers: { 'content-type': contentTypeHeader },
             body,
           },
+          { timeoutMs },
         )
         if (!res.ok) await throwDriveHttpError(res)
         const created = await readBodyJson(res)
@@ -847,6 +850,7 @@ export async function createGDriveBackend(
       const res = await requestDrive(
         `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(prep.target.id)}?uploadType=multipart&fields=${encodeURIComponent(FILE_FIELDS)}`,
         { method: 'PATCH', headers, body },
+        { timeoutMs },
       )
       if (!res.ok) await throwDriveHttpError(res)
       const updated = await readBodyJson(res)

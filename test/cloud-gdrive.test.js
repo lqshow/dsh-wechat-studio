@@ -309,6 +309,24 @@ function createMockGoogleDriveServer({
     }
 
     if (url.pathname === '/drive/v3/files' && method === 'GET') {
+      const orderBy = url.searchParams.get('orderBy') || ''
+      if (orderBy) {
+        const validOrderKeys = new Set([
+          'createdTime', 'folder', 'modifiedByMeTime', 'modifiedTime', 'name',
+          'name_natural', 'quotaBytesUsed', 'recency', 'sharedWithMeTime', 'starred', 'viewedByMeTime',
+        ])
+        for (const rawPart of orderBy.split(',')) {
+          const tokens = rawPart.trim().split(/\s+/).filter(Boolean)
+          if (
+            tokens.length === 0
+            || tokens.length > 2
+            || !validOrderKeys.has(tokens[0])
+            || (tokens.length === 2 && tokens[1] !== 'desc')
+          ) {
+            return jsonRes(400, { error: { code: 400, message: 'Invalid Value' } })
+          }
+        }
+      }
       const q = url.searchParams.get('q') || ''
       const matched = [...files.values()].filter(f => matchQuery(f, q))
       matched.sort((a, b) => (

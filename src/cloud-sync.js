@@ -55,6 +55,9 @@ const PROVIDERS_BASE_REL_PATH = 'providers.json'
 const FIRST_SYNC_STRATEGIES = new Set(['pull-overwrite', 'merge', 'push-overwrite'])
 
 const TRANSFER_CONCURRENCY = 4
+const BLOB_MULTIPART_THRESHOLD = 8 * 1024 * 1024
+const TRANSFER_MAX_RETRIES = 2
+const DEFAULT_TRANSFER_RETRY_DELAY_MS = 500
 const MAX_DRIFT_RETRIES = 3
 const MAX_CAS_RETRIES = 3
 const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000
@@ -78,6 +81,37 @@ function refuseIfBusy(isBusy, message = '有任务正在生成，请等待完成
   if (typeof isBusy === 'function' && isBusy()) {
     throw conflict(message)
   }
+}
+
+function isRetryableTransferError(err) {
+  return (
+    err?.code === CLOUD_ERROR_CODES.CLOUD_NETWORK_ERROR
+    && (err.status === 408 || err.status === 429 || err.status >= 500 || !Number.isFinite(err.status))
+  )
+}
+
+async function withTransferRetry(fn, { maxRetries = TRANSFER_MAX_RETRIES, baseDelayMs = DEFAULT_TRANSFER_RETRY_DELAY_MS } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (!isRetryableTransferError(err) || attempt >= maxRetries) throw err
+      const delay = baseDelayMs * (2 ** attempt)
+      if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
+    }
+  }
+}
+
+async function uploadBlobBytes(backend, sha256, bytes, retryOpts) {
+  const key = `blobs/${sha256}`
+  const opts = { contentType: 'application/octet-stream' }
+  return withTransferRetry(async () => {
+    if (bytes.byteLength > BLOB_MULTIPART_THRESHOLD && typeof backend.putMultipart === 'function') {
+      await backend.putMultipart(key, bytes, opts)
+    } else {
+      await backend.put(key, bytes, opts)
+    }
+  }, retryOpts)
 }
 
 function toBytes(raw) {
@@ -374,6 +408,7 @@ async function ensureStagedBlob(vfs, backend, sha256, {
   localCandidatePaths = [],
   stagedCandidatePaths = [],
   returnBytes = true,
+  transferRetryDelayMs = DEFAULT_TRANSFER_RETRY_DELAY_MS,
 } = {}) {
   const stagedBlobPath = `${STAGING_BLOBS_DIR}/${sha256}`
   const existing = await readOptionalFile(vfs, stagedBlobPath)
@@ -411,7 +446,10 @@ async function ensureStagedBlob(vfs, backend, sha256, {
 
   let res = null
   try {
-    res = await backend.get(`blobs/${sha256}`)
+    res = await withTransferRetry(
+      () => backend.get(`blobs/${sha256}`),
+      { baseDelayMs: transferRetryDelayMs },
+    )
   } catch (err) {
     if (!isMissingCloudError(err)) throw err
   }
@@ -778,6 +816,7 @@ async function executeSyncRound({
   onStage,
   now,
   gcWaitMs,
+  transferRetryDelayMs = DEFAULT_TRANSFER_RETRY_DELAY_MS,
   newUuid,
   newId,
   forcePushOverwrite = false,
@@ -794,6 +833,7 @@ async function executeSyncRound({
     const provBytes = await ensureStagedBlob(vfs, backend, remoteManifest.providers.sha256, {
       affectedPaths: [PROVIDERS_BASE_REL_PATH],
       expectedSize: remoteManifest.providers.size,
+      transferRetryDelayMs,
     })
     remoteProviders = parseAndValidateRemoteProviders(provBytes, providerStore, '云端 providers.json')
   }
@@ -868,6 +908,7 @@ async function executeSyncRound({
     const bytes = await ensureStagedBlob(vfs, backend, rMeta.sha256, {
       affectedPaths: [rel],
       expectedSize: rMeta.size,
+      transferRetryDelayMs,
     })
     try {
       return JSON.parse(dec.decode(bytes))
@@ -1088,7 +1129,7 @@ async function executeSyncRound({
       if (await sha256Hex(bytes) !== item.sha256) {
         throw new LocalDriftError(`文件 ${item.workspaceRelPath ?? item.stagedPath} 在上传前发生变更`)
       }
-      await backend.put(`blobs/${item.sha256}`, bytes, { contentType: 'application/octet-stream' })
+      await uploadBlobBytes(backend, item.sha256, bytes, { baseDelayMs: transferRetryDelayMs })
       completed += 1
       onProgress?.({ stage: 'uploading', completed, total: uploadEntries.length })
     })
@@ -1111,6 +1152,7 @@ async function executeSyncRound({
         affectedPaths: item.affectedPaths,
         expectedSize: item.size,
         returnBytes: false,
+        transferRetryDelayMs,
       })
       completed += 1
       onProgress?.({ stage: 'downloading', completed, total: downloadEntries.length })
@@ -1279,6 +1321,7 @@ async function runSyncLoop({
   onStage = null,
   now = () => new Date(),
   gcWaitMs = DEFAULT_GC_WAIT_MS,
+  transferRetryDelayMs = DEFAULT_TRANSFER_RETRY_DELAY_MS,
   newUuid,
   newId,
   forcePushOverwrite = false,
@@ -1312,6 +1355,7 @@ async function runSyncLoop({
         onStage,
         now,
         gcWaitMs,
+        transferRetryDelayMs,
         newUuid,
         newId,
         forcePushOverwrite,
@@ -1432,6 +1476,7 @@ export async function recoverSyncJournal({
   onStage = null,
   now = () => new Date(),
   gcWaitMs = DEFAULT_GC_WAIT_MS,
+  transferRetryDelayMs = DEFAULT_TRANSFER_RETRY_DELAY_MS,
   newUuid,
   newId,
 } = {}) {
@@ -1528,6 +1573,7 @@ export async function recoverSyncJournal({
         stagedCandidatePaths: item.stagedCandidatePaths,
         localCandidatePaths: item.localCandidatePaths,
         returnBytes: false,
+        transferRetryDelayMs,
       })
     })
 
@@ -1699,6 +1745,7 @@ export async function recoverSyncJournal({
         onStage,
         now,
         gcWaitMs,
+        transferRetryDelayMs,
         newUuid,
         newId,
       })
@@ -1745,6 +1792,7 @@ export async function recoverSyncJournal({
     onStage,
     now,
     gcWaitMs,
+    transferRetryDelayMs,
     newUuid,
     newId,
   })
@@ -1766,6 +1814,7 @@ export async function runCloudSync({
   onStage = null,
   now = () => new Date(),
   gcWaitMs = DEFAULT_GC_WAIT_MS,
+  transferRetryDelayMs = DEFAULT_TRANSFER_RETRY_DELAY_MS,
   newUuid,
   newId,
 } = {}) {
@@ -1784,6 +1833,7 @@ export async function runCloudSync({
       onStage,
       now,
       gcWaitMs,
+      transferRetryDelayMs,
       newUuid,
       newId,
     })
@@ -1800,6 +1850,7 @@ export async function runCloudSync({
     onStage,
     now,
     gcWaitMs,
+    transferRetryDelayMs,
     newUuid,
     newId,
   })
