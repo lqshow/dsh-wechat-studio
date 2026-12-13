@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { createArticle } from '../src/article.js'
+import { applyXhsDerivative } from '../src/derive.js'
 import { createHandler } from '../src/host.js'
 import { updateSettings } from '../src/settings.js'
 import { Store } from '../src/store.js'
+import { createZip } from '../src/zip.js'
 import { contentImageUrls, describeNetworkError, isWechatImageUrl, placeholderPng, pushWechatDraft, rewriteContentImages } from '../src/wechat.js'
 import { deriveDigest, deriveDraftTitle } from '../src/wechat-meta.js'
 import { buildFeedCardModel } from '../client/feed-preview-model.js'
@@ -26,13 +28,19 @@ const ALLOW_CTX = {
 }
 
 function mockReq(method, url, body) {
-  const payload = body === undefined ? '' : JSON.stringify(body)
-  const req = Readable.from(payload ? [Buffer.from(payload)] : [])
+  const isBinary = body instanceof Uint8Array || Buffer.isBuffer(body)
+  const payload = body === undefined ? '' : (isBinary ? Buffer.from(body) : JSON.stringify(body))
+  const req = Readable.from(payload && payload.length ? [Buffer.isBuffer(payload) ? payload : Buffer.from(payload)] : [])
   req.method = method
   req.url = url
   req.headers = {
     host: '127.0.0.1:3000',
-    ...(payload ? { 'content-type': 'application/json' } : {}),
+    ...(payload && payload.length
+      ? {
+        'content-type': isBinary ? 'application/zip' : 'application/json',
+        'content-length': String(Buffer.isBuffer(payload) ? payload.length : Buffer.byteLength(payload)),
+      }
+      : {}),
   }
   req.socket = { remoteAddress: '127.0.0.1' }
   return req
@@ -572,6 +580,155 @@ test('补传失败素材：持久化复用已传成功的微信图床缓存，�
       contentImageUrls('<img src="http://mmecoa.qpic.cn/a.png"><img src="https://mmbiz.qpic.cn/b.png"><img src="https://res.cloudinary.com/c.png">'),
       ['https://res.cloudinary.com/c.png'],
     )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('host 接口 wechat/newspic/start 解包二进制 ZIP、隔离 newspicJob、复用永久素材缓存并按 runId 原地更新', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ws-newspic-host-'))
+  try {
+    const store = new Store(root)
+    const article = createArticle({
+      markdown: '# 母稿长文标题\n\n这是一段充足的母稿测试正文，用来验证小红书画布一键直推小绿书草稿接口。',
+    })
+    await store.update(state => {
+      state.articles.push(article)
+      state.currentId = article.id
+    })
+    const xhsBody = '这是小红书与小绿书共用的笔记正文，字数充足。'.repeat(6)
+    const runRecord = await applyXhsDerivative(store, {
+      id: article.id,
+      payload: {
+        deckStyle: 'editorial',
+        title: '一套卡片双份流量',
+        body: xhsBody,
+        tags: ['AI写作', '公众号', '小绿书'],
+        cards: [
+          { kind: 'cover', heading: '封面主标题', lines: ['副标题'] },
+          { kind: 'list', heading: '清单要点', lines: ['第一条 | 说明', '第二条 | 说明'] },
+          { kind: 'steps', heading: '三步走', lines: ['一 | 制版', '二 | 传图', '三 | 入匣'] },
+          { kind: 'quote', heading: '金句', lines: ['好资产一鱼两吃。'] },
+          { kind: 'end', heading: '尾页', lines: ['欢迎收藏'] },
+        ],
+      },
+    })
+    await updateSettings(root, { mp: { name: '小绿书号', appId: 'wx-np', appSecret: 'c'.repeat(32) } })
+
+    const card1 = placeholderPng(108, 144, [20, 40, 60])
+    const card2 = placeholderPng(108, 144, [60, 40, 20])
+    const card2Edited = placeholderPng(108, 144, [80, 90, 100])
+
+    let materialUploads = 0
+    let draftAdds = 0
+    let draftUpdates = 0
+    let lastAddBody = null
+    let lastUpdateBody = null
+
+    const fetchImpl = async (url, init) => {
+      const target = String(url)
+      if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok-np' })
+      if (target.includes('/cgi-bin/material/add_material')) {
+        materialUploads += 1
+        return Response.json({ media_id: `NP_MAT_${materialUploads}`, url: `https://mmbiz.qpic.cn/np${materialUploads}.png` })
+      }
+      if (target.includes('/cgi-bin/draft/add')) {
+        draftAdds += 1
+        lastAddBody = JSON.parse(init.body)
+        return Response.json({ media_id: `NEWSPIC-${100 + draftAdds}` })
+      }
+      if (target.includes('/cgi-bin/draft/update')) {
+        draftUpdates += 1
+        lastUpdateBody = JSON.parse(init.body)
+        return Response.json({ errcode: 0, errmsg: 'ok' })
+      }
+      throw new Error(`unexpected ${target}`)
+    }
+
+    const handler = createHandler(ALLOW_CTX, { store, fetchImpl })
+
+    const makeZip = (c1, c2, title = '一套卡片双份流量') => createZip([
+      {
+        name: 'manifest.json',
+        data: new TextEncoder().encode(JSON.stringify({
+          id: article.id,
+          runId: runRecord.id,
+          title,
+          content: `${xhsBody}\n\n#AI写作 #公众号 #小绿书`,
+          cards: [
+            { file: 'card-01.png', label: '01 · 封面' },
+            { file: 'card-02.png', label: '02 · 清单' },
+          ],
+        })),
+      },
+      { name: 'card-01.png', data: c1 },
+      { name: 'card-02.png', data: c2 },
+    ])
+
+    // 第 1 次推送：新建小绿书草稿，且不污染长文 draftJob
+    const r1 = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/newspic/start', makeZip(card1, card2)), r1)
+    assert.equal(r1.statusCode, 200)
+    const started1 = await r1.json()
+    assert.equal(started1.ok, true)
+    assert.equal(started1.mp.appId, 'wx-np')
+    assert.equal(started1.mp.ready, true)
+    assert.equal('appSecret' in started1.mp, false)
+    assert.equal(started1.current.draftJob, null)
+    assert.ok(started1.current.newspicJob)
+
+    let snap1 = null
+    for (let i = 0; i < 40; i++) {
+      const s = mockRes()
+      await handler(mockReq('GET', '/wechat-studio/state'), s)
+      snap1 = await s.json()
+      if (snap1.current.newspicJob?.status === 'succeeded') break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(snap1.current.newspicJob.status, 'succeeded')
+    assert.equal(snap1.current.newspicJob.mediaId, 'NEWSPIC-101')
+    assert.equal(snap1.current.newspicJob.runId, runRecord.id)
+    assert.equal(snap1.current.draftJob, null)
+    assert.equal(materialUploads, 2)
+    assert.equal(draftAdds, 1)
+    assert.equal(lastAddBody.articles[0].article_type, 'newspic')
+    assert.equal(lastAddBody.articles[0].title, '一套卡片双份流量')
+    assert.deepEqual(snap1.current.xhsRuns[0].wechatNewspic.mediaId, 'NEWSPIC-101')
+    assert.deepEqual(snap1.current.xhsRuns[0].wechatNewspic.appId, 'wx-np')
+
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    // 第 2 次推送同一 runId（仅改第 2 张卡）：自动读取该 run 已存的 mediaId 走 draft/update，第 1 张命中 SHA-256 缓存
+    const r2 = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/newspic/start', makeZip(card1, card2Edited, '微调后的标题')), r2)
+    assert.equal(r2.statusCode, 200)
+
+    let snap2 = null
+    for (let i = 0; i < 40; i++) {
+      const s = mockRes()
+      await handler(mockReq('GET', '/wechat-studio/state'), s)
+      snap2 = await s.json()
+      if (snap2.current.newspicJob?.status === 'succeeded' && snap2.current.newspicJob.id !== snap1.current.newspicJob.id) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(snap2.current.newspicJob.updated, true)
+    assert.equal(snap2.current.newspicJob.mediaId, 'NEWSPIC-101')
+    assert.equal(snap2.current.newspicJob.images[0].cached, true)
+    assert.equal(snap2.current.newspicJob.images[1].cached, false)
+    assert.equal(materialUploads, 3)
+    assert.equal(draftAdds, 1)
+    assert.equal(draftUpdates, 1)
+    assert.equal(lastUpdateBody.media_id, 'NEWSPIC-101')
+    assert.equal(lastUpdateBody.articles.title, '微调后的标题')
+
+    // dismiss 收起小绿书送印单回执
+    const dismissRes = mockRes()
+    await handler(
+      mockReq('POST', '/wechat-studio/wechat/newspic/dismiss', { id: article.id, jobId: snap2.current.newspicJob.id }),
+      dismissRes,
+    )
+    const dismissed = await dismissRes.json()
+    assert.equal(dismissed.current.newspicJob, null)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
