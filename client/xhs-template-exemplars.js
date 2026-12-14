@@ -2,16 +2,33 @@ import {
   DENIED_TEMPLATE_TAGS,
   createClassRenumberer,
   rebuildSafeExemplar,
+  sanitizeNodeTableTree,
   sanitizeTemplateCss,
 } from '../src/xhs-template-safe.js'
 import { XHS_PERSONAL_TEMPLATE_LIMITS } from '../src/xhs-template-shared.js'
 
 const FOLIO_RE = /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/
+const DOM_ALLOWED_RAW_ATTRS = new Set([
+  'id', 'class', 'style', 'colspan', 'rowspan',
+  'data-xhs-slot', 'data-xhs-optional', 'data-xhs-decor', 'hidden',
+  'viewbox', 'preserveaspectratio', 'width', 'height',
+  'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'fr',
+  'd', 'points', 'offset', 'opacity', 'fill-opacity', 'stroke-opacity', 'stop-opacity',
+  'fill', 'stroke', 'stop-color', 'clip-path', 'mask',
+  'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit',
+  'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule',
+  'patternunits', 'patterncontentunits', 'patterntransform',
+  'gradientunits', 'gradienttransform', 'spreadmethod', 'clippathunits', 'maskunits',
+  'transform',
+])
 
-function readAttrsMap(el) {
+function readRestrictedAttrsMap(el) {
   const attrs = {}
   for (const attr of el?.attributes ?? []) {
-    if (attr?.name) attrs[String(attr.name).toLowerCase()] = String(attr.value ?? '')
+    if (!attr?.name) continue
+    const key = String(attr.name).toLowerCase()
+    if (!DOM_ALLOWED_RAW_ATTRS.has(key)) continue
+    attrs[key] = String(attr.value ?? '')
   }
   if (!attrs.class && typeof el?.className === 'string' && el.className.trim()) {
     attrs.class = el.className.trim()
@@ -52,9 +69,10 @@ function inferDomSlot(ancestors, rawText, state) {
   return 'item'
 }
 
-export function extractDomNodeTable(rootEl, { getStyle = null } = {}) {
+export function extractDomNodeTable(rootEl, { getStyle = null, renumberer = null } = {}) {
   if (!rootEl) return null
   const styleOf = getStyle || (el => (typeof getComputedStyle === 'function' && el ? getComputedStyle(el) : (el?.style || {})))
+  const activeRenumberer = renumberer || createClassRenumberer()
   const state = { headerTextCount: 0 }
 
   function walkChildren(parentEl, ancestors, inSvg = false, depth = 0) {
@@ -79,7 +97,7 @@ export function extractDomNodeTable(rootEl, { getStyle = null } = {}) {
       if (child.nodeType !== 1) continue
       const tag = String(child.localName || child.tagName || '').toLowerCase()
       if (!tag || DENIED_TEMPLATE_TAGS.has(tag)) continue
-      const attrs = readAttrsMap(child)
+      const attrs = readRestrictedAttrsMap(child)
       if ('hidden' in attrs || 'data-xhs-decor' in attrs) continue
       const rawClass = String(attrs.class || '')
       if (/\bxhs-ambient-decor\b/.test(rawClass)) continue
@@ -101,7 +119,8 @@ export function extractDomNodeTable(rootEl, { getStyle = null } = {}) {
   }
 
   const children = walkChildren(rootEl, [], false, 0)
-  return children.length ? { kind: 'root', tag: 'root', children } : null
+  if (!children.length) return null
+  return sanitizeNodeTableTree({ kind: 'root', tag: 'root', children }, { renumberer: activeRenumberer })
 }
 
 export function extractExemplarFromDom(rootEl, {
@@ -116,7 +135,8 @@ export function extractExemplarFromDom(rootEl, {
   getStyle = null,
   renumberer = null,
 } = {}) {
-  const nodeTable = extractDomNodeTable(rootEl, { getStyle })
+  const activeRenumberer = renumberer || createClassRenumberer()
+  const nodeTable = extractDomNodeTable(rootEl, { getStyle, renumberer: activeRenumberer })
   return rebuildSafeExemplar({
     nodeTable,
     pageCss,
@@ -127,7 +147,7 @@ export function extractExemplarFromDom(rootEl, {
     requiresImage,
     capacity,
     regions,
-    renumberer,
+    renumberer: activeRenumberer,
   })
 }
 

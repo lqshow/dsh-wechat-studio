@@ -177,6 +177,47 @@ test('relativeBox 缩放无关归一化、零面积过滤、几何容量估算�
   assert.equal(estimateRegionCapacity({ widthPx: 400, heightPx: 300, fontSizePx: Number.NaN, lineHeightPx: 40 }), null)
   assert.equal(estimateRegionCapacity({ widthPx: 400, heightPx: 300, fontSizePx: 0, lineHeightPx: 40 }), null)
   assert.equal(estimateRegionCapacity({ widthPx: 400, heightPx: 300, fontSizePx: 28, lineHeightPx: 42, writingMode: 'vertical-rl' }), null)
+
+  // 整页构图 capacity 只汇总 body 正文区域，不把标题（30）与行动区（72）混入正文容量（3）
+  const smallBodyPage = extractPageLayoutRegions({
+    root: {
+      querySelectorAll: sel => (sel.includes('callout')
+        ? [{
+          tagName: 'DIV',
+          className: 'cd-callout',
+          getBoundingClientRect: () => ({ left: 68, top: 1180, width: 936, height: 76 }),
+          style: { fontSize: '26px', lineHeight: '38px', writingMode: 'horizontal-tb' },
+          closest: () => null,
+          contains: () => false,
+        }]
+        : []),
+    },
+    board: { left: 0, top: 0, width: 1080, height: 1440 },
+    scale: 1,
+    visual: { titleSize: 60, bodySize: 30, bodyBase: 30 },
+    roles: {
+      title: [{
+        tagName: 'H1',
+        getBoundingClientRect: () => ({ left: 68, top: 120, width: 900, height: 144 }),
+        style: { fontSize: '60px', lineHeight: '72px', writingMode: 'horizontal-tb' },
+        closest: () => null,
+        contains: () => false,
+      }],
+      body: [{
+        tagName: 'P',
+        getBoundingClientRect: () => ({ left: 68, top: 340, width: 90, height: 45 }),
+        style: { fontSize: '30px', lineHeight: '45px', writingMode: 'horizontal-tb' },
+        closest: () => null,
+        contains: () => false,
+      }],
+    },
+    page: { hasImage: false, artwork: false, text: [], media: [] },
+    getStyle: el => el.style || {},
+  })
+  assert.equal(smallBodyPage.regions.find(r => r.slot === 'title')?.capacity, 30)
+  assert.equal(smallBodyPage.regions.find(r => r.slot === 'body')?.capacity, 3)
+  assert.equal(smallBodyPage.regions.find(r => r.slot === 'action')?.capacity, 72)
+  assert.equal(smallBodyPage.capacity, 3)
 })
 
 test('代表构图与样板页选择：重复内页拓扑不挤占名额，执行 1/3/1/1 配额、接近基准排序、局部反白标记并优先选三类样张页', () => {

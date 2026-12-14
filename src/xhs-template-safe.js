@@ -54,6 +54,11 @@ const ALLOWED_TEMPLATE_SVG_TAGS = new Set([
   'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
 ])
 
+const ALLOWED_SELECTOR_TAGS = new Set([
+  ...ALLOWED_TEMPLATE_HTML_TAGS,
+  'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+])
+
 const SVG_CANONICAL_TAGS = Object.freeze({
   clippath: 'clipPath',
   lineargradient: 'linearGradient',
@@ -105,6 +110,40 @@ const ALLOWED_CSS_CUSTOM_VARS = new Set([
   '--xhs-radius', '--xhs-scale', '--xhs-density', '--xhs-font', '--xhs-mono',
 ])
 
+const SAFE_CSS_FUNCTIONS = new Set([
+  'var', 'rgb', 'rgba', 'hsl', 'hsla', 'color-mix',
+  'calc', 'min', 'max', 'clamp', 'minmax', 'repeat', 'fit-content',
+  'linear-gradient', 'radial-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'conic-gradient',
+  'translate', 'translatex', 'translatey', 'scale', 'scalex', 'scaley', 'rotate', 'skew', 'skewx', 'skewy', 'matrix',
+  'polygon', 'circle', 'ellipse', 'inset',
+])
+
+const SAFE_CSS_VALUE_KEYWORDS = new Set([
+  'auto', 'none', 'normal', 'inherit', 'initial', 'unset', 'currentcolor', 'transparent',
+  'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid',
+  'table', 'table-row', 'table-cell', 'contents', 'flow-root', 'list-item',
+  'row', 'row-reverse', 'column', 'column-reverse', 'wrap', 'nowrap', 'wrap-reverse', 'dense',
+  'start', 'end', 'flex-start', 'flex-end', 'center', 'stretch', 'baseline', 'first', 'last',
+  'space-between', 'space-around', 'space-evenly', 'self-start', 'self-end', 'safe', 'unsafe',
+  'relative', 'absolute', 'static', 'sticky',
+  'hidden', 'visible', 'clip', 'scroll', 'border-box', 'content-box',
+  'solid', 'dashed', 'dotted', 'double', 'groove', 'ridge', 'inset', 'outset',
+  'thin', 'medium', 'thick',
+  'collapse', 'separate', 'no-repeat', 'repeat', 'repeat-x', 'repeat-y', 'space', 'round',
+  'cover', 'contain', 'fill', 'scale-down',
+  'left', 'right', 'top', 'bottom', 'justify',
+  'uppercase', 'lowercase', 'capitalize', 'underline', 'line-through', 'overline',
+  'bold', 'bolder', 'lighter', 'italic', 'oblique',
+  'horizontal-tb', 'vertical-rl', 'vertical-lr',
+  'pre', 'pre-wrap', 'pre-line', 'break-spaces', 'break-all', 'keep-all', 'break-word', 'anywhere',
+  'min-content', 'max-content', 'auto-fill', 'auto-fit', 'span',
+  'butt', 'square', 'miter', 'bevel', 'miter-clip', 'arcs', 'nonzero', 'evenodd',
+  'in', 'srgb', 'oklab', 'oklch', 'to', 'at', 'from', 'closest-side', 'closest-corner', 'farthest-side', 'farthest-corner',
+  'black', 'white', 'gray', 'grey', 'red', 'green', 'blue', 'yellow', 'orange', 'purple', 'pink', 'brown',
+  'cyan', 'teal', 'navy', 'olive', 'maroon', 'silver', 'gold', 'coral', 'salmon', 'ivory', 'beige',
+  'khaki', 'linen', 'wheat', 'tan', 'crimson', 'indigo', 'violet',
+])
+
 const SAFE_CANONICAL_FONTS = new Map([
   ['serif', 'serif'],
   ['sans-serif', 'sans-serif'],
@@ -122,17 +161,6 @@ const SAFE_CANONICAL_FONTS = new Map([
   ['jetbrains mono', '"JetBrains Mono"'],
 ])
 
-const ALLOWED_SVG_NUMERIC_OR_TOKEN_ATTRS = new Set([
-  'viewbox', 'preserveaspectratio', 'width', 'height',
-  'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'fr',
-  'd', 'points', 'offset', 'opacity', 'fill-opacity', 'stroke-opacity', 'stop-opacity',
-  'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit',
-  'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule',
-  'patternunits', 'patterncontentunits', 'patterntransform',
-  'gradientunits', 'gradienttransform', 'spreadmethod', 'clippathunits', 'maskunits',
-  'transform',
-])
-
 const SVG_ATTR_CANONICAL = Object.freeze({
   viewbox: 'viewBox',
   preserveaspectratio: 'preserveAspectRatio',
@@ -146,8 +174,26 @@ const SVG_ATTR_CANONICAL = Object.freeze({
   maskunits: 'maskUnits',
 })
 
-const SAFE_PAINT_VALUE_RE = /^(?:none|currentColor|#[0-9a-fA-F]{3,8}|rgba?\(\s*[\d.\s,/%]+\)|var\(\s*--xhs-[a-z0-9-]+\s*(?:,\s*#[0-9a-fA-F]{3,8}\s*)?\))$/i
-const SAFE_TRANSFORM_RE = /^[a-zA-Z0-9_.,+\-\s()%]+$/
+const SVG_NON_NEGATIVE_LEN_ATTRS = new Set(['width', 'height', 'r', 'rx', 'ry', 'fr', 'stroke-width'])
+const SVG_SIGNED_LEN_ATTRS = new Set(['x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'fx', 'fy', 'stroke-dashoffset'])
+const SVG_RATIO_ATTRS = new Set(['opacity', 'fill-opacity', 'stroke-opacity', 'stop-opacity', 'offset', 'stroke-miterlimit'])
+const SVG_UNITS_ATTRS = new Set(['patternunits', 'patterncontentunits', 'gradientunits', 'clippathunits', 'maskunits'])
+const SVG_TRANSFORM_ATTRS = new Set(['transform', 'gradienttransform', 'patterntransform'])
+const SVG_ENUM_VALUES = Object.freeze({
+  'stroke-linecap': new Set(['butt', 'round', 'square']),
+  'stroke-linejoin': new Set(['miter', 'round', 'bevel', 'miter-clip', 'arcs']),
+  'fill-rule': new Set(['nonzero', 'evenodd']),
+  'clip-rule': new Set(['nonzero', 'evenodd']),
+  spreadmethod: new Set(['pad', 'reflect', 'repeat']),
+})
+
+const SAFE_PAINT_VALUE_RE = /^(?:none|currentColor|#[0-9a-fA-F]{3,8}|rgba?\(\s*\d+(?:\.\d+)?%?(?:\s*,\s*\d+(?:\.\d+)?%?){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|var\(\s*--xhs-[a-z0-9-]+\s*(?:,\s*#[0-9a-fA-F]{3,8}\s*)?\))$/i
+const SVG_TRANSFORM_GRAMMAR_RE = /^\s*(?:(?:translate|scale|rotate|skewX|skewY|matrix)\(\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){0,5}\s*\)\s*){1,8}$/
+const SVG_PRESERVE_ASPECT_RE = /^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?:\s+(?:meet|slice))?)$/
+const SVG_NON_NEGATIVE_LEN_RE = /^(?:\d+\.?\d*|\.\d+)(?:px|%)?$/
+const SVG_SIGNED_LEN_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/
+const SVG_RATIO_RE = /^(?:\d+\.?\d*|\.\d+)%?$/
+const SVG_DASHARRAY_RE = /^(?:none|(?:\d+\.?\d*|\.\d+)(?:px|%)?(?:[\s,]+(?:\d+\.?\d*|\.\d+)(?:px|%)?)*)$/
 const FOLIO_HINT_RE = /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/
 
 export function createClassRenumberer() {
@@ -159,6 +205,10 @@ export function createClassRenumberer() {
       const token = String(rawToken || '').trim()
       if (!token) return ''
       if (BUILTIN_SAFE_CLASSES.has(token)) return token
+      // Preserve already-renumbered xt-cN tokens inside the same renumberer
+      for (const mapped of map.values()) {
+        if (mapped === token) return token
+      }
       if (!map.has(token)) {
         counter += 1
         map.set(token, `xt-c${counter}`)
@@ -184,11 +234,51 @@ function sanitizeFontFamilyValue(rawVal) {
   return kept.join(', ')
 }
 
-function validateSafeVarRefs(val) {
-  for (const m of val.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
-    if (!ALLOWED_CSS_CUSTOM_VARS.has(m[1].toLowerCase())) return false
+const CSS_TOKEN_RE = /(\s+|[,/+*])|(#[0-9a-fA-F]{3,8})(?![a-zA-Z0-9_-])|([-+]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|%|vh|vw|vmin|vmax|ch|ex|deg|rad|turn|fr|s|ms)?)(?![a-zA-Z0-9_-])|(--[a-zA-Z0-9_-]+)|([a-zA-Z-]+)\(|(\))|([a-zA-Z-]+)(?![a-zA-Z0-9_])|(-)/y
+
+function isSafeCssValueGrammar(val) {
+  if (!val || val.length > 400 || /[\ufffd;{}<>\\'"`]/.test(val)) return false
+  let depth = 0
+  const fnStack = []
+  let cursor = 0
+  CSS_TOKEN_RE.lastIndex = 0
+
+  while (cursor < val.length) {
+    CSS_TOKEN_RE.lastIndex = cursor
+    const m = CSS_TOKEN_RE.exec(val)
+    if (!m || m.index !== cursor) return false
+    cursor = CSS_TOKEN_RE.lastIndex
+
+    if (m[1] || m[2] || m[3] || m[8]) {
+      // separator / hex color / numeric dimension / standalone minus operator
+      continue
+    }
+    if (m[4]) {
+      // CSS custom property reference: only allowed inside var(...) and must be in ALLOWED_CSS_CUSTOM_VARS
+      if (fnStack[fnStack.length - 1] !== 'var') return false
+      if (!ALLOWED_CSS_CUSTOM_VARS.has(m[4].toLowerCase())) return false
+      continue
+    }
+    if (m[5]) {
+      const fn = m[5].toLowerCase()
+      if (!SAFE_CSS_FUNCTIONS.has(fn)) return false
+      depth += 1
+      if (depth > 5) return false
+      fnStack.push(fn)
+      continue
+    }
+    if (m[6]) {
+      depth -= 1
+      if (depth < 0) return false
+      fnStack.pop()
+      continue
+    }
+    if (m[7]) {
+      const kw = m[7].toLowerCase()
+      if (!SAFE_CSS_VALUE_KEYWORDS.has(kw)) return false
+    }
   }
-  return true
+  return depth === 0
 }
 
 export function sanitizeTemplateInlineStyle(rawStyle, { defsIdMap = null } = {}) {
@@ -201,57 +291,162 @@ export function sanitizeTemplateInlineStyle(rawStyle, { defsIdMap = null } = {})
     const prop = decodeCssEscapes(part.slice(0, idx)).trim().toLowerCase()
     let val = decodeCssEscapes(part.slice(idx + 1)).trim()
     if (!prop || !val) continue
+    if (/[\ufffd;{}<>\\]/.test(prop) || /[\ufffd;{}<>\\]/.test(val)) continue
 
     const isAllowedProp = ALLOWED_CSS_PROPS.has(prop) || ALLOWED_CSS_CUSTOM_VARS.has(prop)
     if (!isAllowedProp) continue
 
-    if (/(?:image-set\s*\(|expression\s*\(|attr\s*\(|javascript\s*:|vbscript\s*:|https?:|data:|blob:|wechat-studio\/|@import|<|>|\\)/i.test(val)) {
-      continue
-    }
-    if (!validateSafeVarRefs(val)) continue
-
     if (/url\s*\(/i.test(val)) {
       if (prop !== 'clip-path' && prop !== 'fill' && prop !== 'stroke' && prop !== 'mask') continue
       const urlMatch = /^url\(\s*['"]?#([a-zA-Z0-9_:-]+)['"]?\s*\)$/i.exec(val)
-      if (!urlMatch || !defsIdMap?.has(urlMatch[1])) continue
-      val = `url(#${defsIdMap.get(urlMatch[1])})`
+      if (!urlMatch) continue
+      const rawRef = urlMatch[1]
+      const mappedId = defsIdMap?.get(rawRef) || (/^xt-d\d+$/.test(rawRef) ? rawRef : '')
+      if (!mappedId) continue
+      val = `url(#${mappedId})`
     } else if (prop === 'font-family') {
       val = sanitizeFontFamilyValue(val)
       if (!val) continue
-    } else if (/["']/.test(val)) {
-      continue
+    } else {
+      if (prop === 'position' && /^fixed\b/i.test(val)) {
+        val = 'absolute'
+      }
+      if (!isSafeCssValueGrammar(val)) continue
     }
 
-    if (prop === 'position' && /^fixed\b/i.test(val)) {
-      val = val.replace(/^fixed\b/i, 'absolute')
-    }
     kept.push(`${prop}:${val}`)
   }
   return kept.join(';')
 }
 
-function rewriteSelectorWithClassMap(rawSelector, renumberer, { allowUnmappedClasses = false } = {}) {
-  const sel = decodeCssEscapes(String(rawSelector || '')).trim()
-  if (!sel || /[<>\[\]#"'\\@]/.test(sel)) return ''
-  if (/::?(?:before|after)\b/i.test(sel)) return ''
+function rewriteCompoundSelectorSegment(segment, renumberer, { allowUnmappedClasses = false, allowFunctionalPseudo = true } = {}) {
+  let rest = segment.trim()
+  if (!rest) return null
+  const pseudos = []
 
-  let invalid = false
-  const rewritten = sel.replace(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g, (_, cls) => {
-    if (BUILTIN_SAFE_CLASSES.has(cls)) return `.${cls}`
-    if (renumberer.map.has(cls)) return `.${renumberer.map.get(cls)}`
-    if (allowUnmappedClasses) return `.${renumberer.mapToken(cls)}`
-    invalid = true
+  // Extract structural pseudo-classes carefully and validate inner selectors of :not(...) / :where(...)
+  rest = rest.replace(/:(first-child|last-child|nth-child\(\d+\)|(not|where)\(([^()]+)\))/gi, (full, body, fnName, innerList) => {
+    if (!fnName) {
+      pseudos.push(`:${body.toLowerCase()}`)
+      return ''
+    }
+    if (!allowFunctionalPseudo) {
+      pseudos.push('__INVALID__')
+      return ''
+    }
+    const mappedBranches = []
+    for (const rawBranch of innerList.split(',')) {
+      const cleanBranch = rewriteSelectorBranch(rawBranch, renumberer, {
+        allowUnmappedClasses,
+        allowFunctionalPseudo: false,
+      })
+      if (!cleanBranch) {
+        pseudos.push('__INVALID__')
+        return ''
+      }
+      mappedBranches.push(cleanBranch)
+    }
+    pseudos.push(`:${fnName.toLowerCase()}(${mappedBranches.join(', ')})`)
     return ''
   })
-  if (invalid) return ''
-  // Verify only safe tags, mapped classes, combinators, and structural pseudo-classes remain
-  const stripped = rewritten
-    .replace(/\.(?:xhs-artboard|xt-c\d+|[a-zA-Z0-9_-]+)/g, '')
-    .replace(/:(?:first-child|last-child|nth-child\(\d+\)|not\([^()]+\)|where\([^()]+\))/gi, '')
-    .replace(/\b(?:div|span|p|h[1-6]|header|main|footer|section|article|aside|figure|figcaption|strong|b|em|i|u|mark|small|blockquote|ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|th|td|hr|svg|g|path|rect|circle|ellipse|line|polyline|polygon)\b/gi, '')
-    .replace(/[\s>+~*]/g, '')
-  if (stripped.length > 0) return ''
-  return rewritten.replace(/\s+/g, ' ').trim()
+
+  if (pseudos.includes('__INVALID__')) return null
+  if (rest.includes(':')) return null
+
+  const m = /^(\*|[a-zA-Z][a-zA-Z0-9-]*)?((?:\.[a-zA-Z_-][a-zA-Z0-9_-]*)*)$/.exec(rest)
+  if (!m) return null
+  const rawTag = m[1] || ''
+  const rawClassPart = m[2] || ''
+  if (!rawTag && !rawClassPart && !pseudos.length) return null
+
+  let cleanTag = ''
+  if (rawTag === '*') {
+    cleanTag = '*'
+  } else if (rawTag) {
+    const lowerTag = rawTag.toLowerCase()
+    if (!ALLOWED_SELECTOR_TAGS.has(lowerTag)) return null
+    cleanTag = SVG_CANONICAL_TAGS[lowerTag] || lowerTag
+  }
+
+  const cleanClasses = []
+  if (rawClassPart) {
+    for (const cls of rawClassPart.slice(1).split('.')) {
+      if (BUILTIN_SAFE_CLASSES.has(cls)) {
+        cleanClasses.push(`.${cls}`)
+      } else if (renumberer.map.has(cls)) {
+        cleanClasses.push(`.${renumberer.map.get(cls)}`)
+      } else if ([...renumberer.map.values()].includes(cls)) {
+        cleanClasses.push(`.${cls}`)
+      } else if (allowUnmappedClasses) {
+        cleanClasses.push(`.${renumberer.mapToken(cls)}`)
+      } else {
+        return null
+      }
+    }
+  }
+
+  return `${cleanTag}${cleanClasses.join('')}${pseudos.join('')}`
+}
+
+function rewriteSelectorBranch(rawSelector, renumberer, { allowUnmappedClasses = false, allowFunctionalPseudo = true } = {}) {
+  const sel = decodeCssEscapes(String(rawSelector || '')).trim()
+  if (!sel || /[<>\[\]#"'\\@\ufffd]/.test(sel)) return ''
+  if (/::?(?:before|after)\b/i.test(sel)) return ''
+
+  // Tokenize by combinators ('>', '+', '~', or whitespace) outside parentheses
+  const parts = []
+  let depth = 0
+  let buf = ''
+  const flushSeg = () => {
+    const trimmed = buf.trim()
+    buf = ''
+    if (trimmed) parts.push({ type: 'seg', value: trimmed })
+  }
+
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i]
+    if (ch === '(') {
+      depth += 1
+      buf += ch
+    } else if (ch === ')') {
+      depth -= 1
+      if (depth < 0) return ''
+      buf += ch
+    } else if (depth === 0 && (ch === '>' || ch === '+' || ch === '~')) {
+      flushSeg()
+      parts.push({ type: 'comb', value: ` ${ch} ` })
+    } else if (depth === 0 && /\s/.test(ch)) {
+      if (buf.trim()) {
+        flushSeg()
+        if (parts[parts.length - 1]?.type !== 'comb') {
+          parts.push({ type: 'comb', value: ' ' })
+        }
+      }
+    } else {
+      buf += ch
+    }
+  }
+  if (depth !== 0) return ''
+  flushSeg()
+  while (parts.length && parts[parts.length - 1].type === 'comb') parts.pop()
+  if (!parts.length || parts[0].type === 'comb') return ''
+
+  const out = []
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]
+    if (p.type === 'comb') {
+      if (i === 0 || i === parts.length - 1 || parts[i - 1].type === 'comb') return ''
+      out.push(p.value)
+    } else {
+      const cleanSeg = rewriteCompoundSelectorSegment(p.value, renumberer, {
+        allowUnmappedClasses,
+        allowFunctionalPseudo,
+      })
+      if (!cleanSeg) return ''
+      out.push(cleanSeg)
+    }
+  }
+  return out.join('')
 }
 
 export function sanitizeTemplateCss(rawCss, {
@@ -277,9 +472,11 @@ export function sanitizeTemplateCss(rawCss, {
 
     const cleanSels = []
     for (const part of rawSels.split(',')) {
-      const mapped = rewriteSelectorWithClassMap(part, activeRenumberer, { allowUnmappedClasses })
+      const mapped = rewriteSelectorBranch(part, activeRenumberer, { allowUnmappedClasses })
       if (!mapped) continue
-      const scoped = mapped === scope || mapped.startsWith(`${scope} `) ? mapped : `${scope} ${mapped}`
+      const scoped = mapped === scope || mapped.startsWith(`${scope} `) || mapped.startsWith(`${scope}.`) || mapped.startsWith(`${scope}:`)
+        ? mapped
+        : `${scope} ${mapped}`
       if (!cleanSels.includes(scoped)) cleanSels.push(scoped)
     }
     if (!cleanSels.length) continue
@@ -458,21 +655,21 @@ function parseTransform2D(transformStr) {
   return { tx, ty, sx, sy }
 }
 
-function parseSvgViewport(svgNode) {
-  const vb = String(svgNode?.attrs?.viewbox ?? svgNode?.attrs?.viewBox ?? '').trim()
+function parseSvgViewport(svgOrTileNode, fallback = { minX: 0, minY: 0, width: 1080, height: 1440 }) {
+  const vb = String(svgOrTileNode?.attrs?.viewbox ?? svgOrTileNode?.attrs?.viewBox ?? '').trim()
   if (vb) {
     const nums = (vb.match(/[-+]?(?:\d+\.?\d*|\.\d+)/g) || []).map(Number)
     if (nums.length === 4 && nums[2] > 0 && nums[3] > 0) {
       return { minX: nums[0], minY: nums[1], width: nums[2], height: nums[3] }
     }
   }
-  const w = parseFloat(svgNode?.attrs?.width)
-  const h = parseFloat(svgNode?.attrs?.height)
+  const w = parseFloat(svgOrTileNode?.attrs?.width)
+  const h = parseFloat(svgOrTileNode?.attrs?.height)
   return {
     minX: 0,
     minY: 0,
-    width: Number.isFinite(w) && w > 0 ? w : 1080,
-    height: Number.isFinite(h) && h > 0 ? h : 1440,
+    width: Number.isFinite(w) && w > 0 ? w : fallback.width,
+    height: Number.isFinite(h) && h > 0 ? h : fallback.height,
   }
 }
 
@@ -484,36 +681,36 @@ function subtreeHasSvgShape(node) {
 }
 
 export function isDecorativeSvgSafe(svgNode) {
-  const viewport = parseSvgViewport(svgNode)
+  const rootViewport = parseSvgViewport(svgNode)
   let rectCount = 0
   let lineCount = 0
   let polyCount = 0
   let circleCount = 0
   let smallPathCount = 0
   let transformedGroups = 0
-  let shapeCount = 0
+  let visibleShapeCount = 0
   let suspect = false
   const circleCenters = new Set()
 
-  function walk(node, tx = 0, ty = 0, sx = 1, sy = 1, inDefs = false) {
+  // Inspect ALL shapes including those inside <defs> (<pattern>, <mask>, <clipPath>) so QR matrices cannot hide in <defs>
+  function walk(node, tx = 0, ty = 0, sx = 1, sy = 1, inDefs = false, activeViewport = rootViewport) {
     if (!node || node.kind !== 'element' || suspect) return
     const tag = node.tag.toLowerCase()
     if (DENIED_TEMPLATE_TAGS.has(tag)) return
-    if (tag === 'defs') {
-      for (const child of node.children ?? []) walk(child, tx, ty, sx, sy, true)
-      return
-    }
-    const tf = parseTransform2D(node.attrs?.transform)
-    const nx = tx + tf.tx * sx
-    const ny = ty + tf.ty * sy
-    const nsx = sx * tf.sx
-    const nsy = sy * tf.sy
 
-    if (!inDefs) {
-      if (tag === 'g' && node.attrs?.transform) {
-        if (subtreeHasSvgShape(node)) transformedGroups += 1
-      }
-      if (SVG_SHAPE_TAGS.has(tag)) shapeCount += 1
+    const nextInDefs = inDefs || tag === 'defs'
+    const nextViewport = tag === 'pattern' ? parseSvgViewport(node, activeViewport) : activeViewport
+    const tf = parseTransform2D(node.attrs?.transform || node.attrs?.patterntransform || node.attrs?.patternTransform)
+    const nx = tag === 'pattern' ? 0 : tx + tf.tx * sx
+    const ny = tag === 'pattern' ? 0 : ty + tf.ty * sy
+    const nsx = tag === 'pattern' ? 1 : sx * tf.sx
+    const nsy = tag === 'pattern' ? 1 : sy * tf.sy
+
+    if (tag === 'g' && node.attrs?.transform && subtreeHasSvgShape(node)) {
+      transformedGroups += 1
+    }
+    if (SVG_SHAPE_TAGS.has(tag)) {
+      if (!nextInDefs) visibleShapeCount += 1
       if (tag === 'rect') {
         rectCount += 1
         if (rectCount >= 9) {
@@ -532,8 +729,8 @@ export function isDecorativeSvgSafe(svgNode) {
           suspect = true
           return
         }
-        const normSpanX = (stats.spanX * nsx) / viewport.width
-        const normSpanY = (stats.spanY * nsy) / viewport.height
+        const normSpanX = (stats.spanX * nsx) / nextViewport.width
+        const normSpanY = (stats.spanY * nsy) / nextViewport.height
         if (normSpanX > 0 && normSpanX < 0.22 && normSpanY > 0 && normSpanY < 0.45 && stats.cmdCount >= 10) {
           suspect = true
           return
@@ -545,9 +742,9 @@ export function isDecorativeSvgSafe(svgNode) {
         }
       } else if (tag === 'circle' || tag === 'ellipse') {
         circleCount += 1
-        const cx = ((Number(node.attrs?.cx) || 0) * nsx + nx - viewport.minX) / viewport.width
-        const cy = ((Number(node.attrs?.cy) || 0) * nsy + ny - viewport.minY) / viewport.height
-        circleCenters.add(`${Math.round(cx * 50)}:${Math.round(cy * 50)}`)
+        const cx = ((Number(node.attrs?.cx) || 0) * nsx + nx - nextViewport.minX) / nextViewport.width
+        const cy = ((Number(node.attrs?.cy) || 0) * nsy + ny - nextViewport.minY) / nextViewport.height
+        circleCenters.add(`${tag === 'circle' && nextInDefs ? 'defs:' : ''}${Math.round(cx * 50)}:${Math.round(cy * 50)}`)
         if (circleCenters.size >= 8 || circleCount > 24) {
           suspect = true
           return
@@ -564,13 +761,87 @@ export function isDecorativeSvgSafe(svgNode) {
     }
 
     for (const child of node.children ?? []) {
-      walk(child, nx, ny, nsx, nsy, inDefs)
+      walk(child, nx, ny, nsx, nsy, nextInDefs, nextViewport)
     }
   }
 
-  walk(svgNode, 0, 0, 1, 1, false)
-  if (suspect || transformedGroups >= 8 || shapeCount === 0) return false
+  walk(svgNode, 0, 0, 1, 1, false, rootViewport)
+  if (suspect || transformedGroups >= 8 || visibleShapeCount === 0) return false
   return true
+}
+
+function sanitizeSvgAttribute(lowerKey, rawVal, defsMap) {
+  const val = decodeCssEscapes(String(rawVal ?? '')).trim()
+  if (!val || /[\ufffd<>\\'"`]/.test(val)) return null
+
+  if (lowerKey === 'fill' || lowerKey === 'stroke' || lowerKey === 'stop-color') {
+    if (/^url\s*\(/i.test(val)) {
+      const m = /^url\(\s*#([a-zA-Z0-9_:-]+)\s*\)$/i.exec(val)
+      if (!m) return null
+      const mapped = defsMap?.get(m[1]) || (/^xt-d\d+$/.test(m[1]) ? m[1] : '')
+      return mapped ? `url(#${mapped})` : null
+    }
+    return SAFE_PAINT_VALUE_RE.test(val) ? val : null
+  }
+
+  if (lowerKey === 'clip-path' || lowerKey === 'mask') {
+    const m = /^url\(\s*#([a-zA-Z0-9_:-]+)\s*\)$/i.exec(val)
+    if (!m) return null
+    const mapped = defsMap?.get(m[1]) || (/^xt-d\d+$/.test(m[1]) ? m[1] : '')
+    return mapped ? `url(#${mapped})` : null
+  }
+
+  if (lowerKey === 'viewbox') {
+    if (!/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){3}$/.test(val)) return null
+    const nums = val.split(/[\s,]+/).map(Number)
+    if (nums.length !== 4 || !nums.every(Number.isFinite) || !(nums[2] > 0) || !(nums[3] > 0)) return null
+    return nums.join(' ')
+  }
+
+  if (lowerKey === 'preserveaspectratio') {
+    return SVG_PRESERVE_ASPECT_RE.test(val) ? val : null
+  }
+
+  if (SVG_NON_NEGATIVE_LEN_ATTRS.has(lowerKey)) {
+    return SVG_NON_NEGATIVE_LEN_RE.test(val) ? val : null
+  }
+
+  if (SVG_SIGNED_LEN_ATTRS.has(lowerKey)) {
+    return SVG_SIGNED_LEN_RE.test(val) ? val : null
+  }
+
+  if (SVG_RATIO_ATTRS.has(lowerKey)) {
+    return SVG_RATIO_RE.test(val) ? val : null
+  }
+
+  if (lowerKey === 'stroke-dasharray') {
+    return SVG_DASHARRAY_RE.test(val) ? val : null
+  }
+
+  if (SVG_UNITS_ATTRS.has(lowerKey)) {
+    return (val === 'userSpaceOnUse' || val === 'objectBoundingBox') ? val : null
+  }
+
+  if (Object.hasOwn(SVG_ENUM_VALUES, lowerKey)) {
+    return SVG_ENUM_VALUES[lowerKey].has(val) ? val : null
+  }
+
+  if (SVG_TRANSFORM_ATTRS.has(lowerKey)) {
+    return SVG_TRANSFORM_GRAMMAR_RE.test(val) ? val.replace(/\s+/g, ' ').trim() : null
+  }
+
+  if (lowerKey === 'points') {
+    if (!/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){3,31}$/.test(val)) return null
+    const nums = val.trim().split(/[\s,]+/).map(Number)
+    if (nums.length < 4 || nums.length > 32 || nums.length % 2 !== 0 || !nums.every(Number.isFinite)) return null
+    return val.replace(/\s+/g, ' ').trim()
+  }
+
+  if (lowerKey === 'd') {
+    return analyzeSvgPath(val).valid ? val : null
+  }
+
+  return null
 }
 
 function inferTextSlot(ancestors, rawText, siblingSlotCounts) {
@@ -637,7 +908,139 @@ function isHiddenInlineStyle(rawStyle) {
   return false
 }
 
-export function parseHtmlToSafeNodeTable(rawHtml) {
+export function sanitizeNodeTableTree(rawRoot, { renumberer = null } = {}) {
+  if (!rawRoot || typeof rawRoot !== 'object' || rawRoot.kind !== 'root' || !Array.isArray(rawRoot.children)) {
+    return null
+  }
+  const activeRenumberer = renumberer || createClassRenumberer()
+  let defsCounter = 0
+
+  function collectDefsMap(svgNode) {
+    const defsMap = new Map()
+    function scan(n) {
+      if (!n || n.kind !== 'element') return
+      const tag = String(n.tag || '').toLowerCase()
+      if (SVG_DEFS_ENTRY_TAGS.has(tag) && typeof n.attrs?.id === 'string' && n.attrs.id.trim()) {
+        const rawId = n.attrs.id.trim()
+        if (!defsMap.has(rawId)) {
+          defsCounter += 1
+          defsMap.set(rawId, `xt-d${defsCounter}`)
+        }
+      }
+      for (const c of n.children ?? []) scan(c)
+    }
+    scan(svgNode)
+    return defsMap
+  }
+
+  function cleanNode(node, inSvg = false, defsMap = null, depth = 0) {
+    if (!node || depth > 20) return null
+    if (node.kind === 'slot') {
+      if (inSvg) return null
+      return { kind: 'slot', slot: TEMPLATE_TEXT_SLOTS.has(node.slot) ? node.slot : 'item' }
+    }
+    if (node.kind !== 'element') return null
+    const lowerTag = String(node.tag || '').toLowerCase()
+    if (!lowerTag || DENIED_TEMPLATE_TAGS.has(lowerTag)) return null
+
+    const rawAttrs = node.attrs && typeof node.attrs === 'object' ? node.attrs : {}
+    if ('hidden' in rawAttrs || 'data-xhs-decor' in rawAttrs || isHiddenInlineStyle(rawAttrs.style)) {
+      return null
+    }
+    if (/\bxhs-ambient-decor\b/.test(String(rawAttrs.class || ''))) {
+      return null
+    }
+
+    if (lowerTag === 'img') {
+      const slotAttrs = { class: 'cd-slot', 'data-xhs-slot': 'image' }
+      if (rawAttrs['data-xhs-optional'] === 'true') slotAttrs['data-xhs-optional'] = 'true'
+      return { kind: 'element', tag: 'div', attrs: slotAttrs, children: [] }
+    }
+
+    const nextInSvg = inSvg || lowerTag === 'svg'
+    if (nextInSvg ? !ALLOWED_TEMPLATE_SVG_TAGS.has(lowerTag) : !ALLOWED_TEMPLATE_HTML_TAGS.has(lowerTag)) {
+      return null
+    }
+
+    let activeDefsMap = defsMap
+    if (lowerTag === 'svg') {
+      if (!isDecorativeSvgSafe(node)) return null
+      activeDefsMap = collectDefsMap(node)
+    }
+
+    const cleanAttrs = {}
+    if (!nextInSvg) {
+      if (typeof rawAttrs.class === 'string' && rawAttrs.class.trim()) {
+        const mapped = rawAttrs.class
+          .trim()
+          .split(/\s+/)
+          .map(tok => activeRenumberer.mapToken(tok))
+          .filter(Boolean)
+        if (mapped.length) cleanAttrs.class = [...new Set(mapped)].join(' ')
+      }
+      if (rawAttrs['data-xhs-slot'] === 'image' || rawAttrs['data-xhs-slot'] === 'art') {
+        cleanAttrs['data-xhs-slot'] = rawAttrs['data-xhs-slot']
+      }
+      if (rawAttrs['data-xhs-optional'] === 'true') {
+        cleanAttrs['data-xhs-optional'] = 'true'
+      }
+      for (const spanAttr of ['colspan', 'rowspan']) {
+        if (rawAttrs[spanAttr] != null && /^\d{1,2}$/.test(String(rawAttrs[spanAttr]).trim())) {
+          cleanAttrs[spanAttr] = String(rawAttrs[spanAttr]).trim()
+        }
+      }
+      if (typeof rawAttrs.style === 'string' && rawAttrs.style.trim()) {
+        const safeStyle = sanitizeTemplateInlineStyle(rawAttrs.style, { defsIdMap: activeDefsMap })
+        if (safeStyle) cleanAttrs.style = safeStyle
+      }
+    } else {
+      if (lowerTag === 'svg') {
+        cleanAttrs['aria-hidden'] = 'true'
+      }
+      if (SVG_DEFS_ENTRY_TAGS.has(lowerTag) && typeof rawAttrs.id === 'string') {
+        const mappedId = activeDefsMap?.get(rawAttrs.id.trim())
+        if (!mappedId) return null
+        cleanAttrs.id = mappedId
+      }
+      for (const [k, rawV] of Object.entries(rawAttrs)) {
+        const lk = k.toLowerCase()
+        if (lk === 'id' || lk === 'aria-hidden' || lk.startsWith('on')) continue
+        if (lk === 'style') {
+          const safeStyle = sanitizeTemplateInlineStyle(String(rawV ?? ''), { defsIdMap: activeDefsMap })
+          if (safeStyle) cleanAttrs.style = safeStyle
+          continue
+        }
+        const safeSvgVal = sanitizeSvgAttribute(lk, rawV, activeDefsMap)
+        if (safeSvgVal === null) {
+          if (lk === 'd') return null
+          continue
+        }
+        const canonicalKey = SVG_ATTR_CANONICAL[lk] || lk
+        cleanAttrs[canonicalKey] = safeSvgVal
+      }
+    }
+
+    const cleanChildren = VOID_TAGS.has(lowerTag)
+      ? []
+      : (node.children ?? [])
+        .map(child => cleanNode(child, nextInSvg, activeDefsMap, depth + 1))
+        .filter(Boolean)
+
+    if (lowerTag === 'defs' && !cleanChildren.length) return null
+    if (lowerTag === 'svg') {
+      const sanitizedSvg = { kind: 'element', tag: 'svg', attrs: cleanAttrs, children: cleanChildren }
+      if (!isDecorativeSvgSafe(sanitizedSvg)) return null
+      return sanitizedSvg
+    }
+    return { kind: 'element', tag: lowerTag, attrs: cleanAttrs, children: cleanChildren }
+  }
+
+  const children = rawRoot.children.map(child => cleanNode(child, false, null, 0)).filter(Boolean)
+  if (!children.some(c => c.kind === 'element')) return null
+  return { kind: 'root', tag: 'root', children }
+}
+
+export function parseHtmlToSafeNodeTable(rawHtml, { renumberer = null } = {}) {
   if (typeof rawHtml !== 'string') return null
   const withoutNull = rawHtml
     .replace(/\u0000/g, '')
@@ -645,7 +1048,6 @@ export function parseHtmlToSafeNodeTable(rawHtml) {
     .replace(/<(script|style|xhs[-_]page[-_]style|xhs[-_]style)\b[\s\S]*?(?:<\/\1>|$)/gi, '')
     .trim()
   if (!withoutNull || !withoutNull.includes('<')) return null
-  // Reject malformed tag soup like "<<<unclosed"
   if (/<<|<>|<(?![a-zA-Z/!])/.test(withoutNull)) return null
 
   const root = { kind: 'root', tag: 'root', children: [] }
@@ -661,7 +1063,6 @@ export function parseHtmlToSafeNodeTable(rawHtml) {
       if (top.deniedDepth > 0) continue
       const trimmed = textChunk.replace(/&nbsp;|&#160;/gi, ' ').trim()
       if (!trimmed) continue
-      // Ignore stray text directly inside <svg> / <defs> / <g>
       if (stack.some(entry => entry.tag === 'svg')) continue
       const slot = inferTextSlot(stack.slice(1), trimmed, siblingSlotCounts)
       if (stack.some(entry => entry.tag === 'header' || /\bcd-header\b/i.test(entry.rawClass))) {
@@ -737,8 +1138,7 @@ export function parseHtmlToSafeNodeTable(rawHtml) {
     }
   }
 
-  if (!root.children.some(child => child.kind === 'element')) return null
-  return root
+  return sanitizeNodeTableTree(root, { renumberer })
 }
 
 function escapeAttr(val) {
@@ -749,150 +1149,28 @@ function escapeAttr(val) {
     .replace(/>/g, '&gt;')
 }
 
-function serializeSanitizedNodeTable(root, renumberer) {
-  if (!root || !Array.isArray(root.children)) return null
-  let defsCounter = 0
+function serializeCleanNodeTable(cleanRoot) {
+  if (!cleanRoot || !Array.isArray(cleanRoot.children)) return null
 
-  function collectDefsMap(svgNode) {
-    const defsMap = new Map()
-    function scan(n) {
-      if (!n || n.kind !== 'element') return
-      const tag = n.tag.toLowerCase()
-      if (SVG_DEFS_ENTRY_TAGS.has(tag) && typeof n.attrs?.id === 'string' && n.attrs.id.trim()) {
-        const rawId = n.attrs.id.trim()
-        if (!defsMap.has(rawId)) {
-          defsCounter += 1
-          defsMap.set(rawId, `xt-d${defsCounter}`)
-        }
-      }
-      for (const c of n.children ?? []) scan(c)
-    }
-    scan(svgNode)
-    return defsMap
-  }
-
-  function sanitizePaintAttr(rawVal, defsMap) {
-    const val = decodeCssEscapes(String(rawVal || '')).trim()
-    if (!val) return ''
-    if (/^url\s*\(/i.test(val)) {
-      const m = /^url\(\s*['"]?#([a-zA-Z0-9_:-]+)['"]?\s*\)$/i.exec(val)
-      if (!m || !defsMap?.has(m[1])) return ''
-      return `url(#${defsMap.get(m[1])})`
-    }
-    return SAFE_PAINT_VALUE_RE.test(val) ? val : ''
-  }
-
-  function emitNode(node, inSvg = false, defsMap = null, depth = 0) {
-    if (!node || depth > 20) return ''
-    if (node.kind === 'slot') {
-      return inSvg ? '' : placeholder(node.slot)
-    }
+  function emit(node) {
+    if (!node) return ''
+    if (node.kind === 'slot') return placeholder(node.slot)
     if (node.kind !== 'element') return ''
-    const lowerTag = String(node.tag || '').toLowerCase()
-    if (DENIED_TEMPLATE_TAGS.has(lowerTag)) return ''
-    const checkAttrs = node.attrs && typeof node.attrs === 'object' ? node.attrs : {}
-    if ('hidden' in checkAttrs || 'data-xhs-decor' in checkAttrs || isHiddenInlineStyle(checkAttrs.style)) return ''
-    if (/\bxhs-ambient-decor\b/.test(String(checkAttrs.class || ''))) return ''
-
-    if (lowerTag === 'img') {
-      const opt = node.attrs?.['data-xhs-optional'] === 'true' ? ' data-xhs-optional="true"' : ''
-      return `<div class="cd-slot" data-xhs-slot="image"${opt}></div>`
-    }
-
-    const nextInSvg = inSvg || lowerTag === 'svg'
-    if (nextInSvg ? !ALLOWED_TEMPLATE_SVG_TAGS.has(lowerTag) : !ALLOWED_TEMPLATE_HTML_TAGS.has(lowerTag)) {
-      return ''
-    }
-
-    let activeDefsMap = defsMap
-    if (lowerTag === 'svg') {
-      if (!isDecorativeSvgSafe(node)) return ''
-      activeDefsMap = collectDefsMap(node)
-    }
-
+    const lowerTag = node.tag.toLowerCase()
     const emitTag = SVG_CANONICAL_TAGS[lowerTag] || lowerTag
-    const rawAttrs = node.attrs && typeof node.attrs === 'object' ? node.attrs : {}
-    const cleanAttrs = []
-
-    if (!nextInSvg) {
-      if (typeof rawAttrs.class === 'string' && rawAttrs.class.trim()) {
-        const mappedClasses = rawAttrs.class
-          .trim()
-          .split(/\s+/)
-          .map(tok => renumberer.mapToken(tok))
-          .filter(Boolean)
-        if (mappedClasses.length) {
-          cleanAttrs.push(`class="${escapeAttr([...new Set(mappedClasses)].join(' '))}"`)
-        }
-      }
-      if (rawAttrs['data-xhs-slot'] === 'image' || rawAttrs['data-xhs-slot'] === 'art') {
-        cleanAttrs.push(`data-xhs-slot="${rawAttrs['data-xhs-slot']}"`)
-      }
-      if (rawAttrs['data-xhs-optional'] === 'true') {
-        cleanAttrs.push('data-xhs-optional="true"')
-      }
-      for (const spanAttr of ['colspan', 'rowspan']) {
-        if (rawAttrs[spanAttr] != null && /^\d{1,2}$/.test(String(rawAttrs[spanAttr]).trim())) {
-          cleanAttrs.push(`${spanAttr}="${String(rawAttrs[spanAttr]).trim()}"`)
-        }
-      }
-      if (typeof rawAttrs.style === 'string' && rawAttrs.style.trim()) {
-        const safeStyle = sanitizeTemplateInlineStyle(rawAttrs.style, { defsIdMap: activeDefsMap })
-        if (safeStyle) cleanAttrs.push(`style="${escapeAttr(safeStyle)}"`)
-      }
-    } else {
-      if (lowerTag === 'svg') {
-        cleanAttrs.push('aria-hidden="true"')
-      }
-      if (SVG_DEFS_ENTRY_TAGS.has(lowerTag) && typeof rawAttrs.id === 'string') {
-        const mappedId = activeDefsMap?.get(rawAttrs.id.trim())
-        if (!mappedId) return ''
-        cleanAttrs.push(`id="${mappedId}"`)
-      }
-      for (const [k, rawV] of Object.entries(rawAttrs)) {
-        const lk = k.toLowerCase()
-        if (lk === 'id' || lk === 'aria-hidden' || lk.startsWith('on')) continue
-        const val = String(rawV ?? '').trim()
-        if (!val) continue
-        if (lk === 'fill' || lk === 'stroke' || lk === 'stop-color') {
-          const safePaint = sanitizePaintAttr(val, activeDefsMap)
-          if (safePaint) cleanAttrs.push(`${lk}="${escapeAttr(safePaint)}"`)
-        } else if (lk === 'clip-path' || lk === 'mask') {
-          const m = /^url\(\s*['"]?#([a-zA-Z0-9_:-]+)['"]?\s*\)$/i.exec(val)
-          if (m && activeDefsMap?.has(m[1])) {
-            cleanAttrs.push(`${lk}="url(#${activeDefsMap.get(m[1])})"`)
-          }
-        } else if (lk === 'style') {
-          const safeStyle = sanitizeTemplateInlineStyle(val, { defsIdMap: activeDefsMap })
-          if (safeStyle) cleanAttrs.push(`style="${escapeAttr(safeStyle)}"`)
-        } else if (ALLOWED_SVG_NUMERIC_OR_TOKEN_ATTRS.has(lk)) {
-          if (lk === 'd') {
-            if (!analyzeSvgPath(val).valid) return ''
-          } else if (!SAFE_TRANSFORM_RE.test(val) || /(?:url|http|data|javascript)/i.test(val)) {
-            continue
-          }
-          const emitAttr = SVG_ATTR_CANONICAL[lk] || lk
-          cleanAttrs.push(`${emitAttr}="${escapeAttr(val)}"`)
-        }
-      }
-    }
-
-    const attrStr = cleanAttrs.length ? ` ${cleanAttrs.join(' ')}` : ''
+    const attrEntries = Object.entries(node.attrs || {})
+    const attrStr = attrEntries.length
+      ? ' ' + attrEntries.map(([k, v]) => `${k}="${escapeAttr(v)}"`).join(' ')
+      : ''
     if (VOID_TAGS.has(lowerTag)) {
       return `<${emitTag}${attrStr} />`
     }
-
-    const childrenHtml = (node.children ?? [])
-      .map(child => emitNode(child, nextInSvg, activeDefsMap, depth + 1))
-      .filter(Boolean)
-      .join('')
-
-    if (lowerTag === 'defs' && !childrenHtml) return ''
-    return `<${emitTag}${attrStr}>${childrenHtml}</${emitTag}>`
+    const inner = (node.children ?? []).map(emit).filter(Boolean).join('')
+    return `<${emitTag}${attrStr}>${inner}</${emitTag}>`
   }
 
-  const out = root.children.map(child => emitNode(child, false, null, 0)).filter(Boolean).join('')
-  return out.trim() || null
+  const html = cleanRoot.children.map(emit).filter(Boolean).join('').trim()
+  return html || null
 }
 
 export function buildRegionWireframeHtml(regions = [], role = 'interior') {
@@ -931,11 +1209,11 @@ export function rebuildSafeExemplar({
   renumberer = null,
 } = {}) {
   const activeRenumberer = renumberer || createClassRenumberer()
-  const parsedTree = (nodeTable && typeof nodeTable === 'object' && nodeTable.kind === 'root' && Array.isArray(nodeTable.children))
-    ? nodeTable
-    : parseHtmlToSafeNodeTable(rawHtml)
+  const cleanTree = (nodeTable && typeof nodeTable === 'object' && nodeTable.kind === 'root' && Array.isArray(nodeTable.children))
+    ? sanitizeNodeTableTree(nodeTable, { renumberer: activeRenumberer })
+    : parseHtmlToSafeNodeTable(rawHtml, { renumberer: activeRenumberer })
 
-  let skeletonHtml = parsedTree ? serializeSanitizedNodeTable(parsedTree, activeRenumberer) : null
+  let skeletonHtml = cleanTree ? serializeCleanNodeTable(cleanTree) : null
   let usedWireframeFallback = false
   if (!skeletonHtml || charCount(skeletonHtml) > XHS_PERSONAL_TEMPLATE_LIMITS.maxSkeletonHtmlChars) {
     skeletonHtml = buildRegionWireframeHtml(regions, role)

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { extractExemplarFromDom } from '../client/xhs-template-exemplars.js'
-import { sanitizeXhsCss } from '../src/derive-shared.js'
+import { extractDomNodeTable, extractExemplarFromDom } from '../client/xhs-template-exemplars.js'
+import { sanitizeInlineStyle, sanitizeXhsCss } from '../src/derive-shared.js'
 import { normalizePersonalTemplateSpec } from '../src/xhs-template-shared.js'
 import {
   placeholder,
@@ -277,4 +277,153 @@ test('矢量图形鉴别与回退：整组舍弃密集方块、单条正交折�
     exemplars: [packMountain, packVinyl, fromDom],
   })
   assert.equal(validSpec.exemplars.length, 3)
+})
+
+test('高危脱敏回归：SVG 逐属性语法、CSS 值语法与转义分号拦截、:not/:where 选择器校验、defs 内二维码拦截及 DOM 节点表前置属性净化', () => {
+  // 1. SVG 属性值严格按数值/坐标/枚举/函数语法校验，绝不放行任意标识符
+  const svgAttrLeak = rebuildSafeExemplar({
+    role: 'cover',
+    rawHtml: `
+      <main class="cd-main">
+        <h1>标题</h1>
+        <svg viewBox="0 0 944 240" width="ONLY_719_SVG_ATTR" height="240" preserveAspectRatio="ONLY_719_PAR">
+          <g transform="translate(10, 20) ONLY_719_FN(1, 2)">
+            <path d="M0 190 Q240 110 480 164 T944 132 L944 240 L0 240 Z"
+              fill="var(--xhs-accent)"
+              stroke-width="ONLY_719_STROKE"
+              stroke-linecap="ONLY_719_CAP"
+              stroke-dasharray="ONLY_719_DASH"
+              fill-opacity="0.25" />
+          </g>
+        </svg>
+      </main>
+    `,
+  })
+  assert.doesNotMatch(JSON.stringify(svgAttrLeak), /ONLY_719/i)
+  assert.match(svgAttrLeak.skeletonHtml, /viewBox="0 0 944 240"/)
+  assert.match(svgAttrLeak.skeletonHtml, /height="240"/)
+  assert.match(svgAttrLeak.skeletonHtml, /fill-opacity="0\.25"/)
+  const revalidatedSpec = normalizePersonalTemplateSpec({
+    deckStyle: 'editorial',
+    layouts: [{ role: 'cover', pattern: 'hero', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.2] }] }],
+    exemplars: [{
+      role: 'cover',
+      skeletonHtml: '<main class="cd-main"><h1>{{heading}}</h1><svg viewBox="0 0 100 100" width="ONLY_719_DIRECT"><path d="M0 50 L100 50 L100 100 L0 100 Z" stroke-width="ONLY_719_DIRECT_STROKE" /></svg></main>',
+    }],
+  })
+  assert.doesNotMatch(JSON.stringify(revalidatedSpec), /ONLY_719/i)
+
+  // 2. CSS 属性值白名单、\3b 转义分号注入拦截与 :not/:where 内部选择器白名单
+  const cssBypass = rebuildSafeExemplar({
+    role: 'interior',
+    rawHtml: `
+      <main class="cd-main ONLY_719-box">
+        <h1 style="width:ONLY_719_VALUE; color:red\\3b --xhs-accent:ONLY_719_CSS; padding:16px">标题</h1>
+      </main>
+    `,
+    pageCss: `
+      .ONLY_719-box:not(ONLY_719_SELECTOR) { border: 1px solid #111111; }
+      .ONLY_719-box:where(ONLY_719_TAG) { margin: 8px; }
+      .ONLY_719-box:not(.cd-footer) {
+        width: ONLY_719_WIDTH;
+        color: #111111\\3b --xhs-ink: ONLY_719_INJECT;
+        border-top: 2px solid var(--xhs-accent);
+      }
+    `,
+  })
+  assert.doesNotMatch(JSON.stringify(cssBypass), /ONLY_719/i)
+  assert.match(cssBypass.skeletonHtml, /style="padding:16px"/)
+  assert.match(cssBypass.pageCss, /border-top:\s*2px solid var\(--xhs-accent\)/)
+  assert.doesNotMatch(sanitizeInlineStyle('color:red\\3b --xhs-private:ONLY_719_CSS; padding:8px'), /ONLY_719_CSS/)
+
+  // 3. <defs> (<pattern> / <mask> / <clipPath>) 内的密集方块或正交二维码路径同样整组舍弃，而合法单圆点网点 pattern 保留
+  const defsQrRects = Array.from({ length: 25 }, (_, i) => (
+    `<rect x="${(i % 5) * 10}" y="${Math.floor(i / 5) * 10}" width="6" height="6" fill="#000" />`
+  )).join('')
+  const defsQrPack = rebuildSafeExemplar({
+    role: 'end',
+    rawHtml: `
+      <main class="cd-main">
+        <h1>扫码</h1>
+        <svg viewBox="0 0 200 200">
+          <defs><pattern id="qr-pat" width="50" height="50" patternUnits="userSpaceOnUse">${defsQrRects}</pattern></defs>
+          <rect x="0" y="0" width="200" height="200" fill="url(#qr-pat)" />
+        </svg>
+      </main>
+    `,
+  })
+  assert.doesNotMatch(defsQrPack.skeletonHtml, /<svg\b|<rect\b|<pattern\b/i)
+
+  const safeDotPatternPack = rebuildSafeExemplar({
+    role: 'cover',
+    rawHtml: `
+      <main class="cd-main">
+        <h1>网点</h1>
+        <svg viewBox="0 0 400 240">
+          <defs>
+            <pattern id="riso-dot" width="12" height="12" patternUnits="userSpaceOnUse">
+              <circle cx="6" cy="6" r="2.5" fill="var(--xhs-accent)" fill-opacity="0.3" />
+            </pattern>
+          </defs>
+          <rect x="0" y="0" width="400" height="240" fill="url(#riso-dot)" />
+        </svg>
+      </main>
+    `,
+  })
+  assert.match(safeDotPatternPack.skeletonHtml, /<pattern id="xt-d1"/)
+  assert.match(safeDotPatternPack.skeletonHtml, /fill="url\(#xt-d1\)"/)
+
+  // 4. extractDomNodeTable 在浏览器提取阶段即生成受限属性表，绝不携带 data-secret / onclick / 原始类名或非法样式值
+  const dirtyDom = {
+    nodeType: 1,
+    tagName: 'DIV',
+    className: 'xhs-artboard',
+    attributes: [],
+    style: { display: 'flex', visibility: 'visible', opacity: '1' },
+    childNodes: [
+      {
+        nodeType: 1,
+        tagName: 'MAIN',
+        className: 'cd-main ONLY_719-secret-class',
+        attributes: [
+          { name: 'class', value: 'cd-main ONLY_719-secret-class' },
+          { name: 'data-secret', value: 'ONLY_719_ATTR' },
+          { name: 'onclick', value: 'ONLY_719_CLICK()' },
+          { name: 'id', value: 'ONLY_719_ID' },
+          { name: 'style', value: 'width:ONLY_719_STYLE; padding:20px' },
+        ],
+        style: { display: 'flex', visibility: 'visible', opacity: '1' },
+        childNodes: [
+          {
+            nodeType: 1,
+            tagName: 'H1',
+            className: '',
+            attributes: [{ name: 'title', value: 'ONLY_719_TITLE' }],
+            style: { display: 'block', visibility: 'visible', opacity: '1' },
+            childNodes: [{ nodeType: 3, textContent: 'ONLY_719 正文' }],
+          },
+        ],
+      },
+    ],
+  }
+  const nodeTable = extractDomNodeTable(dirtyDom, { getStyle: el => el.style })
+  assert.doesNotMatch(JSON.stringify(nodeTable), /ONLY_719|data-secret|onclick/i)
+  assert.equal(nodeTable.children[0].attrs.class, 'cd-main xt-c1')
+  assert.equal(nodeTable.children[0].attrs.style, 'padding:20px')
+
+  // 关键字拼接数字（如 auto719 / red719）同样必须被 CSS 值语法拒绝，且受限 nodeTable 跨端 JSON 往返可无损二次重建
+  const keywordNumBypass = rebuildSafeExemplar({
+    role: 'interior',
+    rawHtml: '<main class="cd-main"><p style="width:auto719; color:red719; margin:12px">正文</p></main>',
+  })
+  assert.doesNotMatch(keywordNumBypass.skeletonHtml, /719/)
+  assert.match(keywordNumBypass.skeletonHtml, /style="margin:12px"/)
+
+  const roundTripped = rebuildSafeExemplar({
+    role: 'interior',
+    nodeTable: JSON.parse(JSON.stringify(nodeTable)),
+    pageCss: '.xhs-artboard .xt-c1 { gap: 16px; }',
+  })
+  assert.match(roundTripped.skeletonHtml, /class="cd-main xt-c1"/)
+  assert.match(roundTripped.pageCss, /\.xhs-artboard \.xt-c1 \{ gap:\s*16px; \}/)
 })

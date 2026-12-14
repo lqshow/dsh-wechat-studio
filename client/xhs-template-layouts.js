@@ -276,10 +276,12 @@ export function extractPageLayoutRegions({
   rawRegions.sort((a, b) => (a.box[1] - b.box[1]) || (a.box[0] - b.box[0]))
   const capped = rawRegions.slice(0, XHS_PERSONAL_TEMPLATE_LIMITS.maxRegionsPerLayout)
 
-  const textRegions = capped.filter(r => r.slot === 'title' || r.slot === 'body' || r.slot === 'action')
-  const pageCapacity = textRegions.length > 0 && textRegions.every(r => Number.isInteger(r.capacity))
-    ? Math.min(4000, textRegions.reduce((sum, r) => sum + r.capacity, 0))
-    : null
+  const bodyRegions = capped.filter(r => r.slot === 'body')
+  const pageCapacity = bodyRegions.length === 0
+    ? (capped.length > 0 ? 0 : null)
+    : bodyRegions.every(r => Number.isInteger(r.capacity))
+      ? Math.min(4000, bodyRegions.reduce((sum, r) => sum + r.capacity, 0))
+      : null
 
   const cleanRegions = capped.map(r => {
     const out = { slot: r.slot, box: r.box }

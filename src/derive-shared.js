@@ -106,6 +106,51 @@ const SAFE_SVG_ID_RE = /^[a-zA-Z_][a-zA-Z0-9_:-]{0,63}$/
 const SAFE_SVG_LOCAL_URL_RE = /^url\(\s*['"]?#[a-zA-Z_][a-zA-Z0-9_:-]{0,63}['"]?\s*\)$/i
 const DANGEROUS_STYLE_URL_RE = /url\s*\(\s*(?!['"]?#[a-zA-Z_][a-zA-Z0-9_:-]{0,63}['"]?\s*\))/i
 
+const SVG_STRICT_ATTR_PATTERNS = {
+  viewbox: /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){3}\s*$/,
+  preserveaspectratio: /^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?:\s+(?:meet|slice))?)$/,
+  width: /^(?:auto|(?:\d+\.?\d*|\.\d+)(?:px|%)?)$/i,
+  height: /^(?:auto|(?:\d+\.?\d*|\.\d+)(?:px|%)?)$/i,
+  r: /^(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  rx: /^(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  ry: /^(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  fr: /^(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  'stroke-width': /^(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  x: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  y: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  x1: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  y1: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  x2: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  y2: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  cx: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  cy: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  fx: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  fy: /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  'stroke-dashoffset': /^[-+]?(?:\d+\.?\d*|\.\d+)(?:px|%)?$/,
+  opacity: /^(?:\d+\.?\d*|\.\d+)%?$/,
+  'fill-opacity': /^(?:\d+\.?\d*|\.\d+)%?$/,
+  'stroke-opacity': /^(?:\d+\.?\d*|\.\d+)%?$/,
+  'stop-opacity': /^(?:\d+\.?\d*|\.\d+)%?$/,
+  offset: /^(?:\d+\.?\d*|\.\d+)%?$/,
+  'stroke-miterlimit': /^(?:\d+\.?\d*|\.\d+)$/,
+  'stroke-dasharray': /^(?:none|(?:\d+\.?\d*|\.\d+)(?:px|%)?(?:[\s,]+(?:\d+\.?\d*|\.\d+)(?:px|%)?)*)$/,
+  'stroke-linecap': /^(?:butt|round|square)$/,
+  'stroke-linejoin': /^(?:miter|round|bevel|miter-clip|arcs)$/,
+  'fill-rule': /^(?:nonzero|evenodd)$/,
+  'clip-rule': /^(?:nonzero|evenodd)$/,
+  patternunits: /^(?:userSpaceOnUse|objectBoundingBox)$/,
+  patterncontentunits: /^(?:userSpaceOnUse|objectBoundingBox)$/,
+  gradientunits: /^(?:userSpaceOnUse|objectBoundingBox)$/,
+  clippathunits: /^(?:userSpaceOnUse|objectBoundingBox)$/,
+  maskunits: /^(?:userSpaceOnUse|objectBoundingBox)$/,
+  spreadmethod: /^(?:pad|reflect|repeat)$/,
+  points: /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){3,}\s*$/,
+  d: /^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/,
+  transform: /^\s*(?:(?:translate|scale|rotate|skewX|skewY|matrix)\(\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){0,5}\s*\)\s*)+$/,
+  patterntransform: /^\s*(?:(?:translate|scale|rotate|skewX|skewY|matrix)\(\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){0,5}\s*\)\s*)+$/,
+  gradienttransform: /^\s*(?:(?:translate|scale|rotate|skewX|skewY|matrix)\(\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){0,5}\s*\)\s*)+$/,
+}
+
 const ALLOWED_SEMANTIC_COLORS = new Set([
   '#15803D', '#16A34A', '#E5F7ED', '#E6F7EE', '#27C93F', '#DCFCE7',
   '#E11D48', '#FFF1F0', '#FF5F56', '#FEE2E2', '#C83E31',
@@ -224,14 +269,18 @@ export function sanitizeCardImageUrl(url) {
   return ''
 }
 
+const CSS_STRUCTURAL_CODEPOINTS = new Set([0x3b, 0x7b, 0x7d, 0x3c, 0x3e])
+
 export function decodeCssEscapes(input) {
   if (typeof input !== 'string' || !input.includes('\\')) return String(input ?? '')
   return input
     .replace(/\\\r?\n/g, '')
     .replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|\\([^\r\n\f0-9a-fA-F])/g, (_, hex, ch) => {
-      if (ch !== undefined) return ch
+      if (ch !== undefined) {
+        return /[;{}<>]/.test(ch) ? '\ufffd' : ch
+      }
       const cp = Number.parseInt(hex, 16)
-      if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+      if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || CSS_STRUCTURAL_CODEPOINTS.has(cp)) {
         return '\ufffd'
       }
       return String.fromCodePoint(cp)
@@ -249,6 +298,7 @@ export function sanitizeInlineStyle(rawStyle) {
     const prop = decodeCssEscapes(part.slice(0, idx)).trim()
     let val = decodeCssEscapes(part.slice(idx + 1)).trim()
     if (!prop || !val) continue
+    if (/[\ufffd;{}<>]/.test(prop) || /[\ufffd;{}<>]/.test(val)) continue
     if (!/^(?:--[a-z0-9-]+|[a-z-]+)$/i.test(prop)) continue
     if (dangerous.test(prop) || dangerous.test(val) || DANGEROUS_STYLE_URL_RE.test(val)) continue
     if (prop.toLowerCase() === 'position' && /^fixed\b/i.test(val)) {
@@ -386,7 +436,10 @@ export function sanitizeXhsCardHtml(rawHtml) {
         if (!safeStyle) continue
         cleanAttrs.push(`style="${safeStyle.replace(/"/g, '&quot;')}"`)
       } else {
-        const safeVal = String(val).replace(/[<>"]/g, '').replace(CONTROL_CHARS_GLOBAL, '')
+        const safeVal = String(val).replace(/[<>"]/g, '').replace(CONTROL_CHARS_GLOBAL, '').trim()
+        if (Object.hasOwn(SVG_STRICT_ATTR_PATTERNS, lowerAttr) && !SVG_STRICT_ATTR_PATTERNS[lowerAttr].test(safeVal)) {
+          continue
+        }
         const emitName = SVG_CANONICAL_ATTRS[lowerAttr] || lowerAttr
         cleanAttrs.push(`${emitName}="${safeVal}"`)
       }
