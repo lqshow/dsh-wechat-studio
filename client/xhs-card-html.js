@@ -1,6 +1,6 @@
 import { shanshuiHtml, shanshuiCss } from '../src/xhs-shanshui.js'
 import { alpineCoverSvg } from '../src/xhs-alpine-cover.js'
-import { resolveXhsStyleKit, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
+import { resolveMode, resolveXhsStyleKit, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
 import { alpineCss } from './xhs-alpine-css.js'
 import { notebookCss } from './xhs-notebook-css.js'
 // 小红书 1080×1440 HTML/CSS 视觉画布基础样式与兜底合成引擎。
@@ -196,8 +196,10 @@ export const FONT_FAMILIES = {
 export const DEFAULT_XHS_TWEAKS = {
   preset: 'claude',
   accent: '',
+  accent2: '',
   surface: '',
   cardBg: '',
+  ink: '',
   scale: 1,
   density: 1,
   radius: 20,
@@ -226,16 +228,31 @@ export function resolvePresetConfig({ deckStyle = 'tech', tweaks = {} } = {}) {
   return XHS_STYLE_PRESETS.find(p => p.id === presetId) || XHS_STYLE_PRESETS[0]
 }
 
+export function applyXhsPresetSwitch(tweaks = {}, presetId = 'claude') {
+  return {
+    ...DEFAULT_XHS_TWEAKS,
+    ...(tweaks || {}),
+    preset: presetId,
+    accent: '',
+    accent2: '',
+    surface: '',
+    cardBg: '',
+    ink: '',
+  }
+}
+
 export function resolveXhsThemeVars({ deckStyle = 'tech', palette = {}, tweaks = {} } = {}) {
   const merged = { ...DEFAULT_XHS_TWEAKS, ...(tweaks || {}) }
   const base = resolvePresetConfig({ deckStyle, tweaks })
   const useThemePalette = base.id === 'theme' && palette?.main
 
   const accent = merged.accent || (useThemePalette ? palette.main : base.accent)
+  const accent2 = merged.accent2 || accent
   const accentSoft = useThemePalette ? (palette.tint || base.accentSoft) : base.accentSoft
   const accentLine = useThemePalette ? (palette.line || base.accentLine) : base.accentLine
   const bg = merged.surface || (useThemePalette ? (palette.soft || base.bg) : base.bg)
   const cardBg = merged.cardBg || base.cardBg
+  const ink = merged.ink || base.ink
   const scale = typeof merged.scale === 'number' && Number.isFinite(merged.scale) ? merged.scale : 1
   const density = typeof merged.density === 'number' && Number.isFinite(merged.density) ? merged.density : 1
   const radius = typeof merged.radius === 'number' && Number.isFinite(merged.radius) ? merged.radius : 20
@@ -243,13 +260,14 @@ export function resolveXhsThemeVars({ deckStyle = 'tech', palette = {}, tweaks =
 
   return {
     '--xhs-accent': accent,
+    '--xhs-accent-2': accent2,
     '--xhs-tint': accentSoft,
     '--xhs-accent-line': accentLine,
     '--xhs-bg': bg,
     '--xhs-card': cardBg,
     '--xhs-muted-bg': base.mutedBg,
     '--xhs-dark': base.darkBg,
-    '--xhs-ink': base.ink,
+    '--xhs-ink': ink,
     '--xhs-ink2': base.ink2,
     '--xhs-ink3': base.ink3,
     '--xhs-line': base.line,
@@ -2638,14 +2656,16 @@ function synthesizeEndHtml(card, { index, total, author }) {
 }
 
 export function resolveArtboardClassName(card, options) {
-  const kit = resolveXhsLayoutStyle(options?.designPrompt)
-  if (!kit && card?.html && (card.heading || card.lines?.length)) {
+  const mode = resolveMode(options || {})
+  const kit = mode === 'kit' ? resolveXhsLayoutStyle(options?.designPrompt) : null
+  if (mode !== 'kit' && card?.html && (card.heading || card.lines?.length)) {
+    const endMood = options?.tweaks?.endMood || options?.artDirection?.endMood || options?.templateSnapshot?.spec?.tweaks?.endMood
     const art = ['cover', 'quote'].includes(card.kind) ? ' is-free-art' : ''
-    const light = card.kind === 'end' && options?.artDirection?.endMood === 'light' ? ' is-free-letter' : ''
+    const light = card.kind === 'end' && endMood === 'light' ? ' is-free-letter' : ''
     const original = options?.tweaks?.smartLayout === false ? ' is-free-original' : ''
     return 'xhs-artboard is-free' + art + light + original
   }
-  return kit?.id === 'monocle' ? 'xhs-artboard is-monocle' : 'xhs-artboard'
+  return (kit?.id === 'monocle' || (mode === 'kit' && options?.styleId === 'monocle')) ? 'xhs-artboard is-monocle' : 'xhs-artboard'
 }
 
 export function buildCardStyleText({ customCss = '', pageCss = '' } = {}) {
@@ -3074,42 +3094,47 @@ export function synthesizeCardHtml(card, opts = {}) {
   const total = opts.total ?? 1
   const author = opts.author ?? ''
   const ctx = { index, total, author }
-  const promptText = [
-    String(opts.designPrompt || ''),
-    String(opts.artDirection?.genre || ''),
-    String(opts.artDirection?.visualLanguage || ''),
-  ].filter(Boolean).join(' ')
-  const kit = resolveXhsStyleKit(opts.designPrompt, opts.artDirection)
-  if (kit?.id === 'shanshui') return shanshuiHtml(card, ctx, escapeHtml, renderImageTag(card, 'contain'))
-  if (kit?.id === 'tech' || kit?.id === 'editorial') {
-    return synthesizeSpreadHtml(kit.id, card, ctx).trim()
-  }
-  if (kit?.id === 'newyorker') return synthesizeNewyorkerCardHtml(card, ctx).trim()
-  if (kit?.id === 'vinyl') return synthesizeVinylCardHtml(card, ctx).trim()
-  if (kit?.id === 'notebook') return synthesizeNotebookCardHtml(card, ctx).trim()
-  if (['swiss', 'manual', 'monocle'].includes(kit?.id)) {
-    return synthesizePrintCardHtml(kit.id, card, ctx).trim()
-  }
-  if (ALPINE_KIT_RE.test(promptText)) {
-    return synthesizeAlpineCardHtml(card, ctx).trim()
-  }
-  if (NOTEBOOK_KIT_RE.test(promptText)) {
-    return synthesizeNotebookCardHtml(card, ctx).trim()
-  }
-  if (VINYL_KIT_RE.test(promptText)) {
-    return synthesizeVinylCardHtml(card, ctx).trim()
-  }
-  if (NEWYORKER_KIT_RE.test(promptText)) {
-    return synthesizeNewyorkerCardHtml(card, ctx).trim()
-  }
-  if (MONOCLE_KIT_RE.test(promptText)) {
-    return synthesizePrintCardHtml('monocle', card, ctx).trim()
-  }
-  if (SWISS_KIT_RE.test(promptText)) {
-    return synthesizePrintCardHtml('swiss', card, ctx).trim()
-  }
-  if (MANUAL_KIT_RE.test(promptText)) {
-    return synthesizePrintCardHtml('manual', card, ctx).trim()
+  const mode = resolveMode(opts)
+  if (mode !== 'personal') {
+    const promptText = [
+      String(opts.designPrompt || ''),
+      String(opts.artDirection?.genre || ''),
+      String(opts.artDirection?.visualLanguage || ''),
+    ].filter(Boolean).join(' ')
+    const kit = resolveXhsStyleKit(opts.designPrompt, opts.artDirection, opts)
+    if (kit?.id === 'shanshui') return shanshuiHtml(card, ctx, escapeHtml, renderImageTag(card, 'contain'))
+    if (kit?.id === 'tech' || kit?.id === 'editorial') {
+      return synthesizeSpreadHtml(kit.id, card, ctx).trim()
+    }
+    if (kit?.id === 'newyorker') return synthesizeNewyorkerCardHtml(card, ctx).trim()
+    if (kit?.id === 'vinyl') return synthesizeVinylCardHtml(card, ctx).trim()
+    if (kit?.id === 'notebook') return synthesizeNotebookCardHtml(card, ctx).trim()
+    if (['swiss', 'manual', 'monocle'].includes(kit?.id)) {
+      return synthesizePrintCardHtml(kit.id, card, ctx).trim()
+    }
+    if (opts.mode !== 'auto') {
+      if (ALPINE_KIT_RE.test(promptText)) {
+        return synthesizeAlpineCardHtml(card, ctx).trim()
+      }
+      if (NOTEBOOK_KIT_RE.test(promptText)) {
+        return synthesizeNotebookCardHtml(card, ctx).trim()
+      }
+      if (VINYL_KIT_RE.test(promptText)) {
+        return synthesizeVinylCardHtml(card, ctx).trim()
+      }
+      if (NEWYORKER_KIT_RE.test(promptText)) {
+        return synthesizeNewyorkerCardHtml(card, ctx).trim()
+      }
+      if (MONOCLE_KIT_RE.test(promptText)) {
+        return synthesizePrintCardHtml('monocle', card, ctx).trim()
+      }
+      if (SWISS_KIT_RE.test(promptText)) {
+        return synthesizePrintCardHtml('swiss', card, ctx).trim()
+      }
+      if (MANUAL_KIT_RE.test(promptText)) {
+        return synthesizePrintCardHtml('manual', card, ctx).trim()
+      }
+    }
   }
 
   switch (kind) {
@@ -3155,9 +3180,9 @@ function restoreIllustratedEnd(card, svg, { index = 0, total = 1 }) {
 export function ensureCardHtml(card, opts = {}) {
   const custom = sanitizeXhsCardHtml(card?.html)
   // Upgrade only an untouched native finale. A saved DOM edit always wins.
-  if (card?.kind === 'end' && !card.pageCss && !card.imageUrl &&
+  if (resolveMode(opts) !== 'personal' && card?.kind === 'end' && !card.pageCss && !card.imageUrl &&
       /class="cd-main ss-page ss-end(?: ss-dense)?"/.test(custom) &&
-      resolveXhsStyleKit(opts.designPrompt, opts.artDirection)?.id === 'shanshui') {
+      resolveXhsStyleKit(opts.designPrompt, opts.artDirection, opts)?.id === 'shanshui') {
     const ctx = { index:opts.index ?? 0, total:opts.total ?? 1, author:opts.author ?? '', legacyEnd:true }
     if (custom === sanitizeXhsCardHtml(shanshuiHtml(card, ctx, escapeHtml, ''))) return synthesizeCardHtml(card, opts)
   }

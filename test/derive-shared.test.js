@@ -765,3 +765,11 @@ test('sanitizeXhsCardHtml 保留安全的 SVG pattern / clipPath / mask / gradie
   assert.ok(!cleaned.includes('evil.example'))
   assert.ok(!cleaned.includes('javascript:'))
 })
+
+test('findHardcodedBrandColors 仅豁免本次有效模板色板，其他未授权硬编码色仍需告警', () => {
+  const sample = 'fill="#127C64" stroke="#c84b36" background:#F6FAF8; color:#10231F; border-color:#2563EB;'
+  const warnings = findHardcodedBrandColors(sample, {
+    palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+  })
+  assert.deepEqual(warnings, ['#2563EB'])
+})

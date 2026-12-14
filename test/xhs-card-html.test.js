@@ -8,11 +8,20 @@ import {
   sanitizeXhsCardHtml,
   normalizeXhs,
 } from '../src/derive-shared.js'
-import { XHS_STYLE_KITS, resolveXhsStyleKit } from '../src/xhs-style-kits.js'
+import {
+  XHS_STYLE_KITS,
+  isStandardShanshui,
+  resolveMode,
+  resolveStyleDefaultTweaks,
+  resolveXhsRunStyleMeta,
+  resolveXhsStyleKit,
+  validateXhsModeSelection,
+} from '../src/xhs-style-kits.js'
 import {
   DEFAULT_XHS_TWEAKS,
   XHS_ARTBOARD_CSS,
   XHS_STYLE_PRESETS,
+  applyXhsPresetSwitch,
   buildCardStyleText,
   buildImageFramingStyle,
   ensureCardHtml,
@@ -533,4 +542,93 @@ test('归舟尾页把提问升为标题，以山水分开观点和安装附注�
   assert.equal(ensureCardHtml({ ...card, pageCss:'p{color:red}', html:old }, opts), old)
   assert.match(synthesizeCardHtml({ ...card, accent:'把 3 个页面磨成顺手的产品' }, opts), /3 个页面/)
   assert.match(synthesizeCardHtml({ ...card, lines:['首段', '附注<图>'] }, opts), /<h1>归舟，留一问<\/h1>[\s\S]*附注&lt;图&gt;/)
+})
+
+test('显式模式优先于提示词关键词，个人模板绝不误入内置山水/手账分支，且双强调色与墨色变量完整映射', () => {
+  assert.equal(resolveMode({ mode: 'personal', designPrompt: '青绿山水' }), 'personal')
+  assert.equal(resolveMode({ mode: 'auto', designPrompt: '手账' }), 'auto')
+  assert.equal(resolveMode({ designPrompt: '青绿山水' }), 'kit')
+  assert.equal(resolveMode({ templateSnapshot: { id: 'xpt_8f43ab12', name: '青绿山水 · 横卷', revision: 2, spec: {} }, designPrompt: '瑞士山岳海报' }), 'personal')
+
+  assert.throws(() => validateXhsModeSelection({ mode: 'personal', templateId: 'shanshui' }), /ID|个人模板/)
+  assert.throws(() => validateXhsModeSelection({ mode: 'kit', styleId: 'xpt_8f43ab12' }), /内置|风格/)
+  assert.equal(validateXhsModeSelection({ mode: 'personal', templateId: 'xpt_8f43ab12' }).mode, 'personal')
+
+  const shanshuiPrompt = XHS_STYLE_KITS.find(k => k.id === 'shanshui')
+    ? '青绿山水 · 数字长卷。以现代东方山水串联全篇，温白纸面、松烟宋体标题、层叠青山、一轮朱日、一叶小舟。封面开卷，内页沿江行进，末页归舟。标题凝练，正文简洁，重点突出真实数据与行动建议。截图放在内页，尾页留一句自然的提问。'
+    : '青绿山水 · 数字长卷'
+  assert.equal(resolveXhsStyleKit('青绿山水 · 数字长卷', { genre: '红笔手账备课本' }, { mode: 'personal' }), null)
+  assert.equal(isStandardShanshui(shanshuiPrompt, 0, { mode: 'personal' }), false)
+
+  const personalSpec = {
+    palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+    tweaks: {
+      preset: 'emerald',
+      cardBg: '#FFFDF9',
+      radius: 4,
+      font: 'serif',
+      decor: 'none',
+      decorScope: 'cover',
+      endMood: 'light',
+    },
+  }
+  const projected = resolveStyleDefaultTweaks('青绿山水', null, {
+    mode: 'personal',
+    templateSnapshot: { id: 'xpt_8f43ab12', name: '青绿山水 · 横卷', revision: 2, spec: personalSpec },
+  })
+  assert.equal(projected.surface, '#F6FAF8')
+  assert.equal(projected.ink, '#10231F')
+  assert.equal(projected.accent, '#127C64')
+  assert.equal(projected.accent2, '#C84B36')
+  assert.equal(projected.cardBg, '#FFFDF9')
+  assert.equal(projected.preset, 'emerald')
+  assert.equal(projected.radius, 4)
+  assert.equal(projected.font, 'serif')
+  assert.equal(projected.decor, 'none')
+  assert.equal(projected.decorScope, 'cover')
+  assert.equal(projected.endMood, 'light')
+
+  const themeVars = resolveXhsThemeVars({ deckStyle: 'editorial', tweaks: projected })
+  assert.equal(themeVars['--xhs-bg'], '#F6FAF8')
+  assert.equal(themeVars['--xhs-ink'], '#10231F')
+  assert.equal(themeVars['--xhs-accent'], '#127C64')
+  assert.equal(themeVars['--xhs-accent-2'], '#C84B36')
+  assert.equal(themeVars['--xhs-card'], '#FFFDF9')
+
+  const switched = applyXhsPresetSwitch({ ...projected, scale: 1.08, density: 0.92 }, 'editorial')
+  assert.equal(switched.preset, 'editorial')
+  assert.equal(switched.accent, '')
+  assert.equal(switched.accent2, '')
+  assert.equal(switched.surface, '')
+  assert.equal(switched.cardBg, '')
+  assert.equal(switched.ink, '')
+  assert.equal(switched.radius, 4)
+  assert.equal(switched.font, 'serif')
+  assert.equal(switched.decor, 'none')
+  assert.equal(switched.decorScope, 'cover')
+  assert.equal(switched.scale, 1.08)
+  assert.equal(switched.density, 0.92)
+  assert.equal(switched.endMood, 'light')
+
+  const endCard = { kind: 'end', heading: '留一问', lines: ['哪条笔记值得再读？'], html: '<main class="cd-main"><h1>留一问</h1><p>哪条笔记值得再读？</p></main>' }
+  const cls = resolveArtboardClassName(endCard, {
+    mode: 'personal',
+    designPrompt: '青绿山水 · 数字长卷',
+    tweaks: projected,
+  })
+  assert.equal(cls, 'xhs-artboard is-free is-free-letter')
+
+  const fallbackHtml = synthesizeCardHtml(
+    { kind: 'steps', heading: '三步复读', lines: ['摘录：记原话', '归类：按问题', '复读：挑一条'] },
+    { mode: 'personal', designPrompt: '青绿山水 · 数字长卷', artDirection: { genre: '红笔手账备课本' } },
+  )
+  assert.doesNotMatch(fallbackHtml, /\bss-page\b|\bnb-paper\b|\bap-layout\b/)
+
+  const meta = resolveXhsRunStyleMeta({
+    mode: 'personal',
+    designPrompt: '青绿山水',
+    templateSnapshot: { id: 'xpt_8f43ab12', name: '青绿山水 · 横卷', revision: 2, spec: personalSpec },
+  })
+  assert.equal(meta.styleId, 'xpt_8f43ab12')
+  assert.match(meta.styleLabel, /青绿山水 · 横卷/)
 })

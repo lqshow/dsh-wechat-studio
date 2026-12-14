@@ -1,3 +1,6 @@
+import { normalizeXhsTweaks } from './derive-shared.js'
+import { isPersonalXhsTemplateId } from './xhs-template-shared.js'
+
 // 基于实测高水准样例提炼的小红书内置视觉 Design Kit：
 // 将强模型的高级排版原语沉淀为内置 CSS 类（定义在 client/xhs-card-html.js）+ 精简结构范例 + 专属纸面与主色默认参数，
 // 让 10 套预设风格在骨架、肌理、边框语言与纸张色温上彻底拉开辨识度，同时保留一键切换全局配色主题的能力。
@@ -283,7 +286,61 @@ export const XHS_DESIGN_STYLE_OPTIONS = Object.freeze([
 
 const shanshuiPrompt = XHS_DESIGN_STYLE_OPTIONS.find(item => item.id === 'shanshui').designPrompt
 
-export function isStandardShanshui(prompt, refCount = 0) {
+export function resolveMode(d = {}) {
+  if (!d || typeof d !== 'object') return 'auto'
+  if (['auto', 'kit', 'personal'].includes(d.mode)) return d.mode
+  if (d.templateSnapshot || isPersonalXhsTemplateId(d.templateId)) return 'personal'
+  const explicitKitId = String(d.styleId ?? d.kitId ?? '').trim().toLowerCase()
+  if (explicitKitId && XHS_STYLE_KITS.some(k => k.id === explicitKitId)) return 'kit'
+  return resolveXhsLayoutStyle(d.designPrompt) ? 'kit' : 'auto'
+}
+
+export function validateXhsModeSelection(input = {}) {
+  const src = input && typeof input === 'object' ? input : {}
+  if (src.mode != null && !['auto', 'kit', 'personal'].includes(src.mode)) {
+    throw Object.assign(new Error(`不支持的小红书模式：${String(src.mode)}`), { status: 400 })
+  }
+  const mode = resolveMode(src)
+  if (mode === 'personal') {
+    const snapId = src.templateSnapshot?.id
+    const tplId = src.templateId ?? snapId ?? ''
+    if (!isPersonalXhsTemplateId(tplId)) {
+      throw Object.assign(new Error('个人模板模式需要有效的 xpt_ 模板 ID 或已验证快照。'), { status: 400 })
+    }
+    return { mode: 'personal', templateId: tplId }
+  }
+  if (mode === 'kit') {
+    const rawKitId = src.styleId ?? src.kitId ?? resolveXhsLayoutStyle(src.designPrompt)?.id ?? ''
+    const kitId = String(rawKitId).trim().toLowerCase()
+    if (!kitId || !XHS_STYLE_KITS.some(k => k.id === kitId)) {
+      throw Object.assign(new Error(`内置模板模式需要有效的内置风格 ID（当前：${String(rawKitId || '空')}）。`), { status: 400 })
+    }
+    return { mode: 'kit', kitId }
+  }
+  if (src.templateId != null && src.templateId !== '') {
+    throw Object.assign(new Error('自由发挥模式不能同时携带个人模板 ID。'), { status: 400 })
+  }
+  return { mode: 'auto' }
+}
+
+export function projectPersonalTemplateTweaks(spec = {}) {
+  if (!spec || typeof spec !== 'object') return null
+  const palette = spec.palette && typeof spec.palette === 'object' ? spec.palette : {}
+  const tweaks = spec.tweaks && typeof spec.tweaks === 'object' ? spec.tweaks : {}
+  return normalizeXhsTweaks({
+    ...tweaks,
+    surface: tweaks.surface || palette.paper || '',
+    cardBg: tweaks.cardBg || palette.card || '',
+    ink: tweaks.ink || palette.ink || '',
+    accent: tweaks.accent || palette.primary || '',
+    accent2: tweaks.accent2 || palette.accent || '',
+  })
+}
+
+export function isStandardShanshui(prompt, refCount = 0, context = null) {
+  if (context && resolveMode({ ...context, designPrompt: context.designPrompt ?? prompt }) !== 'kit') {
+    return false
+  }
   return !refCount && prompt?.trim() === shanshuiPrompt
 }
 
@@ -318,7 +375,21 @@ export function resolveXhsLayoutStyle(prompt) {
   }) || null
 }
 
-export function resolveXhsStyleKit(designPrompt = '', artDirection = null) {
+export function resolveXhsStyleKit(designPrompt = '', artDirection = null, context = null) {
+  if (context && typeof context === 'object') {
+    const mode = resolveMode({ ...context, designPrompt: context.designPrompt ?? designPrompt })
+    if (mode === 'personal') return null
+    if (mode === 'kit') {
+      const explicitId = String(context.kitId ?? context.styleId ?? '').trim().toLowerCase()
+      if (explicitId) {
+        const byId = XHS_STYLE_KITS.find(kit => kit.id === explicitId)
+        if (byId) return byId
+      }
+    }
+    if (context.mode === 'auto' && String(designPrompt || '').trim()) {
+      return null
+    }
+  }
   const explicitPrompt = String(designPrompt || '').trim()
   if (explicitPrompt) {
     const direct = XHS_STYLE_KITS.find(kit => kit.pattern.test(explicitPrompt))
@@ -333,8 +404,11 @@ export function resolveXhsStyleKit(designPrompt = '', artDirection = null) {
   return XHS_STYLE_KITS.find(kit => kit.pattern.test(fallbackHaystack)) ?? null
 }
 
-export function resolveStyleDefaultTweaks(designPrompt = '', artDirection = null) {
-  const kit = resolveXhsStyleKit(designPrompt, artDirection)
+export function resolveStyleDefaultTweaks(designPrompt = '', artDirection = null, context = null) {
+  if (context && typeof context === 'object' && resolveMode({ ...context, designPrompt: context.designPrompt ?? designPrompt }) === 'personal') {
+    return projectPersonalTemplateTweaks(context.templateSnapshot?.spec || context.templateSpec || {})
+  }
+  const kit = resolveXhsStyleKit(designPrompt, artDirection, context)
   return kit?.defaultTweaks ? { ...kit.defaultTweaks } : null
 }
 
@@ -344,11 +418,31 @@ function truncateStyleLabel(text, maxChars = 14) {
   return chars.length > maxChars ? `${chars.slice(0, maxChars).join('')}…` : chars.join('')
 }
 
-export function resolveXhsRunStyleMeta({ designPrompt = '', artDirection = null } = {}) {
+export function resolveXhsRunStyleMeta({
+  designPrompt = '',
+  artDirection = null,
+  mode,
+  templateSnapshot = null,
+  templateId = '',
+  styleId = '',
+} = {}) {
+  const effectiveMode = resolveMode({ mode, templateSnapshot, templateId, styleId, designPrompt })
+  if (effectiveMode === 'personal') {
+    const id = templateSnapshot?.id
+      || (isPersonalXhsTemplateId(templateId) ? templateId : '')
+      || (isPersonalXhsTemplateId(styleId) ? styleId : 'personal')
+    const tplName = truncateStyleLabel(templateSnapshot?.name || '', 12)
+    return {
+      styleId: id,
+      styleLabel: tplName ? `我的模板 · ${tplName}` : '我的模板',
+    }
+  }
   const cleanPrompt = String(designPrompt || '').trim()
   if (cleanPrompt) {
-    const option = resolveXhsLayoutStyle(cleanPrompt)
-    if (option) return { styleId: option.id, styleLabel: option.label }
+    if (mode !== 'auto') {
+      const option = resolveXhsLayoutStyle(cleanPrompt)
+      if (option) return { styleId: option.id, styleLabel: option.label }
+    }
     return { styleId: 'custom', styleLabel: `自定义 · ${truncateStyleLabel(cleanPrompt, 12)}` }
   }
   const genre = truncateStyleLabel(artDirection?.genre || '', 12)
