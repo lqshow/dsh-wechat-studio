@@ -117,6 +117,7 @@ export function deriveTemplateDeckStyle(cards = [], pages = [], reference = null
       visual: entry.measurement.visual,
       hasImage: Boolean(entry.measurement.hasImage),
       artwork: Boolean(entry.measurement.artwork),
+      paperApproximate: Boolean(entry.measurement.paperApproximate || entry.measurement.visual?.paperApproximate),
       leftApplicable: entry.measurement.leftApplicable !== false,
       issueCount: entry.issues.length,
     }))
@@ -212,8 +213,11 @@ export function deriveTemplateDeckStyle(cards = [], pages = [], reference = null
     ...(Object.keys(body).length ? { body } : {}),
   }
 
+  const gradientInteriorCount = interiorRows.filter(row => row.paperApproximate).length
+  const paperApproximate = interiorRows.length > 0 && gradientInteriorCount * 2 >= interiorRows.length
+
   const palette = {}
-  if (standard.paper) palette.paper = standard.paper
+  if (standard.paper && !paperApproximate) palette.paper = standard.paper
   if (standard.titleColor || standard.bodyColor) palette.ink = standard.titleColor || standard.bodyColor
   if (standard.accent) palette.primary = standard.accent
 
@@ -239,6 +243,8 @@ export function deriveTemplateDeckStyle(cards = [], pages = [], reference = null
     consensusStandard,
     referencePage,
     referenceReason,
+    paperApproximate,
+    approximatePaper: paperApproximate ? (standard.paper ?? null) : null,
     darkVariantPages,
     type,
     palette,

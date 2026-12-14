@@ -453,6 +453,7 @@ function paperChannels(el, underneath) {
 
 function pagePalette(root, board, page) {
   let paper = paperChannels(root,[255,255,255])
+  let paperApproximate = Boolean(getComputedStyle(root).backgroundImage?.includes('gradient('))
   let surface = root
   while (surface) {
     surface = [...surface.children].find(el => {
@@ -460,7 +461,10 @@ function pagePalette(root, board, page) {
       const r = el.getBoundingClientRect()
       return r.height >= board.height*.9 && r.width >= board.width*.85 && getComputedStyle(el).visibility === 'visible'
     })
-    if (surface) paper = paperChannels(surface,paper)
+    if (surface) {
+      if (getComputedStyle(surface).backgroundImage?.includes('gradient(')) paperApproximate = true
+      paper = paperChannels(surface,paper)
+    }
   }
   const scores = new Map()
   const count = (value,weight) => {
@@ -478,7 +482,7 @@ function pagePalette(root, board, page) {
       count(cs.stroke,.25)
     }
   }
-  return { paper, accent:[...scores].sort((a,b) => b[1]-a[1])[0]?.[0] }
+  return { paper, paperApproximate, accent:[...scores].sort((a,b) => b[1]-a[1])[0]?.[0] }
 }
 
 function visual_hasHeaderFolio(header, footer) {
@@ -527,7 +531,7 @@ export function readXhsProofPage(root, onInspect = null) {
   const roles = visualRoles(root,page)
   const board = root.getBoundingClientRect()
   const scale = board.height / 1440
-  const { paper, accent } = pagePalette(root,board,page)
+  const { paper, paperApproximate, accent } = pagePalette(root,board,page)
   const visual = { locked:[], status:root.dataset.matchStatus || '', paper:colorHex(paper), accent,
     ...pageFurniture(root,page,board,scale) }
   for (const [role, elements] of Object.entries(roles)) {
@@ -584,7 +588,7 @@ export function readXhsProofPage(root, onInspect = null) {
     delete page.media
     for (const t of page.text) delete t.el
   }
-  return { ...page, leftApplicable: !title || leftAlignedTitle, visual }
+  return { ...page, paperApproximate, leftApplicable: !title || leftAlignedTitle, visual }
 }
 
 export function tryVisualMatch(root, sheet, paths, overflow, match, adapt) {

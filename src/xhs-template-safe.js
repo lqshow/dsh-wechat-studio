@@ -412,7 +412,6 @@ export function analyzeSvgPath(rawD) {
     moveCount >= 2
     || (orthoCount >= 10 && curveCount === 0)
     || cmdCount > 36
-    || (spanX > 0 && spanX < 130 && spanY > 0 && spanY < 130 && cmdCount >= 10)
   )
 
   return {
@@ -428,19 +427,53 @@ export function analyzeSvgPath(rawD) {
   }
 }
 
-function parseTranslateOffset(transformStr) {
-  if (typeof transformStr !== 'string' || !transformStr) return [0, 0]
-  let dx = 0
-  let dy = 0
+function parseTransform2D(transformStr) {
+  if (typeof transformStr !== 'string' || !transformStr) return { tx: 0, ty: 0, sx: 1, sy: 1 }
+  let tx = 0
+  let ty = 0
+  let sx = 1
+  let sy = 1
   for (const m of transformStr.matchAll(/translate\(\s*([-+]?[\d.]+)(?:[\s,]+([-+]?[\d.]+))?\s*\)/gi)) {
-    dx += Number(m[1]) || 0
-    dy += Number(m[2]) || 0
+    tx += (Number(m[1]) || 0) * sx
+    ty += (Number(m[2]) || 0) * sy
   }
-  for (const m of transformStr.matchAll(/matrix\(\s*[-+]?[\d.]+[\s,]+[-+]?[\d.]+[\s,]+[-+]?[\d.]+[\s,]+[-+]?[\d.]+[\s,]+([-+]?[\d.]+)[\s,]+([-+]?[\d.]+)\s*\)/gi)) {
-    dx += Number(m[1]) || 0
-    dy += Number(m[2]) || 0
+  for (const m of transformStr.matchAll(/scale\(\s*([-+]?[\d.]+)(?:[\s,]+([-+]?[\d.]+))?\s*\)/gi)) {
+    const nx = Number(m[1])
+    const ny = m[2] !== undefined ? Number(m[2]) : nx
+    if (Number.isFinite(nx) && nx !== 0) sx *= Math.abs(nx)
+    if (Number.isFinite(ny) && ny !== 0) sy *= Math.abs(ny)
   }
-  return [dx, dy]
+  for (const m of transformStr.matchAll(/matrix\(\s*([-+]?[\d.]+)[\s,]+([-+]?[\d.]+)[\s,]+([-+]?[\d.]+)[\s,]+([-+]?[\d.]+)[\s,]+([-+]?[\d.]+)[\s,]+([-+]?[\d.]+)\s*\)/gi)) {
+    const a = Number(m[1]) || 0
+    const b = Number(m[2]) || 0
+    const c = Number(m[3]) || 0
+    const d = Number(m[4]) || 0
+    const msx = Math.hypot(a, b)
+    const msy = Math.hypot(c, d)
+    if (msx > 0) sx *= msx
+    if (msy > 0) sy *= msy
+    tx += Number(m[5]) || 0
+    ty += Number(m[6]) || 0
+  }
+  return { tx, ty, sx, sy }
+}
+
+function parseSvgViewport(svgNode) {
+  const vb = String(svgNode?.attrs?.viewbox ?? svgNode?.attrs?.viewBox ?? '').trim()
+  if (vb) {
+    const nums = (vb.match(/[-+]?(?:\d+\.?\d*|\.\d+)/g) || []).map(Number)
+    if (nums.length === 4 && nums[2] > 0 && nums[3] > 0) {
+      return { minX: nums[0], minY: nums[1], width: nums[2], height: nums[3] }
+    }
+  }
+  const w = parseFloat(svgNode?.attrs?.width)
+  const h = parseFloat(svgNode?.attrs?.height)
+  return {
+    minX: 0,
+    minY: 0,
+    width: Number.isFinite(w) && w > 0 ? w : 1080,
+    height: Number.isFinite(h) && h > 0 ? h : 1440,
+  }
 }
 
 function subtreeHasSvgShape(node) {
@@ -451,7 +484,10 @@ function subtreeHasSvgShape(node) {
 }
 
 export function isDecorativeSvgSafe(svgNode) {
+  const viewport = parseSvgViewport(svgNode)
   let rectCount = 0
+  let lineCount = 0
+  let polyCount = 0
   let circleCount = 0
   let smallPathCount = 0
   let transformedGroups = 0
@@ -459,16 +495,19 @@ export function isDecorativeSvgSafe(svgNode) {
   let suspect = false
   const circleCenters = new Set()
 
-  function walk(node, tx = 0, ty = 0, inDefs = false) {
+  function walk(node, tx = 0, ty = 0, sx = 1, sy = 1, inDefs = false) {
     if (!node || node.kind !== 'element' || suspect) return
     const tag = node.tag.toLowerCase()
+    if (DENIED_TEMPLATE_TAGS.has(tag)) return
     if (tag === 'defs') {
-      for (const child of node.children ?? []) walk(child, tx, ty, true)
+      for (const child of node.children ?? []) walk(child, tx, ty, sx, sy, true)
       return
     }
-    const [dx, dy] = parseTranslateOffset(node.attrs?.transform)
-    const nx = tx + dx
-    const ny = ty + dy
+    const tf = parseTransform2D(node.attrs?.transform)
+    const nx = tx + tf.tx * sx
+    const ny = ty + tf.ty * sy
+    const nsx = sx * tf.sx
+    const nsy = sy * tf.sy
 
     if (!inDefs) {
       if (tag === 'g' && node.attrs?.transform) {
@@ -481,30 +520,43 @@ export function isDecorativeSvgSafe(svgNode) {
           suspect = true
           return
         }
+      } else if (tag === 'line') {
+        lineCount += 1
+        if (lineCount > 16) {
+          suspect = true
+          return
+        }
       } else if (tag === 'path') {
         const stats = analyzeSvgPath(node.attrs?.d || '')
         if (!stats.valid || stats.isSuspect) {
           suspect = true
           return
         }
-        if (stats.spanX < 160 && stats.spanY < 160) smallPathCount += 1
+        const normSpanX = (stats.spanX * nsx) / viewport.width
+        const normSpanY = (stats.spanY * nsy) / viewport.height
+        if (normSpanX > 0 && normSpanX < 0.22 && normSpanY > 0 && normSpanY < 0.45 && stats.cmdCount >= 10) {
+          suspect = true
+          return
+        }
+        if (normSpanX < 0.28 && normSpanY < 0.45) smallPathCount += 1
         if (smallPathCount >= 5) {
           suspect = true
           return
         }
       } else if (tag === 'circle' || tag === 'ellipse') {
         circleCount += 1
-        const cx = (Number(node.attrs?.cx) || 0) + nx
-        const cy = (Number(node.attrs?.cy) || 0) + ny
-        circleCenters.add(`${Math.round(cx / 12)}:${Math.round(cy / 12)}`)
+        const cx = ((Number(node.attrs?.cx) || 0) * nsx + nx - viewport.minX) / viewport.width
+        const cy = ((Number(node.attrs?.cy) || 0) * nsy + ny - viewport.minY) / viewport.height
+        circleCenters.add(`${Math.round(cx * 50)}:${Math.round(cy * 50)}`)
         if (circleCenters.size >= 8 || circleCount > 24) {
           suspect = true
           return
         }
       } else if (tag === 'polygon' || tag === 'polyline') {
+        polyCount += 1
         const pts = String(node.attrs?.points || '').trim()
         const nums = pts.match(/[-+]?(?:\d+\.?\d*|\.\d+)/g) || []
-        if (nums.length < 4 || nums.length > 32) {
+        if (polyCount > 12 || nums.length < 4 || nums.length > 32) {
           suspect = true
           return
         }
@@ -512,11 +564,11 @@ export function isDecorativeSvgSafe(svgNode) {
     }
 
     for (const child of node.children ?? []) {
-      walk(child, nx, ny, inDefs)
+      walk(child, nx, ny, nsx, nsy, inDefs)
     }
   }
 
-  walk(svgNode, 0, 0, false)
+  walk(svgNode, 0, 0, 1, 1, false)
   if (suspect || transformedGroups >= 8 || shapeCount === 0) return false
   return true
 }
@@ -545,12 +597,32 @@ function inferTextSlot(ancestors, rawText, siblingSlotCounts) {
   return 'item'
 }
 
+function decodeHtmlEntities(input) {
+  if (typeof input !== 'string' || !input.includes('&')) return String(input ?? '')
+  return input
+    .replace(/&#x([0-9a-fA-F]{1,6});?/gi, (_, hex) => {
+      const cp = Number.parseInt(hex, 16)
+      if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\ufffd'
+      return String.fromCodePoint(cp)
+    })
+    .replace(/&#(\d{1,7});?/g, (_, dec) => {
+      const cp = Number.parseInt(dec, 10)
+      if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\ufffd'
+      return String.fromCodePoint(cp)
+    })
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+}
+
 function parseRawAttrs(rawAttrStr) {
   const attrs = {}
   const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
   let m
   while ((m = attrRe.exec(String(rawAttrStr || ''))) !== null) {
-    attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? ''
+    attrs[m[1].toLowerCase()] = decodeHtmlEntities(m[2] ?? m[3] ?? m[4] ?? '')
   }
   return attrs
 }
@@ -567,7 +639,11 @@ function isHiddenInlineStyle(rawStyle) {
 
 export function parseHtmlToSafeNodeTable(rawHtml) {
   if (typeof rawHtml !== 'string') return null
-  const withoutNull = rawHtml.replace(/\u0000/g, '').replace(/<!--[\s\S]*?-->/g, '').trim()
+  const withoutNull = rawHtml
+    .replace(/\u0000/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|xhs[-_]page[-_]style|xhs[-_]style)\b[\s\S]*?(?:<\/\1>|$)/gi, '')
+    .trim()
   if (!withoutNull || !withoutNull.includes('<')) return null
   // Reject malformed tag soup like "<<<unclosed"
   if (/<<|<>|<(?![a-zA-Z/!])/.test(withoutNull)) return null

@@ -137,19 +137,21 @@ test('个人模板提取共识：支持两页一致内页、按适用页计算 7
   assert.equal(fiveRes.roleStyles.end.titleSize, 88)
   assert.equal(fiveRes.darkVariantPages.includes(4), true)
 
-  // 2. 6 页含 1 张截图页 + 2 张插画页 + 渐变无固定纸色：插画达成 2/2 共识，纸色允许缺省
+  // 2. 6 页含 1 张截图页 + 2 张插画页 + 渐变近似纸色（paperApproximate: true）：插画达成 2/2 共识，渐变近似纸色不锁成全套硬约束
   const sixCards = ['cover', 'steps', 'list', 'compare', 'quote', 'end'].map(kind => ({ ...card, kind }))
-  const noPaperBase = { ...base, paper: undefined, illustration: '线描', bodyBase: 29, bodySize: 30 }
+  const gradPaperBase = { ...base, paper: '#838E8B', illustration: '线描', bodyBase: 29, bodySize: 30 }
   const sixPages = [
-    { visual: { ...noPaperBase, titleSize: 80 }, text: [{ copy: card.heading, size: 80 }], end: 1200, gap: 40 },
-    { visual: { ...noPaperBase, illustration: undefined }, hasImage: true, text: [{ copy: card.heading + '正文内容示例文字', size: 30 }], end: 1220, gap: 60 },
-    { visual: noPaperBase, hasImage: false, text: [{ copy: card.heading + '正文内容示例文字', size: 30 }], end: 1210, gap: 60, artwork: true },
-    { visual: noPaperBase, hasImage: false, text: [{ copy: card.heading + '正文内容示例文字', size: 30 }], end: 1210, gap: 60, artwork: true },
-    { visual: noPaperBase, text: [{ copy: card.heading, size: 48 }], end: 1000, gap: 100 },
-    { visual: noPaperBase, text: [{ copy: card.heading, size: 54 }], end: 1150, gap: 90 },
+    { visual: { ...gradPaperBase, titleSize: 80 }, paperApproximate: true, text: [{ copy: card.heading, size: 80 }], end: 1200, gap: 40 },
+    { visual: { ...gradPaperBase, illustration: undefined }, paperApproximate: true, hasImage: true, text: [{ copy: card.heading + '正文内容示例文字', size: 30 }], end: 1220, gap: 60 },
+    { visual: gradPaperBase, paperApproximate: true, hasImage: false, text: [{ copy: card.heading + '正文内容示例文字', size: 30 }], end: 1210, gap: 60, artwork: true },
+    { visual: gradPaperBase, paperApproximate: true, hasImage: false, text: [{ copy: card.heading + '正文内容示例文字', size: 30 }], end: 1210, gap: 60, artwork: true },
+    { visual: gradPaperBase, paperApproximate: true, text: [{ copy: card.heading, size: 48 }], end: 1000, gap: 100 },
+    { visual: gradPaperBase, paperApproximate: true, text: [{ copy: card.heading, size: 54 }], end: 1150, gap: 90 },
   ]
   const sixRes = deriveTemplateDeckStyle(sixCards, sixPages)
   assert.equal(sixRes.standard.illustration, '线描')
+  assert.equal(sixRes.paperApproximate, true)
+  assert.equal(sixRes.approximatePaper, '#838E8B')
   assert.equal(sixRes.palette.paper, undefined)
 
   // 3. 两种风格对半（2 vs 2）：无手选参考页时回退到完整度最高的内页并标注 referencePage；手选合格页优先且缺项由共识补齐

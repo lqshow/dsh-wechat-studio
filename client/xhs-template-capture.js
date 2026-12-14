@@ -9,6 +9,7 @@ import { DEFAULT_XHS_TWEAKS, resolveXhsThemeVars } from './xhs-card-html.js'
 import { measureOffscreenXhsCard } from './xhs-card-render.js'
 import { deriveTemplateDeckStyle } from './xhs-deck-style.js'
 import { readXhsProofPage } from './xhs-free-layout.js'
+import { extractDomNodeTable } from './xhs-template-exemplars.js'
 import { extractPageLayoutRegions, selectTemplateLayouts } from './xhs-template-layouts.js'
 
 export { freezeRun, resolveXhsRunForCapture }
@@ -132,10 +133,12 @@ export async function measureFrozenXhsDeck(frozen, {
   const pages = []
   const reports = []
   const extractedByIndex = Array.from({ length: cards.length }, () => null)
+  const nodeTablesByIndex = Array.from({ length: cards.length }, () => null)
 
   const wrapInspect = (index, card) => info => {
     extractedByIndex[index] = extractPageLayoutRegions(info)
-    onInspectCard?.(index, card, info, extractedByIndex[index])
+    nodeTablesByIndex[index] = extractDomNodeTable(info.root)
+    onInspectCard?.(index, card, info, extractedByIndex[index], nodeTablesByIndex[index])
   }
 
   if (canReuseLive) {
@@ -156,7 +159,7 @@ export async function measureFrozenXhsDeck(frozen, {
       extractedByIndex,
       reference: frozen?.referenceIndex ?? null,
     })
-    return { pages, reports, extractedByIndex, layoutSelection, usedLive: true }
+    return { pages, reports, extractedByIndex, nodeTablesByIndex, layoutSelection, usedLive: true }
   }
 
   const deckOpts = {
@@ -188,7 +191,7 @@ export async function measureFrozenXhsDeck(frozen, {
     extractedByIndex,
     reference: frozen?.referenceIndex ?? null,
   })
-  return { pages, reports, extractedByIndex, layoutSelection, usedLive: false }
+  return { pages, reports, extractedByIndex, nodeTablesByIndex, layoutSelection, usedLive: false }
 }
 
 export function evaluateCapturedDeckStyle(frozen, measuredPages = []) {

@@ -134,6 +134,17 @@ test('矢量图形鉴别与回退：整组舍弃密集方块、单条正交折�
   })
   assert.doesNotMatch(packMatrix.skeletonHtml, /<svg\b/i)
 
+  // 3b. 缩放到 0..1 极小 viewBox 的点阵二维码与 HTML 实体转义旁路同样被拦截
+  const tinyVbDots = Array.from({ length: 16 }, (_, i) => (
+    `<circle cx="${((i % 4) * 0.25 + 0.1).toFixed(2)}" cy="${(Math.floor(i / 4) * 0.25 + 0.1).toFixed(2)}" r="0.04" fill="#000" />`
+  )).join('')
+  const packTinyVb = rebuildSafeExemplar({
+    role: 'interior',
+    rawHtml: `<main class="cd-main"><h1 style="background:&#x75;&#x72;&#x6c;(https://private.invalid/ONLY_719.png)">标题</h1><svg viewBox="0 0 1 1">${tinyVbDots}</svg><script>if (1 < 2) window.ONLY_719 = 1</script></main>`,
+  })
+  assert.doesNotMatch(JSON.stringify(packTinyVb), /<svg\b|ONLY_719|private\.invalid/i)
+  assert.match(packTinyVb.skeletonHtml, /\{\{heading\}\}/)
+
   // 4. 文字轮廓（转曲后的多子路径/紧凑字形轮廓路径）
   const outlinedGlyphs = Array.from({ length: 6 }, (_, i) => (
     `<path d="M${20 + i * 36} 20 C${28 + i * 36} 18 ${38 + i * 36} 26 ${36 + i * 36} 44 C${34 + i * 36} 58 ${22 + i * 36} 58 ${20 + i * 36} 44 Z M${25 + i * 36} 30 L${31 + i * 36} 30 L${31 + i * 36} 42 L${25 + i * 36} 42 Z" fill="#111" />`
