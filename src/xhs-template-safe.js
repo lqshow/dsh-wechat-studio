@@ -1,4 +1,4 @@
-import { charCount, decodeCssEscapes, sanitizeXhsCss } from './derive-shared.js'
+import { charCount, decodeCssEscapes, sanitizeXhsCss, splitTopLevelCommas } from './derive-shared.js'
 import { XHS_PERSONAL_TEMPLATE_LIMITS } from './xhs-template-shared.js'
 
 export const TEMPLATE_TEXT_SLOTS = new Set(['heading', 'badge', 'folio', 'item', 'caption', 'action'])
@@ -103,7 +103,7 @@ const ALLOWED_CSS_PROPS = new Set([
   'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin',
 ])
 
-const ALLOWED_CSS_CUSTOM_VARS = new Set([
+export const ALLOWED_CSS_CUSTOM_VARS = new Set([
   '--xhs-accent', '--xhs-accent-2', '--xhs-tint', '--xhs-accent-line',
   '--xhs-bg', '--xhs-card', '--xhs-muted-bg', '--xhs-dark',
   '--xhs-ink', '--xhs-ink2', '--xhs-ink3', '--xhs-line',
@@ -187,7 +187,18 @@ const SVG_ENUM_VALUES = Object.freeze({
   spreadmethod: new Set(['pad', 'reflect', 'repeat']),
 })
 
-const SAFE_PAINT_VALUE_RE = /^(?:none|currentColor|#[0-9a-fA-F]{3,8}|rgba?\(\s*\d+(?:\.\d+)?%?(?:\s*,\s*\d+(?:\.\d+)?%?){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|var\(\s*--xhs-[a-z0-9-]+\s*(?:,\s*#[0-9a-fA-F]{3,8}\s*)?\))$/i
+const SAFE_STATIC_PAINT_VALUE_RE = /^(?:none|currentColor|transparent|#[0-9a-fA-F]{3,8}|rgba?\(\s*\d+(?:\.\d+)?%?(?:\s*,\s*\d+(?:\.\d+)?%?){2}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i
+
+function normalizeSafeSvgPaintValue(val) {
+  if (/^var\s*\(/i.test(val)) {
+    const m = /^var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*(#[0-9a-fA-F]{3,8})\s*)?\)$/i.exec(val)
+    if (!m) return null
+    const varName = m[1].toLowerCase()
+    if (!ALLOWED_CSS_CUSTOM_VARS.has(varName)) return null
+    return m[2] ? `var(${varName}, ${m[2]})` : `var(${varName})`
+  }
+  return SAFE_STATIC_PAINT_VALUE_RE.test(val) ? val : null
+}
 const SVG_TRANSFORM_GRAMMAR_RE = /^\s*(?:(?:translate|scale|rotate|skewX|skewY|matrix)\(\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[\s,]+[-+]?(?:\d+\.?\d*|\.\d+)){0,5}\s*\)\s*){1,8}$/
 const SVG_PRESERVE_ASPECT_RE = /^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?:\s+(?:meet|slice))?)$/
 const SVG_NON_NEGATIVE_LEN_RE = /^(?:\d+\.?\d*|\.\d+)(?:px|%)?$/
@@ -322,42 +333,20 @@ export function sanitizeTemplateInlineStyle(rawStyle, { defsIdMap = null } = {})
 function rewriteCompoundSelectorSegment(segment, renumberer, { allowUnmappedClasses = false, allowFunctionalPseudo = true } = {}) {
   let rest = segment.trim()
   if (!rest) return null
-  const pseudos = []
+  const pendingPseudos = []
 
-  // Extract structural pseudo-classes carefully and validate inner selectors of :not(...) / :where(...)
-  rest = rest.replace(/:(first-child|last-child|nth-child\(\d+\)|(not|where)\(([^()]+)\))/gi, (full, body, fnName, innerList) => {
-    if (!fnName) {
-      pseudos.push(`:${body.toLowerCase()}`)
-      return ''
-    }
-    if (!allowFunctionalPseudo) {
-      pseudos.push('__INVALID__')
-      return ''
-    }
-    const mappedBranches = []
-    for (const rawBranch of innerList.split(',')) {
-      const cleanBranch = rewriteSelectorBranch(rawBranch, renumberer, {
-        allowUnmappedClasses,
-        allowFunctionalPseudo: false,
-      })
-      if (!cleanBranch) {
-        pseudos.push('__INVALID__')
-        return ''
-      }
-      mappedBranches.push(cleanBranch)
-    }
-    pseudos.push(`:${fnName.toLowerCase()}(${mappedBranches.join(', ')})`)
+  rest = rest.replace(/:(first-child|last-child|nth-child\(\d+\)|(not|where)\(([^()]+)\))/gi, (_full, body, fnName, innerList) => {
+    pendingPseudos.push({ body, fnName, innerList })
     return ''
   })
 
-  if (pseudos.includes('__INVALID__')) return null
   if (rest.includes(':')) return null
 
   const m = /^(\*|[a-zA-Z][a-zA-Z0-9-]*)?((?:\.[a-zA-Z_-][a-zA-Z0-9_-]*)*)$/.exec(rest)
   if (!m) return null
   const rawTag = m[1] || ''
   const rawClassPart = m[2] || ''
-  if (!rawTag && !rawClassPart && !pseudos.length) return null
+  if (!rawTag && !rawClassPart && !pendingPseudos.length) return null
 
   let cleanTag = ''
   if (rawTag === '*') {
@@ -385,12 +374,31 @@ function rewriteCompoundSelectorSegment(segment, renumberer, { allowUnmappedClas
     }
   }
 
+  const pseudos = []
+  for (const item of pendingPseudos) {
+    if (!item.fnName) {
+      pseudos.push(`:${item.body.toLowerCase()}`)
+      continue
+    }
+    if (!allowFunctionalPseudo) return null
+    const mappedBranches = []
+    for (const rawBranch of splitTopLevelCommas(item.innerList)) {
+      const cleanBranch = rewriteSelectorBranch(rawBranch, renumberer, {
+        allowUnmappedClasses,
+        allowFunctionalPseudo: false,
+      })
+      if (!cleanBranch) return null
+      mappedBranches.push(cleanBranch)
+    }
+    pseudos.push(`:${item.fnName.toLowerCase()}(${mappedBranches.join(', ')})`)
+  }
+
   return `${cleanTag}${cleanClasses.join('')}${pseudos.join('')}`
 }
 
 function rewriteSelectorBranch(rawSelector, renumberer, { allowUnmappedClasses = false, allowFunctionalPseudo = true } = {}) {
   const sel = decodeCssEscapes(String(rawSelector || '')).trim()
-  if (!sel || /[<>\[\]#"'\\@\ufffd]/.test(sel)) return ''
+  if (!sel || /[<\[\]#"'\\@\ufffd]/.test(sel)) return ''
   if (/::?(?:before|after)\b/i.test(sel)) return ''
 
   // Tokenize by combinators ('>', '+', '~', or whitespace) outside parentheses
@@ -414,7 +422,17 @@ function rewriteSelectorBranch(rawSelector, renumberer, { allowUnmappedClasses =
       buf += ch
     } else if (depth === 0 && (ch === '>' || ch === '+' || ch === '~')) {
       flushSeg()
-      parts.push({ type: 'comb', value: ` ${ch} ` })
+      const prev = parts[parts.length - 1]
+      if (!prev) return ''
+      if (prev.type === 'comb') {
+        if (prev.value === ' ') {
+          prev.value = ` ${ch} `
+        } else {
+          return ''
+        }
+      } else {
+        parts.push({ type: 'comb', value: ` ${ch} ` })
+      }
     } else if (depth === 0 && /\s/.test(ch)) {
       if (buf.trim()) {
         flushSeg()
@@ -428,8 +446,10 @@ function rewriteSelectorBranch(rawSelector, renumberer, { allowUnmappedClasses =
   }
   if (depth !== 0) return ''
   flushSeg()
-  while (parts.length && parts[parts.length - 1].type === 'comb') parts.pop()
-  if (!parts.length || parts[0].type === 'comb') return ''
+  while (parts.length && parts[parts.length - 1].type === 'comb' && parts[parts.length - 1].value === ' ') {
+    parts.pop()
+  }
+  if (!parts.length || parts[0].type === 'comb' || parts[parts.length - 1].type === 'comb') return ''
 
   const out = []
   for (let i = 0; i < parts.length; i++) {
@@ -471,7 +491,7 @@ export function sanitizeTemplateCss(rawCss, {
     if (!cleanDecls) continue
 
     const cleanSels = []
-    for (const part of rawSels.split(',')) {
+    for (const part of splitTopLevelCommas(rawSels)) {
       const mapped = rewriteSelectorBranch(part, activeRenumberer, { allowUnmappedClasses })
       if (!mapped) continue
       const scoped = mapped === scope || mapped.startsWith(`${scope} `) || mapped.startsWith(`${scope}.`) || mapped.startsWith(`${scope}:`)
@@ -781,7 +801,7 @@ function sanitizeSvgAttribute(lowerKey, rawVal, defsMap) {
       const mapped = defsMap?.get(m[1]) || (/^xt-d\d+$/.test(m[1]) ? m[1] : '')
       return mapped ? `url(#${mapped})` : null
     }
-    return SAFE_PAINT_VALUE_RE.test(val) ? val : null
+    return normalizeSafeSvgPaintValue(val)
   }
 
   if (lowerKey === 'clip-path' || lowerKey === 'mask') {

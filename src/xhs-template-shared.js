@@ -311,6 +311,9 @@ function validateBoundedCss(rawCss, maxChars, label) {
     throw templateError(`${label}超出 ${maxChars} 字符上限。`)
   }
   const fullClean = sanitizeXhsCss(rawCss, { maxChars: Number.POSITIVE_INFINITY })
+  if (hasUnauthorizedVarRef(fullClean)) {
+    throw templateError(`${label}包含未授权的 CSS 变量引用。`)
+  }
   if (charCount(fullClean) > maxChars) {
     throw templateError(`${label}清洗后超出 ${maxChars} 字符上限。`)
   }
@@ -328,6 +331,35 @@ function hasRequiredExemplarImageSlot(html) {
   return false
 }
 
+const ALLOWED_TEMPLATE_THEME_VARS = new Set([
+  '--xhs-accent', '--xhs-accent-2', '--xhs-tint', '--xhs-accent-line',
+  '--xhs-bg', '--xhs-card', '--xhs-muted-bg', '--xhs-dark',
+  '--xhs-ink', '--xhs-ink2', '--xhs-ink3', '--xhs-line',
+  '--xhs-radius', '--xhs-scale', '--xhs-density', '--xhs-font', '--xhs-mono',
+])
+
+function hasUnauthorizedVarRef(text) {
+  for (const m of String(text || '').matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/gi)) {
+    if (!ALLOWED_TEMPLATE_THEME_VARS.has(m[1].toLowerCase())) return true
+  }
+  return false
+}
+
+function stripUnknownTemplatePaintVars(html) {
+  return html
+    .replace(/\s+(?:fill|stroke|stop-color)="([^"]*)"/gi, (full, val) => (
+      hasUnauthorizedVarRef(val) ? '' : full
+    ))
+    .replace(/\s+style="([^"]*)"/gi, (full, rawStyle) => {
+      if (!hasUnauthorizedVarRef(rawStyle)) return full
+      const kept = rawStyle
+        .split(';')
+        .map(s => s.trim())
+        .filter(decl => decl && !hasUnauthorizedVarRef(decl))
+      return kept.length ? ` style="${kept.join(';')}"` : ''
+    })
+}
+
 function normalizeExemplar(raw, index) {
   const src = assertPlainObject(raw, `结构样板 #${index + 1}`)
   if (typeof src.role !== 'string' || !TEMPLATE_LAYOUT_ROLES.includes(src.role)) {
@@ -342,7 +374,7 @@ function normalizeExemplar(raw, index) {
   if (charCount(src.skeletonHtml.trim()) > XHS_PERSONAL_TEMPLATE_LIMITS.maxSkeletonHtmlChars) {
     throw templateError(`结构样板 #${index + 1} 的 skeletonHtml 超出 ${XHS_PERSONAL_TEMPLATE_LIMITS.maxSkeletonHtmlChars} 字符上限。`)
   }
-  const cleanHtml = sanitizeXhsCardHtml(src.skeletonHtml)
+  const cleanHtml = stripUnknownTemplatePaintVars(sanitizeXhsCardHtml(src.skeletonHtml))
   if (!cleanHtml || charCount(cleanHtml) > XHS_PERSONAL_TEMPLATE_LIMITS.maxSkeletonHtmlChars) {
     throw templateError(`结构样板 #${index + 1} 的 skeletonHtml 无效或超出上限。`)
   }

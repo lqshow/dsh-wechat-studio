@@ -426,4 +426,36 @@ test('高危脱敏回归：SVG 逐属性语法、CSS 值语法与转义分号拦
   })
   assert.match(roundTripped.skeletonHtml, /class="cd-main xt-c1"/)
   assert.match(roundTripped.pageCss, /\.xhs-artboard \.xt-c1 \{ gap:\s*16px; \}/)
+
+  // 5. SVG paint 中的 var(--*) 必须严格限制在 ALLOWED_CSS_CUSTOM_VARS 白名单内，阻断 var(--xhs-only-719-secret) 泄漏
+  const paintVarLeak = rebuildSafeExemplar({
+    role: 'cover',
+    rawHtml: '<main class="cd-main"><h1>标题</h1><svg viewBox="0 0 100 100"><path d="M0 50 L100 50 L100 100 L0 100 Z" fill="var(--xhs-only-719-secret)" stroke="var(--xhs-accent, #127C64)" /></svg></main>',
+  })
+  assert.doesNotMatch(JSON.stringify(paintVarLeak), /only-719|ONLY_719/i)
+  assert.match(paintVarLeak.skeletonHtml, /stroke="var\(--xhs-accent, #127C64\)"/)
+
+  const directSpecPaintLeak = normalizePersonalTemplateSpec({
+    deckStyle: 'editorial',
+    layouts: [{ role: 'cover', pattern: 'hero', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.2] }] }],
+    exemplars: [{
+      role: 'cover',
+      skeletonHtml: '<main class="cd-main"><h1>{{heading}}</h1><svg viewBox="0 0 100 100"><path d="M0 50 L100 50 L100 100 L0 100 Z" fill="var(--xhs-only-719-secret)" stroke="var(--xhs-accent)" /></svg></main>',
+    }],
+  })
+  assert.doesNotMatch(JSON.stringify(directSpecPaintLeak), /only-719|ONLY_719/i)
+  assert.match(directSpecPaintLeak.exemplars[0].skeletonHtml, /stroke="var\(--xhs-accent\)"/)
+
+  // 6. 子选择器（>）、相邻/通用兄弟选择器（+ / ~）与多分支 :where(.bar, .baz) / :not(.bar, .baz) 完整保留，非法分支仍拒绝
+  assert.match(sanitizeTemplateCss('.foo>p { margin:8px }'), /\.xhs-artboard \.xt-c1 > p \{ margin:\s*8px; \}/)
+  assert.match(sanitizeTemplateCss('.foo > p { margin:8px }'), /\.xhs-artboard \.xt-c1 > p \{ margin:\s*8px; \}/)
+  assert.match(sanitizeTemplateCss('.foo + p { margin:8px }'), /\.xhs-artboard \.xt-c1 \+ p \{ margin:\s*8px; \}/)
+  assert.match(sanitizeTemplateCss('.foo ~ p { margin:8px }'), /\.xhs-artboard \.xt-c1 ~ p \{ margin:\s*8px; \}/)
+  assert.equal(sanitizeTemplateCss('.foo > + p { margin:8px }'), '')
+  assert.equal(sanitizeTemplateCss('.foo > { margin:8px }'), '')
+  assert.match(
+    sanitizeTemplateCss('.foo:where(.bar,.baz) { margin:8px }'),
+    /\.xhs-artboard \.xt-c1:where\(\.xt-c2, \.xt-c3\) \{ margin:\s*8px; \}/,
+  )
+  assert.equal(sanitizeTemplateCss('.foo:where(.bar, ONLY_719_BAD) { margin:8px }'), '')
 })

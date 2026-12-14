@@ -630,6 +630,10 @@ body { display: none; }
 
 test('卡片组件直接子元素的字号规则在清洗后仍然生效', () => {
   assert.match(sanitizeXhsCss('.panel > p { font-size: 30px }'), /\.xhs-artboard \.panel > p \{ font-size:30px;/)
+  assert.match(
+    sanitizeXhsCss('.panel:where(.a, .b), :not(h1, h2) { margin: 8px }'),
+    /\.xhs-artboard \.panel:where\(\.a, \.b\), \.xhs-artboard :not\(h1, h2\) \{ margin:8px; \}/,
+  )
 })
 
 test('数字核对忽略实际页码，保留日期、比例和其他数字', () => {

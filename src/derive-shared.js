@@ -309,6 +309,34 @@ export function sanitizeInlineStyle(rawStyle) {
   return kept.join(';')
 }
 
+export function splitTopLevelCommas(input) {
+  const str = String(input ?? '')
+  const out = []
+  let depth = 0
+  let quote = ''
+  let start = 0
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]
+    if (quote) {
+      if (ch === '\\') i += 1
+      else if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === '(' || ch === '[') {
+      depth += 1
+    } else if (ch === ')' || ch === ']') {
+      if (depth > 0) depth -= 1
+    } else if (ch === ',' && depth === 0) {
+      out.push(str.slice(start, i))
+      start = i + 1
+    }
+  }
+  out.push(str.slice(start))
+  return out
+}
+
 export function sanitizeXhsCss(rawCss, { scope = '.xhs-artboard', maxChars = DERIVE_LIMITS.xhs.customCss } = {}) {
   if (typeof rawCss !== 'string' || !rawCss.trim()) return ''
   let s = decodeCssEscapes(
@@ -336,7 +364,7 @@ export function sanitizeXhsCss(rawCss, { scope = '.xhs-artboard', maxChars = DER
     if (!cleanDecls) continue
 
     const scopedList = []
-    for (const part of rawSelectors.split(',')) {
+    for (const part of splitTopLevelCommas(rawSelectors)) {
       const sel = part.trim()
       if (!sel || sel.includes('<')) continue
       if (/^(?:html|body|:root|:host)$/i.test(sel)) {
