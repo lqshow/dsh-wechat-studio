@@ -481,6 +481,10 @@ function pagePalette(root, board, page) {
   return { paper, accent:[...scores].sort((a,b) => b[1]-a[1])[0]?.[0] }
 }
 
+function visual_hasHeaderFolio(header, footer) {
+  return [header, footer].some(el => el && /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/.test(el.textContent))
+}
+
 function pageFurniture(root, page, board, scale) {
   const find = selector => [...root.querySelectorAll(selector)].find(el => {
     const box = el.getBoundingClientRect()
@@ -492,11 +496,21 @@ function pageFurniture(root, page, board, scale) {
   const footer = find('footer,.cd-footer,[class$="-foot"],[class$="-footer"]')
   const folio = find('[class*="folio"],[class*="page-no"],[class*="pageno"],[class*="page-num"],[data-page-number]')
   const main = find('main,.cd-main')
+  const folioNode = folio || page.text.find(t => /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/.test(t.copy) &&
+    (header?.contains(t.el) || footer?.contains(t.el) || t.meta))?.el || null
+  let folioPosition = 'none'
+  if (folioNode && board.width > 0 && board.height > 0) {
+    const fr = folioNode.getBoundingClientRect()
+    const cx = ((fr.left + fr.right) / 2 - board.left) / board.width
+    const cy = ((fr.top + fr.bottom) / 2 - board.top) / board.height
+    folioPosition = cy < 0.5 ? (cx < 0.5 ? 'top-left' : 'top-right') : (cx < 0.5 ? 'bottom-left' : 'bottom-right')
+  } else if (visual_hasHeaderFolio(header, footer)) {
+    folioPosition = header && /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/.test(header.textContent) ? 'top-right' : 'bottom-right'
+  }
   const visual = {
     header:Boolean(header), footer:Boolean(footer),
-    folio:Boolean(folio || page.text.some(t => /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/.test(t.copy) &&
-      (header?.contains(t.el) || footer?.contains(t.el) || t.meta)) ||
-      [header,footer].some(el => el && /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/.test(el.textContent))),
+    folio:Boolean(folioNode || visual_hasHeaderFolio(header, footer)),
+    folioPosition,
   }
   if (footer) visual.foot = Math.round((board.bottom-footer.getBoundingClientRect().bottom)/scale)
   if (main) {

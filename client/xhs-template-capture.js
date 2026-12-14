@@ -9,6 +9,7 @@ import { DEFAULT_XHS_TWEAKS, resolveXhsThemeVars } from './xhs-card-html.js'
 import { measureOffscreenXhsCard } from './xhs-card-render.js'
 import { deriveTemplateDeckStyle } from './xhs-deck-style.js'
 import { readXhsProofPage } from './xhs-free-layout.js'
+import { extractPageLayoutRegions, selectTemplateLayouts } from './xhs-template-layouts.js'
 
 export { freezeRun, resolveXhsRunForCapture }
 
@@ -128,22 +129,36 @@ export async function measureFrozenXhsDeck(frozen, {
     && liveMount.roots.every(root => Boolean(root?.isConnected)),
   )
 
+  const pages = []
+  const reports = []
+  const extractedByIndex = Array.from({ length: cards.length }, () => null)
+
+  const wrapInspect = (index, card) => info => {
+    extractedByIndex[index] = extractPageLayoutRegions(info)
+    onInspectCard?.(index, card, info, extractedByIndex[index])
+  }
+
   if (canReuseLive) {
-    const pages = cards.map((card, index) => {
+    for (let index = 0; index < cards.length; index++) {
+      const card = cards[index]
       if (signal?.aborted) {
         const err = typeof DOMException === 'function'
           ? new DOMException('Aborted', 'AbortError')
           : Object.assign(new Error('Aborted'), { name: 'AbortError' })
         throw err
       }
-      const inspect = onInspectCard ? info => onInspectCard(index, card, info) : null
-      return readXhsProofPage(liveMount.roots[index], inspect)
+      pages.push(readXhsProofPage(liveMount.roots[index], wrapInspect(index, card)))
+      reports.push(null)
+    }
+    const layoutSelection = selectTemplateLayouts({
+      cards,
+      pages,
+      extractedByIndex,
+      reference: frozen?.referenceIndex ?? null,
     })
-    return { pages, reports: cards.map(() => null), usedLive: true }
+    return { pages, reports, extractedByIndex, layoutSelection, usedLive: true }
   }
 
-  const pages = []
-  const reports = []
   const deckOpts = {
     mode: frozen?.payload?.mode,
     templateSnapshot: frozen?.payload?.templateSnapshot || null,
@@ -158,17 +173,22 @@ export async function measureFrozenXhsDeck(frozen, {
   }
   for (let index = 0; index < cards.length; index++) {
     const card = cards[index]
-    const inspect = onInspectCard ? info => onInspectCard(index, card, info) : null
     const measured = await measureOffscreenXhsCard(card, {
       ...deckOpts,
       index,
       total: cards.length,
-      onInspect: inspect,
+      onInspect: wrapInspect(index, card),
     })
     pages.push(measured?.page ?? null)
     reports.push(measured?.report ?? null)
   }
-  return { pages, reports, usedLive: false }
+  const layoutSelection = selectTemplateLayouts({
+    cards,
+    pages,
+    extractedByIndex,
+    reference: frozen?.referenceIndex ?? null,
+  })
+  return { pages, reports, extractedByIndex, layoutSelection, usedLive: false }
 }
 
 export function evaluateCapturedDeckStyle(frozen, measuredPages = []) {
