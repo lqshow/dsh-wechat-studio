@@ -224,6 +224,20 @@ export function sanitizeCardImageUrl(url) {
   return ''
 }
 
+export function decodeCssEscapes(input) {
+  if (typeof input !== 'string' || !input.includes('\\')) return String(input ?? '')
+  return input
+    .replace(/\\\r?\n/g, '')
+    .replace(/\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|\\([^\r\n\f0-9a-fA-F])/g, (_, hex, ch) => {
+      if (ch !== undefined) return ch
+      const cp = Number.parseInt(hex, 16)
+      if (!Number.isFinite(cp) || cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        return '\ufffd'
+      }
+      return String.fromCodePoint(cp)
+    })
+}
+
 export function sanitizeInlineStyle(rawStyle) {
   if (typeof rawStyle !== 'string' || !rawStyle.trim()) return ''
   const dangerous = /(?:image-set\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behavior\s*:|@import|<\/style|<script|data:text\/html)/i
@@ -232,8 +246,8 @@ export function sanitizeInlineStyle(rawStyle) {
   for (const part of parts) {
     const idx = part.indexOf(':')
     if (idx === -1) continue
-    const prop = part.slice(0, idx).trim()
-    let val = part.slice(idx + 1).trim()
+    const prop = decodeCssEscapes(part.slice(0, idx)).trim()
+    let val = decodeCssEscapes(part.slice(idx + 1)).trim()
     if (!prop || !val) continue
     if (!/^(?:--[a-z0-9-]+|[a-z-]+)$/i.test(prop)) continue
     if (dangerous.test(prop) || dangerous.test(val) || DANGEROUS_STYLE_URL_RE.test(val)) continue
@@ -247,11 +261,13 @@ export function sanitizeInlineStyle(rawStyle) {
 
 export function sanitizeXhsCss(rawCss, { scope = '.xhs-artboard', maxChars = DERIVE_LIMITS.xhs.customCss } = {}) {
   if (typeof rawCss !== 'string' || !rawCss.trim()) return ''
-  let s = rawCss
-    .replace(/\u0000/g, '')
-    .replace(/<\/?style\b[^>]*>/gi, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
+  let s = decodeCssEscapes(
+    rawCss
+      .replace(/\u0000/g, '')
+      .replace(/<\/?style\b[^>]*>/gi, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/<!--[\s\S]*?-->/g, ''),
+  )
     // 剥离带语句的 at-rules（@import / @charset / @namespace）
     .replace(/@(?:import|charset|namespace)\b[^;]*;?/gi, '')
     // 剥离带块的危险/外部 at-rules（@font-face / @keyframes / @media / @supports 等）
