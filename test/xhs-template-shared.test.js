@@ -314,7 +314,36 @@ test('requiresImage / capacity 严格契约与构图/样板完整签名去重', 
     )
   }
 
-  for (const badCap of [1.5, -1, '10', null, Number.NaN]) {
+  // capacity: null 表示容量未知（合法），capacity: 0 为有效非负整数（完整保留 0）
+  const unknownAndZeroCap = normalizePersonalTemplateSpec({
+    ...fixture.spec,
+    layouts: [
+      {
+        role: 'interior',
+        pattern: 'unknown-cap-layout',
+        capacity: null,
+        regions: [{ slot: 'title', capacity: null, box: [0.06, 0.08, 0.88, 0.16] }],
+      },
+      {
+        role: 'quote',
+        pattern: 'zero-cap-layout',
+        capacity: 0,
+        regions: [{ slot: 'art', capacity: 0, box: [0.06, 0.2, 0.88, 0.5] }],
+      },
+    ],
+    exemplars: [
+      { ...fixture.spec.exemplars[0], pattern: 'ex-unknown', capacity: null },
+      { ...fixture.spec.exemplars[0], role: 'quote', pattern: 'ex-zero', capacity: 0 },
+    ],
+  })
+  assert.equal(unknownAndZeroCap.layouts[0].capacity, undefined)
+  assert.equal(unknownAndZeroCap.layouts[0].regions[0].capacity, undefined)
+  assert.equal(unknownAndZeroCap.layouts[1].capacity, 0)
+  assert.equal(unknownAndZeroCap.layouts[1].regions[0].capacity, 0)
+  assert.equal(unknownAndZeroCap.exemplars[0].capacity, undefined)
+  assert.equal(unknownAndZeroCap.exemplars[1].capacity, 0)
+
+  for (const badCap of [1.5, -1, '10', Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.throws(
       () => normalizePersonalTemplateSpec({
         ...fixture.spec,

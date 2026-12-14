@@ -267,7 +267,7 @@ function normalizeRegion(raw, index) {
       out.optional = true
     }
   }
-  if (src.capacity !== undefined) {
+  if (src.capacity != null) {
     out.capacity = validateNonNegativeInt(src.capacity, 2000, `构图区域 #${index + 1} capacity`)
   }
   return out
@@ -292,7 +292,7 @@ function normalizeLayout(raw, index) {
   } else if (hasRequiredImageRegion) {
     out.requiresImage = true
   }
-  if (src.capacity !== undefined) {
+  if (src.capacity != null) {
     out.capacity = validateNonNegativeInt(src.capacity, 4000, `构图 #${index + 1} capacity`)
   }
   if (src.darkVariant !== undefined) {
@@ -367,7 +367,7 @@ function normalizeExemplar(raw, index) {
   } else if (hasRequiredExemplarImageSlot(cleanHtml)) {
     out.requiresImage = true
   }
-  if (src.capacity !== undefined) {
+  if (src.capacity != null) {
     out.capacity = validateNonNegativeInt(src.capacity, 4000, `结构样板 #${index + 1} capacity`)
   }
   if (pageCss) out.pageCss = pageCss
