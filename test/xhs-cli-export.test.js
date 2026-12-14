@@ -492,7 +492,9 @@ test('CLI derive xhs push 支持 --dry-run、一键直推公众号小绿书 news
     assert.equal(dryData.ok, true)
     assert.equal(dryData.dryRun, true)
     assert.equal(dryData.title, 'CLI 一键推小绿书')
-    assert.match(dryData.content, /#小绿书 #AI工作流 #公众号$/)
+    assert.match(dryData.content, /class="wx_topic_link"[^>]*>#小绿书<\/a>/)
+    assert.match(dryData.content, /class="wx_topic_link"[^>]*>#AI工作流<\/a>/)
+    assert.match(dryData.content, /class="wx_topic_link"[^>]*>#公众号<\/a>$/)
     assert.doesNotMatch(dryData.content, /^CLI 一键推小绿书/)
     assert.equal(dryData.cardCount, 5)
 

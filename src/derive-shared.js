@@ -1511,12 +1511,47 @@ export function xhsClipboardText({ title = '', body = '', tags = [] } = {}) {
   return [String(title).trim(), String(body).trim(), tagLine].filter(Boolean).join('\n\n')
 }
 
-export function xhsNewspicContent({ body = '', tags = [], fallbackTitle = '' } = {}) {
-  const tagLine = Array.isArray(tags) && tags.length
-    ? tags
-      .map(tag => String(tag ?? '').trim())
-      .filter(Boolean)
-      .map(tag => (tag.startsWith('#') ? tag : `#${tag}`))
+const MAX_WECHAT_NEWSPIC_TOPICS = 10
+
+function escapeWechatTopicHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function defaultWechatTopicId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`
+}
+
+export function normalizeWechatNewspicTags(tags = []) {
+  if (!Array.isArray(tags)) return []
+  const seen = new Set()
+  const clean = []
+  for (const raw of tags) {
+    for (const token of String(raw ?? '').split(/[\s,，、#]+/)) {
+      const tag = token.trim()
+      if (!tag || seen.has(tag)) continue
+      seen.add(tag)
+      clean.push(tag)
+      if (clean.length >= MAX_WECHAT_NEWSPIC_TOPICS) return clean
+    }
+  }
+  return clean
+}
+
+export function xhsNewspicContent({
+  body = '',
+  tags = [],
+  fallbackTitle = '',
+  createTopicId = defaultWechatTopicId,
+} = {}) {
+  const idFn = typeof createTopicId === 'function' ? createTopicId : defaultWechatTopicId
+  const cleanTags = normalizeWechatNewspicTags(tags)
+  const tagLine = cleanTags.length
+    ? cleanTags
+      .map(tag => `<a class="wx_topic_link" topic-id="${idFn()}" style="color: #576B95 !important;" data-topic="1" data-recommend="">#${escapeWechatTopicHtml(tag)}</a>`)
       .join(' ')
     : ''
   const joined = [String(body ?? '').trim(), tagLine].filter(Boolean).join('\n\n')

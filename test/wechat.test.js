@@ -444,22 +444,33 @@ test('computeWechatCrop1x1 按焦点精确算出 1:1 归一化坐标，pushWecha
   }
 })
 
-test('xhsNewspicContent 组装小绿书纯文本正文与 #话题 标签，空内容回退标题', () => {
+test('xhsNewspicContent 组装小绿书正文与微信原生可点击 wx_topic_link 话题标签，空内容回退标题', () => {
+  let seq = 0
+  const fixedId = () => `mxtest00-00000${++seq}`
   assert.equal(
     xhsNewspicContent({
       title: '不该重复进正文的标题',
       body: '  第一段核心观点。\n第二段补充细节。  ',
-      tags: ['AI写作', '#公众号运营', '  ', '小红书排版'],
+      tags: ['AI写作', '#公众号运营', '  ', 'AI写作', 'R&D工具'],
+      createTopicId: fixedId,
     }),
-    '第一段核心观点。\n第二段补充细节。\n\n#AI写作 #公众号运营 #小红书排版',
+    [
+      '第一段核心观点。\n第二段补充细节。',
+      [
+        '<a class="wx_topic_link" topic-id="mxtest00-000001" style="color: #576B95 !important;" data-topic="1" data-recommend="">#AI写作</a>',
+        '<a class="wx_topic_link" topic-id="mxtest00-000002" style="color: #576B95 !important;" data-topic="1" data-recommend="">#公众号运营</a>',
+        '<a class="wx_topic_link" topic-id="mxtest00-000003" style="color: #576B95 !important;" data-topic="1" data-recommend="">#R&amp;D工具</a>',
+      ].join(' '),
+    ].join('\n\n'),
   )
   assert.equal(
     xhsNewspicContent({ body: '只有正文没有标签', tags: [] }),
     '只有正文没有标签',
   )
-  assert.equal(
-    xhsNewspicContent({ body: '   ', tags: ['AI工具', '效率'], fallbackTitle: '兜底标题' }),
-    '#AI工具 #效率',
+  const autoTag = xhsNewspicContent({ body: '   ', tags: ['AI工具', '效率'], fallbackTitle: '兜底标题' })
+  assert.match(
+    autoTag,
+    /^<a class="wx_topic_link" topic-id="[a-z0-9]+-[a-z0-9]{6}" style="color: #576B95 !important;" data-topic="1" data-recommend="">#AI工具<\/a> <a class="wx_topic_link" topic-id="[a-z0-9]+-[a-z0-9]{6}" style="color: #576B95 !important;" data-topic="1" data-recommend="">#效率<\/a>$/,
   )
   assert.equal(
     xhsNewspicContent({ body: '   ', tags: [], fallbackTitle: '  兜底标题  ' }),

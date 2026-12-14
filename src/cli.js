@@ -1922,9 +1922,10 @@ async function handleDeriveXhs(rest, io, secrets) {
           files: images.map(item => ({ file: item.file, bytes: item.buffer.length })),
           ...(customOutDir ? { outDir: exported.outDir } : {}),
         }
+        const humanPreview = resolvedContent.replace(/<a\b[^>]*class="wx_topic_link"[^>]*>([\s\S]*?)<\/a>/g, '$1')
         const human = [
           `小绿书本地预检完成（未推送）：《${resolvedTitle}》（${images.length} 张 3:4 卡片，共 ${(totalBytes / 1024).toFixed(1)} KB）`,
-          `正文预览：\n${resolvedContent}`,
+          `正文预览：\n${humanPreview}`,
         ].join('\n\n')
         return emitSuccess(io, values.json, payload, human)
       }
