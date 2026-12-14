@@ -378,16 +378,12 @@ export function resolveXhsLayoutStyle(prompt) {
 export function resolveXhsStyleKit(designPrompt = '', artDirection = null, context = null) {
   if (context && typeof context === 'object') {
     const mode = resolveMode({ ...context, designPrompt: context.designPrompt ?? designPrompt })
-    if (mode === 'personal') return null
+    if (mode === 'personal' || context.mode === 'auto') return null
     if (mode === 'kit') {
       const explicitId = String(context.kitId ?? context.styleId ?? '').trim().toLowerCase()
       if (explicitId) {
-        const byId = XHS_STYLE_KITS.find(kit => kit.id === explicitId)
-        if (byId) return byId
+        return XHS_STYLE_KITS.find(kit => kit.id === explicitId) ?? null
       }
-    }
-    if (context.mode === 'auto' && String(designPrompt || '').trim()) {
-      return null
     }
   }
   const explicitPrompt = String(designPrompt || '').trim()

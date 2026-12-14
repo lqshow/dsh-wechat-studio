@@ -3095,7 +3095,7 @@ export function synthesizeCardHtml(card, opts = {}) {
   const author = opts.author ?? ''
   const ctx = { index, total, author }
   const mode = resolveMode(opts)
-  if (mode !== 'personal') {
+  if (mode !== 'personal' && opts.mode !== 'auto') {
     const promptText = [
       String(opts.designPrompt || ''),
       String(opts.artDirection?.genre || ''),
@@ -3180,7 +3180,7 @@ function restoreIllustratedEnd(card, svg, { index = 0, total = 1 }) {
 export function ensureCardHtml(card, opts = {}) {
   const custom = sanitizeXhsCardHtml(card?.html)
   // Upgrade only an untouched native finale. A saved DOM edit always wins.
-  if (resolveMode(opts) !== 'personal' && card?.kind === 'end' && !card.pageCss && !card.imageUrl &&
+  if (resolveMode(opts) !== 'personal' && opts.mode !== 'auto' && card?.kind === 'end' && !card.pageCss && !card.imageUrl &&
       /class="cd-main ss-page ss-end(?: ss-dense)?"/.test(custom) &&
       resolveXhsStyleKit(opts.designPrompt, opts.artDirection, opts)?.id === 'shanshui') {
     const ctx = { index:opts.index ?? 0, total:opts.total ?? 1, author:opts.author ?? '', legacyEnd:true }

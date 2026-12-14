@@ -11,6 +11,8 @@ import { readXhsProofPage } from './xhs-free-layout.js'
 
 export { freezeRun, resolveXhsRunForCapture }
 
+let captureOperationClock = 0
+
 function nextOperationId() {
   if (globalThis.crypto?.randomUUID) return `op_${globalThis.crypto.randomUUID()}`
   return `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
@@ -90,8 +92,10 @@ export function freezeXhsTemplateCapture({
     themeKey,
     referenceIndex,
   })
+  captureOperationClock += 1
   return {
     operationId: resolvedOperationId,
+    epoch: captureOperationClock,
     articleId: String(articleId),
     runId: resolvedRunId,
     dirty,
@@ -166,6 +170,30 @@ export async function measureFrozenXhsDeck(frozen, {
   return { pages, reports, usedLive: false }
 }
 
+export function beginCaptureOperation(capturesMap = {}, frozen = {}) {
+  const base = capturesMap && typeof capturesMap === 'object' ? capturesMap : {}
+  const articleId = String(frozen.articleId ?? '')
+  const runId = String(frozen.runId ?? '')
+  const operationId = String(frozen.operationId ?? '')
+  if (!articleId || !runId || !operationId) return base
+  const slotKey = `${articleId}:${runId}`
+  const existing = base[slotKey]
+  if (Number.isInteger(existing?.epoch) && Number.isInteger(frozen.epoch) && frozen.epoch < existing.epoch) {
+    return base
+  }
+  return {
+    ...base,
+    [slotKey]: {
+      articleId,
+      runId,
+      operationId,
+      ...(Number.isInteger(frozen.epoch) ? { epoch: frozen.epoch } : {}),
+      inFlight: true,
+      status: 'capturing',
+    },
+  }
+}
+
 export function applyAsyncCaptureResult(capturesMap = {}, update = {}) {
   const base = capturesMap && typeof capturesMap === 'object' ? capturesMap : {}
   const articleId = String(update.articleId ?? '')
@@ -174,7 +202,7 @@ export function applyAsyncCaptureResult(capturesMap = {}, update = {}) {
   if (!articleId || !runId || !operationId) return base
   const slotKey = `${articleId}:${runId}`
   const existing = base[slotKey]
-  if (existing?.inFlight && existing.operationId && existing.operationId !== operationId) {
+  if (existing?.operationId && existing.operationId !== operationId) {
     return base
   }
   return {

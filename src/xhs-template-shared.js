@@ -212,8 +212,14 @@ function normalizeGrid(raw) {
     }
     out.foot = Math.round(src.foot)
   }
-  if (typeof src.header === 'boolean') out.header = src.header
-  if (typeof src.footer === 'boolean') out.footer = src.footer
+  if (src.header !== undefined) {
+    if (typeof src.header !== 'boolean') throw templateError('网格 header 必须是布尔值。')
+    out.header = src.header
+  }
+  if (src.footer !== undefined) {
+    if (typeof src.footer !== 'boolean') throw templateError('网格 footer 必须是布尔值。')
+    out.footer = src.footer
+  }
   if (src.folio != null) {
     if (typeof src.folio === 'boolean') {
       out.folio = src.folio ? 'top-right' : 'none'
@@ -224,6 +230,20 @@ function normalizeGrid(raw) {
     }
   }
   return out
+}
+
+function validateNonNegativeInt(value, max, label) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) {
+    throw templateError(`${label}必须是 0–${max} 的非负整数。`)
+  }
+  return value
+}
+
+function validateBooleanField(value, label) {
+  if (typeof value !== 'boolean') {
+    throw templateError(`${label}必须是布尔值。`)
+  }
+  return value
 }
 
 function normalizeRegion(raw, index) {
@@ -242,12 +262,13 @@ function normalizeRegion(raw, index) {
     throw templateError(`构图区域 #${index + 1} 的归一化区域 box 无效。`)
   }
   const out = { slot: src.slot, box }
-  if (src.optional === true) out.optional = true
-  if (src.capacity != null) {
-    if (typeof src.capacity !== 'number' || !Number.isFinite(src.capacity) || src.capacity < 0 || src.capacity > 2000) {
-      throw templateError(`构图区域 #${index + 1} 的 capacity 无效。`)
+  if (src.optional !== undefined) {
+    if (validateBooleanField(src.optional, `构图区域 #${index + 1} optional`)) {
+      out.optional = true
     }
-    out.capacity = Math.round(src.capacity)
+  }
+  if (src.capacity !== undefined) {
+    out.capacity = validateNonNegativeInt(src.capacity, 2000, `构图区域 #${index + 1} capacity`)
   }
   return out
 }
@@ -265,14 +286,20 @@ function normalizeLayout(raw, index) {
   const out = { role: src.role, pattern, regions }
   const topology = cleanBoundedText(src.topology, XHS_PERSONAL_TEMPLATE_LIMITS.maxTopologyChars, `构图 #${index + 1} topology`)
   if (topology) out.topology = topology
-  if (typeof src.requiresImage === 'boolean') out.requiresImage = src.requiresImage
-  if (src.capacity != null) {
-    if (typeof src.capacity !== 'number' || !Number.isFinite(src.capacity) || src.capacity < 0 || src.capacity > 4000) {
-      throw templateError(`构图 #${index + 1} 的 capacity 无效。`)
-    }
-    out.capacity = Math.round(src.capacity)
+  const hasRequiredImageRegion = regions.some(region => region.slot === 'image' && region.optional !== true)
+  if (src.requiresImage !== undefined) {
+    out.requiresImage = validateBooleanField(src.requiresImage, `构图 #${index + 1} requiresImage`)
+  } else if (hasRequiredImageRegion) {
+    out.requiresImage = true
   }
-  if (typeof src.darkVariant === 'boolean' && src.darkVariant) out.darkVariant = true
+  if (src.capacity !== undefined) {
+    out.capacity = validateNonNegativeInt(src.capacity, 4000, `构图 #${index + 1} capacity`)
+  }
+  if (src.darkVariant !== undefined) {
+    if (validateBooleanField(src.darkVariant, `构图 #${index + 1} darkVariant`)) {
+      out.darkVariant = true
+    }
+  }
   return out
 }
 
@@ -288,6 +315,17 @@ function validateBoundedCss(rawCss, maxChars, label) {
     throw templateError(`${label}清洗后超出 ${maxChars} 字符上限。`)
   }
   return fullClean
+}
+
+function hasRequiredExemplarImageSlot(html) {
+  const tags = html.match(/<(?:img|[a-z0-9-]+)\b[^>]*>/gi) || []
+  for (const tag of tags) {
+    const isImgTag = /^<img\b/i.test(tag)
+    const isImageSlot = /\bdata-xhs-slot\s*=\s*["']image["']/i.test(tag)
+    if (!isImgTag && !isImageSlot) continue
+    if (!/\bdata-xhs-optional\s*=\s*["'](?:true|1)["']/i.test(tag)) return true
+  }
+  return false
 }
 
 function normalizeExemplar(raw, index) {
@@ -324,6 +362,14 @@ function normalizeExemplar(raw, index) {
   if (pattern) out.pattern = pattern
   const topology = cleanBoundedText(src.topology, XHS_PERSONAL_TEMPLATE_LIMITS.maxTopologyChars, `结构样板 #${index + 1} topology`)
   if (topology) out.topology = topology
+  if (src.requiresImage !== undefined) {
+    out.requiresImage = validateBooleanField(src.requiresImage, `结构样板 #${index + 1} requiresImage`)
+  } else if (hasRequiredExemplarImageSlot(cleanHtml)) {
+    out.requiresImage = true
+  }
+  if (src.capacity !== undefined) {
+    out.capacity = validateNonNegativeInt(src.capacity, 4000, `结构样板 #${index + 1} capacity`)
+  }
   if (pageCss) out.pageCss = pageCss
   out.skeletonHtml = cleanHtml
   return out
@@ -358,7 +404,15 @@ function deduplicateLayouts(layouts) {
   const seen = new Set()
   const out = []
   for (const layout of layouts) {
-    const sig = `${layout.role}\0${layout.pattern}\0${JSON.stringify(layout.regions)}`
+    const sig = JSON.stringify({
+      role: layout.role,
+      pattern: layout.pattern,
+      topology: layout.topology ?? null,
+      requiresImage: Boolean(layout.requiresImage),
+      capacity: layout.capacity ?? null,
+      darkVariant: Boolean(layout.darkVariant),
+      regions: layout.regions,
+    })
     if (seen.has(sig)) continue
     seen.add(sig)
     out.push(layout)
@@ -370,7 +424,16 @@ function deduplicateExemplars(exemplars) {
   const seen = new Set()
   const out = []
   for (const ex of exemplars) {
-    const sig = `${ex.role}\0${ex.pattern || ''}\0${ex.topology || ''}\0${ex.skeletonHtml}`
+    const sig = JSON.stringify({
+      role: ex.role,
+      kind: ex.kind ?? null,
+      pattern: ex.pattern ?? null,
+      topology: ex.topology ?? null,
+      requiresImage: Boolean(ex.requiresImage),
+      capacity: ex.capacity ?? null,
+      pageCss: ex.pageCss ?? '',
+      skeletonHtml: ex.skeletonHtml,
+    })
     if (seen.has(sig)) continue
     seen.add(sig)
     out.push(ex)
@@ -542,6 +605,9 @@ export function normalizePersonalTemplateRecord(raw, { maxSpecBytes = XHS_PERSON
     throw templateError('个人模板 ID 格式无效（需为受控 xpt_ 小写十六进制 ID）。')
   }
   const name = cleanBoundedText(src.name, XHS_PERSONAL_TEMPLATE_LIMITS.maxNameChars, '模板名称', { required: true })
+  if (src.nameCustomized !== undefined && typeof src.nameCustomized !== 'boolean') {
+    throw templateError('模板 nameCustomized 必须是布尔值。')
+  }
   const nameCustomized = Boolean(src.nameCustomized)
   if (!Number.isInteger(src.revision) || src.revision < 1) {
     throw templateError('个人模板 revision 必须是正整数。')
@@ -579,7 +645,12 @@ export function normalizePersonalTemplateRecord(raw, { maxSpecBytes = XHS_PERSON
     }
     extraction.referencePage = rawExtraction.referencePage
   }
-  if (rawExtraction.visionLimited === true) extraction.visionLimited = true
+  if (rawExtraction.visionLimited !== undefined) {
+    if (typeof rawExtraction.visionLimited !== 'boolean') {
+      throw templateError('模板 visionLimited 必须是布尔值。')
+    }
+    if (rawExtraction.visionLimited) extraction.visionLimited = true
+  }
   if (rawExtraction.error != null && rawExtraction.error !== '') {
     extraction.error = cleanBoundedText(rawExtraction.error, 200, '提炼错误信息')
   }

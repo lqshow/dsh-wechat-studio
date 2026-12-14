@@ -631,4 +631,14 @@ test('显式模式优先于提示词关键词，个人模板绝不误入内置�
   })
   assert.equal(meta.styleId, 'xpt_8f43ab12')
   assert.match(meta.styleLabel, /青绿山水 · 横卷/)
+
+  // 显式 auto 即使 designPrompt 为空且 artDirection 命中内置手账词，也必须跳过全部内置 Kit 匹配与专用合成
+  const autoNotebookArtDir = { genre: '红笔手账备课本', visualLanguage: '横线笔记线条与微倾便签' }
+  assert.equal(resolveXhsStyleKit('', autoNotebookArtDir, { mode: 'auto' }), null)
+  assert.equal(resolveStyleDefaultTweaks('', autoNotebookArtDir, { mode: 'auto' }), null)
+  const explicitAutoHtml = synthesizeCardHtml(
+    { kind: 'list', heading: '自由发挥空提示词', lines: ['第一项：说明', '第二项：说明'] },
+    { mode: 'auto', designPrompt: '', artDirection: autoNotebookArtDir, index: 1, total: 5 },
+  )
+  assert.doesNotMatch(explicitAutoHtml, /\bnb-paper\b|\bss-page\b|\bap-layout\b|\bvn-sleeve\b|\bny-masthead\b/)
 })

@@ -20,6 +20,7 @@ import {
 } from '../client/derive-draft-model.js'
 import {
   applyAsyncCaptureResult,
+  beginCaptureOperation,
   buildCaptureMeasurementCacheKey,
   freezeXhsTemplateCapture,
 } from '../client/xhs-template-capture.js'
@@ -370,4 +371,57 @@ test('收藏冻结指定版本与未保存草稿：深拷贝隔离后续编辑�
   assert.equal(afterAsync['a1:r6'].templateId, 'xpt_8f43ab12')
   assert.equal(afterAsync['a1:r6'].operationId, 'op_capture_01')
   assert.equal(afterAsync['a2:r2'], undefined)
+
+  // 新操作已完成（inFlight: false）后，迟到的旧操作异步结果绝不能覆盖新操作
+  const settledNew = applyAsyncCaptureResult({}, {
+    articleId: 'a1',
+    runId: 'r6',
+    operationId: 'op-new',
+    inFlight: false,
+    status: 'saved',
+    templateId: 'xpt_new00001',
+    templateName: '新模板',
+  })
+  const afterLateOld = applyAsyncCaptureResult(settledNew, {
+    articleId: 'a1',
+    runId: 'r6',
+    operationId: 'op-old',
+    inFlight: false,
+    status: 'saved',
+    templateId: 'xpt_old00001',
+    templateName: '旧模板',
+  })
+  assert.equal(afterLateOld['a1:r6'].operationId, 'op-new')
+  assert.equal(afterLateOld['a1:r6'].templateId, 'xpt_new00001')
+  assert.equal(afterLateOld['a1:r6'].templateName, '新模板')
+
+  // 用户主动发起新一轮收藏（beginCaptureOperation）可推进当前 operationId，且旧操作迟到结果仍被拦截
+  const frozenNext = freezeXhsTemplateCapture({
+    articleId: 'a1',
+    runId: 'r6',
+    xhsRuns,
+    operationId: 'op-next',
+  })
+  const startedNext = beginCaptureOperation(afterLateOld, frozenNext)
+  assert.equal(startedNext['a1:r6'].operationId, 'op-next')
+  assert.equal(startedNext['a1:r6'].inFlight, true)
+  const ignoredStale = applyAsyncCaptureResult(startedNext, {
+    articleId: 'a1',
+    runId: 'r6',
+    operationId: 'op-new',
+    inFlight: false,
+    status: 'saved',
+    templateId: 'xpt_stale001',
+  })
+  assert.equal(ignoredStale['a1:r6'].operationId, 'op-next')
+  assert.equal(ignoredStale['a1:r6'].inFlight, true)
+  const settledNext = applyAsyncCaptureResult(ignoredStale, {
+    articleId: 'a1',
+    runId: 'r6',
+    operationId: 'op-next',
+    inFlight: false,
+    status: 'saved',
+    templateId: 'xpt_next0001',
+  })
+  assert.equal(settledNext['a1:r6'].templateId, 'xpt_next0001')
 })

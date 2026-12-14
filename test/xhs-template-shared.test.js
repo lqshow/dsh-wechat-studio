@@ -245,3 +245,128 @@ function floorOrOne(n) {
 function cleanSnapshotId(id) {
   return id
 }
+
+test('requiresImage / capacity 严格契约与构图/样板完整签名去重', async () => {
+  const fixture = await loadFixture()
+
+  // 1. 必选 image 区域自动推断 requiresImage: true；可选 image 区域不强制推断为 true
+  const inferred = normalizePersonalTemplateSpec({
+    ...fixture.spec,
+    layouts: [
+      {
+        role: 'interior',
+        pattern: 'shot-steps',
+        capacity: 120,
+        regions: [
+          { slot: 'title', box: [0.06, 0.08, 0.88, 0.16], capacity: 16 },
+          { slot: 'image', box: [0.06, 0.28, 0.88, 0.42] },
+        ],
+      },
+      {
+        role: 'interior',
+        pattern: 'optional-shot-steps',
+        regions: [
+          { slot: 'title', box: [0.06, 0.08, 0.88, 0.16] },
+          { slot: 'image', optional: true, box: [0.06, 0.28, 0.88, 0.42] },
+        ],
+      },
+    ],
+    exemplars: [
+      {
+        ...fixture.spec.exemplars[0],
+        requiresImage: true,
+        capacity: 10,
+      },
+    ],
+  })
+  assert.equal(inferred.layouts[0].requiresImage, true)
+  assert.equal(inferred.layouts[0].capacity, 120)
+  assert.equal(inferred.layouts[0].regions[0].capacity, 16)
+  assert.equal(Boolean(inferred.layouts[1].requiresImage), false)
+  assert.equal(inferred.exemplars[0].requiresImage, true)
+  assert.equal(inferred.exemplars[0].capacity, 10)
+
+  // 2. 非布尔值（requiresImage / optional / darkVariant / nameCustomized）与非负整数外的 capacity（小数、负数、字符串、null）一律拒绝
+  for (const badBool of ['true', 1, 0, null, {}]) {
+    assert.throws(
+      () => normalizePersonalTemplateSpec({
+        ...fixture.spec,
+        layouts: [{ ...fixture.spec.layouts[0], requiresImage: badBool }],
+      }),
+      /requiresImage|布尔/,
+    )
+    assert.throws(
+      () => normalizePersonalTemplateSpec({
+        ...fixture.spec,
+        exemplars: [{ ...fixture.spec.exemplars[0], requiresImage: badBool }],
+      }),
+      /requiresImage|布尔/,
+    )
+    assert.throws(
+      () => normalizePersonalTemplateSpec({
+        ...fixture.spec,
+        layouts: [{
+          ...fixture.spec.layouts[0],
+          regions: [{ slot: 'action', optional: badBool, box: [0.1, 0.1, 0.5, 0.2] }],
+        }],
+      }),
+      /optional|布尔/,
+    )
+  }
+
+  for (const badCap of [1.5, -1, '10', null, Number.NaN]) {
+    assert.throws(
+      () => normalizePersonalTemplateSpec({
+        ...fixture.spec,
+        layouts: [{ ...fixture.spec.layouts[0], capacity: badCap }],
+      }),
+      /capacity|整数/,
+    )
+    assert.throws(
+      () => normalizePersonalTemplateSpec({
+        ...fixture.spec,
+        exemplars: [{ ...fixture.spec.exemplars[0], capacity: badCap }],
+      }),
+      /capacity|整数/,
+    )
+    assert.throws(
+      () => normalizePersonalTemplateSpec({
+        ...fixture.spec,
+        layouts: [{
+          ...fixture.spec.layouts[0],
+          regions: [{ slot: 'title', capacity: badCap, box: [0.1, 0.1, 0.5, 0.2] }],
+        }],
+      }),
+      /capacity|整数/,
+    )
+  }
+
+  // 3. 去重签名必须覆盖 layout 的 topology / requiresImage / capacity / darkVariant，以及 exemplar 的 kind / pageCss / requiresImage / capacity
+  const baseLayout = {
+    role: 'interior',
+    pattern: 'two-col',
+    regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.2] }],
+  }
+  const distinctLayoutsSpec = normalizePersonalTemplateSpec({
+    ...fixture.spec,
+    layouts: [
+      { ...baseLayout, requiresImage: false, capacity: 60 },
+      { ...baseLayout, requiresImage: true, capacity: 60 },
+      { ...baseLayout, requiresImage: false, capacity: 140 },
+      { ...baseLayout, requiresImage: false, capacity: 60, darkVariant: true },
+      { ...baseLayout, requiresImage: false, capacity: 60, topology: 'header+table+footer' },
+    ],
+  })
+  assert.equal(distinctLayoutsSpec.layouts.length, 5)
+
+  const baseEx = fixture.spec.exemplars[0]
+  const distinctExemplarsSpec = normalizePersonalTemplateSpec({
+    ...fixture.spec,
+    exemplars: [
+      { ...baseEx, kind: 'steps', pageCss: '.xhs-artboard .river-step { border-left: 2px solid var(--xhs-accent); }' },
+      { ...baseEx, kind: 'steps', pageCss: '.xhs-artboard .river-step { border-left: 4px dashed var(--xhs-accent-2); }' },
+      { ...baseEx, kind: 'list', pageCss: '.xhs-artboard .river-step { border-left: 2px solid var(--xhs-accent); }' },
+    ],
+  })
+  assert.equal(distinctExemplarsSpec.exemplars.length, 3)
+})
