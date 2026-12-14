@@ -6,6 +6,8 @@ import {
   xhsDraftRevisionSignature,
 } from './derive-draft-model.js'
 import { DEFAULT_XHS_TWEAKS, resolveXhsThemeVars } from './xhs-card-html.js'
+import { measureOffscreenXhsCard } from './xhs-card-render.js'
+import { readXhsProofPage } from './xhs-free-layout.js'
 
 export { freezeRun, resolveXhsRunForCapture }
 
@@ -101,6 +103,67 @@ export function freezeXhsTemplateCapture({
     themeKey,
     cacheKey,
   }
+}
+
+export async function measureFrozenXhsDeck(frozen, {
+  liveMount = null,
+  signal = null,
+  imageTimeoutMs = 2500,
+  onInspectCard = null,
+} = {}) {
+  const cards = Array.isArray(frozen?.payload?.cards) ? frozen.payload.cards : []
+  const canReuseLive = Boolean(
+    liveMount
+    && liveMount.articleId === frozen.articleId
+    && liveMount.runId === frozen.runId
+    && liveMount.revisionToken === frozen.revisionToken
+    && liveMount.themeKey === frozen.themeKey
+    && Array.isArray(liveMount.roots)
+    && liveMount.roots.length === cards.length
+    && liveMount.roots.every(root => Boolean(root?.isConnected)),
+  )
+
+  if (canReuseLive) {
+    const pages = cards.map((card, index) => {
+      if (signal?.aborted) {
+        const err = typeof DOMException === 'function'
+          ? new DOMException('Aborted', 'AbortError')
+          : Object.assign(new Error('Aborted'), { name: 'AbortError' })
+        throw err
+      }
+      const inspect = onInspectCard ? info => onInspectCard(index, card, info) : null
+      return readXhsProofPage(liveMount.roots[index], inspect)
+    })
+    return { pages, reports: cards.map(() => null), usedLive: true }
+  }
+
+  const pages = []
+  const reports = []
+  const deckOpts = {
+    mode: frozen?.payload?.mode,
+    templateSnapshot: frozen?.payload?.templateSnapshot || null,
+    deckStyle: frozen?.payload?.deckStyle || 'tech',
+    palette: frozen?.palette || {},
+    tweaks: frozen?.payload?.tweaks || null,
+    customCss: frozen?.payload?.customCss || '',
+    designPrompt: frozen?.payload?.designPrompt || '',
+    artDirection: frozen?.payload?.artDirection || null,
+    signal,
+    imageTimeoutMs,
+  }
+  for (let index = 0; index < cards.length; index++) {
+    const card = cards[index]
+    const inspect = onInspectCard ? info => onInspectCard(index, card, info) : null
+    const measured = await measureOffscreenXhsCard(card, {
+      ...deckOpts,
+      index,
+      total: cards.length,
+      onInspect: inspect,
+    })
+    pages.push(measured?.page ?? null)
+    reports.push(measured?.report ?? null)
+  }
+  return { pages, reports, usedLive: false }
 }
 
 export function applyAsyncCaptureResult(capturesMap = {}, update = {}) {

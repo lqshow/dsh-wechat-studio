@@ -507,7 +507,7 @@ function pageFurniture(root, page, board, scale) {
   return visual
 }
 
-export function readXhsProofPage(root) {
+export function readXhsProofPage(root, onInspect = null) {
   const page = readXhsPage(root,true)
   if (!page) return null
   const roles = visualRoles(root,page)
@@ -537,7 +537,8 @@ export function readXhsProofPage(root) {
     }
   }
   const title = roles.title[0]
-  if (title && ['left','start'].includes(getComputedStyle(title).textAlign)) {
+  const leftAlignedTitle = Boolean(title && ['left','start'].includes(getComputedStyle(title).textAlign))
+  if (leftAlignedTitle) {
     const lines = page.ink.filter(t => t.node && title.contains(t.node))
     if (lines.length) visual.left = Math.round(Math.min(...lines.map(t => t.left)))
   }
@@ -559,11 +560,17 @@ export function readXhsProofPage(root) {
       visual.illustration = strokes > 2*fills ? '线描' : fills > 2*strokes ? '色块' : '图形混排'
     }
   }
-  // Do not keep live DOM references in the React quality snapshot.
-  delete page.ink
-  delete page.media
-  for (const t of page.text) delete t.el
-  return { ...page, visual }
+  try {
+    if (typeof onInspect === 'function') {
+      onInspect({ root, page, roles, visual, board, scale })
+    }
+  } finally {
+    // Do not keep live DOM references in the React quality snapshot.
+    delete page.ink
+    delete page.media
+    for (const t of page.text) delete t.el
+  }
+  return { ...page, leftApplicable: !title || leftAlignedTitle, visual }
 }
 
 export function tryVisualMatch(root, sheet, paths, overflow, match, adapt) {
