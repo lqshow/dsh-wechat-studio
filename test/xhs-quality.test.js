@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { BALANCE_SCRIPT_SRC as source } from '../src/xhs-balance-script.js'
-import { auditXhsDeck, groupXhsWarnings, qualityPrompt, readXhsPage } from '../client/xhs-quality.js'
+import { auditXhsDeck, classifyTemplateDeckPages, groupXhsWarnings, qualityPrompt, readXhsPage } from '../client/xhs-quality.js'
 import { resolveArtboardClassName } from '../client/xhs-card-html.js'
 
 const card = { kind:'list', heading:'如何把图片做得更好', lines:['共12次尝试'], html:'<main><p>共12次尝试</p></main>' }
@@ -99,4 +99,67 @@ test('历史建议合并同类配色，排除页码而不丢失正文里的同�
   assert.equal(groups[1].advice, '原文中未找到 02、59')
   assert.equal(groups[2].links[0].index, 2)
   assert.equal(groups[3].advice, '正文偏长')
+})
+
+test('模板合格页筛选：排除白页、未精绘、pending、裁切、重叠、破图与备用排版，按角色统计并在无合格内页时阻止收藏', () => {
+  const visual = { titleFont: 'Songti SC', titleSize: 60, bodyFont: 'PingFang SC', bodySize: 28, paper: '#FAF7F2', titleColor: '#111111' }
+  const okPage = () => page({ visual })
+  const eightCards = [
+    { ...card, kind: 'cover' },
+    { ...card, kind: 'steps' },
+    { ...card, kind: 'list', html: '' }, // 未精绘
+    { ...card, kind: 'compare' }, // 白页
+    { ...card, kind: 'metrics' }, // 备用排版
+    { ...card, kind: 'grid' }, // 破图 + 裁切
+    { ...card, kind: 'quote' }, // 文字重叠
+    { ...card, kind: 'end' },
+  ]
+  const eightPages = [
+    okPage(),
+    okPage(),
+    okPage(),
+    page({ visual, text: [] }),
+    page({ visual, fallback: true }),
+    page({ visual, broken: true, clipped: true }),
+    page({ visual, overlap: true }),
+    okPage(),
+  ]
+
+  const summary = classifyTemplateDeckPages(eightCards, eightPages)
+  assert.equal(summary.canCollect, true)
+  assert.equal(summary.totalPages, 8)
+  assert.equal(summary.eligiblePages, 3) // cover(1), steps(2), end(8)
+  assert.equal(summary.byRole.cover.eligible, 1)
+  assert.equal(summary.byRole.interior.total, 5)
+  assert.equal(summary.byRole.interior.eligible, 1)
+  assert.equal(summary.byRole.quote.eligible, 0)
+  assert.equal(summary.byRole.end.eligible, 1)
+  assert.equal(summary.excludedPages.length, 5)
+  assert.ok(summary.excludedPages.find(p => p.page === 3)?.reasons.includes('精绘未完成'))
+  assert.ok(summary.excludedPages.find(p => p.page === 4)?.reasons.includes('未检测到可见文字'))
+  assert.ok(summary.excludedPages.find(p => p.page === 5)?.reasons.includes('已使用备用排版'))
+  assert.ok(summary.excludedPages.find(p => p.page === 6)?.reasons.includes('图片加载失败'))
+  assert.ok(summary.excludedPages.find(p => p.page === 6)?.reasons.includes('可能有裁切'))
+  assert.ok(summary.excludedPages.find(p => p.page === 7)?.reasons.includes('文字可能重叠'))
+
+  // 仅封面、金句、尾页合格而普通内页全部异常时，阻止提交并提示先完成一张可用内页
+  const noInterior = classifyTemplateDeckPages(
+    [
+      { ...card, kind: 'cover' },
+      { ...card, kind: 'steps' },
+      { ...card, kind: 'quote' },
+      { ...card, kind: 'list' },
+      { ...card, kind: 'end' },
+    ],
+    [
+      okPage(),
+      page({ visual, pending: true }),
+      okPage(),
+      page({ visual, fallback: true }),
+      okPage(),
+    ],
+  )
+  assert.equal(noInterior.canCollect, false)
+  assert.equal(noInterior.byRole.interior.eligible, 0)
+  assert.match(noInterior.blockingReason, /请先完成一张可用内页/)
 })

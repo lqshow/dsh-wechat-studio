@@ -7,6 +7,7 @@ import {
 } from './derive-draft-model.js'
 import { DEFAULT_XHS_TWEAKS, resolveXhsThemeVars } from './xhs-card-html.js'
 import { measureOffscreenXhsCard } from './xhs-card-render.js'
+import { deriveTemplateDeckStyle } from './xhs-deck-style.js'
 import { readXhsProofPage } from './xhs-free-layout.js'
 
 export { freezeRun, resolveXhsRunForCapture }
@@ -168,6 +169,11 @@ export async function measureFrozenXhsDeck(frozen, {
     reports.push(measured?.report ?? null)
   }
   return { pages, reports, usedLive: false }
+}
+
+export function evaluateCapturedDeckStyle(frozen, measuredPages = []) {
+  const cards = Array.isArray(frozen?.payload?.cards) ? frozen.payload.cards : []
+  return deriveTemplateDeckStyle(cards, measuredPages, frozen?.referenceIndex ?? null)
 }
 
 export function beginCaptureOperation(capturesMap = {}, frozen = {}) {

@@ -95,6 +95,78 @@ export function auditXhsDeck(cards, pages, reference = null) {
   return { pending, improved, deck, pages: results.filter(p => p.issues.length) }
 }
 
+export function cardTemplateRole(kind) {
+  if (kind === 'cover' || kind === 'quote' || kind === 'end') return kind
+  return 'interior'
+}
+
+export function classifyTemplateDeckPages(cards = [], pages = [], reference = null) {
+  const list = Array.isArray(cards) ? cards : []
+  const measured = Array.isArray(pages) ? pages : []
+  const audit = auditXhsDeck(list, measured, reference)
+  const issuesByIndex = new Map(audit.pages.map(item => [item.index, item.issues]))
+  const byRole = {
+    cover: { total: 0, eligible: 0, excluded: 0 },
+    interior: { total: 0, eligible: 0, excluded: 0 },
+    quote: { total: 0, eligible: 0, excluded: 0 },
+    end: { total: 0, eligible: 0, excluded: 0 },
+  }
+  const entries = []
+  const excludedPages = []
+
+  list.forEach((card, index) => {
+    const role = cardTemplateRole(card?.kind)
+    byRole[role].total += 1
+    const page = measured[index] ?? null
+    const issues = issuesByIndex.get(index) ?? []
+    const reasons = []
+    const addReason = label => {
+      if (label && !reasons.includes(label)) reasons.push(label)
+    }
+
+    if (!card?.html) addReason('精绘未完成')
+    if (!page || page.pending) addReason('测量未完成')
+    if (card?.html && (page?.fallback || missingXhsSvgCopy(card.html))) {
+      addReason('已使用备用排版')
+    }
+    for (const issue of issues) {
+      if (issue.critical) addReason(issue.label)
+    }
+    if (page && !page.pending) {
+      const hasVisibleText = Array.isArray(page.text) && page.text.some(t => String(t?.copy ?? '').trim().length > 0)
+      if (!hasVisibleText) addReason('未检测到可见文字')
+      if (page.broken) addReason('图片加载失败')
+      if (page.clipped || page.violations?.includes('canvas_overflow')) addReason('可能有裁切')
+      if (page.overlap || page.violations?.includes('footer_overlap')) addReason('文字可能重叠')
+      if (role === 'interior' && (!page.visual || (!page.visual.titleFont && !page.visual.bodyFont))) {
+        addReason('缺少可测量字样')
+      }
+    }
+
+    if (reasons.length === 0) {
+      byRole[role].eligible += 1
+      entries.push({ index, page: index + 1, role, eligible: true, reasons: [], card, measurement: page, issues })
+    } else {
+      byRole[role].excluded += 1
+      const excluded = { index, page: index + 1, role, reasons }
+      excludedPages.push(excluded)
+      entries.push({ index, page: index + 1, role, eligible: false, reasons, card, measurement: page, issues })
+    }
+  })
+
+  const canCollect = byRole.interior.eligible >= 1
+  return {
+    canCollect,
+    blockingReason: canCollect ? null : '请先完成一张可用内页',
+    totalPages: list.length,
+    eligiblePages: entries.filter(item => item.eligible).length,
+    byRole,
+    entries,
+    excludedPages,
+    audit,
+  }
+}
+
 export function qualityPrompt(issues) {
   const instructions = [...issues].filter(issue => issue.label !== '精绘未完成').sort((a, b) => Number(!!b.critical) - Number(!!a.critical)).map(issue => issue.label + '，' + issue.advice)
   return ('只优化本页，延续同套字体、色彩与插画笔触，保留原文事实和数字。' + instructions.join('')).slice(0, 400)
