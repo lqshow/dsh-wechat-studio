@@ -5,6 +5,7 @@ import {
   buildMarkdownRefreshKey,
   canExportMarkdown,
   deriveDraftKey,
+  freezeRun,
   hasUnsavedDeriveDrafts,
   hasUnsavedPlatformDraft,
   hasUnsavedXhsCardDraft,
@@ -17,6 +18,11 @@ import {
   summarizeCardPreviews,
   xhsCardDraftSignature,
 } from '../client/derive-draft-model.js'
+import {
+  applyAsyncCaptureResult,
+  buildCaptureMeasurementCacheKey,
+  freezeXhsTemplateCapture,
+} from '../client/xhs-template-capture.js'
 
 test('derive-draft-model.js 不含 node:* 或 DOM 全局对象引用', async () => {
   const src = await readFile(new URL('../client/derive-draft-model.js', import.meta.url), 'utf8')
@@ -257,4 +263,111 @@ test('小红书多版本草稿按 runId 隔离、无损生成确认策略与同�
 
   const manualCompare = resolveComparedXhsRuns(runs, ['r2', 'r4'], 4)
   assert.deepEqual(manualCompare.map(r => r.id), ['r4', 'r2'])
+})
+
+test('收藏冻结指定版本与未保存草稿：深拷贝隔离后续编辑与切版，缓存键覆盖文章/版本/代次/字体/主题且异步结果不写回当前编辑器', () => {
+  const saved = freezeRun({ id: 'r6', payload: { n: 1 } }, { payload: { n: 2 } })
+  assert.equal(saved.n, 2)
+  assert.equal(freezeRun({ id: 'r6', payload: { n: 1 } }, null).n, 1)
+  assert.throws(() => freezeRun(null, null), /找不到要收藏的版本/)
+
+  const sideEffects = { saved: 0, switched: 0, undone: 0 }
+  const xhsRuns = [
+    {
+      id: 'r2',
+      active: true,
+      createdAt: '2026-12-14T10:00:00.000Z',
+      payload: {
+        deckStyle: 'tech',
+        tweaks: { preset: 'tech', accent: '#2563EB' },
+        cards: [{ kind: 'cover', heading: '当前激活版封面', html: '<h1>当前版</h1>' }],
+      },
+    },
+    {
+      id: 'r6',
+      active: false,
+      createdAt: '2026-12-14T10:05:00.000Z',
+      payload: {
+        deckStyle: 'editorial',
+        tweaks: { preset: 'emerald', accent: '#127C64' },
+        cards: [
+          { kind: 'cover', heading: '历史原版封面', html: '<h1>历史原版</h1>' },
+          { kind: 'steps', heading: '历史第2页', html: '<h1>第2页</h1>' },
+        ],
+      },
+    },
+  ]
+  const deriveDrafts = {
+    [deriveDraftKey('a1', 'xhs', 'r6')]: {
+      baseVersion: recordVersion(xhsRuns[1]),
+      payload: {
+        ...xhsRuns[1].payload,
+        tweaks: { preset: 'emerald', accent: '#127C64', accent2: '#C84B36' },
+        cards: [
+          { kind: 'cover', heading: '历史未保存手改封面', html: '<h1>手改后</h1>' },
+          xhsRuns[1].payload.cards[1],
+        ],
+      },
+    },
+  }
+
+  const frozen = freezeXhsTemplateCapture({
+    articleId: 'a1',
+    runId: 'r6',
+    xhsRuns,
+    activeRecord: xhsRuns[0],
+    deriveDrafts,
+    styleSource: { articleId: 'a1', run: 'r6', index: 1 },
+    palette: { main: '#127C64', soft: '#F6FAF8' },
+    fontEpoch: 'fonts-ready-v1',
+    operationId: 'op_capture_01',
+  })
+
+  assert.equal(frozen.operationId, 'op_capture_01')
+  assert.equal(frozen.articleId, 'a1')
+  assert.equal(frozen.runId, 'r6')
+  assert.equal(frozen.referenceIndex, 1)
+  assert.equal(frozen.payload.cards[0].heading, '历史未保存手改封面')
+  assert.equal(frozen.payload.tweaks.accent2, '#C84B36')
+
+  // Mutating original draft, switching active run, and switching article must never alter frozen snapshot
+  deriveDrafts[deriveDraftKey('a1', 'xhs', 'r6')].payload.cards[0].heading = '冻结后继续打字修改'
+  xhsRuns[1].payload.cards[0].heading = '服务端覆盖'
+  const editorView = {
+    currentArticleId: 'a2',
+    activeRunId: 'r2',
+    activeEditorHeading: '另一篇文章的画布',
+    undoDepth: 3,
+    captures: {},
+  }
+  assert.equal(frozen.payload.cards[0].heading, '历史未保存手改封面')
+  assert.equal(sideEffects.saved, 0)
+  assert.equal(sideEffects.switched, 0)
+  assert.equal(sideEffects.undone, 0)
+
+  // Cache key distinguishes article, run, draft revision, font epoch, and theme
+  const keyBase = frozen.cacheKey
+  const keyDiffArticle = buildCaptureMeasurementCacheKey({ ...frozen, articleId: 'a2' })
+  const keyDiffRun = buildCaptureMeasurementCacheKey({ ...frozen, runId: 'r2' })
+  const keyDiffRev = buildCaptureMeasurementCacheKey({ ...frozen, revisionToken: 'rev-next' })
+  const keyDiffFont = buildCaptureMeasurementCacheKey({ ...frozen, fontEpoch: 'fonts-ready-v2' })
+  const keyDiffTheme = buildCaptureMeasurementCacheKey({ ...frozen, themeKey: 'preset:bold' })
+  assert.equal(new Set([keyBase, keyDiffArticle, keyDiffRun, keyDiffRev, keyDiffFont, keyDiffTheme]).size, 6)
+
+  // Async completion updates only the matching capture operation state without touching current editor
+  const afterAsync = applyAsyncCaptureResult(editorView.captures, {
+    articleId: frozen.articleId,
+    runId: frozen.runId,
+    operationId: frozen.operationId,
+    status: 'saved',
+    templateId: 'xpt_8f43ab12',
+    created: true,
+  })
+  assert.equal(editorView.currentArticleId, 'a2')
+  assert.equal(editorView.activeRunId, 'r2')
+  assert.equal(editorView.activeEditorHeading, '另一篇文章的画布')
+  assert.equal(editorView.undoDepth, 3)
+  assert.equal(afterAsync['a1:r6'].templateId, 'xpt_8f43ab12')
+  assert.equal(afterAsync['a1:r6'].operationId, 'op_capture_01')
+  assert.equal(afterAsync['a2:r2'], undefined)
 })

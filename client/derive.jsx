@@ -58,6 +58,7 @@ import {
   DEFAULT_XHS_TWEAKS,
   FONT_FAMILIES,
   XHS_STYLE_PRESETS,
+  applyXhsPresetSwitch,
   buildCardStyleText,
   ensureCardHtml,
   resolveArtboardClassName,
@@ -65,6 +66,7 @@ import {
   synthesizeCardHtml,
   themeVarsToCssText,
 } from './xhs-card-html.js'
+import { freezeXhsTemplateCapture } from './xhs-template-capture.js'
 import {
   annotateArtboardDom,
   applyDomImageFraming,
@@ -1573,8 +1575,22 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     if (!run) return null
     if (run.id === activeRunId && draft) return draft
     const local = deriveDrafts[deriveDraftKey(article.id, 'xhs', run.id)]
-    return local?.payload ?? run.payload ?? null
+    return resolveXhsEditorState(run, local).draft
   }, [activeRunId, draft, deriveDrafts, article.id])
+
+  const freezeRunForTemplate = React.useCallback((targetRunId = activeRunId, operationId = '') => (
+    freezeXhsTemplateCapture({
+      articleId: article.id,
+      runId: targetRunId || activeRunId,
+      xhsRuns,
+      activeRecord: record,
+      deriveDrafts,
+      styleSource,
+      palette,
+      operationId,
+    })
+  ), [article.id, activeRunId, xhsRuns, record, deriveDrafts, styleSource, palette])
+  void freezeRunForTemplate
   const cards = draft?.cards ?? []
   const safeSelected = Math.min(selectedIndex, Math.max(0, cards.length - 1))
   const lightboxRuns = React.useMemo(
@@ -1775,7 +1791,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   // 配色主题与版式 HTML 完全正交：切换配色仅更新 --xhs-* CSS 变量，绝不覆盖卡片 HTML
   const switchStylePreset = presetId => {
-    updateTweaks({ preset: presetId, accent: '', surface: '', cardBg: '' })
+    updateDraft(prev => ({
+      ...prev,
+      tweaks: applyXhsPresetSwitch(prev.tweaks, presetId),
+    }))
   }
 
   const appendRefImages = async (fileList, { max, currentCount, setter, label }) => {

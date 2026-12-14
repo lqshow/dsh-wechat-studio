@@ -1,3 +1,4 @@
+import { contentFingerprint } from '../src/content-fingerprint.js'
 import { cardContentVersion } from '../src/derive-shared.js'
 
 export function deriveDraftKey(articleId, platform, runId = '') {
@@ -71,6 +72,51 @@ export function resolveThreadEditorState(record, draftEntry) {
     posts: Array.isArray(record?.payload?.posts) ? record.payload.posts : [],
     dirty: false,
     baseChanged: false,
+  }
+}
+
+export function freezeRun(record, entry = null) {
+  const { draft } = resolveXhsEditorState(record, entry)
+  if (!draft) throw new Error('找不到要收藏的版本')
+  return structuredClone(draft)
+}
+
+export function xhsDraftRevisionSignature(draft) {
+  if (!draft || typeof draft !== 'object') return ''
+  const cards = Array.isArray(draft.cards) ? draft.cards.map(xhsCardDraftSignature) : []
+  return contentFingerprint(JSON.stringify({
+    mode: draft.mode ?? '',
+    deckStyle: draft.deckStyle ?? '',
+    designPrompt: draft.designPrompt ?? '',
+    customCss: draft.customCss ?? '',
+    tweaks: draft.tweaks ?? null,
+    artDirection: draft.artDirection ?? null,
+    templateSnapshotId: draft.templateSnapshot?.id ?? '',
+    templateSnapshotRev: draft.templateSnapshot?.revision ?? 0,
+    cards,
+  }))
+}
+
+export function resolveXhsRunForCapture({
+  articleId = '',
+  runId = '',
+  xhsRuns = [],
+  activeRecord = null,
+  deriveDrafts = null,
+} = {}) {
+  const list = Array.isArray(xhsRuns) ? xhsRuns.filter(Boolean) : []
+  const targetId = String(runId || activeRecord?.id || list.find(r => r.active)?.id || list.at(-1)?.id || '')
+  const run = (targetId && list.find(r => r.id === targetId))
+    || (activeRecord && (!targetId || activeRecord.id === targetId) ? activeRecord : null)
+  if (!run) throw new Error('找不到要收藏的版本')
+  const draftEntry = articleId && deriveDrafts && typeof deriveDrafts === 'object'
+    ? (deriveDrafts[deriveDraftKey(articleId, 'xhs', run.id)] ?? null)
+    : null
+  return {
+    run,
+    runId: String(run.id ?? targetId),
+    draftEntry,
+    dirty: Boolean(draftEntry?.payload),
   }
 }
 
