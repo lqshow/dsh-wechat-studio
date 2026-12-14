@@ -37,6 +37,8 @@ export const DERIVE_LIMITS = {
     sharedReferenceImages: 1,
     maxRuns: 12,
     maxCompareRuns: 4,
+    personalTemplateSpecBytes: 65536,
+    personalTemplateSnapshotBytes: 16384,
     cover: { lines: [0, 2], lineChars: 28 },
     compare: { lines: [2, 6], lineChars: 34 },
     steps: { lines: [3, 4], lineChars: 30 },
@@ -829,10 +831,13 @@ export function normalizeXhsTweaks(rawTweaks) {
       out.preset = mapped
     }
   }
-  for (const key of ['accent', 'surface', 'cardBg', 'ink']) {
+  for (const key of ['accent', 'accent2', 'surface', 'cardBg', 'ink']) {
     if (typeof rawTweaks[key] === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(rawTweaks[key].trim())) {
       out[key] = rawTweaks[key].trim()
     }
+  }
+  if (typeof rawTweaks.endMood === 'string' && ['light', 'tint', 'split', 'dark'].includes(rawTweaks.endMood)) {
+    out.endMood = rawTweaks.endMood
   }
   if (rawTweaks.smartLayout === false) out.smartLayout = false
   if (typeof rawTweaks.scale === 'number' && Number.isFinite(rawTweaks.scale)) {
