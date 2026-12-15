@@ -61,6 +61,7 @@ export function computePageFingerprints(outline, { assetCrops = {} } = {}) {
       assetIds: page.assetIds ?? [],
       assetCrops: (page.assetIds ?? []).map(id => assetCrops[id] ?? null),
       templateSnapshot: outline?.templateSnapshot ?? null,
+      kit: outline?.kit ?? null,
       brandSlice: pageBrandSlice(outline?.brandSnapshot ?? null, page.id, pageIds),
       displayedPageNumber: showPageNumber ? `${idx + 1}/${total}` : null,
       edgeRole: (page.dependsOnPosition || page.kind === 'cover' || page.kind === 'summary')
@@ -87,6 +88,7 @@ export function planIncrementalRedraw({
 
   const prevStyleKey = canonicalStringify({
     templateSnapshot: prevOutline?.templateSnapshot ?? null,
+    kit: prevOutline?.kit ?? null,
     brandColors: prevOutline?.brandSnapshot
       ? {
         colorMode: prevOutline.brandSnapshot.colorMode ?? null,
@@ -97,6 +99,7 @@ export function planIncrementalRedraw({
   })
   const nextStyleKey = canonicalStringify({
     templateSnapshot: nextOutline?.templateSnapshot ?? null,
+    kit: nextOutline?.kit ?? null,
     brandColors: nextOutline?.brandSnapshot
       ? {
         colorMode: nextOutline.brandSnapshot.colorMode ?? null,

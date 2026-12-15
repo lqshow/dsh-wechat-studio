@@ -175,7 +175,8 @@ export async function planWorkOutline({
     outline.confirmedAt = now
   }
 
-  const nextWorkStatus = nextState === 'render' ? 'generating' : 'awaiting-review'
+  // 不在这里写 generating：渲染是另一个请求，它没跑起来时作品不能卡在「生成中」（生成中只由本机运行中的任务呈现）
+  const nextWorkStatus = 'awaiting-review'
   const saved = await newspicStore.save(workId, {
     expectedRev: expectedRev ?? current.rev,
     mutate(draft) {

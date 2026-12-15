@@ -1,9 +1,9 @@
 // 独立贴图后台渐进渲染任务引擎：按作品加租约、并发页按页合并、晚到结果拒绝、取消与仅补绘失败页。
-import { createHash } from 'node:crypto'
 import { callModel } from './ai.js'
 import { newspicDeckStyle, renderNewspicCardWithModel } from './derive.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { newspicAssetUrl } from './newspic-assets.js'
+import { computePageFingerprints } from './newspic-diff.js'
 import { resolveBrandElementsForPage } from './newspic-brand.js'
 import { resolveTrustedOriginalSlot } from './newspic-input.js'
 import { canDeliver } from './newspic-service.js'
@@ -12,23 +12,6 @@ const NEWSPIC_JOB_SCOPE = 'newspic-work'
 
 function bad(message, status = 400, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra })
-}
-
-function pageInputHash(page, index, total) {
-  return createHash('sha256')
-    .update(JSON.stringify({
-      id: page.id,
-      kind: page.kind,
-      heading: page.heading,
-      body: page.body,
-      emphasis: page.emphasis,
-      assetIds: page.assetIds ?? [],
-      designIntent: page.designIntent ?? '',
-      index,
-      total,
-    }))
-    .digest('hex')
-    .slice(0, 16)
 }
 
 export const canApply = (job, result) => Boolean(
@@ -121,10 +104,10 @@ async function executeRenderPages({
     const total = outline.pages.length
     const targetSet = targetPageIds ? new Set(targetPageIds) : new Set(outline.pages.map(p => p.id))
     const pageMeta = {}
-    const pageHashes = {}
-    outline.pages.forEach((page, idx) => {
-      const hash = pageInputHash(page, idx, total)
-      pageHashes[page.id] = hash
+    // 与最小重绘同一套页指纹（含模板、品牌、风格与页位），并随版本记下每页依据的输入
+    const pageHashes = computePageFingerprints(outline)
+    outline.pages.forEach(page => {
+      const hash = pageHashes[page.id]
       const alreadyReady = !targetSet.has(page.id) && existingCardsById.has(page.id)
       pageMeta[page.id] = {
         state: alreadyReady ? 'ready' : 'pending',
@@ -216,6 +199,7 @@ async function executeRenderPages({
             .map(p => cardsById.get(p.id))
             .filter(Boolean)
           baseRun.outlineSnapshot = structuredClone(outline)
+          baseRun.pageFingerprints = { ...(baseRun.pageFingerprints ?? {}), [page.id]: hash }
           baseRun.editedAt = now()
           return baseRun
         }

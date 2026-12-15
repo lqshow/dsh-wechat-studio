@@ -256,9 +256,17 @@ export function NewspicHomeView({ data }) {
         return
       }
       draftRevRef.current = planned.work.rev
-      await openNewspicWork(workId, { includeRuns: true })
-      if (mode === 'direct') {
+      if (mode !== 'direct') {
+        await openNewspicWork(workId, { includeRuns: true })
+        return
+      }
+      // 渲染请求落地前先显示进度页；它失败时重新读取真实状态（大纲页可重新开始），不会停在「生成中」
+      setState({ activeWorkId: workId, activeWork: { ...planned.work, status: 'generating' }, activeWorkRuns: [] })
+      try {
         await renderNewspicWorkAction({ workId })
+      } catch (err) {
+        await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
+        throw err
       }
     } catch (err) {
       toast(err?.message || '启动生成失败，请重试', true)

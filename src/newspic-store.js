@@ -89,6 +89,7 @@ export function summarizeWork(work) {
     sourceTitle: work.source?.title ?? null,
     activeRunId: work.activeRunId ?? null,
     runCount: runs.length,
+    hasOutline: Boolean(work.outline?.pages?.length),
     cardCount: activeSummary?.cardCount ?? work.outline?.pages?.length ?? 0,
     styleId: activeSummary?.styleId ?? work.input?.style ?? 'auto',
     styleLabel: activeSummary?.styleLabel ?? '',
@@ -102,12 +103,19 @@ export function summarizeWork(work) {
   }
 }
 
+// 生成中只由本机运行中的任务决定；work.json 里残留的 generating（旧版本写入、进程中断）按已有内容还原
+function visibleStatus(status, job, { hasRuns, hasOutline }) {
+  if (job?.status === 'running') return 'generating'
+  if (status !== 'generating') return status
+  return hasRuns ? 'editing' : (hasOutline ? 'awaiting-review' : 'draft')
+}
+
 // 本机任务状态叠加：running 的任务让作品对外呈现为生成中，其余状态以 work.json 为准
 function overlayJob(work, job) {
   if (!work) return work
   return {
     ...work,
-    status: job?.status === 'running' ? 'generating' : work.status,
+    status: visibleStatus(work.status, job, { hasRuns: Boolean(work.activeRunId || work.runSummaries?.length), hasOutline: Boolean(work.outline) }),
     jobs: job ? { active: job } : {},
   }
 }
@@ -115,7 +123,7 @@ function overlayJob(work, job) {
 function overlayJobSummary(summary, job) {
   return {
     ...summary,
-    status: job?.status === 'running' ? 'generating' : summary.status,
+    status: visibleStatus(summary.status, job, { hasRuns: Boolean(summary.activeRunId || summary.runCount), hasOutline: Boolean(summary.hasOutline) }),
     jobStatus: job?.status ?? null,
     completedPages: Number(job?.completedPages ?? 0),
     totalPages: Number(job?.totalPages ?? 0),
