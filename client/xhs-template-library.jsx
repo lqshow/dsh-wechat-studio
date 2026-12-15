@@ -1,4 +1,5 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { apiUrl } from './runtime.js'
 
 const ROLE_LABELS = {
@@ -6,6 +7,33 @@ const ROLE_LABELS = {
   interior: '内页',
   end: '尾页',
   quote: '金句',
+}
+
+const LAYOUT_KIND_LABELS = {
+  cover: '主视觉',
+  compare: '对比分栏',
+  steps: '步骤流程',
+  metrics: '数据看板',
+  grid: '网格卡片',
+  list: '要点清单',
+  quote: '金句留白',
+  end: '收尾行动',
+}
+
+function formatLayoutChipLabel(layout = {}) {
+  const role = ROLE_LABELS[layout.role] || layout.role || '内页'
+  const raw = String(layout.pattern || '').trim().toLowerCase()
+  const head = raw.split(/[-_\s]+/)[0] || ''
+  const archetype = LAYOUT_KIND_LABELS[head] || ''
+  const slots = new Set((Array.isArray(layout.regions) ? layout.regions : []).map(r => r?.slot).filter(Boolean))
+  const hasImage = Boolean(layout.requiresImage || slots.has('image') || raw.includes('image'))
+  const hasArt = Boolean(slots.has('art') || raw.includes('art'))
+  const parts = []
+  if (archetype) parts.push(archetype)
+  if (hasImage) parts.push('配图')
+  else if (hasArt) parts.push('插画')
+  else if (!parts.length) parts.push('纯文字')
+  return `${role} · ${parts.join(' + ')}`
 }
 
 export function buildStyleInputKey(articleId, mode = 'auto', targetId = '') {
@@ -167,9 +195,21 @@ export function XhsTemplateDetailDialog({
     }
   }
 
-  return (
-    <div className="ws-xpt-detail-backdrop" role="dialog" aria-modal="true" aria-label={`模板详情：${template.name}`}>
-      <div className="ws-xpt-detail-dialog">
+  const dialogNode = (
+    <div
+      className="ws-xpt-detail-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`模板详情：${template.name}`}
+      onClick={event => {
+        event.stopPropagation()
+        if (event.target === event.currentTarget) {
+          onClose?.()
+          returnFocusTo?.current?.focus?.()
+        }
+      }}
+    >
+      <div className="ws-xpt-detail-dialog" onClick={event => event.stopPropagation()}>
         <div className="ws-xpt-detail-head">
           <div className="ws-xpt-detail-title-wrap">
             {renaming ? (
@@ -258,11 +298,15 @@ export function XhsTemplateDetailDialog({
             ) : null}
 
             {layouts.length ? (
-              <div>
-                <span className="ws-xpt-meta-label">构图（{layouts.length}）</span>
-                <p className="ws-xpt-meta-text">
-                  {layouts.map(l => `${ROLE_LABELS[l.role] || l.role}：${l.pattern}`).join(' / ')}
-                </p>
+              <div className="ws-xpt-meta-wide">
+                <span className="ws-xpt-meta-label">已提取构图（{layouts.length}）</span>
+                <div className="ws-xpt-layout-chips">
+                  {layouts.map((l, idx) => (
+                    <span key={`${l.role}-${l.pattern}-${idx}`} className="ws-xpt-layout-chip">
+                      {formatLayoutChipLabel(l)}
+                    </span>
+                  ))}
+                </div>
               </div>
             ) : null}
 
@@ -346,6 +390,14 @@ export function XhsTemplateDetailDialog({
       </div>
     </div>
   )
+
+  if (typeof document !== 'undefined') {
+    const portalRoot = returnFocusTo?.current?.closest?.('.ws-root')
+      || document.querySelector('.ws-root')
+      || document.body
+    return createPortal(dialogNode, portalRoot)
+  }
+  return dialogNode
 }
 
 export function XhsPersonalTemplateLibrary({

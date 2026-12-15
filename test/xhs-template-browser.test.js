@@ -732,13 +732,13 @@ test('Task 12: 我的模板库按槽位隔离补充要求、选择不触发模�
         // 5. 排序检查：最近使用优先（xpt_11223344 在前）
         const renderedOrder = [...mount.querySelectorAll('[data-template-card]')].map(el => el.getAttribute('data-template-card'))
 
-        // 6. 打开详情检查：缺 interior 时只显示 cover/end，来源存在显示「查看来源」，且本阶段不显示未接通的重试按钮
+        // 6. 打开详情检查：通过 Portal 挂载到顶层容器（不被浮层裁切），缺 interior 时只显示 cover/end，来源存在显示「查看来源」，且本阶段不显示未接通的重试按钮
         const detailBtn = mount.querySelector('[data-template-detail="xpt_8f43ab12"]')
         detailBtn.click()
         await waitTick(60)
-        const detailRoles = [...mount.querySelectorAll('[data-detail-role]')].map(el => el.getAttribute('data-detail-role'))
-        const hasSourceBtn = [...mount.querySelectorAll('button')].some(b => b.textContent.includes('查看来源'))
-        const hasRetryBtn = [...mount.querySelectorAll('button')].some(b => b.textContent.includes('重试'))
+        const detailRoles = [...document.querySelectorAll('[data-detail-role]')].map(el => el.getAttribute('data-detail-role'))
+        const hasSourceBtn = [...document.querySelectorAll('.ws-xpt-detail-dialog button')].some(b => b.textContent.includes('查看来源'))
+        const hasRetryBtn = [...document.querySelectorAll('.ws-xpt-detail-dialog button')].some(b => b.textContent.includes('重试'))
 
         await report({
           autoBefore,

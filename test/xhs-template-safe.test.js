@@ -576,4 +576,24 @@ test('Task 8: 零依赖 SVG 样张严格使用受控原语、显式展开主题�
   for (const bad of badSvgs) {
     assert.equal(validateSafePreviewSvg(bad).ok, false, `should reject: ${bad}`)
   }
+
+  // 缺失 defs 引用或被剥离 style 填充的矢量图形回退到主题强调色半透明填充，不退化为 SVG 默认纯黑实心圆
+  const unreferencedSpec = {
+    deckStyle: 'editorial',
+    palette: { paper: '#FBF8EF', ink: '#1A160D', primary: '#96590A' },
+    layouts: [{
+      role: 'interior',
+      pattern: 'art-dot',
+      regions: [{ slot: 'art', box: [0.3, 0.55, 0.4, 0.3] }],
+    }],
+    exemplars: [{
+      role: 'interior',
+      pattern: 'art-dot',
+      skeletonHtml: '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="80" fill="url(#missing-pattern)" /><circle cx="50" cy="50" r="20" stroke="#96590A" /></svg>',
+    }],
+  }
+  const safeArtSvg = renderSafeSvg(unreferencedSpec.layouts[0], unreferencedSpec)
+  assert.doesNotMatch(safeArtSvg, /url\(#missing-pattern\)/)
+  assert.match(safeArtSvg, /<circle[^>]*cx="100"[^>]*fill="#96590A"[^>]*fill-opacity="0\.22"/i)
+  assert.match(safeArtSvg, /<circle[^>]*cx="50"[^>]*fill="none"/i)
 })

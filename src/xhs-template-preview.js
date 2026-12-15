@@ -365,6 +365,27 @@ function serializeEmbeddedDecorativeSvg(svgNode, boxPx, theme, clipId, idPrefix)
 
   const defsChunks = []
   const bodyChunks = []
+  const definedIds = new Set()
+  const SHAPE_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'polyline', 'polygon'])
+
+  function collectDefsIds(node) {
+    if (!node || node.kind !== 'element') return
+    const lt = String(node.tag || '').toLowerCase()
+    if (DEFS_CONTAINER_TAGS.has(lt)) {
+      const rawId = String(node.attrs?.id || '').trim()
+      if (SAFE_ID_RE.test(rawId)) definedIds.add(`${idPrefix}${rawId}`)
+    }
+    for (const ch of node.children ?? []) collectDefsIds(ch)
+  }
+  collectDefsIds(svgNode)
+
+  function resolveReferencedPaint(rawVal) {
+    const concrete = resolveConcretePaint(rawVal, theme, idPrefix)
+    if (!concrete) return ''
+    const urlMatch = /^url\(#([a-zA-Z][a-zA-Z0-9_-]{0,60})\)$/.exec(concrete)
+    if (urlMatch && !definedIds.has(urlMatch[1])) return ''
+    return concrete
+  }
 
   function emitNode(node, insideDefs) {
     if (!node || node.kind !== 'element') return ''
@@ -373,6 +394,7 @@ function serializeEmbeddedDecorativeSvg(svgNode, boxPx, theme, clipId, idPrefix)
     const emitTag = CANONICAL_SVG_TAGS[lowerTag] || lowerTag
 
     const cleanAttrs = {}
+    let hadFillAttr = false
     for (const [rawKey, rawVal] of Object.entries(node.attrs || {})) {
       const lk = rawKey.toLowerCase()
       if (lk === 'aria-hidden' || lk === 'style' || lk.startsWith('on')) continue
@@ -383,17 +405,30 @@ function serializeEmbeddedDecorativeSvg(svgNode, boxPx, theme, clipId, idPrefix)
         continue
       }
       if (lk === 'fill' || lk === 'stroke' || lk === 'stop-color') {
-        const concrete = resolveConcretePaint(rawVal, theme, idPrefix)
+        if (lk === 'fill') hadFillAttr = true
+        const concrete = resolveReferencedPaint(rawVal)
         if (concrete) cleanAttrs[lk] = concrete
         continue
       }
       if (lk === 'clip-path' || lk === 'mask') {
-        const concrete = resolveConcretePaint(rawVal, theme, idPrefix)
+        const concrete = resolveReferencedPaint(rawVal)
         if (concrete && concrete.startsWith('url(#')) cleanAttrs[lk] = concrete
         continue
       }
       const canonical = SVG_ATTR_CANONICAL[lk] || lk
       cleanAttrs[canonical] = String(rawVal)
+    }
+
+    // 防止剥离 style/失效 url(#...) 后图形退化为 SVG 默认纯黑实心填充
+    if (!insideDefs && SHAPE_TAGS.has(lowerTag) && !cleanAttrs.fill) {
+      if (cleanAttrs.stroke) {
+        cleanAttrs.fill = 'none'
+      } else if (hadFillAttr || !cleanAttrs.stroke) {
+        cleanAttrs.fill = theme.accent
+        if (!cleanAttrs['fill-opacity'] && !cleanAttrs.opacity) {
+          cleanAttrs['fill-opacity'] = '0.22'
+        }
+      }
     }
 
     const attrStr = Object.entries(cleanAttrs)
