@@ -1,5 +1,7 @@
 import React from 'react'
 import { WorkCanvasView } from './derive.jsx'
+import { NewspicComposer } from './newspic-composer.jsx'
+import { NewspicGallery } from './newspic-gallery.jsx'
 import {
   archiveNewspicWorkAction,
   copyNewspicWorkAction,
@@ -15,12 +17,10 @@ import {
   filterAndSortWorks,
   hasInput,
   hasRunningWorkJobs,
-  previewIndex,
+  mergeSaveResponse,
   shouldCollapseComposer,
   workResumeTarget,
 } from './newspic-home-model.js'
-
-const SAMPLE_PROMPT = '把「新手 3 步跑通 n8n 自动化」拆成 6 页公众号贴图，每页一个核心动作'
 
 export function NewspicHomeView({ data }) {
   const works = useStudio(s => s.newspicWorks)
@@ -34,8 +34,7 @@ export function NewspicHomeView({ data }) {
   const [style, setStyle] = React.useState('auto')
   const [pageCount, setPageCount] = React.useState('auto')
   const [draftWorkId, setDraftWorkId] = React.useState(null)
-  const [draftRev, setDraftRev] = React.useState(1)
-  const [saveState, setSaveState] = React.useState('idle') // idle | saving | saved | error
+  const [saveState, setSaveState] = React.useState('idle')
   const [saveError, setSaveError] = React.useState('')
   const [focused, setFocused] = React.useState(false)
   const [composing, setComposing] = React.useState(false)
@@ -45,7 +44,6 @@ export function NewspicHomeView({ data }) {
   const [sourceFilter, setSourceFilter] = React.useState('all')
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [sortBy, setSortBy] = React.useState('updatedAt')
-  const [hoverCard, setHoverCard] = React.useState({})
 
   const textareaRef = React.useRef(null)
   const selectionRef = React.useRef({ start: 0, end: 0 })
@@ -58,7 +56,6 @@ export function NewspicHomeView({ data }) {
     void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   }, [])
 
-  // 仅当有运行中任务时轮询摘要，完成后自动停止
   React.useEffect(() => {
     if (!hasRunningWorkJobs(works)) return undefined
     const timer = setInterval(() => {
@@ -82,7 +79,6 @@ export function NewspicHomeView({ data }) {
           draftIdRef.current = created.work.id
           draftRevRef.current = created.work.rev
           setDraftWorkId(created.work.id)
-          setDraftRev(created.work.rev)
         } else {
           const saved = await saveNewspicWorkAction({
             workId: draftIdRef.current,
@@ -91,8 +87,13 @@ export function NewspicHomeView({ data }) {
               input: { prompt: nextPrompt, refs: nextRefs, style: nextStyle, pageCount: nextPageCount, aspectRatio: '3:4' },
             },
           })
-          draftRevRef.current = saved.work.rev
-          setDraftRev(saved.work.rev)
+          const merged = mergeSaveResponse({
+            currentLocalSeq: localSeqRef.current,
+            responseSeq: seq,
+            currentRev: draftRevRef.current,
+            responseRev: saved.work.rev,
+          })
+          draftRevRef.current = merged.nextRev
         }
         if (seq === localSeqRef.current) setSaveState('saved')
         return true
@@ -122,7 +123,6 @@ export function NewspicHomeView({ data }) {
     draftIdRef.current = null
     draftRevRef.current = 1
     setDraftWorkId(null)
-    setDraftRev(1)
     setPrompt('')
     setRefs([])
     setSaveState('idle')
@@ -137,7 +137,6 @@ export function NewspicHomeView({ data }) {
       draftIdRef.current = detail.work.id
       draftRevRef.current = detail.work.rev
       setDraftWorkId(detail.work.id)
-      setDraftRev(detail.work.rev)
       setPrompt(detail.work.input?.prompt ?? '')
       setRefs(detail.work.input?.refs ?? [])
       setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
@@ -197,154 +196,43 @@ export function NewspicHomeView({ data }) {
       </header>
 
       <div className={`ws-newspic-composer-slot${collapsed ? ' is-collapsed' : ''}`}>
-        {collapsed ? (
-          <button type="button" className="ws-newspic-quickbar" onClick={expandComposer}>
-            <span>{prompt.trim() ? prompt.trim().slice(0, 48) : '输入想法、粘贴截图或 @ 引用备稿与文章…'}</span>
-            <span className="ws-muted">展开继续创作</span>
-          </button>
-        ) : (
-          <section className="ws-newspic-composer" aria-label="贴图创作台">
-            <textarea
-              ref={textareaRef}
-              className="ws-newspic-textarea"
-              rows={4}
-              value={prompt}
-              placeholder="输入想法、粘贴截图，或用 @ 引用备稿、文章与图库…"
-              onFocus={() => setFocused(true)}
-              onBlur={event => {
-                selectionRef.current = { start: event.currentTarget.selectionStart ?? 0, end: event.currentTarget.selectionEnd ?? 0 }
-                setFocused(false)
-              }}
-              onCompositionStart={() => setComposing(true)}
-              onCompositionEnd={() => setComposing(false)}
-              onChange={event => {
-                selectionRef.current = { start: event.target.selectionStart ?? 0, end: event.target.selectionEnd ?? 0 }
-                setPrompt(event.target.value)
-              }}
-            />
-            {!prompt.trim() && works.length === 0 ? (
-              <button type="button" className="ws-newspic-sample" onClick={() => setPrompt(SAMPLE_PROMPT)}>
-                试试示例：{SAMPLE_PROMPT}
-              </button>
-            ) : null}
-            <div className="ws-newspic-controls">
-              <div className="ws-newspic-meta">
-                <label>
-                  <span>风格</span>
-                  <select value={style} onChange={e => setStyle(e.target.value)}>
-                    <option value="auto">智能匹配</option>
-                    <option value="ink">青绿山水</option>
-                    <option value="magazine">独立杂志</option>
-                  </select>
-                </label>
-                <label>
-                  <span>页数</span>
-                  <select value={pageCount} onChange={e => setPageCount(e.target.value)}>
-                    <option value="auto">自动（5–8 页）</option>
-                    <option value="6">6 页</option>
-                    <option value="8">8 页</option>
-                  </select>
-                </label>
-                <span className="ws-newspic-ratio">3:4 · 1080×1440</span>
-                {saveState === 'saving' ? <span className="ws-muted">正在保存草稿…</span> : null}
-                {saveState === 'saved' ? <span className="ws-muted">草稿已自动保存</span> : null}
-                {saveState === 'error' ? (
-                  <span className="ws-warn">
-                    {saveError}
-                    <button type="button" className="ws-btn is-ghost" onClick={() => void flushSave(prompt, refs, style, pageCount)}>重试</button>
-                  </span>
-                ) : null}
-              </div>
-              <div className="ws-newspic-actions">
-                <span className="ws-muted ws-small">
-                  {hasInput({ text: prompt, refs }) ? '草稿就绪，生成管线将在后续阶段接通' : '先输入一句话或添加素材'}
-                </span>
-              </div>
-            </div>
-          </section>
-        )}
+        <NewspicComposer
+          prompt={prompt}
+          onPromptChange={setPrompt}
+          refs={refs}
+          style={style}
+          onStyleChange={setStyle}
+          pageCount={pageCount}
+          onPageCountChange={setPageCount}
+          collapsed={collapsed}
+          onExpand={expandComposer}
+          saveState={saveState}
+          saveError={saveError}
+          onRetrySave={() => void flushSave(prompt, refs, style, pageCount)}
+          textareaRef={textareaRef}
+          selectionRef={selectionRef}
+          onFocusChange={setFocused}
+          onComposingChange={setComposing}
+          showSample={works.length === 0}
+        />
       </div>
 
-      <section className="ws-newspic-gallery" aria-label="我的作品">
-        <div className="ws-newspic-gallery-head">
-          <h2>我的作品<span>{visibleWorks.length}</span></h2>
-          <div className="ws-newspic-filters">
-            <input
-              type="search"
-              placeholder="搜索作品或来源…"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-            />
-            <select aria-label="来源筛选" value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
-              <option value="all">全部来源</option>
-              <option value="standalone">独立创作</option>
-              <option value="article">来自稿面</option>
-            </select>
-            <select aria-label="状态筛选" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-              <option value="all">未归档</option>
-              <option value="draft">草稿</option>
-              <option value="awaiting-review">待确认大纲</option>
-              <option value="generating">生成中</option>
-              <option value="editing">编辑中</option>
-              <option value="archived">已归档</option>
-            </select>
-            <select aria-label="排序" value={sortBy} onChange={e => setSortBy(e.target.value)}>
-              <option value="updatedAt">最近编辑</option>
-              <option value="createdAt">创建时间</option>
-            </select>
-          </div>
-        </div>
-
-        {loading && visibleWorks.length === 0 ? (
-          <p className="ws-muted">正在加载作品…</p>
-        ) : visibleWorks.length === 0 ? (
-          <p className="ws-muted">还没有贴图作品。直接在上方输入想法即可开始。</p>
-        ) : (
-          <div className="ws-newspic-grid">
-            {visibleWorks.map(item => {
-              const cardCount = item.cardCount || 0
-              const activeIdx = hoverCard[item.id] ?? 0
-              return (
-                <article
-                  key={item.id}
-                  className="ws-newspic-card"
-                  onMouseMove={event => {
-                    if (cardCount <= 1) return
-                    const rect = event.currentTarget.getBoundingClientRect()
-                    const ratio = rect.width ? (event.clientX - rect.left) / rect.width : 0
-                    const nextIdx = previewIndex(ratio, cardCount)
-                    if (nextIdx !== null && nextIdx !== activeIdx) {
-                      setHoverCard(prev => ({ ...prev, [item.id]: nextIdx }))
-                    }
-                  }}
-                >
-                  <button type="button" className="ws-newspic-card-cover" onClick={() => void handleOpenWork(item)}>
-                    <span className="ws-newspic-card-badge">{cardCount ? `${activeIdx + 1} / ${cardCount} 页` : '草稿'}</span>
-                    {item.jobStatus === 'running' ? (
-                      <span className="ws-newspic-card-progress">已完成 {item.completedPages}/{item.totalPages || '?'} 页</span>
-                    ) : null}
-                  </button>
-                  <div className="ws-newspic-card-body">
-                    <h3>{item.title}</h3>
-                    <p className="ws-muted ws-small">
-                      {item.sourceTitle ? `来自《${item.sourceTitle}》` : '独立创作'} · {item.status}
-                    </p>
-                    <div className="ws-newspic-card-ops">
-                      <button type="button" className="ws-btn is-ghost" onClick={() => void handleOpenWork(item)}>继续</button>
-                      <button type="button" className="ws-btn is-ghost" onClick={() => void copyNewspicWorkAction({ workId: item.id })}>复制</button>
-                      {item.archivedAt ? (
-                        <button type="button" className="ws-btn is-ghost" onClick={() => void restoreNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}>恢复</button>
-                      ) : (
-                        <button type="button" className="ws-btn is-ghost" onClick={() => void archiveNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}>归档</button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-        )}
-      </section>
+      <NewspicGallery
+        works={visibleWorks}
+        loading={loading}
+        query={query}
+        onQueryChange={setQuery}
+        sourceFilter={sourceFilter}
+        onSourceFilterChange={setSourceFilter}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        sortBy={sortBy}
+        onSortByChange={setSortBy}
+        onOpenWork={handleOpenWork}
+        onCopyWork={item => copyNewspicWorkAction({ workId: item.id })}
+        onArchiveWork={item => archiveNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
+        onRestoreWork={item => restoreNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
+      />
     </div>
   )
 }
