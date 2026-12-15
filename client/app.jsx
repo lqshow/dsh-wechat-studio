@@ -29,6 +29,7 @@ import { CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-st
 import { CustomInlineStyleWizard } from './custom-inline-style.jsx'
 import { hasUnsavedDeriveDrafts, hasUnsavedPlatformDraft } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
+import { NewspicHomeView } from './newspic-home.jsx'
 import { buildDraftHome, canDeleteDraft, HOME_TABS, readMinutes, resolveHeroPlan, shelfSections, shelfStep } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
 import { ArtTooltip, LayoutPanel, runSectionSubtitles, useArtTooltip } from './layout-panel.jsx'
@@ -89,6 +90,7 @@ const ICONS = {
   model: 'M8 2L13.5 8 8 14 2.5 8zM8 5.2L10.8 8 8 10.8 5.2 8z',
   coffee: 'M2.8 6.5h8.2v3.6a3.4 3.4 0 01-3.4 3.4H6.2a3.4 3.4 0 01-3.4-3.4V6.5zM11 7.5h1.2a1.6 1.6 0 010 3.2H11M5 3.6v1.3M7.4 3v1.9M9.8 3.6v1.3',
   openTab: 'M2.5 3.5h11v10h-11zM6.5 10.5l4-4M7.5 6.5h3v3',
+  newspic: 'M1 8L5.2 2.2 9.4 8 5.2 13.8ZM6.6 8L10.8 2.2 15 8 10.8 13.8Z',
 }
 
 export function Icon({ name, size = 16 }) {
@@ -4756,6 +4758,7 @@ function Empty({ model }) {
 const MODULES = [
   { id: 'prep', label: '备稿', icon: 'materials' },
   { id: 'paper', label: '稿面', icon: 'doc' },
+  { id: 'newspic', label: '贴图', icon: 'newspic' },
   { id: 'images', label: '图库', icon: 'images' },
   { id: 'schedule', label: '排期', icon: 'schedule' },
   { id: 'insights', label: '复盘', icon: 'insights', title: '复盘', lead: '导入公众号后台导出的数据，看哪种写法读的人更多。', points: ['单篇阅读、账号每日趋势按篇对比', '成稿时记下的标题套路、横幅和皮肤，可以拿来比较', '从数据里提炼出的规则，确认后写进写作 skill'] },
@@ -5816,6 +5819,7 @@ export function Studio({ onOpenPlugin }) {
     content = paperHome ? <DraftHome data={data} /> : <PaperModule key={`${data.current?.id ?? 'empty'}:${paperSession ?? 0}`} data={data} />
     surfaceKey = paperHome ? 'paper-home' : `paper-doc:${data.current?.id ?? 'empty'}`
   }
+  else if (item.id === 'newspic') content = <NewspicHomeView data={data} />
   else if (item.id === 'images') content = <LibraryView />
   else if (item.id === 'insights') content = <InsightsView />
   else if (item.id === 'schedule') content = <ScheduleView data={data} />

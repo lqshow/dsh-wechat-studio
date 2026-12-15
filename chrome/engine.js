@@ -176,8 +176,9 @@ function withOnboardingLock(fn) {
 }
 
 /** Seed the sample article once per profile, only into an empty workspace. `store` needs read() and create(input). */
-export function seedOnboardingArticleOnce(store, storageArea = globalThis.chrome?.storage?.local) {
+export function seedOnboardingArticleOnce(store, storageArea = globalThis.chrome?.storage?.local, { skipIfTargetModule = '' } = {}) {
   return withOnboardingLock(async () => {
+    if (skipIfTargetModule === 'newspic') return false
     if ((await storageArea.get(ONBOARDED_KEY))[ONBOARDED_KEY]) return false
     const { articles } = await store.read()
     const seed = !articles?.length
