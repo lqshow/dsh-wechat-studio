@@ -3328,7 +3328,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
         ) : null}
 
         <XhsTemplateCollectBanner
-          notice={collectNotice}
+          notice={collectNotice?.articleId && collectNotice.articleId !== article.id ? null : collectNotice}
           onDismiss={() => setCollectNotice(null)}
           onView={() => {
             setCollectNotice(null)
@@ -3336,13 +3336,19 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             setPromptPopoverOpen(true)
             void loadXhsTemplates()
           }}
-          onUndo={async ({ id, expectedRevision, articleId: undoArticleId, runId: undoRunId }) => {
-            await deleteXhsPersonalTemplate({ id, expectedRevision })
-            setXhsTemplateCaptureState(`${undoArticleId}:${undoRunId}`, null)
-            toast('已撤销本次个人模板收藏')
+          onUndo={async ({ id, articleId: undoArticleId, runId: undoRunId }) => {
+            // 撤销只针对刚建的这条记录：后台提炼或改名会推高修订号，这里不做修订校验，并按真实结果提示
+            const result = await deleteXhsPersonalTemplate({ id, expectedRevision: null })
+            if (result?.outcome === 'deleted' || result?.outcome === 'not_found') {
+              setXhsTemplateCaptureState(`${undoArticleId}:${undoRunId}`, null)
+              toast('已撤销本次个人模板收藏')
+            } else {
+              toast(result?.error || '撤销失败，请在我的模板中手动删除')
+            }
           }}
           collectFn={collectXhsPersonalTemplate}
           onNotice={setCollectNotice}
+          onCaptureState={setXhsTemplateCaptureState}
         />
 
         {record && draft && paletteMounted ? (

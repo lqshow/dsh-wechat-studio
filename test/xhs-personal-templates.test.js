@@ -187,3 +187,70 @@ test('Task 9: 原子暂存故障清理、未提交/坏包/符号链接隔离与�
   assert.equal(deleted.deleted, true)
   assert.equal(await getPersonalTemplate(root, ok.id), null)
 })
+
+test('收藏入口信任边界：语义字段丢弃、结构签名重写、字体白名单、样张服务端重建', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xhs-pt-trust-'))
+  t.after(async () => {
+    resetPersonalTemplateCaches(root)
+    await rm(root, { recursive: true, force: true })
+  })
+  const SECRET = '王小明13800138000'
+  const base = await loadFixtureSpec()
+  const spec = structuredClone(base)
+  spec.motifs = [{ name: SECRET, variation: SECRET, evidence: [1], confidence: 'high' }]
+  spec.rhythm = SECRET
+  spec.designLanguage = SECRET
+  spec.tags = [SECRET]
+  spec.avoid = [SECRET]
+  spec.type = { ...(spec.type || {}), title: { ...(spec.type?.title || {}), family: `Wang Xiaoming 13800138000, Songti SC, serif` } }
+  spec.layouts = spec.layouts.map(l => ({ ...l, pattern: `${SECRET}-title`, topology: `wangxiaoming13800138000|root(div)` }))
+  spec.exemplars = (spec.exemplars || []).map(e => ({ ...e, pattern: `${SECRET}-title`, topology: `secret-${SECRET}` }))
+
+  // 客户端提交大模块（40px）伪二维码样张：语法合法，但必须被服务端重建替换
+  const qrRects = Array.from({ length: 120 }, (_, i) => `<rect x="${(i % 11) * 40}" y="${Math.floor(i / 11) * 40}" width="40" height="40" fill="#000000"/>`).join('')
+  const hostile = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440">${qrRects}</svg>`
+  const previews = Object.fromEntries(Object.keys(renderTemplatePreviews(base)).map(role => [role, hostile]))
+
+  const created = await createPersonalTemplate(root, makeCaptureInput(spec, { operationId: 'op_trust_1', previews }))
+  assert.equal(created.status, 201)
+  const record = await getPersonalTemplate(root, created.id)
+  const persisted = JSON.stringify(record)
+  assert.equal(persisted.includes('13800138000'), false)
+  assert.equal(persisted.includes('王小明'), false)
+  assert.equal(/wangxiaoming/i.test(persisted), false)
+  for (const key of ['motifs', 'rhythm', 'designLanguage', 'tags', 'avoid']) {
+    assert.equal(record.spec[key], undefined, `${key} 不应由收藏入口写入`)
+  }
+  assert.match(record.spec.type.title.family, /Songti SC/)
+
+  for (const role of Object.keys(previews)) {
+    const preview = await readPersonalTemplatePreview(root, created.id, role)
+    if (!preview) continue
+    const rects = preview.svg.match(/<rect\b/g) || []
+    assert.ok(rects.length < 40, `${role} 样张不应保留客户端提交的伪二维码`)
+  }
+})
+
+test('损坏包（坏 JSON）与孤儿目录（缺 template.json）返回 422 并可删除', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xhs-pt-corrupt-'))
+  t.after(async () => {
+    resetPersonalTemplateCaches(root)
+    await rm(root, { recursive: true, force: true })
+  })
+  const spec = await loadFixtureSpec()
+  const created = await createPersonalTemplate(root, makeCaptureInput(spec, { operationId: 'op_corrupt_1' }))
+  const dir = join(root, 'xhs-templates', created.id)
+  await writeFile(join(dir, 'template.json'), '{ not json', 'utf8')
+  await assert.rejects(() => getPersonalTemplate(root, created.id), err => err.status === 422 && err.code === 'template_corrupt')
+  await deletePersonalTemplate(root, { id: created.id, expectedRevision: 1 })
+  assert.equal((await readdir(join(root, 'xhs-templates'))).includes(created.id), false)
+
+  const orphan = 'xpt_0badc0de'
+  await mkdir(join(root, 'xhs-templates', orphan), { recursive: true })
+  await mkdir(join(root, 'xhs-templates', '.staging-xpt_dead-0000'), { recursive: true })
+  await deletePersonalTemplate(root, { id: orphan })
+  const left = await readdir(join(root, 'xhs-templates'))
+  assert.equal(left.includes(orphan), false)
+  assert.equal(left.some(name => name.startsWith('.staging-') || name.startsWith('.trash-')), false)
+  await assert.rejects(() => deletePersonalTemplate(root, { id: orphan }), err => err.status === 404)
+})

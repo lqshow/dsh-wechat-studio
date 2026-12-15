@@ -170,6 +170,13 @@ test('Task 13: 启动修订校验（同指纹 basic→ready 自动升级、lastU
   }, { mode: 'kit', allowArchivedSnapshot: true })
   assert.equal(switchedToKit.mode, 'kit')
   assert.equal(switchedToKit.templateSnapshot, undefined)
+
+  // 宿主未传 mode（CLI / 旧客户端 / Antigravity 写回）时，模型输出的 mode 与 templateOverrides 一律不采信
+  const modelForgedMode = normalizeXhs({ ...baseDeck, mode: 'personal', templateOverrides: ['accent'] })
+  assert.equal(modelForgedMode.mode, undefined)
+  assert.equal(modelForgedMode.templateOverrides, undefined)
+  const autoForgedOverrides = normalizeXhs({ ...baseDeck, templateOverrides: ['accent'] }, { mode: 'auto' })
+  assert.equal(autoForgedOverrides.templateOverrides, undefined)
 })
 
 test('Task 15: selectPage 按角色、图片要求与字符容量筛选兼容构图与样板，不跨角色命中且不修改快照', async () => {

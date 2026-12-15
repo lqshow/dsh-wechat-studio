@@ -317,6 +317,7 @@ export function XhsTemplateCollectButton({
 
 export function XhsTemplateCollectBanner({
   notice,
+  onCaptureState,
   onDismiss,
   onView,
   onUndo,
@@ -337,6 +338,16 @@ export function XhsTemplateCollectBanner({
         onSourceConflict: 'create',
         operationId: nextConfirmOperationId(),
       })
+      if (outcome.id) {
+        // 另存成功后星标离开 conflict 状态
+        onCaptureState?.(`${notice.frozen.articleId}:${notice.frozen.runId}`, {
+          articleId: notice.frozen.articleId,
+          runId: notice.frozen.runId,
+          inFlight: false,
+          status: outcome.status,
+          templateId: outcome.id,
+        })
+      }
       onNotice?.({
         type: outcome.status,
         articleId: notice.frozen.articleId,
