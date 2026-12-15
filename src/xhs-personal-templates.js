@@ -414,9 +414,19 @@ export async function getPersonalTemplate(root, id, { fs: fsOpt = null } = {}) {
     throw err
   }
   const raw = await fs.readFile(jsonPath, 'utf8')
-  const parsed = JSON.parse(raw)
-  if (parsed?.id !== id) throw httpError(400, '个人模板元数据 ID 不一致。')
-  return normalizePersonalTemplateRecord(parsed)
+  const corrupt = () => httpError(422, '个人模板数据已损坏，可删除后重新收藏。', { code: 'template_corrupt' })
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw corrupt()
+  }
+  if (parsed?.id !== id) throw corrupt()
+  try {
+    return normalizePersonalTemplateRecord(parsed)
+  } catch {
+    throw corrupt()
+  }
 }
 
 export async function readPersonalTemplatePreview(root, id, role, { fs: fsOpt = null } = {}) {
@@ -483,6 +493,7 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
   }))
 
   return withFileLock(lockPath(root), async () => {
+    await sweepCrashLeftovers(fs, root)
     const bucket = getReceiptBucket(root)
     if (operationId && bucket.has(operationId)) {
       const prior = bucket.get(operationId)
@@ -594,7 +605,7 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
 }
 
 async function writeRecordAtomic(fs, dirReal, record) {
-  const tmpPath = join(dirReal, `template.json.tmp.${randomBytes(4).toString('hex')}`)
+  const tmpPath = join(dirReal, `template.json.${randomBytes(4).toString('hex')}.tmp`)
   const targetPath = join(dirReal, 'template.json')
   try {
     await fs.writeFile(tmpPath, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
@@ -621,16 +632,13 @@ export async function renamePersonalTemplate(root, { id, name, expectedRevision 
         template: toTemplateSummary(current),
       })
     }
-    const nextExtraction = { ...current.extraction }
-    delete nextExtraction.enhancedFromRevision
-    delete nextExtraction.enhancedFingerprint
+    // 改名只升 revision 做并发保护，保留 enhanced* 标记，生成校验据此识别「仅改名」的修订差
     const updated = normalizePersonalTemplateRecord({
       ...current,
       name,
       nameCustomized: true,
       revision: current.revision + 1,
       updatedAt: now(),
-      extraction: nextExtraction,
     })
     const dirReal = await assertDirNoSymlink(fs, templatesRoot(root), null)
     const pkgReal = await assertDirNoSymlink(fs, join(dirReal, id), dirReal)
@@ -639,13 +647,33 @@ export async function renamePersonalTemplate(root, { id, name, expectedRevision 
   }, { fs })
 }
 
+// 持锁期间不会有进行中的暂存或删除，残留的 .staging-* / .trash-* 都是崩溃垃圾，顺手清掉
+async function sweepCrashLeftovers(fs, root) {
+  const entries = await fs.readdir(templatesRoot(root)).catch(() => [])
+  for (const name of entries) {
+    if (/^\.(?:staging|trash)-/.test(String(name))) {
+      await fs.rm(join(templatesRoot(root), String(name)), { recursive: true, force: true }).catch(() => {})
+    }
+  }
+}
+
 export async function deletePersonalTemplate(root, { id, expectedRevision = null } = {}, { fs: fsOpt = null } = {}) {
   if (!isPersonalXhsTemplateId(id)) throw httpError(400, '个人模板 ID 格式无效。')
   const fs = getFs(fsOpt)
   return withFileLock(lockPath(root), async () => {
-    const current = await getPersonalTemplate(root, id, { fs })
-    if (!current) throw httpError(404, '未找到对应的个人模板。', { code: 'template_not_found' })
-    if (expectedRevision != null && current.revision !== expectedRevision) {
+    await sweepCrashLeftovers(fs, root)
+    // 损坏包（坏 JSON）或孤儿目录（缺 template.json）也必须能删掉，否则永久告警
+    let current = null
+    try {
+      current = await getPersonalTemplate(root, id, { fs })
+    } catch (err) {
+      if (err.code !== 'template_corrupt') throw err
+    }
+    if (!current) {
+      const exists = await fs.lstat(join(templatesRoot(root), id)).then(() => true, () => false)
+      if (!exists) throw httpError(404, '未找到对应的个人模板。', { code: 'template_not_found' })
+    }
+    if (current && expectedRevision != null && current.revision !== expectedRevision) {
       throw httpError(409, '模板版本已更新，请刷新后再试。', {
         code: 'revision_conflict',
         currentRevision: current.revision,
@@ -654,13 +682,16 @@ export async function deletePersonalTemplate(root, { id, expectedRevision = null
     }
     const dirReal = await assertDirNoSymlink(fs, templatesRoot(root), null)
     const pkgReal = await assertDirNoSymlink(fs, join(dirReal, id), dirReal)
-    await fs.rm(pkgReal, { recursive: true, force: true })
+    // 先整体改名再删除：中途崩溃只会留下被列表忽略的 .trash-* 目录，不会留下半个模板
+    const trashDir = join(dirReal, `.trash-${id}-${randomBytes(4).toString('hex')}`)
+    await fs.rename(pkgReal, trashDir)
+    await fs.rm(trashDir, { recursive: true, force: true }).catch(() => {})
     // Clean any host-local pending extraction job dir if present
     await fs.rm(templateJobsDir(root, id), { recursive: true, force: true }).catch(() => {})
     const bucket = opReceiptsByRoot.get(root)
     if (bucket) {
       for (const [opId, entry] of bucket.entries()) {
-        if (entry?.response?.id === id) bucket.delete(opId)
+        if (JSON.stringify(entry?.response ?? null).includes(id)) bucket.delete(opId)
       }
     }
     return { deleted: true, id }
@@ -749,20 +780,24 @@ export async function resolveTemplateForGeneration(root, {
       throw httpError(400, '无效的模板修订号。', { code: 'invalid_template_revision' })
     }
     if (record.revision !== expected) {
+      // 风格内容只在创建（rev 1）和后台提炼时变化；其后的修订差（改名）不影响生成
+      const enhancedFrom = record.extraction.enhancedFromRevision
+      const contentRevision = Number.isInteger(enhancedFrom) ? enhancedFrom + 1 : 1
+      const metadataOnly = expected < record.revision && expected >= contentRevision
       const pureSameFingerprintUpgrade = (
         record.extraction.status === 'ready'
-        && record.revision === expected + 1
-        && record.extraction.enhancedFromRevision === expected
+        && expected < record.revision
+        && enhancedFrom === expected
         && record.extraction.enhancedFingerprint === record.source.fingerprint
       )
-      if (!pureSameFingerprintUpgrade) {
+      if (!metadataOnly && !pureSameFingerprintUpgrade) {
         throw httpError(409, '所选个人模板已更新，请确认最新版本后再生成。', {
           code: 'template_revision_conflict',
           currentRevision: record.revision,
           template: toTemplateSummary(record),
         })
       }
-      return { ...record, autoUpgraded: true }
+      return { ...record, autoUpgraded: !metadataOnly }
     }
   }
   return { ...record, autoUpgraded: false }

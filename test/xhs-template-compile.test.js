@@ -119,10 +119,16 @@ test('Task 13: 启动修订校验（同指纹 basic→ready 自动升级、lastU
   assert.equal(resolved.revision, 2)
   assert.equal(resolved.autoUpgraded, true)
 
-  // 再改名升到 rev 3 后，拿旧 rev 1 校验返回 409
+  // 改名升到 rev 3 只是元数据变化：旧 rev 1 仍按同指纹增强自动升级，rev 2 直接放行，均不弹 409
   await renamePersonalTemplate(root, { id: created.id, name: '我的横卷', expectedRevision: 2 })
+  const afterRenameFromBasic = await resolveTemplateForGeneration(root, { templateId: created.id, templateRevision: 1 })
+  assert.equal(afterRenameFromBasic.revision, 3)
+  assert.equal(afterRenameFromBasic.autoUpgraded, true)
+  const afterRenameFromReady = await resolveTemplateForGeneration(root, { templateId: created.id, templateRevision: 2 })
+  assert.equal(afterRenameFromReady.autoUpgraded, false)
+  // 客户端持有不存在的未来修订号属于真正的版本冲突，返回 409
   await assert.rejects(
-    () => resolveTemplateForGeneration(root, { templateId: created.id, templateRevision: 1 }),
+    () => resolveTemplateForGeneration(root, { templateId: created.id, templateRevision: 9 }),
     err => err.status === 409,
   )
 

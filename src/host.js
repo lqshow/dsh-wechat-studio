@@ -150,6 +150,22 @@ function json(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
+// 模板改名/删除的 409 需带回 currentRevision 与最新摘要，供前端刷新；全局错误处理只转发 error/code
+async function withTemplateConflictBody(res, fn) {
+  try {
+    return await fn()
+  } catch (err) {
+    if (err?.status !== 409 || err.currentRevision == null) throw err
+    json(res, 409, {
+      error: err.message,
+      ...(err.code ? { code: err.code } : {}),
+      currentRevision: err.currentRevision,
+      ...(err.template ? { template: err.template } : {}),
+    })
+    return null
+  }
+}
+
 async function readBuffer(req, limit) {
   const chunks = []
   let size = 0
@@ -3791,6 +3807,10 @@ export async function route(deps, req, res) {
       if (!run) {
         return json(res, 404, { error: '未找到来源小红书版本，请刷新后重试。', code: 'source_not_found' })
       }
+      // 'current' 随时间指向不同版本，落盘前换成真实 run.id，保证来源去重与冲突判断不串版
+      if (runId === 'current' && typeof run.id === 'string' && run.id) {
+        body.source = { ...body.source, runId: run.id }
+      }
       const sourceMode = resolveMode(run.payload || {})
       if (sourceMode !== 'auto' && sourceMode !== 'personal') {
         return json(res, 400, { error: '首版仅支持收藏自由发挥或个人模板生成的作品。', code: 'unsupported_source_mode' })
@@ -3802,18 +3822,20 @@ export async function route(deps, req, res) {
       })
     }
     case 'xhs-templates/rename': {
-      const updated = await renamePersonalTemplate(store.root, {
+      const updated = await withTemplateConflictBody(res, () => renamePersonalTemplate(store.root, {
         id: body?.id,
         name: body?.name,
         expectedRevision: body?.expectedRevision,
-      })
+      }))
+      if (!updated) return
       return json(res, 200, { template: toTemplateSummary(updated) })
     }
     case 'xhs-templates/delete': {
-      const deleted = await deletePersonalTemplate(store.root, {
+      const deleted = await withTemplateConflictBody(res, () => deletePersonalTemplate(store.root, {
         id: body?.id,
-        expectedRevision: body?.expectedRevision ?? null,
-      })
+        expectedRevision: Number.isInteger(body?.expectedRevision) ? body.expectedRevision : null,
+      }))
+      if (!deleted) return
       return json(res, 200, deleted)
     }
     case 'images/retry': {
@@ -4671,7 +4693,6 @@ export async function route(deps, req, res) {
               templateRevision: body.templateRevision ?? null,
             })
             frozenTemplateSnapshot = compilePersonalTemplateSnapshot(resolvedTemplate)
-            await touchPersonalTemplateLastUsed(store.root, resolvedTemplate.id).catch(() => {})
           } catch (err) {
             return json(res, err.status || 400, {
               error: err.message,
@@ -4687,6 +4708,10 @@ export async function route(deps, req, res) {
       const jobs = deriveJobSet(store)
       const lockKey = `${article.id}:${body.platform}`
       if (jobs.has(lockKey)) return json(res, 409, { error: '这个平台的派生正在生成，请稍候。' })
+      // 确认真正开跑后才记最近使用，避免被拒的重复请求也刷新 lastUsedAt
+      if (frozenTemplateSnapshot?.id) {
+        await touchPersonalTemplateLastUsed(store.root, frozenTemplateSnapshot.id).catch(() => {})
+      }
       const deriveScope = body.platform === 'xhs' ? 'xhs' : `derive_${body.platform}`
       const deriveLabel = body.platform === 'xhs' ? '小红书图文生成' : '一稿多发生成'
       const leaseHandle = store?.root

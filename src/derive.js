@@ -153,6 +153,12 @@ function personalVoiceSection(profile) {
   return lines.join('\n')
 }
 
+// 显式 auto / personal 绝不触发内置风格关键词匹配；只有 kit 或旧作品（无显式 mode）沿用文字匹配
+function keywordLayoutStyle(prompt, mode = null, templateSnapshot = null) {
+  if (templateSnapshot || mode === 'auto' || mode === 'personal') return null
+  return resolveXhsLayoutStyle(prompt)
+}
+
 function platformContractSection(platform, variant, designPrompt, { mode = null, templateSnapshot = null } = {}) {
   if (platform === 'thread') {
     const { minPosts, maxPosts, x, jike } = DERIVE_LIMITS.thread
@@ -176,7 +182,7 @@ function platformContractSection(platform, variant, designPrompt, { mode = null,
     '# 输出格式与约束（阶段 1：一文一格艺术方向 + 整套策划 + 笔记文案）',
     `风格（deckStyle）：可选 ${XHS_DECK_STYLES.join(' | ')}（按文章气质选择：杂志随笔/深度复盘优先 editorial，技术工程优先 tech，强观点海报优先 bold）；配色主题（tweaks.preset）仅决定色彩变量，可选 ${XHS_STYLE_PRESETS.join(' | ')}（按文章情绪匹配，不必总是 claude）。`,
     '艺术方向（artDirection，必填）：根据文章题材与情绪定制专属视觉语言，包含 genre（视觉体裁）、visualLanguage（排版骨相与去方框手法）、continuity（内页共享视觉规范）、rhythm（全套页面视觉起承转合）、endMood（尾页色调：light | tint | split | dark，非硬核极客题材默认选 light / tint / split，禁止一律暗黑尾页）。',
-    !resolveXhsLayoutStyle(designPrompt) ? '在 artDirection.continuity 中用 200 字以内明确全套内页的标题与正文字体、字号、字重、基准左距、页码位置、纸色、强调色用途和一项可重复的插画特征。用共享 customCss 定义同名样式，避免各页自行发明一套。' : '',
+    !keywordLayoutStyle(designPrompt, mode, templateSnapshot) ? '在 artDirection.continuity 中用 200 字以内明确全套内页的标题与正文字体、字号、字重、基准左距、页码位置、纸色、强调色用途和一项可重复的插画特征。用共享 customCss 定义同名样式，避免各页自行发明一套。' : '',
     `标题（title）：1–${xhs.title} 字，不要带 # 号和换行。`,
     `正文（body）：${xhs.body[0]}–${xhs.body[1]} 字（建议控制在 300–700 字之间，切勿超过 850 字）。`,
     `标签（tags）：${xhs.tags[0]}–${xhs.tags[1]} 个字符串，不带 # 号，每个不超过 ${xhs.tagChars} 字。`,
@@ -566,7 +572,7 @@ const regularPage = card => !['cover','quote','end'].includes(card.kind)
 
 function seedPage(cards, prompt, { mode = null, templateSnapshot = null } = {}) {
   const isPersonal = mode === 'personal' || Boolean(templateSnapshot)
-  if ((!isPersonal && resolveXhsLayoutStyle(prompt)) || cards.some(c => regularPage(c) && c.html)) return -1
+  if (keywordLayoutStyle(prompt, mode, templateSnapshot) || cards.some(c => regularPage(c) && c.html)) return -1
   // 优先选择首个完整普通内页作为种子页
   const idx = cards.findIndex(c => regularPage(c) && !c.html && !c.imageUrl)
   if (idx >= 0) return idx
@@ -627,7 +633,7 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
   const hasRefs = images.length > 0
   const templateSnapshot = deck.templateSnapshot || prepared.templateSnapshot || null
   const isPersonal = deck.mode === 'personal' || prepared.mode === 'personal' || Boolean(templateSnapshot)
-  const free = isPersonal || !resolveXhsLayoutStyle(prepared.designPrompt)
+  const free = isPersonal || !keywordLayoutStyle(prepared.designPrompt, deck.mode || prepared.mode)
   const samples = free || prepared.repairOnly ? siblingStyleSamples(deck.cards, batchIndices[0], prepared.styleReferenceIndex) : []
   const styleKit = isPersonal ? null : resolveXhsStyleKit(prepared.designPrompt, deck.artDirection, { mode: deck.mode || prepared.mode })
   // 保持 Stage 2 system prompt 在同套卡片的并行调用之间完全稳定（不含动态页数/图片数），以最大化 LLM KV Prefix Cache 命中率
@@ -694,7 +700,7 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
   const targetCard = deck.cards[cardIndex]
   const templateSnapshot = deck.templateSnapshot || null
   const isPersonal = deck.mode === 'personal' || Boolean(templateSnapshot)
-  const free = isPersonal || !resolveXhsLayoutStyle(deck.designPrompt)
+  const free = isPersonal || !keywordLayoutStyle(deck.designPrompt, deck.mode)
   const includeSamples = free || (reason && !targetCard.html)
   const styleKit = isPersonal ? null : resolveXhsStyleKit(deck.designPrompt || cardPrompt, deck.artDirection, { mode: deck.mode })
   const cleanRefImages = Array.isArray(referenceImages) ? referenceImages : []
@@ -1149,7 +1155,7 @@ async function synthesizeStagedXhsHtml(ctx, {
       if (card.kind === 'end' || !card.html) continue
       const sig = computeDomTopologySignature(card.html)
       if (!sig) continue
-      if (seen.has(sig) && resolveXhsStyleKit(prepared.designPrompt)?.id === 'alpine' && cardsList[seen.get(sig) - 1].kind === card.kind) continue
+      if (seen.has(sig) && (deck.mode || prepared.mode) !== 'auto' && resolveXhsStyleKit(prepared.designPrompt)?.id === 'alpine' && cardsList[seen.get(sig) - 1].kind === card.kind) continue
       if (seen.has(sig)) {
         duplicates.push({ index: i, conflictPage: seen.get(sig), sig })
       } else {
@@ -1622,7 +1628,7 @@ export async function generateDerivative(ctx, store, {
       cards: normalizedCards,
       ...(prepared.designPrompt ? { designPrompt: prepared.designPrompt } : {}),
     }
-    const nativeScroll = !isPersonalMode && useShanshuiLayout(withPrompt, prepared.designPrompt, prepared.referenceImages?.length)
+    const nativeScroll = !isPersonalMode && mode !== 'auto' && useShanshuiLayout(withPrompt, prepared.designPrompt, prepared.referenceImages?.length)
     const alreadyHasCustomHtml = withPrompt.cards.some(c => Boolean(c.html))
     const shouldRunStage2 = stagedHtml !== false && !alreadyHasCustomHtml && (
       stagedHtml === true
