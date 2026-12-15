@@ -1246,9 +1246,8 @@ export function normalizeXhs(raw, {
   }
   const limits = DERIVE_LIMITS.xhs
 
-  const explicitMode = ['auto', 'kit', 'personal'].includes(mode)
-    ? mode
-    : (['auto', 'kit', 'personal'].includes(raw.mode) ? raw.mode : null)
+  // mode 只取宿主传入值，绝不采信模型输出里的 raw.mode
+  const explicitMode = ['auto', 'kit', 'personal'].includes(mode) ? mode : null
 
   let verifiedSnapshot = null
   if (explicitMode !== 'kit') {
@@ -1622,7 +1621,7 @@ export function normalizeXhs(raw, {
   const resolvedMode = explicitMode || (verifiedSnapshot ? 'personal' : null)
   if (resolvedMode) out.mode = resolvedMode
   if (verifiedSnapshot) out.templateSnapshot = verifiedSnapshot
-  if (Array.isArray(raw.templateOverrides)) {
+  if (verifiedSnapshot && Array.isArray(raw.templateOverrides)) {
     const cleanOverrides = [...new Set(raw.templateOverrides.filter(k => typeof k === 'string' && /^[a-z0-9_]{1,24}$/i.test(k)))]
     if (cleanOverrides.length) out.templateOverrides = cleanOverrides
   }

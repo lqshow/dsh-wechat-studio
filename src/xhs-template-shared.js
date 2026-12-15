@@ -57,7 +57,57 @@ export const TEMPLATE_MOTIF_CONFIDENCES = Object.freeze(['high', 'medium', 'low'
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
-const SAFE_FONT_FAMILY_RE = /^[\p{L}\p{N}_ .,"'-]{1,200}$/u
+export const SAFE_CANONICAL_FONTS = new Map([
+  ['serif', 'serif'],
+  ['sans-serif', 'sans-serif'],
+  ['monospace', 'monospace'],
+  ['system-ui', 'system-ui'],
+  ['-apple-system', '-apple-system'],
+  ['georgia', 'Georgia'],
+  ['songti sc', '"Songti SC"'],
+  ['stsong', '"STSong"'],
+  ['noto serif sc', '"Noto Serif SC"'],
+  ['noto sans sc', '"Noto Sans SC"'],
+  ['pingfang sc', '"PingFang SC"'],
+  ['hiragino sans gb', '"Hiragino Sans GB"'],
+  ['microsoft yahei', '"Microsoft YaHei"'],
+])
+
+// 字体族只保留白名单字体，其余（可能来自原文或模型自造名称）一律丢弃
+function canonicalFontFamily(raw) {
+  if (typeof raw !== 'string') return ''
+  const kept = []
+  for (const part of raw.split(',')) {
+    const name = part.trim().replace(/^["']+|["']+$/g, '').trim().toLowerCase()
+    const canonical = SAFE_CANONICAL_FONTS.get(name)
+    if (canonical && !kept.includes(canonical)) kept.push(canonical)
+  }
+  return kept.join(', ')
+}
+
+// pattern / topology 只能由结构词表组成，杜绝原文、数字或模型自造词混入
+const STRUCT_TOKENS = new Set([
+  'root', 'div', 'table', 'tr', 'ul', 'ol', 'li', 'blockquote', 'pre', 'img', 'h1', 'h2', 'h3', 'p', 'svg',
+  'media', 'list', 'quote', 'code', 'grid', 'dark',
+  'cover', 'compare', 'steps', 'metrics', 'end', 'interior',
+  'title', 'body', 'art', 'image', 'action', 'header', 'footer', 'badge', 'meta',
+])
+const isStructToken = t => STRUCT_TOKENS.has(t) || /^grid\d{1,2}$/.test(t) || /^shanshui-[a-z]{1,12}$/.test(t)
+
+// 服务端收藏入口用：只保留结构词，丢弃原文、数字或模型自造词（不抛错，保证可收藏）
+export function filterStructSignature(value, maxChars = 120) {
+  if (typeof value !== 'string') return ''
+  const out = []
+  for (const piece of value.toLowerCase().match(/shanshui-[a-z]{1,12}|[a-z0-9]+|[()[\],|+-]/g) || []) {
+    if (/^[()[\],|+-]$/.test(piece)) out.push(piece)
+    else if (isStructToken(piece)) out.push(piece)
+  }
+  return out.join('')
+    .replace(/-{2,}/g, '-')
+    .replace(/(^|[(\[,|+])-+|-+(?=$|[)\],|+])/g, '$1')
+    .replace(/\(\)|\[\]/g, '')
+    .slice(0, maxChars)
+}
 const FINGERPRINT_RE = /^sha256:[0-9a-zA-Z_-]{6,128}$/
 const SAFE_SOURCE_ID_RE = /^[A-Za-z0-9_.:-]{1,120}$/
 
@@ -139,10 +189,8 @@ function normalizeTypography(raw) {
     const t = assertPlainObject(src.title, '标题字样')
     const title = {}
     if (t.family != null && t.family !== '') {
-      if (typeof t.family !== 'string' || !SAFE_FONT_FAMILY_RE.test(t.family.trim()) || /^(?:inherit|unset|initial|revert)$/i.test(t.family.trim())) {
-        throw templateError('标题字体名称无效。')
-      }
-      title.family = t.family.trim()
+      const family = canonicalFontFamily(t.family)
+      if (family) title.family = family
     }
     if (t.size != null) {
       if (typeof t.size !== 'number' || !Number.isFinite(t.size) || t.size < 32 || t.size > 96) {
@@ -162,10 +210,8 @@ function normalizeTypography(raw) {
     const b = assertPlainObject(src.body, '正文字样')
     const body = {}
     if (b.family != null && b.family !== '') {
-      if (typeof b.family !== 'string' || !SAFE_FONT_FAMILY_RE.test(b.family.trim()) || /^(?:inherit|unset|initial|revert)$/i.test(b.family.trim())) {
-        throw templateError('正文字体名称无效。')
-      }
-      body.family = b.family.trim()
+      const family = canonicalFontFamily(b.family)
+      if (family) body.family = family
     }
     if (b.size != null) {
       if (typeof b.size !== 'number' || !Number.isFinite(b.size) || b.size < 22 || b.size > 38) {

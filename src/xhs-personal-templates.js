@@ -9,7 +9,6 @@ import {
   PREVIEW_SVG_CSP,
   renderSafeSvg,
   renderTemplatePreviews,
-  resolveOrRebuildPreviewSvg,
   validateSafePreviewSvg,
 } from './xhs-template-preview.js'
 export { PREVIEW_SVG_CSP }
@@ -20,6 +19,7 @@ import {
 } from './xhs-template-safe.js'
 import {
   XHS_PERSONAL_TEMPLATE_LIMITS,
+  filterStructSignature,
   isPersonalXhsTemplateId,
   normalizePersonalTemplateRecord,
   normalizePersonalTemplateSpec,
@@ -266,19 +266,30 @@ function sanitizeIncomingSpec(rawSpec) {
     throw httpError(400, '模板 spec 格式无效。')
   }
   const renumberer = createClassRenumberer()
-  const layouts = Array.isArray(rawSpec.layouts) ? rawSpec.layouts : []
+  const rawLayouts = Array.isArray(rawSpec.layouts) ? rawSpec.layouts : []
+  // pattern / topology 由服务端按结构词表重写，原文或模型自造词不得落盘
+  const structPattern = l => filterStructSignature(l?.pattern, XHS_PERSONAL_TEMPLATE_LIMITS.maxPatternChars)
+    || [l?.role, ...(Array.isArray(l?.regions) ? l.regions.map(r => r?.slot) : [])].filter(Boolean).join('-')
+  const layouts = rawLayouts.map(l => (l && typeof l === 'object' && !Array.isArray(l)
+    ? {
+      ...l,
+      pattern: structPattern(l),
+      ...(l.topology != null ? { topology: filterStructSignature(l.topology, XHS_PERSONAL_TEMPLATE_LIMITS.maxTopologyChars) } : {}),
+    }
+    : l))
   const rawExemplars = Array.isArray(rawSpec.exemplars) ? rawSpec.exemplars : []
   const cleanExemplars = rawExemplars.map(ex => {
     if (!ex || typeof ex !== 'object') return ex
-    const matchedLayout = layouts.find(l => l && l.role === ex.role && (!ex.pattern || l.pattern === ex.pattern))
+    const rawMatch = rawLayouts.findIndex(l => l && l.role === ex.role && (!ex.pattern || l.pattern === ex.pattern))
+    const matchedLayout = rawMatch >= 0 ? layouts[rawMatch] : null
     return rebuildSafeExemplar({
       nodeTable: ex.nodeTable || null,
       rawHtml: ex.nodeTable ? '' : (ex.skeletonHtml || ''),
       pageCss: ex.pageCss || '',
       role: ex.role || 'interior',
       kind: ex.kind || '',
-      pattern: ex.pattern || '',
-      topology: ex.topology || '',
+      pattern: ex.pattern ? (matchedLayout?.pattern || filterStructSignature(ex.pattern, XHS_PERSONAL_TEMPLATE_LIMITS.maxPatternChars)) : '',
+      topology: filterStructSignature(ex.topology || '', XHS_PERSONAL_TEMPLATE_LIMITS.maxTopologyChars),
       requiresImage: typeof ex.requiresImage === 'boolean' ? ex.requiresImage : undefined,
       capacity: ex.capacity,
       regions: matchedLayout?.regions || [],
@@ -293,8 +304,11 @@ function sanitizeIncomingSpec(rawSpec) {
     })
     : ''
 
+  // 语义字段（母题、节奏、设计语言、标签、避免事项）只能由后台提炼回写，收藏入口一律丢弃
+  const { motifs: _m, rhythm: _r, designLanguage: _d, tags: _t, avoid: _a, ...structuralSpec } = rawSpec
   return normalizePersonalTemplateSpec({
-    ...rawSpec,
+    ...structuralSpec,
+    layouts,
     ...(cleanSharedCss ? { sharedCss: cleanSharedCss } : { sharedCss: '' }),
     ...(cleanExemplars.length ? { exemplars: cleanExemplars } : {}),
   })
@@ -537,14 +551,12 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
       spec: cleanSpec,
     })
 
-    // Build / revalidate safe SVG previews ONLY for roles present in record.spec.layouts
-    const submittedPreviews = input?.previews && typeof input.previews === 'object' ? input.previews : {}
+    // 样张一律由服务端按已净化 spec 重建，不采信客户端提交的 SVG（可夹带大模块二维码或文字轮廓）
     const safePreviews = {}
     for (const role of PREVIEW_ROLES) {
       const layout = record.spec.layouts.find(l => l.role === role)
       if (!layout) continue
-      const { svg } = resolveOrRebuildPreviewSvg(submittedPreviews[role], layout, record.spec)
-      safePreviews[role] = svg
+      safePreviews[role] = renderSafeSvg(layout, record.spec)
     }
 
     const dir = templatesRoot(root)

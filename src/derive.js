@@ -1610,8 +1610,9 @@ export async function generateDerivative(ctx, store, {
     const normalizedCards = activeStyleKit?.id === 'alpine'
       ? normalized.cards.map(c => (c?.kind === 'cover' ? { ...c, imageUrl: '' } : c))
       : normalized.cards
+    const { templateOverrides: _modelOverrides, ...normalizedWithoutOverrides } = normalized
     const withPrompt = {
-      ...normalized,
+      ...normalizedWithoutOverrides,
       ...(isPersonalMode && templateSnapshot?.spec?.deckStyle ? { deckStyle: templateSnapshot.spec.deckStyle } : {}),
       ...(mergedStyleTweaks ? { tweaks: mergedStyleTweaks } : {}),
       ...(mergedCustomCss ? { customCss: mergedCustomCss } : {}),
@@ -1822,6 +1823,8 @@ export async function generateDerivative(ctx, store, {
     }
     if (platform === 'xhs') {
       const styleMeta = resolveXhsRunStyleMeta({
+        mode: payload.mode ?? mode,
+        templateSnapshot: payload.templateSnapshot ?? templateSnapshot,
         designPrompt: payload.designPrompt || prepared.designPrompt,
         artDirection: payload.artDirection || null,
       })
