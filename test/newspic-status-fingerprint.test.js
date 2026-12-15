@@ -60,3 +60,22 @@ test('页指纹计入模板、品牌与风格', async () => {
   assert.notEqual(fp(base), fp({ ...base, templateSnapshot: { id: 't1', revision: 2 } }))
   assert.notEqual(fp(base), fp({ ...base, brandSnapshot: { id: 'b1', primaryColor: '#123456', elements: [] } }))
 })
+
+test('渲染途中改了大纲：改动页的旧结果不写回，标为失败待补绘；未改的页照常写回', async () => {
+  const { root, newspicStore, workId } = await planned('direct')
+  const slowRender = async args => {
+    if (args.page.id === 'p2') {
+      await newspicStore.save(workId, {
+        allowUnchecked: true,
+        mutate(d) { d.outline.pages[1].heading = '用户刚改的标题' },
+      })
+    }
+    return renderPage(args)
+  }
+  const out = await startRenderJob({ root, newspicStore, workId, renderPage: slowRender, concurrency: 1 })
+  assert.equal(out.status, 'partial')
+  assert.deepEqual(out.failedPageIds, ['p2'])
+  const detail = await newspicStore.get(workId, { includeRuns: true })
+  assert.deepEqual(detail.runs[0].payload.cards.map(c => c.id), ['p1'])
+  assert.match(detail.jobs.active.pages.p2.error, /大纲/)
+})

@@ -95,6 +95,8 @@ async function executeRenderPages({
       ? existingRun.outlineSnapshot
       : initialWork.outline
     if (!outline?.pages?.length) throw bad('请先完成大纲策划后再开始设计', 400)
+    // 依据作品当前大纲渲染时，写回前要确认这一页在大纲里没被改过（按版本快照重绘则以快照为准，无需比对）
+    const outlineFromWork = outline === initialWork.outline
     const unknownPageIds = (targetPageIds ?? []).filter(id => !outline.pages.some(p => p.id === id))
     if (unknownPageIds.length) throw bad(`要重绘的页不在该版本大纲中：${unknownPageIds.join('、')}`, 400)
     const existingCardsById = new Map(
@@ -204,19 +206,33 @@ async function executeRenderPages({
           return baseRun
         }
 
+        let outlineChanged = false
         await newspicStore.saveRunAndMutateWork(workId, {
           allowUnchecked: true,
           runId: resolvedRunId,
           run: mergeIntoRun,
           setActive: true,
-          mutateJob(job) {
+          mutateJob(job, _run, currentWork) {
             if (!isCurrentJob(job, page.id, hash)) return false
+            if (outlineFromWork && computePageFingerprints(currentWork?.outline)[page.id] !== hash) {
+              outlineChanged = true
+              return false
+            }
             job.pages[page.id] = { state: 'ready', hash, error: null }
             job.completedPages = countReady(job.pages)
             return true
           },
           now: now(),
         })
+        if (outlineChanged) {
+          failedPageIds.push(page.id)
+          await newspicStore.updateJob(workId, job => {
+            if (!isCurrentJob(job, page.id, hash)) return null
+            job.pages[page.id] = { state: 'failed', hash, error: '生成期间这一页的大纲已改动，旧结果未写回，请补绘' }
+            job.completedPages = countReady(job.pages)
+            return job
+          })
+        }
       })
     })
 

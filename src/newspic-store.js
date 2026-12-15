@@ -489,7 +489,7 @@ export class NewspicStore {
       let nextJob = null
       if (isJobWrite) {
         nextJob = await this.readJob(workId)
-        if (!nextJob || (await mutateJob(nextJob, nextRun)) === false) return { work: current, run: null, skipped: true }
+        if (!nextJob || (await mutateJob(nextJob, nextRun, current)) === false) return { work: current, run: null, skipped: true }
       }
       await mkdir(runsDir, { recursive: true })
       await writeJsonAtomic(runPath, nextRun)
