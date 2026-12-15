@@ -1,4 +1,6 @@
 import { contentFingerprint } from '../src/content-fingerprint.js'
+import { renderTemplatePreviews } from '../src/xhs-template-preview.js'
+import { normalizePersonalTemplateSpec } from '../src/xhs-template-shared.js'
 import {
   freezeRun,
   recordVersion,
@@ -9,7 +11,7 @@ import { DEFAULT_XHS_TWEAKS, resolveXhsThemeVars } from './xhs-card-html.js'
 import { measureOffscreenXhsCard } from './xhs-card-render.js'
 import { deriveTemplateDeckStyle } from './xhs-deck-style.js'
 import { readXhsProofPage } from './xhs-free-layout.js'
-import { extractDomNodeTable } from './xhs-template-exemplars.js'
+import { buildRedactedDeckCssAndExemplars, extractDomNodeTable } from './xhs-template-exemplars.js'
 import { extractPageLayoutRegions, selectTemplateLayouts } from './xhs-template-layouts.js'
 
 export { freezeRun, resolveXhsRunForCapture }
@@ -197,6 +199,76 @@ export async function measureFrozenXhsDeck(frozen, {
 export function evaluateCapturedDeckStyle(frozen, measuredPages = []) {
   const cards = Array.isArray(frozen?.payload?.cards) ? frozen.payload.cards : []
   return deriveTemplateDeckStyle(cards, measuredPages, frozen?.referenceIndex ?? null)
+}
+
+export function buildCapturedTemplatePreviews(frozen, measured) {
+  const payload = frozen?.payload || {}
+  const cards = Array.isArray(payload.cards) ? payload.cards : []
+  const pages = Array.isArray(measured?.pages) ? measured.pages : []
+  const extractedByIndex = Array.isArray(measured?.extractedByIndex) ? measured.extractedByIndex : []
+  const nodeTablesByIndex = Array.isArray(measured?.nodeTablesByIndex) ? measured.nodeTablesByIndex : []
+  const layoutSelection = measured?.layoutSelection || selectTemplateLayouts({
+    cards,
+    pages,
+    extractedByIndex,
+    reference: frozen?.referenceIndex ?? null,
+  })
+  const { styleResult, layouts, exemplarSources, folio } = layoutSelection
+
+  const exemplarItems = exemplarSources.map(src => {
+    const card = cards[src.index] || {}
+    return {
+      role: src.role,
+      kind: src.kind,
+      pattern: src.pattern,
+      topology: src.topology,
+      requiresImage: src.requiresImage,
+      capacity: src.capacity,
+      regions: extractedByIndex[src.index]?.regions || [],
+      nodeTable: nodeTablesByIndex[src.index] || null,
+      rawHtml: nodeTablesByIndex[src.index] ? '' : (card.html || ''),
+      pageCss: card.pageCss || '',
+    }
+  })
+
+  const { sharedCss, exemplars } = buildRedactedDeckCssAndExemplars({
+    sharedCss: payload.customCss || '',
+    items: exemplarItems,
+  })
+
+  const palette = { ...(styleResult.palette || {}) }
+  if (payload.tweaks?.surface && !palette.paper) palette.paper = payload.tweaks.surface
+  if (payload.tweaks?.ink && !palette.ink) palette.ink = payload.tweaks.ink
+  if (payload.tweaks?.accent && !palette.primary) palette.primary = payload.tweaks.accent
+  if (payload.tweaks?.accent2 && !palette.accent) palette.accent = payload.tweaks.accent2
+
+  const grid = { ...(styleResult.grid || {}) }
+  if (folio && folio !== 'none' && !grid.folio) grid.folio = folio
+
+  const spec = normalizePersonalTemplateSpec({
+    deckStyle: payload.deckStyle || 'tech',
+    ...(payload.tweaks ? { tweaks: payload.tweaks } : {}),
+    ...(Object.keys(palette).length ? { palette } : {}),
+    ...(styleResult.type && Object.keys(styleResult.type).length ? { type: styleResult.type } : {}),
+    ...(Object.keys(grid).length ? { grid } : {}),
+    ...(sharedCss ? { sharedCss } : {}),
+    layouts,
+    ...(exemplars.length ? { exemplars } : {}),
+  })
+
+  const previews = renderTemplatePreviews(spec)
+  return {
+    spec,
+    previews,
+    styleResult,
+    layoutSelection,
+    extraction: {
+      status: 'basic',
+      eligiblePages: Math.max(1, styleResult.eligiblePages || 0),
+      totalPages: Math.max(1, styleResult.totalPages || cards.length),
+      ...(Number.isInteger(styleResult.referencePage) ? { referencePage: styleResult.referencePage } : {}),
+    },
+  }
 }
 
 export function beginCaptureOperation(capturesMap = {}, frozen = {}) {

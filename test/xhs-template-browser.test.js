@@ -266,3 +266,119 @@ test('屏外隔离 ShadowRoot 测量与主画布缩放挂载产生完全一致�
   assert.equal(result.threwCleanly, true)
   assert.equal(result.remainingHosts, 0)
 })
+
+test('Task 8: 脱敏 SVG 样张在真实浏览器以独立 <img> 加载，比例为 3:4、主插画可见且零原始资源请求', async () => {
+  const forbiddenHits = []
+  const onePixelPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAD+Bd/7AAAAFElEQVR4nGP8z8Dwn4EIwDiqEFAAANf4AwV3k9tEAAAAAElFTkSuQmCC',
+    'base64',
+  )
+  const result = await runInHeadlessChrome(`
+    import { freezeXhsTemplateCapture, measureFrozenXhsDeck, buildCapturedTemplatePreviews } from './client/xhs-template-capture.js'
+
+    const report = payload => fetch('/result', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+
+    ;(async () => {
+      try {
+        const card = {
+          kind: 'steps',
+          badge: 'ONLY_719 栏目',
+          heading: 'ONLY_719 标题',
+          lines: ['ONLY_719 第一条', 'ONLY_719 第二条'],
+          html: \`
+            <header class="cd-header" style="display:flex;justify-content:space-between">
+              <span>ONLY_719 栏目</span><span>02 / 05</span>
+            </header>
+            <main class="cd-main" style="display:flex;flex-direction:column;gap:24px;flex:1">
+              <h1 style="font-size:60px;color:var(--xhs-ink)">ONLY_719 标题</h1>
+              <p style="font-size:28px;color:var(--xhs-ink)">ONLY_719 第一条：验证预览不携带任何原稿文案。</p>
+              <p style="font-size:28px;color:var(--xhs-ink)">ONLY_719 第二条：保留构图层次与装饰路径。</p>
+              <img src="\${location.origin}/source-origin-photo.png" alt="ONLY_719 原图" style="width:640px;height:220px" />
+              <svg viewBox="0 0 944 240" style="width:944px;height:240px">
+                <path d="M0 190 Q240 95 480 155 T944 125 L944 240 L0 240 Z" fill="var(--xhs-accent)" fill-opacity="0.28" />
+                <circle cx="810" cy="54" r="22" fill="var(--xhs-accent-2)" />
+              </svg>
+            </main>
+          \`,
+        }
+        const deckOpts = {
+          mode: 'auto',
+          deckStyle: 'editorial',
+          tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif' },
+        }
+        const frozen = freezeXhsTemplateCapture({
+          articleId: 'a1',
+          runId: 'r6',
+          xhsRuns: [{ id: 'r6', payload: { ...deckOpts, cards: [card] } }],
+        })
+        const measured = await measureFrozenXhsDeck(frozen)
+        const { spec, previews } = buildCapturedTemplatePreviews(frozen, measured)
+        const svg = previews.interior || ''
+
+        // 用独立 blob URL 加载进 <img> 并绘制到 270×360 canvas，检查比例与主插画/强调色像素可见
+        const blob = new Blob([svg], { type: 'image/svg+xml' })
+        const url = URL.createObjectURL(blob)
+        const img = new Image()
+        await new Promise((resolve, reject) => {
+          img.onload = resolve
+          img.onerror = () => reject(new Error('svg_preview_load_failed:' + JSON.stringify({
+            keys: Object.keys(previews),
+            excluded: measured.layoutSelection?.styleResult?.excludedPages,
+            svgLen: svg.length,
+            svgHead: svg.slice(0, 200),
+          })))
+          img.src = url
+        })
+        const canvas = document.createElement('canvas')
+        canvas.width = 270
+        canvas.height = 360
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, 270, 360)
+        const data = ctx.getImageData(0, 0, 270, 360).data
+        let nonPaperPixels = 0
+        let accentPixels = 0
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2]
+          if (Math.abs(r - 246) + Math.abs(g - 250) + Math.abs(b - 248) > 18) nonPaperPixels += 1
+          // 检测青绿或朱红主插画像素
+          if ((g > r + 15 && g > b + 5) || (r > g + 45 && r > b + 45)) accentPixels += 1
+        }
+        URL.revokeObjectURL(url)
+        await report({
+          previewRoles: Object.keys(previews),
+          svg,
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          nonPaperPixels,
+          accentPixels,
+          layoutCount: spec.layouts.length,
+        })
+      } catch (err) {
+        await report({ error: String(err && err.stack || err) })
+      }
+    })()
+  `, {
+    routes: {
+      '/source-origin-photo.png': (_req, res) => {
+        forbiddenHits.push('source-origin-photo')
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' })
+        res.end(onePixelPng)
+      },
+    },
+  })
+
+  assert.equal(result.error, undefined, result.error)
+  assert.deepEqual(result.previewRoles, ['interior'])
+  assert.match(result.svg, /viewBox="0 0 1080 1440"/)
+  assert.doesNotMatch(result.svg, /ONLY_719|source-origin-photo|<image|<foreignObject|<text\b|href=/i)
+  assert.equal(result.naturalWidth, 1080)
+  assert.equal(result.naturalHeight, 1440)
+  assert.ok(result.nonPaperPixels > 500, '样张应绘制可见版式元素')
+  assert.ok(result.accentPixels > 50, '样张应绘制可见主插画/强调色像素')
+  // 注意：采集阶段测量原页时浏览器会加载 1 次原图，样张加载进 <img> 时不应产生第二次请求
+  assert.equal(forbiddenHits.length, 1, '预览 SVG 加载过程不应请求来源图片资源')
+})

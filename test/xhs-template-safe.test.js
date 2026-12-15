@@ -9,6 +9,11 @@ import {
   rebuildSafeExemplar,
   sanitizeTemplateCss,
 } from '../src/xhs-template-safe.js'
+import {
+  renderSafeSvg,
+  renderTemplatePreviews,
+  validateSafePreviewSvg,
+} from '../src/xhs-template-preview.js'
 
 test('src/xhs-template-safe.js 遵守零 node:*、零 devDependencies 与零 client/ 反向引用约束', async () => {
   const src = await readFile(new URL('../src/xhs-template-safe.js', import.meta.url), 'utf8')
@@ -458,4 +463,117 @@ test('高危脱敏回归：SVG 逐属性语法、CSS 值语法与转义分号拦
     /\.xhs-artboard \.xt-c1:where\(\.xt-c2, \.xt-c3\) \{ margin:\s*8px; \}/,
   )
   assert.equal(sanitizeTemplateCss('.foo:where(.bar, ONLY_719_BAD) { margin:8px }'), '')
+})
+
+test('Task 8: 零依赖 SVG 样张严格使用受控原语、显式展开主题色、缺角色不伪造、支持空白退色板与宿主二级校验', async () => {
+  const previewSrc = await readFile(new URL('../src/xhs-template-preview.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(previewSrc, /from\s+['"]node:/)
+  assert.doesNotMatch(previewSrc, /from\s+['"]\.\.\/client\//)
+
+  const exemplarPack = rebuildSafeExemplar({
+    role: 'interior',
+    kind: 'steps',
+    pattern: 'steps-river',
+    topology: 'header+main+svg+footer',
+    rawHtml: `
+      <header class="cd-header"><span>ONLY_719 栏目</span><span>02 / 08</span></header>
+      <main class="cd-main">
+        <h1>ONLY_719 标题</h1>
+        <p>ONLY_719 正文</p>
+        <img src="https://private.invalid/ONLY_719.png" alt="ONLY_719" />
+        <svg viewBox="0 0 944 240">
+          <defs>
+            <linearGradient id="ONLY_719-g" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--xhs-accent)" stop-opacity="0.35" />
+              <stop offset="100%" stop-color="var(--xhs-bg)" stop-opacity="0.05" />
+            </linearGradient>
+          </defs>
+          <path d="M0 190 Q240 100 480 160 T944 130 L944 240 L0 240 Z" fill="url(#ONLY_719-g)" />
+          <circle cx="810" cy="54" r="22" fill="var(--xhs-accent-2)" />
+        </svg>
+      </main>
+    `,
+  })
+
+  const spec = normalizePersonalTemplateSpec({
+    deckStyle: 'editorial',
+    tweaks: {
+      preset: 'emerald',
+      surface: '#F6FAF8',
+      cardBg: '#FFFFFF',
+      ink: '#10231F',
+      accent: '#127C64',
+      accent2: '#C84B36',
+      radius: 6,
+      font: 'serif',
+    },
+    palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+    type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+    grid: { left: 68, width: 944, header: true, folio: 'top-right' },
+    layouts: [
+      {
+        role: 'interior',
+        pattern: 'steps-river',
+        topology: 'header+main+svg+footer',
+        regions: [
+          { slot: 'header', box: [0.06, 0.04, 0.88, 0.05] },
+          { slot: 'title', box: [0.06, 0.12, 0.88, 0.14] },
+          { slot: 'body', box: [0.06, 0.29, 0.88, 0.24] },
+          { slot: 'image', box: [0.06, 0.55, 0.88, 0.18] },
+          { slot: 'art', box: [0.06, 0.75, 0.88, 0.18] },
+        ],
+      },
+      {
+        role: 'end',
+        pattern: 'question-landscape-note',
+        regions: [
+          { slot: 'title', box: [0.06, 0.12, 0.88, 0.22] },
+          { slot: 'art', box: [0.06, 0.41, 0.88, 0.29] },
+          { slot: 'action', optional: true, box: [0.06, 0.75, 0.88, 0.13] },
+        ],
+      },
+    ],
+    exemplars: [exemplarPack],
+  })
+
+  // 缺 cover 角色时不伪造 cover 样张
+  const previews = renderTemplatePreviews(spec)
+  assert.deepEqual(Object.keys(previews), ['interior', 'end'])
+
+  const svg = previews.interior
+  assert.match(svg, /viewBox="0 0 1080 1440"/)
+  assert.doesNotMatch(svg, /ONLY_719|private\.invalid|<image|<foreignObject|<text\b|<tspan\b|<script\b|<style\b|<a\b|href=|var\(--/i)
+  // 主题色与双强调色已显式展开，且主插画路径保留
+  assert.match(svg, /#F6FAF8/i)
+  assert.match(svg, /#127C64/i)
+  assert.match(svg, /#C84B36/i)
+  assert.match(svg, /<path\b/)
+  assert.match(svg, /<circle\b/)
+
+  // 相同 spec 重建字节级一致，且通过宿主二级校验
+  assert.equal(renderSafeSvg(spec.layouts[0], spec), svg)
+  const verified = validateSafePreviewSvg(svg)
+  assert.equal(verified.ok, true)
+  assert.match(verified.svg, /viewBox="0 0 1080 1440"/)
+
+  // 空白/无区域退化为安全色板样张
+  const blankFallback = renderSafeSvg({ role: 'cover', regions: [] }, spec)
+  assert.match(blankFallback, /viewBox="0 0 1080 1440"/)
+  assert.match(blankFallback, /#F6FAF8/i)
+  assert.match(blankFallback, /#127C64/i)
+  assert.equal(validateSafePreviewSvg(blankFallback).ok, true)
+
+  // 宿主二级校验拒绝脚本、外链、跳转、text、未知属性与密集二维码方块
+  const badSvgs = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440"><script>alert(1)</script><rect width="1080" height="1440" fill="#fff"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440"><a href="https://evil.invalid"><rect width="100" height="100" fill="#000"/></a></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440"><image href="https://evil.invalid/a.png" width="100" height="100"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440"><text x="10" y="20">ONLY_719</text></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440"><rect width="100" height="100" fill="#000" onclick="alert(1)"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440"><rect width="100" height="100" fill="#000" data-leak="ONLY_719"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500"><rect width="500" height="500" fill="#fff"/></svg>',
+  ]
+  for (const bad of badSvgs) {
+    assert.equal(validateSafePreviewSvg(bad).ok, false, `should reject: ${bad}`)
+  }
 })
