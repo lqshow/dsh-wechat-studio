@@ -6,6 +6,7 @@
   <p><strong>从一条零散灵感或一份 Markdown 出发，把写作、质检、暗房生图、排版直推、小红书一稿多发与复盘留在同一张桌面。</strong></p>
   <br>
   <p>
+    <a href="https://chromewebstore.google.com/detail/bpfbalpkkhjembmoonpncflkkbcgcgch"><img alt="Chrome Web Store" src="https://img.shields.io/badge/Chrome%20Web%20Store-已收录-1F6F54?style=flat-square&labelColor=171716"></a>
     <a href="#方式一deepseek-harness-插件"><img alt="DeepSeek Harness 0.2.x" src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.x-2D2C2A?style=flat-square&labelColor=171716"></a>
     <a href="#方式二antigravity-原生-mcp-app"><img alt="Antigravity MCP App" src="https://img.shields.io/badge/Antigravity-MCP%20App-2D2C2A?style=flat-square&labelColor=171716"></a>
     <a href="#方式三独立-cli-与外部-agent"><img alt="CLI wechat-studio" src="https://img.shields.io/badge/CLI-wechat--studio-2D2C2A?style=flat-square&labelColor=171716"></a>
@@ -18,6 +19,8 @@
     <a href="#六大工坊">六大工坊</a> &nbsp;·&nbsp;
     <a href="#外部-agent-与-cli">外部 Agent 与 CLI</a> &nbsp;·&nbsp;
     <a href="#配置与架构">配置与架构</a> &nbsp;·&nbsp;
+    <a href="docs/review-growth-guide.md">复盘成长指南</a> &nbsp;·&nbsp;
+    <a href="docs/cloud-sync-guide.md">云端同步指南</a> &nbsp;·&nbsp;
     <a href="#作者与交流">作者与交流</a> &nbsp;·&nbsp;
     <a href="SPONSOR.md">赞赏支持</a>
   </p>
@@ -28,7 +31,7 @@
 <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/hero.webp" alt="公众号成稿台：从备稿灵感、按段改稿、暗房生图到公众号排版、一稿多发与数据复盘" width="100%">
 
 <p align="center">
-  <sub>本地优先 · 零运行时依赖 · 数据存于 <code>~/.dsh/wechat-studio/</code>，在 DSH、Antigravity 与 CLI 间实时互通。</sub>
+  <sub>本地优先 · 零运行时依赖 · 桌面端（DSH / Antigravity / CLI）共享 <code>~/.dsh/wechat-studio/</code>，Chrome 扩展支持 R2 / Google Drive 云端同步互通。</sub>
 </p>
 
 <br>
@@ -37,10 +40,11 @@
 
 ## 快速开始
 
-一套本地数据目录 `~/.dsh/wechat-studio/`（内置跨进程文件锁），**三种运行入口**按需选择、随时无缝切换：
+本地优先架构，提供**多端运行入口**按需选择——桌面端（DSH / Antigravity / CLI）共用本机目录 `~/.dsh/wechat-studio/`（内置跨进程文件锁），Chrome 扩展可一键安装并通过 R2 / Google Drive 云端增量同步：
 
-| 入口方式 | 适合场景 | 文本模型方案 | 安装命令 |
+| 入口方式 | 适合场景 | 文本模型方案 | 安装方式 |
 | --- | --- | --- | --- |
+| **Chrome 扩展（已上架商店）** | 所有内容创作者，无需安装 Node.js 或终端 | 直连自有 API Key；离线排版、体检、导出免 Key | [Chrome 应用商店一键安装](https://chromewebstore.google.com/detail/bpfbalpkkhjembmoonpncflkkbcgcgch)（[详情](#方式四chrome-扩展已上架应用商店)） |
 | **DeepSeek Harness 插件** | DSH 桌面版 / 网页版用户 | 复用 DSH 宿主模型（支持按场景分槽位） | `dsh plugin --profile desktop add dsh-wechat-studio` |
 | **Antigravity 原生 MCP App** | Antigravity 侧边栏 / 全屏画布 | **免额外文本 Key**，直用订阅模型；亦可直连自有 API | `agy plugin install https://github.com/lqshow/dsh-wechat-studio` |
 | **独立 CLI（`wechat-studio`）** | Claude Code / Cursor / Codex / 自动化脚本 | 零依赖直跑排版、体检、推草稿与小红书导出 | `npm install -g dsh-wechat-studio` |
@@ -110,6 +114,15 @@ npx dsh-wechat-studio --help
 npm install -g dsh-wechat-studio
 ```
 
+### 方式四：Chrome 扩展（已上架应用商店）
+
+无需安装 Node.js 或任何命令行工具，适合所有内容创作者在浏览器中开箱即用（支持 Chrome 120+ 及 Edge / Arc 等 Chromium 内核浏览器）：
+
+- **一键安装（推荐）**：前往 [**Chrome 应用商店 · 公众号成稿台**](https://chromewebstore.google.com/detail/bpfbalpkkhjembmoonpncflkkbcgcgch) 点击「添加至 Chrome」，后续自动接收版本更新。
+- **使用方式**：点击工具栏图标打开全屏工作台；右键图标可在侧边栏呼出，浏览网页时随手记灵感。
+- **数据与多端同步**：稿件、图库与自填密钥均保存在当前浏览器本地，支持整包导出备份，也可通过 [Cloudflare R2 或 Google Drive](docs/cloud-sync-guide.md) 与 DSH / Antigravity 实时增量同步。
+- **无法访问商店时**：前往 [GitHub Releases](https://github.com/lqshow/dsh-wechat-studio/releases) 下载 `wechat-studio-chrome-*.zip` 解压到固定目录，在 `chrome://extensions` 开启「开发者模式」后点击「加载已解压的扩展程序」即可。
+
 <details>
 <summary><strong>源码构建、独立本地预览与卸载</strong></summary>
 
@@ -120,6 +133,7 @@ cd dsh-wechat-studio
 npm ci
 npm run build
 npm run build:antigravity
+npm run build:chrome
 
 # 从本地目录安装（按宿主二选一）
 dsh plugin --profile desktop add "$PWD"
@@ -280,7 +294,7 @@ agy plugin uninstall wechat-studio
 </td>
 <td width="33.3%" valign="top">
   <strong>出版级装裱组件</strong>
-  <p>内置<strong>索引标签卡配图框</strong>（<code>![短标 | 解读]</code> 自适应居中）、<strong>6 套视频装裱卡</strong>（原色钛金属 / 典藏白页 / 悬浮视窗 + 导演监视器 / 田野磁带机 / 放映暗盒 3 套 SMIL 动态硬件装裱）、横滑图集、长图卡、长提示词卡与 <strong>5 套文末收尾印记</strong>（落日余晖 / 刊尾星印 / 余音终止 / 卷终朱印 / 瑞士终符）。</p>
+  <p>内置<strong>索引标签卡配图框</strong>（<code>![短标 | 解读]</code> 自适应居中）、<strong>10 套视频装裱卡</strong>（原色钛金属 / 典藏白页 / 悬浮视窗 / 松影剧场 + 月相银幕 / 水墨长卷 / 工程蓝图 + 导演监视器 / 田野磁带机 / 放映暗盒 3 套 SMIL 动态硬件装裱）、横滑图集、长图卡、长提示词卡与 <strong>5 套文末收尾印记</strong>（落日余晖 / 刊尾星印 / 余音终止 / 卷终朱印 / 瑞士终符）。</p>
 </td>
 <td width="33.3%" valign="top">
   <strong>一键复制 &amp; 直推草稿箱</strong>
@@ -341,8 +355,9 @@ flowchart LR
 </td>
 <td width="50%" valign="top">
   <h4>数据复盘 &amp; 个人写作风格</h4>
+  <p>在「本期文章」展开任意文章，选择仅看数据、关联稿件或粘贴正文，也可以尝试读取公众号公开链接。点击生成后，写作模型会收到发表标题、统计指标、你选定的正文以及该篇已确认采用的写作尝试。单次点击收藏好句与点评，按稿件题材（<code>reviewTopic</code>）带入下一篇初稿、拟标题或改稿对话，并由你手动确认实际采用；发表后分层对照「首七天同口径」与「单篇明细快照（显式标出导出日龄）」并冻结判断快照。在「我的写法」中可纯本地手选跨篇批注与反例（可选开启 AI 分组提议：默认关闭，先看发送预览且每次最多 20 条，只发 <code>id / part / 短引文 / 摘要</code>，不含全稿、私有备注或其他收藏，模型仅返回 ID 分组），将验证过的习惯沉淀为按题材触发、可随时停用的个人写作准则；写进 <code>skills/writer.md</code> 或 <code>skills/headline.md</code> 与整体规律共用同一差异预览、哈希冲突检测、备份与单段撤回通道。单篇报告缓存留在本机，收藏、尝试、判断与已保留摘录随 <code>insights.json</code> 同步。</p>
   <img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/insights.webp" alt="数据复盘：编辑部摘要、核心指标、每日阅读趋势、流量来源占比与单篇明细补齐" width="100%">
-  <p>导入公众号后台 XLS（数据趋势 / 用户增长 / 单篇明细），按题材与标题套路对比前 7 天表现，把「下一篇试什么」回流到稿面；支持投喂 <strong>1–5 篇过往文章</strong>提炼个人写作口吻，并固化为本地 Skill。</p>
+  <p>导入公众号后台 XLS（数据趋势 / 用户增长 / 单篇明细），按题材与标题套路对比前 7 天表现，把「下一篇试什么」回流到稿面；支持投喂 <strong>1–5 篇过往文章</strong>提炼个人写作口吻，并固化为本地 Skill。完整的四阶段闭环、双口径规则与技能写入安全边界见 <a href="docs/review-growth-guide.md"><strong>复盘与个人写作体系指南</strong></a>。</p>
 </td>
 </tr>
 </table>
@@ -404,6 +419,8 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 
 ## 配置与架构
 
+> **多设备云端同步与备份**：支持通过 **Cloudflare R2 私有桶** 或 **Google Drive（`drive.file`）** 在 Chrome 扩展、DSH 与 Antigravity 之间进行文件级增量同步、历史整包快照备份与可选端到端加密密钥同步。完整配置步骤、费用说明与常见问题排查见 [**云端同步与备份配置指南**](docs/cloud-sync-guide.md)。
+
 <details>
 <summary><strong>按需配置模型、朱雀质检、7 大生图引擎与图床</strong></summary>
 
@@ -417,7 +434,8 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 | **火山方舟 / 阿里云百炼 / MiniMax / Google Gemini / OpenAI** | 封面、正文插图与图库生图 / 局部重绘 | 「设置 → 生图模型」按需切换提供方并填写 API Key |
 | **ChatGPT 订阅通道** | 通过本机 OAuth 登录直接调用订阅额度生图 | 「设置 → 生图模型 → ChatGPT 订阅」（凭证仅存于本机） |
 | **自定义生图接口（OpenAI 兼容）** | 接入任意兼容 `/images/generations` 的网关、中转站或本地服务 | 「设置 → 生图模型 → 自定义（OpenAI 兼容）」，支持分设封面/插图尺寸、附加 JSON 参数、拉取模型列表、按需开启 `/images/edits` 图生图，亦支持 `OPENAI_COMPAT_API_KEY` 与 `OPENAI_COMPAT_BASE_URL` |
-| **Cloudinary 图床** | 转存飞书图片、上传本地图片、图库「用到文章」回写正文 | 「设置 → 图片图床」填写 Cloud Name、API Key、API Secret |
+| **Cloudinary / Cloudflare R2 图床** | 转存飞书图片、上传本地图片、图库「用到文章」回写正文 | 「设置 → 图片图床」配置 Cloudinary 或公网 R2 图床 |
+| **云端同步与快照（R2 私有桶 / Google Drive）** | 三端文件级增量同步、整包快照备份与可选端到端加密密钥同步 | 「设置 → 工作区备份与恢复」，详见 [云端同步与备份配置指南](docs/cloud-sync-guide.md) |
 
 **封面人物与服装**：开源版默认不带人物参考照。如需本人出镜，可在「设置 → 人物形象」上传正脸半身照（需先配置 Cloudinary）或填写公网 HTTPS 图片地址，服装支持沿用参考图、简约纯色上衣或自定义描述。
 
@@ -451,6 +469,7 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 npm ci
 npm run build             # 构建 DSH 客户端 dist/client.js
 npm run build:antigravity # 构建 Antigravity MCP App 单文件产物 antigravity/studio-app.html
+npm run build:chrome      # 构建 Chrome 扩展 dist-chrome/（加 -- --zip 打包上传包）
 npm run watch             # 监听客户端变更并自动重建
 npm run dev               # 启动独立本地预览（http://127.0.0.1:4173）
 npm test                  # 运行自动化测试
@@ -462,6 +481,7 @@ npm pack                  # 构建并打包可安装的 tgz
 | --- | --- |
 | `client/` · `dist/` | React 工作台界面、Editorial/Classic 双皮肤与 DSH 构建产物 |
 | `antigravity/` | Antigravity MCP 服务、协作层与单文件面板产物 |
+| `chrome/` | Chrome 扩展（MV3）入口、IndexedDB VFS、侧边栏与云同步适配 |
 | `src/` | Host 接口、文章流水线、图库暗房、生图/模型适配、排期与 XLS 解析 |
 | `bin/` | 独立 CLI 入口 `wechat-studio` |
 | `vendor/layout/` | 纯 JS 微信公众号排版引擎（零运行时依赖） |

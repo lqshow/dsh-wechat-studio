@@ -5,7 +5,10 @@ export const IMAGE_RESULT_ORIGINS = Object.freeze({
   openai: ['https://*.blob.core.windows.net/*'],
 })
 
-export function buildChromeManifest({ version }) {
+export const GDRIVE_OAUTH_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+
+export function buildChromeManifest({ version, gdriveClientId = '' }) {
+  const cleanGDriveClientId = String(gdriveClientId ?? '').trim()
   return {
     manifest_version: 3,
     name: '公众号成稿台',
@@ -17,6 +20,15 @@ export function buildChromeManifest({ version }) {
     background: { service_worker: 'background.js', type: 'module' },
     side_panel: { default_path: 'sidepanel.html' },
     permissions: ['storage', 'unlimitedStorage', 'sidePanel', 'contextMenus'],
+    optional_permissions: ['identity'],
+    ...(cleanGDriveClientId
+      ? {
+          oauth2: {
+            client_id: cleanGDriveClientId,
+            scopes: [GDRIVE_OAUTH_SCOPE],
+          },
+        }
+      : {}),
     host_permissions: [
       'https://api.deepseek.com/*',
       'https://api.openai.com/*',
@@ -34,6 +46,8 @@ export function buildChromeManifest({ version }) {
       'https://r2.cloudnative101.net/*',
       'https://ai-gateway.edgeone.link/*',
       'https://api.weixin.qq.com/*',
+      'https://www.googleapis.com/*',
+      'https://oauth2.googleapis.com/*',
     ],
     optional_host_permissions: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
   }

@@ -173,7 +173,7 @@
             </details>
             <details class="faq-item">
               <summary>四个入口之间的数据互通吗？<svg class="faq-plus" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></summary>
-              <p class="faq-answer">DeepSeek Harness、Antigravity 与独立 CLI 共享同一个本机数据目录（<code>~/.dsh/wechat-studio/</code>），内置跨进程文件锁，随时切换无缝续写。Chrome 扩展受浏览器沙盒限制，数据独立保存在浏览器本地，但提供完整的压缩包导出与恢复，方便迁移。</p>
+              <p class="faq-answer">DeepSeek Harness、Antigravity 与独立 CLI 共享同一个本机数据目录（<code>~/.dsh/wechat-studio/</code>），内置跨进程文件锁，随时切换无缝续写。Chrome 扩展受浏览器沙盒限制，数据独立保存在浏览器本地，支持整包导出恢复，也可配置 Cloudflare R2 或 Google Drive 在三端间增量同步。</p>
             </details>
             <details class="faq-item">
               <summary>必须另外购买模型 API Key 吗？<svg class="faq-plus" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></summary>
@@ -337,22 +337,22 @@
     const platforms = {
       chrome: {
         title: '用 Chrome 写稿与排版',
-        summary: '下载扩展包，解压后就能安装。浏览网页时用侧边栏随手记，写长文时打开全屏工作台。',
+        summary: '已上架 Chrome 应用商店，一键安装即用。浏览网页时在侧边栏随手速记，写长文时打开全屏工作台。',
         facts: [
           ['适合人群', '所有内容创作者，无需安装 Node.js 或终端工具'],
           ['模型配置', '直连自有 API Key（DeepSeek / Gemini / OpenAI / OpenRouter 等）'],
-          ['本地存储', '稿件和图片保存在当前浏览器中，换设备前请先导出备份']
+          ['数据与同步', '默认保存在当前浏览器本地，支持整包导出及 R2 / Google Drive 云端同步']
         ],
-        label: 'Chrome 120+ · 仅从源码构建时需要以下命令',
+        label: 'Chrome 120+ · 推荐商店一键安装（仅从源码构建时需要以下命令）',
         cmd: 'npm ci && npm run build:chrome',
         steps: [
-          '下载 <strong>wechat-studio-chrome-*.zip</strong>，解压到固定目录。',
-          '浏览器地址栏打开 <strong>chrome://extensions</strong>，开启右上角「开发者模式」。',
-          '点击「加载已解压的扩展程序」选中包含 manifest.json 的解压目录，点击工具栏图标即可进入工作台。'
+          '打开 <strong>Chrome 应用商店</strong>，点击「添加至 Chrome」一键安装并自动接收后续更新。',
+          '点击浏览器右上角工具栏图标进入全屏工作台，或右键图标在侧边栏随手呼出。',
+          '无法访问商店时，也可前往 <a href="https://github.com/lqshow/dsh-wechat-studio/releases" target="_blank" rel="noopener noreferrer" style="color:var(--on-night);text-decoration:underline;text-underline-offset:3px">GitHub Releases</a> 下载 <strong>wechat-studio-chrome-*.zip</strong> 解压后在 <strong>chrome://extensions</strong> 手动加载。'
         ],
-        linkHref: 'https://github.com/lqshow/dsh-wechat-studio/releases',
-        linkText: '下载 Chrome 扩展包 ↗',
-        note: '开源免费 · MIT 协议'
+        linkHref: 'https://chromewebstore.google.com/detail/bpfbalpkkhjembmoonpncflkkbcgcgch',
+        linkText: '前往 Chrome 应用商店安装 ↗',
+        note: 'Chrome 应用商店已收录 · 开源免费'
       },
       dsh: {
         title: '在 DeepSeek Harness 里接着写',

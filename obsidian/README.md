@@ -71,7 +71,7 @@ Works immediately with **no API keys** for live preview and rich-text copy. Nati
 
 | Method | Best For | Steps |
 | --- | --- | --- |
-| **Community Plugins** *(after review)* | Most users | **Settings → Community plugins → Browse** → search **公众号成稿台** → Install & Enable |
+| **Community Plugins** *(after review)* | Most users | **Settings → Community plugins → Browse** → search **WeChat Studio** → Install & Enable |
 | **BRAT** *(auto-updates now)* | Early adopters | Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) → **Add Beta plugin** → enter `lqshow/wechat-studio-obsidian` |
 | **Manual Release** | Offline / pinned setup | Download `main.js`, `manifest.json`, `styles.css` from [Releases](https://github.com/lqshow/wechat-studio-obsidian/releases) into `<vault>/.obsidian/plugins/wechat-studio/` |
 
@@ -162,7 +162,7 @@ The plugin never modifies your Markdown body. Only these optional `wechat-*` fro
 
 ## Part of the WeChat Studio Ecosystem
 
-This plugin shares the exact layout & publishing engine with [dsh-wechat-studio](https://github.com/lqshow/dsh-wechat-studio), which also ships as a **DeepSeek Harness plugin**, **Antigravity MCP App**, **standalone CLI (`wechat-studio`)**, and **Chrome Extension**.
+This plugin shares the exact layout & publishing engine with [dsh-wechat-studio](https://github.com/lqshow/dsh-wechat-studio), which also ships as a **DeepSeek Harness plugin**, **Antigravity MCP App**, **standalone CLI (`wechat-studio`)**, and **[Chrome Extension](https://chromewebstore.google.com/detail/bpfbalpkkhjembmoonpncflkkbcgcgch)**.
 
 <p align="center">
   <sub>Released under the <a href="LICENSE">MIT License</a> · Crafted by <a href="https://github.com/lqshow">lqshow</a></sub>

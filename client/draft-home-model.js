@@ -6,7 +6,7 @@ export function readMinutes(chars) {
   return Math.max(1, Math.round((Number(chars) || 0) / 420))
 }
 
-/** 5 项发车体检（正文/标题/质检/封面/横幅）全部完成即视为就绪。 */
+/** 成稿四项（正文、标题、封面、排版）全部完成即视为就绪。 */
 export function isDraftReady(draft) {
   const r = draft?.readiness
   return Boolean(r && r.total > 0 && r.done >= r.total)
@@ -24,13 +24,12 @@ const pad = value => String(value).padStart(2, '0')
 const parseTime = value => (value ? Date.parse(value) : Number.NaN)
 const clock = date => `${pad(date.getHours())}:${pad(date.getMinutes())}`
 
-export const READINESS_GLYPHS = { body: '文', title: '题', quality: '检', cover: '封', banner: '幅' }
+export const READINESS_GLYPHS = { body: '文', title: '题', quality: '检', cover: '封', layout: '版', banner: '幅' }
 const HERO_STEPS = [
   ['body', '正文', '继续写正文 →', { type: 'paper', view: 'paper' }],
   ['title', '标题', '去定标题 →', { type: 'paper', view: 'paper', sideTab: 'article' }],
-  ['quality', '质检', '去做质检 →', { type: 'paper', view: 'paper', sideTab: 'quality' }],
   ['cover', '封面', '去生成封面 →', { type: 'paper', view: 'paper', sideTab: 'images' }],
-  ['banner', '横幅', '去配横幅 →', { type: 'paper', view: 'layout' }],
+  ['layout', '排版', '去预览排版 →', { type: 'paper', view: 'layout' }],
 ]
 
 function readinessStates(draft) {
@@ -68,8 +67,22 @@ export function resolveHeroPlan(draft) {
   const secondary = primary.target.view === 'layout'
     ? { label: '回稿面改稿', target: { type: 'paper', view: 'paper' } }
     : preview
-  const note = next ? `还差 ${totalCount - doneCount} 道工序就能排期` : '五道工序齐备，随时可发'
-  return { steps, doneCount, totalCount, primary, secondary, note }
+  const note = next ? `还差 ${totalCount - doneCount} 道工序就能排期` : '排版已预览，成稿就绪'
+  const qualityTitle = draft?.review ? '质检提醒' : draft?.checked ? '已质检' : '尚未质检'
+  const qualityDesc = draft?.review ? `${draft.review} 段待复核，点击查看`
+    : draft?.checked ? '暂无待复核段落，点击查看记录' : '点击打开质检面板（可选）'
+  const quality = {
+    id: 'quality', glyph: READINESS_GLYPHS.quality, label: '质检',
+    target: { type: 'paper', view: 'paper', sideTab: 'quality' },
+    title: qualityTitle, desc: qualityDesc, hint: `${qualityTitle} · ${qualityDesc}`,
+    state: draft?.review ? 'review' : draft?.checked ? 'checked' : 'optional',
+  }
+  const banner = {
+    id: 'banner', glyph: READINESS_GLYPHS.banner, label: '横幅', target: preview.target,
+    state: draft?.bannerStatus === 'ready' || draft?.bannerStatus === 'off' ? draft.bannerStatus : 'optional',
+    hint: draft?.bannerStatus === 'off' ? '已选择不使用横幅' : draft?.bannerStatus === 'ready' ? '横幅已生成' : '横幅选填，留空也可排期',
+  }
+  return { steps, quality, banner, doneCount, totalCount, primary, secondary, note }
 }
 
 /** 复盘数据趋势里每篇稿件的阅读数；同一篇对上多行时取最大值。 */
@@ -122,11 +135,10 @@ function groupFamilies(drafts, now) {
   })
 }
 
-/** 目录状态按过点、标红、就绪和正文进度依次取值。 */
+/** 目录状态按过点、就绪和正文进度依次取值。 */
 export function draftStatus(draft, now = Date.now()) {
   const at = parseTime(draft?.scheduledFor)
   if (at < now) return { tone: 'bad', text: '过点，待确认' }
-  if ((draft?.review ?? 0) > 0) return { tone: 'bad', text: `标红 ${draft.review} 段` }
   if (isDraftReady(draft)) return { tone: 'ready', text: '已就绪' }
   return { tone: 'none', text: draft?.chars > 0 ? `${draft.chars.toLocaleString('zh-CN')} 字` : '在写' }
 }
@@ -195,9 +207,9 @@ export function buildDraftHome(articles = [], { currentId = null, tab = 'active'
     const overdue = rows.filter(row => row.at < now).sort((a, b) => b.at - a.at)
     const scheduled = [...upcoming, ...overdue].map(toRow)
     const families = groupFamilies(rows.filter(row => !Number.isFinite(row.at)).map(row => row.draft), now)
-    // 主行近 7 天动过，或簇里有标红待处理的，留在上面；其余收进默认折叠的「更早的草稿」
+    // 主行近 7 天动过的留在上面；其余收进默认折叠的「更早的草稿」
     const since = now - RECENT_DRAFT_DAYS * DAY
-    const isRecent = row => row.at >= since || [row, ...row.copies].some(item => item.status.tone === 'bad')
+    const isRecent = row => row.at >= since
     const writing = families.filter(isRecent).map(({ at, ...row }) => row)
     const older = families.filter(row => !isRecent(row)).map(({ at, ...row }) => row)
     const draftCount = list => list.reduce((sum, row) => sum + 1 + row.copies.length, 0)
@@ -265,10 +277,8 @@ export function shelfSections(groups) {
 export function shelfStep(draft) {
   const plan = resolveHeroPlan(draft)
   const next = plan.steps.find(step => step.state === 'next')
-  const review = draft.review > 0
-  const labels = { body: '待写正文', title: '待定标题', quality: '待质检', cover: '待配封面', banner: '待配横幅' }
-  const label = review ? `标红 ${draft.review} 段` : next ? labels[next.id] : '已就绪'
-  const target = review ? plan.steps.find(step => step.id === 'quality').target : plan.primary.target
-  const hint = review ? '查看质检' : plan.primary.label.replace(/\s*→$/, '')
-  return { label, target, hint, steps: plan.steps, done: plan.doneCount }
+  const labels = { body: '待写正文', title: '待定标题', cover: '待配封面', layout: '待确认排版' }
+  const label = next ? labels[next.id] : '已就绪'
+  const hint = plan.primary.label.replace(/\s*→$/, '')
+  return { ...plan, label, target: plan.primary.target, hint }
 }

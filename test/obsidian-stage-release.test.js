@@ -33,13 +33,22 @@ test('stageObsidianRelease 产出精简自包含仓库，可独立构建出逐�
       assert.ok(existsSync(join(assetsDir, asset)), `missing release asset: ${asset}`)
     }
 
-    // manifest.json 与 versions.json 严格符合 Obsidian 审核要求（无 v 前缀、合并历史版本）
+    // manifest.json 与 versions.json 严格符合 Obsidian 审核要求（无 v 前缀、合并历史版本、英文句号结尾）
     const manifest = JSON.parse(readFileSync(join(stagedDir, 'manifest.json'), 'utf8'))
     const versions = JSON.parse(readFileSync(join(stagedDir, 'versions.json'), 'utf8'))
     assert.equal(manifest.version, '0.4.15')
     assert.equal(manifest.id, 'wechat-studio')
     assert.equal(manifest.isDesktopOnly, true)
+    assert.match(manifest.name, /^[A-Za-z0-9 ()+-]+$/, 'name must use Basic Latin characters only')
+    assert.doesNotMatch(manifest.name, /\b(obsidian|plugin)\b/i)
+    assert.ok(manifest.description.endsWith('.'), 'description must end with an ASCII period')
+    assert.ok(manifest.description.length <= 250, 'description must be <= 250 chars')
+    assert.doesNotMatch(manifest.description, /^This is a plugin/i)
     assert.deepEqual(versions, { '0.4.13': '1.11.4', '0.4.15': manifest.minAppVersion })
+
+    // 同步工作流必须使用 rsync -ac（按内容校验），防止同秒且等长版本变更被跳过
+    const workflow = readFileSync(join(ROOT, '.github/workflows/release-obsidian.yml'), 'utf8')
+    assert.match(workflow, /rsync\s+-ac\b/)
 
     // 精简快照不包含无关的 monorepo 目录
     for (const excluded of ['chrome', 'antigravity', 'bin', 'docs']) {

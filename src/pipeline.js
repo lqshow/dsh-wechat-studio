@@ -140,11 +140,16 @@ export class Pipeline {
   }
 
   /** 按选题和素材写正文，写完接着出标题。 */
-  draft(articleId) {
+  draft(articleId, { attemptNote = '' } = {}) {
     return this.start(articleId, 'draft', '写正文', async job => {
       const article = await this.article(articleId)
       const system = `${await loadSkill('writer', this.skillsDir)}\n\n${DRAFT_RULES}`
-      const user = `选题：${article.topic || '（作者没有写选题，请从素材里提炼）'}\n\n素材：\n${article.material || '（没有额外素材）'}`
+      const cleanAttempt = String(attemptNote ?? '').trim().slice(0, 400)
+      const user = [
+        `选题：${article.topic || '（作者没有写选题，请从素材里提炼）'}`,
+        cleanAttempt ? `本次写作要试的改法（作者主动勾选）：\n${cleanAttempt}` : '',
+        `素材：\n${article.material || '（没有额外素材）'}`,
+      ].filter(Boolean).join('\n\n')
       const text = await callModel(this.ctx, { system, user, task: 'draft', maxTokens: 12000, onText: delta => { job.text += delta } })
       const discarded = await this.store.update(state => {
         const target = state.articles.find(a => a.id === articleId)
@@ -163,8 +168,8 @@ export class Pipeline {
     })
   }
 
-  titles(articleId) {
-    return this.start(articleId, 'titles', '出标题', () => this.writeTitles(articleId))
+  titles(articleId, { attemptNote = '' } = {}) {
+    return this.start(articleId, 'titles', '出标题', () => this.writeTitles(articleId, { attemptNote }))
   }
 
   /** 根据各小节正文内容，为文章全部二级标题（##）批量生成或刷新英文副标题（| KEYWORD · KEYWORD）。 */
@@ -194,10 +199,14 @@ export class Pipeline {
     })
   }
 
-  async writeTitles(articleId) {
+  async writeTitles(articleId, { attemptNote = '' } = {}) {
     const article = await this.article(articleId)
     const system = `${await loadSkill('headline', this.skillsDir)}\n\n${TITLE_RULES}`
-    const raw = await callModel(this.ctx, { system, user: toMarkdown(article), task: 'titles', maxTokens: 3000 })
+    const cleanAttempt = String(attemptNote ?? '').trim().slice(0, 400)
+    const user = cleanAttempt
+      ? `${toMarkdown(article)}\n\n# 本次拟标题要试的改法（作者主动勾选）\n${cleanAttempt}`
+      : toMarkdown(article)
+    const raw = await callModel(this.ctx, { system, user, task: 'titles', maxTokens: 3000 })
     const parsed = extractJson(raw)
     const seen = new Set()
     const list = (Array.isArray(parsed?.titles) ? parsed.titles : [])

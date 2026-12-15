@@ -1,10 +1,11 @@
 // 复盘页右侧「补资料」栏：把缺的资料按类型列成一条条，每条一个动作。窄屏收成一条按钮，点开展开。
 import React from 'react'
+import { DraftPickerDialog } from './draft-picker.jsx'
 import { matchInsight, setInsightDetailTopic } from './state.js'
 import { AnimatedNumber } from './motion.jsx'
 import { HookSelect } from './review-articles.jsx'
 
-const FOLD = 6
+const FOLD = 3
 const COPY = {
   'detail-missing': ['缺单篇明细', '导入'],
   'detail-unlinked': ['没对上趋势里的文章', '关联'],
@@ -22,7 +23,7 @@ function TopicRow({ detail }) {
   )
 }
 
-function Gap({ gap, drafts, onImport, onOpenDetail }) {
+function Gap({ gap, drafts, onImport, onOpenDetail, onPickDraft }) {
   const [open, setOpen] = React.useState(false)
   const toggle = () => setOpen(value => !value)
   const copy = COPY[gap.type]
@@ -38,16 +39,7 @@ function Gap({ gap, drafts, onImport, onOpenDetail }) {
     title = subject.title; note = copy[0]; action = copy[1]
     if (gap.type === 'detail-missing') onAct = onImport
     else if (gap.type === 'detail-unlinked') onAct = () => onOpenDetail(gap.detail.key, 'link')
-    else {
-      onAct = toggle
-      panel = <div className="ws-review-gaps-sub is-pick">
-        <select value="" onChange={event => event.target.value && matchInsight(gap.row.key, event.target.value)} aria-label={`给《${gap.row.title}》选对应稿件`}>
-          <option value="">选对应稿件…</option>
-          {drafts.map(draft => <option key={draft.id} value={draft.id}>{draft.title}</option>)}
-        </select>
-        <button type="button" className="ws-review-gaps-act" onClick={() => matchInsight(gap.row.key, 'auto')}>重新自动匹配</button>
-      </div>
-    }
+    else onAct = () => onPickDraft(gap.row)
   }
   const expandable = Boolean(panel)
   return (
@@ -64,6 +56,7 @@ function Gap({ gap, drafts, onImport, onOpenDetail }) {
 export function GapsPanel({ gaps, drafts, pending, onImport, onOpenDetail }) {
   const [showAll, setShowAll] = React.useState(false)
   const [expanded, setExpanded] = React.useState(false)
+  const [pickingRow, setPickingRow] = React.useState(null)
   const shown = showAll ? gaps : gaps.slice(0, FOLD)
   return (
     <aside id="ws-review-gaps" className={`ws-review-side ws-review-gaps${expanded ? ' is-expanded' : ''}`} aria-label="补资料" aria-busy={pending ? true : undefined}>
@@ -78,12 +71,22 @@ export function GapsPanel({ gaps, drafts, pending, onImport, onOpenDetail }) {
       {gaps.length ? <div className="ws-review-gaps-collapse">
         <div className="ws-review-gaps-content" id="ws-review-gaps-content">
           <ul className="ws-review-gaps-list">
-            {shown.map(gap => <Gap key={`${gap.type}:${gap.row?.key ?? gap.detail?.key ?? ''}`} gap={gap} drafts={drafts} onImport={onImport} onOpenDetail={onOpenDetail} />)}
+            {shown.map(gap => <Gap key={`${gap.type}:${gap.row?.key ?? gap.detail?.key ?? ''}`} gap={gap} drafts={drafts} onImport={onImport} onOpenDetail={onOpenDetail} onPickDraft={setPickingRow} />)}
           </ul>
-          {!showAll && gaps.length > FOLD ? <button type="button" className="ws-review-gaps-more" onClick={() => setShowAll(true)}>再看 {gaps.length - FOLD} 条</button> : null}
+          {gaps.length > FOLD ? <button type="button" className="ws-review-gaps-more" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? '收起' : `再看 ${gaps.length - FOLD} 条`}</button> : null}
           <p className="ws-review-gaps-hint">单篇明细在公众号后台「内容分析 › 单篇」导出。阅读数是导出窗口内的合计，不是历史总阅读。</p>
         </div>
       </div> : null}
+      {pickingRow ? (
+        <DraftPickerDialog
+          row={pickingRow}
+          drafts={drafts}
+          busy={pending === 'insights/match'}
+          onSelect={articleId => matchInsight(pickingRow.key, articleId)}
+          onAutoMatch={() => matchInsight(pickingRow.key, 'auto')}
+          onClose={() => setPickingRow(null)}
+        />
+      ) : null}
     </aside>
   )
 }

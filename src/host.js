@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 import { COVER_PROVIDER_META, COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT, providerFormats, providerMeta } from './cover-options.js'
 // dsh-wechat-studio host 半片：/wechat-studio/* 接口。
 import { dirname, join, resolve, sep } from 'node:path'
@@ -6,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { defaultSelection, listModels, modelInfo, modelOverride, modelSlotOverrides, modelStatus, modelVisionSupport, setModelOverride, setModelSlotOverrides, skillSources } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
-import { blockKind, cleanImportedMarkdown, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
+import { blockKind, cleanImportedMarkdown, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, layoutFingerprint, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
 import { MAX_LOCAL_IMAGE } from './cloudinary.js'
 import { imageHost, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './image-host.js'
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
@@ -50,7 +51,14 @@ import {
 import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences, themeColors } from './layout.js'
 import { isLibraryPath, routeLibrary } from './library-routes.js'
 import { normalizeHex } from './custom-theme.js'
-import { applyRule, buildInsights, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
+import { ensureMigratedLessons, listGrowthCandidates, proposeEvidenceGroups, reviewArticle, reviewLessons, readPublicArticle, resetReviewCache, resolveReviewNoteExcerpt } from './article-review.js'
+import { newAttemptFields, normalizePrimaryMetric, recordUse, REVIEW_PARTS } from './review-growth/attempts.js'
+import { resolveExperimentPair } from './review-growth/comparison.js'
+import { decisionSnapshot, evidenceSignature } from './review-growth/decisions.js'
+import { EVIDENCE_SIDES } from './review-growth/evidence.js'
+import { dismissalKey, normalizePrincipleInput, renderPrincipleBlock } from './review-growth/principles.js'
+import { normalizeReviewTopic, REFERENCE_STATES, referenceKey } from './review-growth/references.js'
+import { applyRule, buildInsights, enrichRows, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
 import { acquireJobLeaseSync, busyLeaseMessage, createJobOwner, disposeJobOwner, hasAnyActiveJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { Pipeline } from './pipeline.js'
 import { runPreflight } from './preflight.js'
@@ -90,13 +98,28 @@ import { JsonStore, Store } from './store.js'
 import { createVersionChecker } from './version.js'
 import { BACKUP_LIMITS, exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from './backup.js'
 import { createDiskVfs } from './backup-disk.js'
+import { createCloudApi } from './cloud-api.js'
+import { disposeDesktopGDriveOAuth, ensureDesktopGDriveAccessToken, resolveDesktopGDriveClient, startDesktopGDriveOAuth } from './cloud-gdrive-oauth.js'
+import { readSyncConfig } from './cloud-config.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
 import { contentImageUrls, latestCover, MAX_NEWSPIC_IMAGES, pushWechatDraft, pushWechatNewspicDraft, verifyCredentials } from './wechat.js'
 import { coverSquareFocusOf, normalizeCoverSquareFocus } from './wechat-meta.js'
 import { MAX_DIGEST, sliceUtf16Safe } from './wechat-meta.js'
 import { normalizeStyleProfile } from './writing-style-shared.js'
-import { analyzeWritingStyle, applyWritingStyle, previewWritingStyle, readStyleState, renderHeadlineSkill, renderWriterSkill, restoreDefaultStyle } from './writing-style.js'
+import {
+  analyzeWritingStyle,
+  applyPrincipleSkill,
+  applyWritingStyle,
+  previewPrincipleSkill,
+  previewWritingStyle,
+  readAppliedPrinciplesMap,
+  readStyleState,
+  renderHeadlineSkill,
+  renderWriterSkill,
+  restoreDefaultStyle,
+  withdrawPrincipleSkill,
+} from './writing-style.js'
 import { readZipEntries } from './zip-reader.js'
 
 const MAX_JSON = 4_000_000
@@ -150,12 +173,59 @@ function bannerView(article) {
   }
 }
 
+async function syncDetailDraftTopics(store, state, targetDetailKeys = null) {
+  const articles = (await store.read()).articles
+  const view = buildInsights(state, articles)
+  const draftBackfills = new Map()
+  for (const d of view.details) {
+    if (targetDetailKeys && !targetDetailKeys.has(d.key)) continue
+    if (!d.draftId) continue
+    const draft = articles.find(a => a.id === d.draftId)
+    const raw = (state.details ?? []).find(item => item.key === d.key)
+    if (!draft || !raw) continue
+    const detailTopic = normalizeReviewTopic(raw.topic)
+    const draftTopic = normalizeReviewTopic(draft.reviewTopic)
+    if (!detailTopic && draftTopic) raw.topic = draftTopic
+    else if (detailTopic && !draftTopic) draftBackfills.set(draft.id, detailTopic)
+  }
+  return draftBackfills
+}
+
+async function applyDraftTopicBackfills(store, backfills) {
+  if (!backfills?.size) return
+  await store.update(state => {
+    for (const [draftId, topic] of backfills.entries()) {
+      const draft = state.articles.find(a => a.id === draftId)
+      if (draft && !String(draft.reviewTopic ?? '').trim()) draft.reviewTopic = topic
+    }
+  })
+}
+
 async function insightsView(deps, range = 'all') {
-  const [insights, state] = await Promise.all([deps.insightsStore.read(), deps.store.read()])
-  return buildInsights(insights, state.articles, ['7', '30', 'all'].includes(range) ? range : 'all')
+  await ensureMigratedLessons(deps)
+  const [insights, state, appliedPrincipleSkills] = await Promise.all([
+    deps.insightsStore.read(),
+    deps.store.read(),
+    readAppliedPrinciplesMap(join(deps.store.root, 'skills')),
+  ])
+  return {
+    ...buildInsights(insights, state.articles, ['7', '30', 'all'].includes(range) ? range : 'all'),
+    appliedPrincipleSkills,
+    supportsManagedSkills: deps.supportsManagedSkills !== false,
+  }
 }
 
 const prepStores = new WeakMap()
+const diskVfsMap = new WeakMap()
+const gdriveAuthSessions = new Map()
+const getDiskVfs = store => {
+  let vfs = diskVfsMap.get(store)
+  if (!vfs) {
+    vfs = createDiskVfs(store.root)
+    diskVfsMap.set(store, vfs)
+  }
+  return vfs
+}
 const PREP_ASSET_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PREP_ASSET_EXT_SET = new Set(['png', 'jpg', 'gif', 'webp'])
 
@@ -289,7 +359,7 @@ async function cleanupUnreferencedPrepAssets(store, prepStore, candidateImages) 
     const target = resolve(dir, key)
     if (!target.startsWith(dir + sep)) continue
     try {
-      await rm(target, { force: true })
+      await rm(target, { force: true, maxRetries: 5, retryDelay: 30 })
     } catch {
       failed.push({ assetId, ext })
     }
@@ -524,8 +594,15 @@ function mergePendingAssets(existing, additions) {
 async function flushPendingAssetCleanup(store, prepStore) {
   const state = await store.read()
   const queue = mergePendingAssets(state.pendingAssetCleanup)
-  if (!queue.length) return { ok: true, remaining: [] }
-  if (store.problems.length) return { ok: false, remaining: queue }
+  if (!queue.length) return { ok: true, remaining: [], blockedByStorageProblems: false, storageProblems: [] }
+  if (store.problems.length) {
+    return {
+      ok: false,
+      remaining: queue,
+      blockedByStorageProblems: true,
+      storageProblems: store.problems.map(p => p.message),
+    }
+  }
 
   const remainingCoverKeys = new Set(
     state.articles.flatMap(a => coverAssetEntries(a).map(item => `${item.id}.${item.format}`)),
@@ -573,7 +650,9 @@ async function flushPendingAssetCleanup(store, prepStore) {
     return next
   })
 
-  return { ok: remaining.length === 0, remaining }
+  const storageProblems = [...store.problems, ...(prepStore?.problems ?? [])].map(p => p.message)
+  const blockedByStorageProblems = Boolean(prepToRemove.length && prepStore?.problems?.length)
+  return { ok: remaining.length === 0, remaining, blockedByStorageProblems, storageProblems }
 }
 
 function xhsJobMap(store) {
@@ -1634,7 +1713,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
   const activeDraft = activeDraftJob(store, article.id, ownerId)
   const activeNewspic = activeNewspicJob(store, article.id, ownerId)
   return {
-    id: article.id, topic: article.topic, title: article.title, titles: article.titles, summary: article.summary,
+    id: article.id, topic: article.topic, reviewTopic: article.reviewTopic ?? '', title: article.title, titles: article.titles, summary: article.summary,
     publishedAt: article.publishedAt ?? null,
     blocks: article.blocks.map(block => ({
       id: block.id, text: block.text, kind: blockKind(block.text), checkable: isCheckable(block.text), check: block.check,
@@ -1689,9 +1768,12 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
 
 async function renderStylePreviewMarkdown(storeRoot, profile) {
   if (!profile) return null
-  const existingHeadline = await readFile(join(storeRoot, 'skills', 'headline.md'), 'utf8').catch(() => '')
+  const [existingWriter, existingHeadline] = await Promise.all([
+    readFile(join(storeRoot, 'skills', 'writer.md'), 'utf8').catch(() => ''),
+    readFile(join(storeRoot, 'skills', 'headline.md'), 'utf8').catch(() => ''),
+  ])
   return {
-    writer: renderWriterSkill(profile),
+    writer: renderWriterSkill(profile, existingWriter),
     headline: renderHeadlineSkill(profile, existingHeadline),
   }
 }
@@ -1720,7 +1802,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     cloudinaryReady: Boolean(imageHost(settings)),
     hasPersonalStyle: styleState.active,
     personalStyleScopes: styleState.scopes,
-    articles: state.articles.map(article => listMeta(article, { bannerReady: bannerView(article).ready })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    articles: state.articles.map(listMeta).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     current: view(current, pipeline, store, inlineCatalog.styles.map(withInlineStylePreviewUrl), inlineCatalog.warnings, settings, prepStore ? prepState : PREP_EMPTY, state.articles, ownerId),
     prepPlaceholders: buildPrepPlaceholders(prepState),
     model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelSlots: modelSlotOverrides(), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
@@ -1817,7 +1899,7 @@ export async function route(deps, req, res) {
   // Workspace backup (DSH / Antigravity; the Chrome extension runs it in-page over its VFS instead).
   if (path.startsWith('backup/') && hostLabel !== 'chrome' && req.method === 'POST') {
     try {
-      const vfs = createDiskVfs(store.root)
+      const vfs = getDiskVfs(store)
       if (path === 'backup/export') {
         const { includeSecrets = false } = await readJson(req)
         const out = await exportWorkspaceBackup({ vfs, includeSecrets: includeSecrets === true, version: VERSION, host: hostLabel })
@@ -1836,12 +1918,203 @@ export async function route(deps, req, res) {
         const out = await restoreWorkspaceBackup(zip, {
           vfs, allowSecrets: url.searchParams.get('secrets') === '1', isBusy: () => hasAnyActiveJobLeaseSync(store.root),
         })
-        store.cache = null
-        prepStore.cache = null
+        if (typeof store.reset === 'function') store.reset()
+        else store.cache = null
+        if (typeof prepStore.reset === 'function') prepStore.reset()
+        else prepStore.cache = null
+        resetReviewCache(store)
+        deps.legacyLessons?.reset()
+        if (deps.insightsStore) {
+          if (typeof deps.insightsStore.reset === 'function') deps.insightsStore.reset()
+          else deps.insightsStore.cache = null
+        }
         return json(res, 200, out)
       }
     } catch (err) {
       return json(res, err.status || 500, { error: err.message || '备份操作失败' })
+    }
+  }
+
+  // Cloud sync & snapshots (DSH / Antigravity; the Chrome extension uses hostBridge.cloud instead).
+  if (path.startsWith('cloud/') && hostLabel !== 'chrome') {
+    const cloudPath = path.slice('cloud/'.length)
+    const knownCloudGet = cloudPath === 'config' || cloudPath === 'snapshots' || cloudPath === 'check'
+    const knownCloudPost = cloudPath === 'config'
+      || cloudPath === 'test'
+      || cloudPath === 'sync'
+      || cloudPath === 'recover'
+      || cloudPath === 'gc'
+      || cloudPath === 'repair'
+      || cloudPath === 'secrets/sync'
+      || cloudPath === 'secrets/reset'
+      || cloudPath === 'snapshot/create'
+      || cloudPath === 'snapshot/inspect'
+      || cloudPath === 'snapshot/restore'
+      || cloudPath === 'snapshot/delete'
+      || cloudPath === 'gdrive/auth/start'
+      || cloudPath === 'gdrive/disconnect'
+    if (!knownCloudGet && !knownCloudPost) return json(res, 404, { error: '没有这个接口' })
+    if ((get && !knownCloudGet) || (!get && (req.method !== 'POST' || !knownCloudPost))) {
+      return json(res, 405, { error: '不支持的请求方法' })
+    }
+    try {
+      const diskVfs = getDiskVfs(store)
+      const cloudFetch = deps.fetchImpl ?? fetch
+      const cloudApi = createCloudApi({
+        vfs: diskVfs,
+        readSettings: () => readSettings(store.root),
+        host: hostLabel,
+        version: VERSION,
+        deviceName: hostname() || hostLabel,
+        isBusy: () => hasAnyActiveJobLeaseSync(store.root) || Boolean(pipeline?.jobs?.size),
+        fetchImpl: cloudFetch,
+        createCloudBackend: deps.createCloudBackend,
+        getGDriveAccessToken: (_config, opts) => (
+          typeof deps.getGDriveAccessToken === 'function'
+            ? deps.getGDriveAccessToken(_config, opts)
+            : ensureDesktopGDriveAccessToken(store.root, {
+              forceRefresh: Boolean(opts?.forceRefresh),
+              fetchImpl: cloudFetch,
+            })
+        ),
+        onDisconnectGDrive: async () => {
+          await disposeDesktopGDriveOAuth().catch(() => {})
+        },
+        onRestored: () => {
+          if (typeof store.reset === 'function') store.reset()
+          else store.cache = null
+          if (typeof prepStore.reset === 'function') prepStore.reset()
+          else prepStore.cache = null
+          resetReviewCache(store)
+          deps.legacyLessons?.reset()
+          if (deps.insightsStore) {
+            if (typeof deps.insightsStore.reset === 'function') deps.insightsStore.reset()
+            else deps.insightsStore.cache = null
+          }
+        },
+      })
+      if (get && cloudPath === 'config') {
+        const rootKey = resolve(store.root)
+        const authStatus = gdriveAuthSessions.get(rootKey) ?? { state: 'idle', error: '' }
+        return json(res, 200, {
+          ...(await cloudApi.getConfig()),
+          gdriveAuthStatus: { state: authStatus.state, error: authStatus.error || '' },
+        })
+      }
+      if (get && cloudPath === 'snapshots') return json(res, 200, await cloudApi.listSnapshots())
+      if (get && cloudPath === 'check') {
+        const silentParam = url.searchParams.get('silent')
+        const silent = silentParam === '1' || silentParam === 'true'
+        return json(res, 200, await cloudApi.checkUpdates({ silent }))
+      }
+      const body = await readJson(req)
+      if (cloudPath === 'config') return json(res, 200, await cloudApi.saveConfig(body))
+      if (cloudPath === 'test') return json(res, 200, await cloudApi.testConnection(body))
+      if (cloudPath === 'sync') return json(res, 200, await cloudApi.sync(body))
+      if (cloudPath === 'recover') return json(res, 200, await cloudApi.recover(body))
+      if (cloudPath === 'gc') return json(res, 200, await cloudApi.gc())
+      if (cloudPath === 'repair') return json(res, 200, await cloudApi.repair())
+      if (cloudPath === 'secrets/sync') return json(res, 200, await cloudApi.syncSecrets(body))
+      if (cloudPath === 'secrets/reset') return json(res, 200, await cloudApi.resetSecrets(body))
+      if (cloudPath === 'snapshot/create') return json(res, 200, await cloudApi.createSnapshot())
+      if (cloudPath === 'snapshot/inspect') return json(res, 200, await cloudApi.inspectSnapshot(body))
+      if (cloudPath === 'snapshot/restore') return json(res, 200, await cloudApi.restoreSnapshot(body))
+      if (cloudPath === 'snapshot/delete') return json(res, 200, await cloudApi.deleteSnapshot(body))
+      if (cloudPath === 'gdrive/disconnect') {
+        gdriveAuthSessions.delete(resolve(store.root))
+        return json(res, 200, await cloudApi.disconnectGDrive())
+      }
+      if (cloudPath === 'gdrive/auth/start') {
+        const rootKey = resolve(store.root)
+        const existing = await readSyncConfig(diskVfs).catch(() => null)
+        const prevGd = existing?.gdrive ?? {}
+        const wantCustom = body?.mode === 'custom' || (typeof body?.customClientId === 'string' && body.customClientId.trim())
+        const customClientId = wantCustom
+          ? String(body?.customClientId ?? prevGd.customClientId ?? '').trim()
+          : ''
+        const typedSecret = typeof body?.customClientSecret === 'string' ? body.customClientSecret.trim() : ''
+        const customClientSecret = customClientId
+          ? (typedSecret || (prevGd.customClientId === customClientId ? String(prevGd.customClientSecret ?? '').trim() : ''))
+          : ''
+        const resolved = resolveDesktopGDriveClient({ customClientId, customClientSecret })
+        const rootFolderName = typeof body?.rootFolderName === 'string' && body.rootFolderName.trim()
+          ? body.rootFolderName.trim()
+          : (prevGd.rootFolderName || 'WeChat Studio Sync')
+        const startOAuth = deps.startDesktopGDriveOAuth ?? startDesktopGDriveOAuth
+        const sessionToken = Symbol('gdrive-auth')
+        gdriveAuthSessions.set(rootKey, { token: sessionToken, state: 'pending', error: '', startedAt: Date.now() })
+        let session
+        try {
+          session = await startOAuth({
+            clientId: resolved.clientId,
+            clientSecret: resolved.clientSecret,
+            rootFolderName,
+            fetchImpl: cloudFetch,
+            onSuccess: async authData => {
+              await cloudApi.saveConfig({
+                backendKind: 'gdrive',
+                ...(body?.encryptSecrets !== undefined ? { encryptSecrets: Boolean(body.encryptSecrets) } : {}),
+                gdrive: {
+                  mode: resolved.mode,
+                  customClientId: resolved.mode === 'custom' ? resolved.clientId : '',
+                  customClientSecret: resolved.mode === 'custom' ? resolved.clientSecret : '',
+                  accountEmail: authData.accountEmail,
+                  accountSub: authData.accountSub,
+                  rootFolderId: authData.rootFolderId,
+                  rootFolderName: authData.rootFolderName || rootFolderName,
+                  ...(authData.refreshToken ? { refreshToken: authData.refreshToken } : {}),
+                  accessToken: authData.accessToken,
+                  accessTokenExpiresAt: authData.accessTokenExpiresAt,
+                },
+              })
+            },
+          })
+        } catch (startErr) {
+          gdriveAuthSessions.delete(rootKey)
+          throw startErr
+        }
+        if (session?.waitForCompletion && typeof session.waitForCompletion.then === 'function') {
+          void session.waitForCompletion.then(
+            result => {
+              const current = gdriveAuthSessions.get(rootKey)
+              if (!current || current.token !== sessionToken) return
+              if (result?.ok) {
+                gdriveAuthSessions.set(rootKey, { token: sessionToken, state: 'succeeded', error: '' })
+              } else if (result?.cancelled) {
+                gdriveAuthSessions.delete(rootKey)
+              } else {
+                gdriveAuthSessions.set(rootKey, {
+                  token: sessionToken,
+                  state: 'error',
+                  error: result?.error || 'Google Drive 授权失败，请重试。',
+                })
+              }
+            },
+            err => {
+              const current = gdriveAuthSessions.get(rootKey)
+              if (!current || current.token !== sessionToken) return
+              gdriveAuthSessions.set(rootKey, {
+                token: sessionToken,
+                state: 'error',
+                error: err?.message || 'Google Drive 授权失败，请重试。',
+              })
+            },
+          )
+        }
+        return json(res, 200, {
+          ok: true,
+          status: 'pending',
+          authUrl: session.authUrl,
+          port: session.port,
+          mode: resolved.mode,
+        })
+      }
+    } catch (err) {
+      return json(res, err.status || 500, {
+        error: err.message || '云端同步操作失败',
+        ...(err.code ? { code: err.code } : {}),
+        ...(Array.isArray(err.affectedPaths) ? { affectedPaths: err.affectedPaths } : {}),
+      })
     }
   }
 
@@ -1893,6 +2166,7 @@ export async function route(deps, req, res) {
       })
     }
     if (path === 'insights/data') return json(res, 200, await insightsView(deps, url.searchParams.get('range')))
+    if (path === 'insights/growth-candidates') return json(res, 200, await listGrowthCandidates(deps))
     if (path === 'cover-styles') {
       const [{ styles, warnings }, visionSupport] = await Promise.all([
         listCoverStyles(store.root),
@@ -2072,10 +2346,11 @@ export async function route(deps, req, res) {
         imageFrame: normalizeImageFrame(article.imageFrame, 'window'),
         layoutPreferences: article.layoutPreferences ?? null,
       }
+      const fingerprint = layoutFingerprint(article)
       const { html, report } = await renderLayout(toMarkdown(article), {
         ...resolveLayoutPreferences(settings, article), banner, followCard: studioOptions.followCard, endMark: studioOptions.endMark, imageFrame: studioOptions.imageFrame, brand: settings.brand, studioOptions,
       })
-      return json(res, 200, { html, report })
+      return json(res, 200, { html, report, fingerprint })
     }
     return json(res, 404, { error: '没有这个接口' })
   }
@@ -2180,16 +2455,22 @@ export async function route(deps, req, res) {
   if (path === 'insights/import') {
     const fileName = String(url.searchParams.get('name') ?? '导出.xls').slice(0, 200)
     const parsed = importData(await readBuffer(req, MAX_IMPORT), fileName)
-    await deps.insightsStore.update(state => {
+    let topicBackfills = null
+    await deps.insightsStore.update(async state => {
       if (parsed.kind !== 'detail') {
         state[parsed.kind] = parsed
+        if (parsed.kind === 'tendency' && (state.details ?? []).length) {
+          topicBackfills = await syncDetailDraftTopics(store, state)
+        }
         return
       }
       const existing = (state.details ?? []).find(detail => detail.key === parsed.key)
       if (existing?.articleKey !== undefined) parsed.articleKey = existing.articleKey
       if (existing?.topic) parsed.topic = existing.topic
       state.details = [...(state.details ?? []).filter(detail => detail.key !== parsed.key), parsed]
+      topicBackfills = await syncDetailDraftTopics(store, state, new Set([parsed.key]))
     })
+    await applyDraftTopicBackfills(store, topicBackfills)
     return json(res, 200, await insightsView(deps, url.searchParams.get('range')))
   }
 
@@ -2316,43 +2597,693 @@ export async function route(deps, req, res) {
       startInlineInsertion(deps, article.id, diagram.id, body.expectedAnchorHash, body.acceptStale === true, imageHost(settings))
       return ok()
     }
+    case 'insights/review-lessons':
+      return json(res, 200, await reviewLessons(deps, body))
+    case 'insights/review-link':
+      return json(res, 200, await readPublicArticle(body.link, deps.fetchImpl))
+    case 'insights/article-review':
+      return json(res, 200, await reviewArticle(deps, body))
+    case 'insights/growth-candidates':
+      return json(res, 200, await listGrowthCandidates(deps, { preferredVersions: body?.preferredVersions }))
+    case 'insights/group-propose': {
+      const controller = new AbortController()
+      const onClose = () => { if (!res.writableEnded) controller.abort() }
+      res.on?.('close', onClose)
+      try {
+        return json(res, 200, await proposeEvidenceGroups({ ...deps, signal: controller.signal }, body))
+      } finally {
+        res.off?.('close', onClose)
+      }
+    }
+    case 'insights/growth': {
+      const op = typeof body?.op === 'string' ? body.op : ''
+      const payload = body?.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : null
+      if (!payload) throw Object.assign(new Error('缺少操作参数'), { status: 400 })
+      const BAD_KEY = new Set(['__proto__', 'constructor', 'prototype'])
+      if (op === 'reference.set') {
+        const draftId = typeof payload.draftId === 'string' ? payload.draftId.trim() : ''
+        const lessonId = typeof payload.lessonId === 'string' ? payload.lessonId.trim() : ''
+        const nextState = payload.state
+        if (!draftId || !lessonId || BAD_KEY.has(draftId) || BAD_KEY.has(lessonId) || !REFERENCE_STATES.includes(nextState)) {
+          throw Object.assign(new Error('无效的引用参数'), { status: 400 })
+        }
+        const expectedRevision = payload.expectedRevision
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        await ensureMigratedLessons(deps)
+        await deps.insightsStore.update(async state => {
+          const articles = (await store.read()).articles
+          const draft = articles.find(a => a.id === draftId)
+          if (!draft) throw Object.assign(new Error('找不到目标稿件'), { status: 404 })
+          if (draft.publishedAt || draft.archivedAt) {
+            throw Object.assign(new Error('只能为未发表且未归档的稿件设置参考'), { status: 400 })
+          }
+          const boundIds = new Set(enrichRows(state, articles).map(r => r.articleId).filter(Boolean))
+          if (boundIds.has(draftId)) {
+            throw Object.assign(new Error('该稿件已关联发表文章，请选择未发表的新稿'), { status: 400 })
+          }
+          if (!state.lessons || !Object.hasOwn(state.lessons, lessonId)) {
+            throw Object.assign(new Error('找不到对应的收藏经验'), { status: 404 })
+          }
+          const key = referenceKey(draftId, lessonId)
+          const refs = state.draftReferences ??= {}
+          const existing = Object.hasOwn(refs, key) ? refs[key] : null
+          const curRev = existing?.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('该引用已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          if (nextState === 'removed') {
+            delete refs[key]
+            return
+          }
+          if (existing && existing.state === nextState && expectedRevision === undefined) return
+          refs[key] = { draftId, lessonId, state: nextState, revision: curRev + 1 }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'attempt.use') {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+        const adoption = payload.adoption
+        const actual = payload.actual === undefined ? '' : payload.actual
+        const expectedRevision = payload.expectedRevision
+        if (!id || !['pending', 'used', 'skipped'].includes(adoption) || typeof actual !== 'string' || actual.trim().length > 300) {
+          throw Object.assign(new Error('采用信息有误'), { status: 400 })
+        }
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        await deps.insightsStore.update(state => {
+          const items = state.experiments ?? []
+          const idx = items.findIndex(e => e.id === id)
+          if (idx === -1) throw Object.assign(new Error('找不到这条尝试'), { status: 404 })
+          const exp = items[idx]
+          if (!exp.draftId) throw Object.assign(new Error('请先为这条尝试关联目标稿件'), { status: 400 })
+          if (payload.draftId && payload.draftId !== exp.draftId) {
+            throw Object.assign(new Error('目标稿件不匹配'), { status: 400 })
+          }
+          if (exp.result) {
+            throw Object.assign(new Error('这条尝试已有判断，请先重新打开后再修改采用记录'), { status: 409 })
+          }
+          const curRev = exp.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('这条尝试已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          items[idx] = recordUse(exp, adoption, actual)
+          state.experiments = items
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'attempt.setPrimary') {
+        const draftId = typeof payload.draftId === 'string' ? payload.draftId.trim() : ''
+        const attemptId = typeof payload.attemptId === 'string' ? payload.attemptId.trim() : ''
+        if (!draftId || !attemptId || BAD_KEY.has(draftId) || BAD_KEY.has(attemptId)) {
+          throw Object.assign(new Error('无效的主尝试参数'), { status: 400 })
+        }
+        await deps.insightsStore.update(async state => {
+          const articles = (await store.read()).articles
+          if (!articles.some(a => a.id === draftId)) throw Object.assign(new Error('找不到目标稿件'), { status: 404 })
+          const exp = (state.experiments ?? []).find(e => e.id === attemptId)
+          if (!exp) throw Object.assign(new Error('找不到这条尝试'), { status: 404 })
+          if (exp.draftId !== draftId) throw Object.assign(new Error('该尝试不属于当前稿件'), { status: 400 })
+          const primaries = state.primaryAttemptByDraft ??= {}
+          primaries[draftId] = attemptId
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'decision.save') {
+        const FORBIDDEN_NUM_KEYS = ['pair', 'before', 'after', 'delta', 'sourceWindow', 'targetWindow', 'reads', 'shares', 'shareRate']
+        if (FORBIDDEN_NUM_KEYS.some(k => Object.hasOwn(payload, k))) {
+          throw Object.assign(new Error('不允许客户端直接提交对照数值，请由服务端重新计算'), { status: 400 })
+        }
+        const experimentId = typeof payload.experimentId === 'string' ? payload.experimentId.trim() : ''
+        const result = payload.result
+        const reason = payload.reason === undefined ? '' : payload.reason
+        const basisMode = payload.basis === undefined ? 'auto' : payload.basis
+        const expectedRevision = payload.expectedRevision
+        const previousId = payload.previousId === undefined ? undefined : (payload.previousId || null)
+        const requestId = typeof payload.requestId === 'string' && payload.requestId.trim() ? payload.requestId.trim().slice(0, 80) : null
+        const expectedPrimaryMetric = payload.expectedPrimaryMetric === undefined ? undefined : (payload.expectedPrimaryMetric || null)
+        const expectedSignature = typeof payload.expectedEvidenceSignature === 'string' ? payload.expectedEvidenceSignature : null
+        const expectedSourceVersion = payload.expectedSourceVersion === undefined ? undefined : (payload.expectedSourceVersion || null)
+        const expectedTargetVersion = payload.expectedTargetVersion === undefined ? undefined : (payload.expectedTargetVersion || null)
+        const otherChanges = Array.isArray(payload.otherChanges)
+          ? payload.otherChanges.map(v => String(v ?? '').trim().slice(0, 60)).filter(Boolean).slice(0, 8)
+          : []
+        if (!experimentId || !['repeat', 'observe', 'stop'].includes(result) || typeof reason !== 'string' || reason.length > 500 || !['auto', 'data', 'self'].includes(basisMode)) {
+          throw Object.assign(new Error('请检查本次判断参数'), { status: 400 })
+        }
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        await deps.insightsStore.update(async state => {
+          const decisions = state.reviewDecisions ??= {}
+          if (requestId) {
+            const dup = Object.values(decisions).find(d => d?.requestId === requestId)
+            if (dup) {
+              const same = dup.experimentId === experimentId
+                && dup.result === result
+                && dup.reason === reason.trim()
+                && (basisMode === 'auto' || dup.basis === basisMode)
+              if (!same) throw Object.assign(new Error('重复提交了不同内容的判断，请刷新后重试'), { status: 409 })
+              return
+            }
+          }
+          const items = state.experiments ?? []
+          const exp = items.find(e => e.id === experimentId)
+          if (!exp) throw Object.assign(new Error('找不到这条尝试'), { status: 404 })
+          if (exp.adoption !== 'used') {
+            throw Object.assign(new Error('请先确认「我已采用」后再保存判断'), { status: 400 })
+          }
+          const curRev = exp.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('这条尝试已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          if (previousId !== undefined && previousId !== (exp.activeDecisionId ?? null)) {
+            throw Object.assign(new Error('当前生效判断已变化，请刷新后再保存'), { status: 409 })
+          }
+          if (expectedPrimaryMetric !== undefined && expectedPrimaryMetric !== (exp.primaryMetric ?? null)) {
+            throw Object.assign(new Error('主要观察指标已被修改，请刷新后核对再保存'), { status: 409 })
+          }
+          const articles = (await store.read()).articles
+          const view = buildInsights(state, articles)
+          const pairInfo = resolveExperimentPair({
+            experiment: exp,
+            details: view.details,
+            drafts: view.drafts,
+          })
+          const curSourceVer = pairInfo.source?.importedAt ?? null
+          const curTargetVer = pairInfo.targetDetail?.importedAt ?? null
+          if (expectedSourceVersion !== undefined && expectedSourceVersion !== curSourceVer) {
+            throw Object.assign(new Error('原稿明细已更新，请核对最新数字后再保存判断'), { status: 409 })
+          }
+          if (expectedTargetVersion !== undefined && expectedTargetVersion !== curTargetVer) {
+            throw Object.assign(new Error('新稿明细已更新，请核对最新数字后再保存判断'), { status: 409 })
+          }
+          const metric = exp.primaryMetric ?? null
+          const liveCmp = metric && Object.hasOwn(pairInfo.comparisons, metric) ? pairInfo.comparisons[metric] : null
+          const livePair = basisMode === 'self'
+            ? null
+            : (liveCmp && Number.isFinite(liveCmp.delta)
+              ? {
+                metric,
+                basis: liveCmp.basis,
+                before: liveCmp.before,
+                after: liveCmp.after,
+                delta: liveCmp.delta,
+                ...(liveCmp.basis === 'snapshot' ? { sourceAgeDays: liveCmp.sourceAgeDays, targetAgeDays: liveCmp.targetAgeDays } : {}),
+              }
+              : null)
+          if (basisMode === 'data' && !livePair) {
+            throw Object.assign(new Error('当前主指标尚不可比，可改选作者自评或补齐数据'), { status: 409 })
+          }
+          const sourceWindow = pairInfo.sourceWindow
+            ? { ...pairInfo.sourceWindow, dates: pairInfo.sourceCheck?.dates ?? [] }
+            : null
+          const targetWindow = pairInfo.next?.score
+            ? { ...pairInfo.next.score, dates: pairInfo.targetCheck?.dates ?? [] }
+            : null
+          if (expectedSignature !== null) {
+            const liveSig = evidenceSignature({ primaryMetric: metric, pair: livePair, sourceWindow, targetWindow })
+            if (liveSig !== expectedSignature) {
+              throw Object.assign(new Error('对照数字已发生变化，请核对最新数据后再保存判断'), { status: 409 })
+            }
+          }
+          const decisionId = randomUUID()
+          const snapshot = decisionSnapshot(exp, livePair, result, reason, {
+            id: decisionId,
+            ...(requestId ? { requestId } : {}),
+            sourceKey: pairInfo.source?.key ?? exp.sourceKey ?? null,
+            sourceArticleKey: pairInfo.source?.articleKey ?? exp.sourceArticleKey ?? null,
+            targetKey: pairInfo.targetDetail?.key ?? null,
+            targetArticleKey: pairInfo.targetDetail?.articleKey ?? null,
+            draftId: exp.draftId ?? null,
+            topic: pairInfo.targetDetail?.topic || pairInfo.savedDraft?.reviewTopic || pairInfo.source?.topic || '',
+            sourceWindow,
+            targetWindow,
+            otherChanges,
+            decidedAt: new Date().toISOString(),
+            previousId: exp.activeDecisionId ?? null,
+          })
+          decisions[decisionId] = snapshot
+          exp.result = result
+          exp.activeDecisionId = decisionId
+          exp.revision = curRev + 1
+          delete exp.decisionConflict
+          delete exp.conflictingDecisionIds
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'decision.reopen') {
+        const experimentId = typeof payload.experimentId === 'string' ? payload.experimentId.trim() : ''
+        const expectedRevision = payload.expectedRevision
+        if (!experimentId) throw Object.assign(new Error('缺少尝试标识'), { status: 400 })
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        await deps.insightsStore.update(state => {
+          const exp = (state.experiments ?? []).find(e => e.id === experimentId)
+          if (!exp) throw Object.assign(new Error('找不到这条尝试'), { status: 404 })
+          const curRev = exp.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('这条尝试已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          exp.result = null
+          exp.activeDecisionId = null
+          exp.revision = curRev + 1
+          delete exp.decisionConflict
+          delete exp.conflictingDecisionIds
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'evidence.keep') {
+        const articleKey = typeof payload.articleKey === 'string' ? payload.articleKey.trim() : ''
+        const version = typeof payload.version === 'string' ? payload.version.trim() : ''
+        const noteIndex = payload.noteIndex
+        const side = payload.side === undefined ? 'support' : payload.side
+        const label = typeof payload.label === 'string' ? payload.label.trim().slice(0, 80) : ''
+        const excerpt = payload.excerpt === undefined ? null : payload.excerpt
+        if (!articleKey || !EVIDENCE_SIDES.includes(side)) {
+          throw Object.assign(new Error('无效的证据参数'), { status: 400 })
+        }
+        const resolved = await resolveReviewNoteExcerpt(deps, { articleKey, version: version || null, noteIndex, excerpt })
+        await deps.insightsStore.update(state => {
+          const dict = state.reviewEvidence ??= {}
+          const existing = Object.hasOwn(dict, resolved.id) ? dict[resolved.id] : null
+          const nextLabel = label || existing?.label || ''
+          const nextSide = side
+          const prevHistory = Array.isArray(existing?.groupingHistory) ? existing.groupingHistory : []
+          const groupingChanged = Boolean(
+            existing && (nextLabel !== (existing.label ?? '') || nextSide !== (existing.side ?? 'support')),
+          )
+          const groupingHistory = groupingChanged
+            ? [...prevHistory, { label: existing.label ?? '', side: existing.side ?? 'support' }].slice(-10)
+            : prevHistory
+          dict[resolved.id] = {
+            ...(existing ?? {}),
+            ...resolved,
+            label: nextLabel,
+            side: nextSide,
+            ...(groupingHistory.length ? { groupingHistory } : {}),
+            createdAt: existing?.createdAt ?? new Date().toISOString(),
+            revision: (existing?.revision ?? 0) + 1,
+          }
+          if (!groupingHistory.length) delete dict[resolved.id].groupingHistory
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'evidence.update') {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+        const expectedRevision = payload.expectedRevision
+        if (!id || BAD_KEY.has(id)) throw Object.assign(new Error('缺少证据标识'), { status: 400 })
+        if (payload.side !== undefined && !EVIDENCE_SIDES.includes(payload.side)) {
+          throw Object.assign(new Error('无效的证据立场'), { status: 400 })
+        }
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        await deps.insightsStore.update(state => {
+          const dict = state.reviewEvidence ?? {}
+          if (!Object.hasOwn(dict, id)) throw Object.assign(new Error('找不到这条证据'), { status: 404 })
+          const cur = dict[id]
+          const curRev = cur.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('这条证据已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          const nextLabel = payload.label !== undefined ? String(payload.label ?? '').trim().slice(0, 80) : (cur.label ?? '')
+          const nextSide = payload.side !== undefined ? payload.side : (cur.side ?? 'support')
+          if (nextLabel === (cur.label ?? '') && nextSide === (cur.side ?? 'support')) return
+          const prevHistory = Array.isArray(cur.groupingHistory) ? cur.groupingHistory : []
+          const groupingHistory = [...prevHistory, { label: cur.label ?? '', side: cur.side ?? 'support' }].slice(-10)
+          dict[id] = {
+            ...cur,
+            label: nextLabel,
+            side: nextSide,
+            groupingHistory,
+            revision: curRev + 1,
+          }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'evidence.undo') {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+        const expectedRevision = payload.expectedRevision
+        if (!id || BAD_KEY.has(id)) throw Object.assign(new Error('缺少证据标识'), { status: 400 })
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        await deps.insightsStore.update(state => {
+          const dict = state.reviewEvidence ?? {}
+          if (!Object.hasOwn(dict, id)) throw Object.assign(new Error('找不到这条证据'), { status: 404 })
+          const cur = dict[id]
+          const curRev = cur.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('这条证据已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          const history = Array.isArray(cur.groupingHistory) ? [...cur.groupingHistory] : []
+          if (!history.length) throw Object.assign(new Error('没有可撤销的归组修改'), { status: 400 })
+          const prev = history.pop()
+          const next = {
+            ...cur,
+            label: String(prev?.label ?? '').trim().slice(0, 80),
+            side: EVIDENCE_SIDES.includes(prev?.side) ? prev.side : 'support',
+            revision: curRev + 1,
+          }
+          if (history.length) next.groupingHistory = history
+          else delete next.groupingHistory
+          dict[id] = next
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'evidence.delete') {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+        if (!id || BAD_KEY.has(id)) throw Object.assign(new Error('缺少证据标识'), { status: 400 })
+        await deps.insightsStore.update(state => {
+          const dict = state.reviewEvidence ?? {}
+          if (!Object.hasOwn(dict, id)) return
+          delete dict[id]
+          if (state.writingPrinciples && typeof state.writingPrinciples === 'object') {
+            for (const p of Object.values(state.writingPrinciples)) {
+              if (Array.isArray(p?.evidenceIds) && p.evidenceIds.includes(id)) {
+                p.needsReview = true
+                p.missingSource = true
+              }
+            }
+          }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'principle.save') {
+        const id = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : ''
+        if (id && BAD_KEY.has(id)) throw Object.assign(new Error('无效的准则标识'), { status: 400 })
+        const expectedRevision = payload.expectedRevision
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        let clean
+        try {
+          clean = normalizePrincipleInput({
+            name: payload.name,
+            scope: payload.scope,
+            action: payload.action,
+            exception: payload.exception ?? '',
+            evidenceIds: payload.evidenceIds ?? [],
+          })
+        } catch (err) {
+          throw Object.assign(new Error(err.message), { status: 400 })
+        }
+        await deps.insightsStore.update(state => {
+          const dict = state.writingPrinciples ??= {}
+          const existing = id ? (Object.hasOwn(dict, id) ? dict[id] : null) : null
+          if (id && !existing) throw Object.assign(new Error('找不到这条准则'), { status: 404 })
+          const curRev = existing?.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('这条准则已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          const evDict = state.reviewEvidence ?? {}
+          const finalEvidenceIds = payload.evidenceIds !== undefined
+            ? clean.evidenceIds
+            : (Array.isArray(existing?.evidenceIds) ? existing.evidenceIds : [])
+          for (const evId of finalEvidenceIds) {
+            if (!Object.hasOwn(evDict, evId)) {
+              throw Object.assign(new Error('引用的证据不存在或已被删除'), { status: 404 })
+            }
+          }
+          const nextId = existing?.id ?? `pri_${randomUUID().slice(0, 12)}`
+          const nowIso = new Date().toISOString()
+          dict[nextId] = {
+            ...(existing ?? {}),
+            id: nextId,
+            name: clean.name,
+            scope: clean.scope,
+            action: clean.action,
+            exception: clean.exception,
+            evidenceIds: finalEvidenceIds,
+            origin: existing?.origin ?? (finalEvidenceIds.length ? 'evidence' : 'manual'),
+            enabled: existing ? Boolean(existing.enabled) : false,
+            needsReview: existing ? Boolean(existing.needsReview) : false,
+            createdAt: existing?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+            revision: curRev + 1,
+          }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'principle.toggle') {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+        const enabled = Boolean(payload.enabled)
+        const confirmReview = payload.confirmReview === true
+        const expectedRevision = payload.expectedRevision
+        if (!id || BAD_KEY.has(id)) throw Object.assign(new Error('缺少准则标识'), { status: 400 })
+        if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
+          throw Object.assign(new Error('无效的版本号'), { status: 400 })
+        }
+        await deps.insightsStore.update(state => {
+          const dict = state.writingPrinciples ?? {}
+          if (!Object.hasOwn(dict, id)) throw Object.assign(new Error('找不到这条准则'), { status: 404 })
+          const cur = dict[id]
+          const curRev = cur.revision ?? 0
+          if (expectedRevision !== undefined && expectedRevision !== curRev) {
+            throw Object.assign(new Error('这条准则已被其他操作更新，请刷新后重试'), { status: 409 })
+          }
+          const evDict = state.reviewEvidence ?? {}
+          const hasMissing = Array.isArray(cur.evidenceIds) && cur.evidenceIds.some(evId => !Object.hasOwn(evDict, evId))
+          const needsReview = Boolean(cur.needsReview || hasMissing)
+          if (enabled && needsReview && !confirmReview) {
+            throw Object.assign(new Error('该准则关联的来源证据已缺失，请人工复核确认后再恢复启用'), { status: 409 })
+          }
+          dict[id] = {
+            ...cur,
+            enabled,
+            ...(confirmReview ? { needsReview: false, missingSource: hasMissing } : {}),
+            updatedAt: new Date().toISOString(),
+            revision: curRev + 1,
+          }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'principle.delete') {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+        if (!id || BAD_KEY.has(id)) throw Object.assign(new Error('缺少准则标识'), { status: 400 })
+        const appliedMap = await readAppliedPrinciplesMap(join(store.root, 'skills'))
+        const appliedTargets = ['writer', 'headline']
+          .filter(t => (appliedMap[t] ?? []).includes(id))
+          .map(t => `${t}.md`)
+        if (appliedTargets.length) {
+          throw Object.assign(
+            new Error(`该准则已写入 ${appliedTargets.join('、')}，请先从对应技能文件撤回后再删除。`),
+            { status: 409, code: 'PRINCIPLE_IN_SKILL' },
+          )
+        }
+        await deps.insightsStore.update(state => {
+          if (state.writingPrinciples && Object.hasOwn(state.writingPrinciples, id)) {
+            delete state.writingPrinciples[id]
+          }
+          if (state.principleDismissals && typeof state.principleDismissals === 'object') {
+            for (const [k, row] of Object.entries(state.principleDismissals)) {
+              if (row?.principleId === id) delete state.principleDismissals[k]
+            }
+          }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'principle.dismiss') {
+        const draftId = typeof payload.draftId === 'string' ? payload.draftId.trim() : ''
+        const principleId = typeof payload.principleId === 'string' ? payload.principleId.trim() : ''
+        const dismissed = payload.dismissed !== false
+        if (!draftId || !principleId || BAD_KEY.has(draftId) || BAD_KEY.has(principleId)) {
+          throw Object.assign(new Error('无效的隐藏参数'), { status: 400 })
+        }
+        await deps.insightsStore.update(async state => {
+          const articles = (await store.read()).articles
+          if (!articles.some(a => a.id === draftId)) throw Object.assign(new Error('找不到目标稿件'), { status: 404 })
+          if (!state.writingPrinciples || !Object.hasOwn(state.writingPrinciples, principleId)) {
+            throw Object.assign(new Error('找不到这条准则'), { status: 404 })
+          }
+          const key = dismissalKey(draftId, principleId)
+          const dismissals = state.principleDismissals ??= {}
+          if (!dismissed) {
+            delete dismissals[key]
+            return
+          }
+          const curRev = dismissals[key]?.revision ?? 0
+          dismissals[key] = { draftId, principleId, dismissedAt: new Date().toISOString(), revision: curRev + 1 }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      if (op === 'principle.markUsed') {
+        const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+        if (!id || BAD_KEY.has(id)) throw Object.assign(new Error('缺少准则标识'), { status: 400 })
+        await deps.insightsStore.update(state => {
+          const dict = state.writingPrinciples ?? {}
+          if (!Object.hasOwn(dict, id)) throw Object.assign(new Error('找不到这条准则'), { status: 404 })
+          dict[id] = { ...dict[id], lastUsedAt: new Date().toISOString() }
+        })
+        return json(res, 200, await insightsView(deps, body.range))
+      }
+      throw Object.assign(new Error(`不支持的复盘成长操作：${op}`), { status: 400 })
+    }
     case 'insights/experiment':
       await deps.insightsStore.update(async state => {
         const items = state.experiments ?? []
         const existing = body.id ? items.find(item => item.id === body.id) : null
         if (body.id && !existing) throw Object.assign(new Error('找不到这条尝试'), { status: 404 })
-        const sourceKey = existing?.sourceKey ?? body.sourceKey
+        const sourceArticleKey = existing ? existing.sourceArticleKey : body.sourceArticleKey
+        let lessonId = existing?.lessonId
+        if (!existing && body.lessonId) {
+          const lid = typeof body.lessonId === 'string' ? body.lessonId.trim() : ''
+          if (!state.lessons || !Object.hasOwn(state.lessons, lid)) {
+            throw Object.assign(new Error('找不到对应的收藏经验'), { status: 404 })
+          }
+          lessonId = lid
+        }
+        const linkedLesson = lessonId && state.lessons?.[lessonId] ? state.lessons[lessonId] : null
+        const resolvedArticleKey = sourceArticleKey || linkedLesson?.key || null
+        const article = resolvedArticleKey && state.tendency?.articles.find(a => a.key === resolvedArticleKey)
+        const sourceKey = existing ? existing.sourceKey : resolvedArticleKey ? null : body.sourceKey
         const source = (state.details ?? []).find(detail => detail.key === sourceKey)
         const action = typeof body.action === 'string' ? body.action.trim() : ''
-        if (!source || !action || action.length > 300) throw Object.assign(new Error('请选择来源文章，并填写 300 字以内的改法'), { status: 400 })
+        if ((!source && !article && !existing?.sourceArticleKey && !linkedLesson) || !action || action.length > 300) {
+          throw Object.assign(new Error('请选择来源文章，并填写 300 字以内的改法'), { status: 400 })
+        }
         const draftId = body.draftId || null
         if (draftId && !(await store.read()).articles.some(draft => draft.id === draftId)) {
           throw Object.assign(new Error('找不到关联稿件'), { status: 404 })
         }
-        const result = existing && existing.draftId === draftId && existing.action === action ? body.result ?? null : null
+        let primaryMetric = existing?.primaryMetric ?? null
+        if (body.primaryMetric !== undefined) {
+          try { primaryMetric = normalizePrimaryMetric(body.primaryMetric) }
+          catch (err) { throw Object.assign(new Error(err.message), { status: 400 }) }
+        }
+        let part = existing?.part ?? ''
+        if (body.part !== undefined) {
+          const cleanPart = typeof body.part === 'string' ? body.part.trim() : ''
+          if (cleanPart && !REVIEW_PARTS.includes(cleanPart)) throw Object.assign(new Error('无效的写作环节'), { status: 400 })
+          part = cleanPart
+        }
+        const requestId = !existing && typeof body.requestId === 'string' && body.requestId.trim() ? body.requestId.trim().slice(0, 80) : null
+        if (!existing && requestId) {
+          const dup = items.find(row => row.requestId === requestId)
+          if (dup) {
+            const same = dup.action === action
+              && (dup.draftId ?? null) === draftId
+              && (dup.sourceKey ?? null) === (sourceKey ?? null)
+              && (dup.sourceArticleKey ?? null) === (resolvedArticleKey ?? null)
+              && (dup.primaryMetric ?? null) === (primaryMetric ?? null)
+              && (dup.part ?? '') === part
+              && (dup.lessonId ?? null) === (lessonId ?? null)
+            if (!same) throw Object.assign(new Error('重复提交了不同内容的写作尝试，请刷新后重试'), { status: 409 })
+            return
+          }
+        }
+        const draftChanged = Boolean(existing && (existing.draftId ?? null) !== draftId)
+        const hasActiveDecision = Boolean(existing?.activeDecisionId)
+        const requestedResult = body.result === undefined ? (existing?.result ?? null) : (body.result ?? null)
+        if (hasActiveDecision) {
+          const actionChanged = existing.action !== action
+          const metricChanged = (existing.primaryMetric ?? null) !== primaryMetric
+          const partChanged = (existing.part ?? '') !== part
+          const resultChanged = requestedResult !== (existing.result ?? null)
+          if (draftChanged || actionChanged || metricChanged || partChanged || resultChanged) {
+            throw Object.assign(new Error('这条尝试已有生效判断，请先点击「重新打开判断」后再修改计划、关联稿件或结论'), { status: 409 })
+          }
+        }
+        const result = hasActiveDecision
+          ? existing.result
+          : (existing && !draftChanged && existing.action === action ? requestedResult : null)
         if (result != null && !Object.hasOwn(EXPERIMENT_RESULTS, result)) {
           throw Object.assign(new Error('请选一个有效结论'), { status: 400 })
         }
-        const item = { id: existing?.id ?? randomUUID(), sourceKey, action, draftId, result }
+        // 新实验不得绕过采用校验直接通过旧保存路径写结论
+        if (result != null && existing && Object.hasOwn(existing, 'adoption') && existing.adoption !== 'used' && result !== existing.result) {
+          throw Object.assign(new Error('请先确认「我已采用」后再保存判断'), { status: 400 })
+        }
+        let methodId = existing?.methodId
+        let previousExperimentId = existing?.previousExperimentId
+        if (!existing && body.previousExperimentId) {
+          const prevId = String(body.previousExperimentId).trim()
+          const byPrev = items.find(row => row.id === prevId)
+          if (!byPrev) throw Object.assign(new Error('找不到要沿用的原写作尝试'), { status: 404 })
+          if (!byPrev.methodId) byPrev.methodId = byPrev.id
+          methodId = byPrev.methodId
+          previousExperimentId = byPrev.id
+        }
+        if (!methodId) {
+          const byLesson = lessonId ? items.find(row => row.lessonId === lessonId && row.methodId) : null
+          methodId = byLesson?.methodId ?? randomUUID()
+        }
+        const nowIso = new Date().toISOString()
+        const baseFields = existing
+          ? {
+            ...existing,
+            updatedAt: nowIso,
+            revision: (existing.revision ?? 0) + 1,
+            ...(draftChanged ? { adoption: 'pending', actual: '', activeDecisionId: null } : {}),
+          }
+          : { ...newAttemptFields(methodId, primaryMetric), createdAt: nowIso, updatedAt: nowIso }
+        const item = {
+          ...baseFields,
+          id: existing?.id ?? randomUUID(),
+          sourceKey: sourceKey ?? null,
+          action,
+          draftId,
+          result,
+          methodId,
+          primaryMetric,
+          ...(part ? { part } : {}),
+          ...(lessonId ? { lessonId } : {}),
+          ...(requestId ? { requestId } : {}),
+          ...(previousExperimentId ? { previousExperimentId } : {}),
+          ...(resolvedArticleKey ? { sourceArticleKey: resolvedArticleKey, sourceTitle: article?.title ?? linkedLesson?.title ?? existing?.sourceTitle } : {}),
+        }
+        if (!part) delete item.part
         state.experiments = existing ? items.map(row => row.id === item.id ? item : row) : [item, ...items]
+        const primaries = state.primaryAttemptByDraft ??= {}
+        if (draftChanged && existing.draftId && primaries[existing.draftId] === existing.id) {
+          delete primaries[existing.draftId]
+        }
+        if (draftId) {
+          if (body.setPrimary === true || !primaries[draftId]) {
+            primaries[draftId] = item.id
+          }
+        }
       })
       return json(res, 200, await insightsView(deps, body.range))
-    case 'insights/detail-topic':
-      await deps.insightsStore.update(state => {
+    case 'insights/detail-topic': {
+      let matchedDraftId = null
+      let nextTopic = ''
+      await deps.insightsStore.update(async state => {
         const detail = (state.details ?? []).find(item => item.key === body.key)
         if (!detail) throw Object.assign(new Error('没有这份单篇明细'), { status: 404 })
-        detail.topic = String(body.topic ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').slice(0, 40)
+        nextTopic = normalizeReviewTopic(body.topic)
+        detail.topic = nextTopic
+        if (nextTopic) {
+          const articles = (await store.read()).articles
+          const view = buildInsights(state, articles)
+          matchedDraftId = view.details.find(d => d.key === detail.key)?.draftId ?? null
+        }
       })
+      if (matchedDraftId && nextTopic) {
+        await store.update(state => {
+          const draft = state.articles.find(a => a.id === matchedDraftId)
+          if (draft && !String(draft.reviewTopic ?? '').trim()) draft.reviewTopic = nextTopic
+        })
+      }
       return json(res, 200, await insightsView(deps, body.range))
-    case 'insights/detail-match':
-      await deps.insightsStore.update(state => {
+    }
+    case 'insights/detail-match': {
+      let topicBackfills = null
+      await deps.insightsStore.update(async state => {
         const detail = (state.details ?? []).find(item => item.key === body.key)
         if (!detail) throw Object.assign(new Error('没有这份单篇明细'), { status: 404 })
         if (body.articleKey === 'auto') delete detail.articleKey
         else if (body.articleKey == null || state.tendency?.articles.some(row => row.key === body.articleKey)) detail.articleKey = body.articleKey
         else throw Object.assign(new Error('没有这篇数据趋势文章'), { status: 404 })
+        topicBackfills = await syncDetailDraftTopics(store, state, new Set([detail.key]))
       })
+      await applyDraftTopicBackfills(store, topicBackfills)
       return json(res, 200, await insightsView(deps, body.range))
+    }
     case 'articles/reimport/preview': {
       const article = mustFind(await store.read(), body.id)
       assertCanReimport(deps, article)
@@ -2419,28 +3350,107 @@ export async function route(deps, req, res) {
       }
       return ok()
     }
+    case 'articles/review-topic': {
+      const nextTopic = normalizeReviewTopic(body.reviewTopic)
+      let targetId = ''
+      await store.update(state => {
+        const article = mustFind(state, body.id, selection)
+        mustActive(article, '归档稿件不能修改题材标签，请先恢复。')
+        article.reviewTopic = nextTopic
+        targetId = article.id
+        touch(article)
+      })
+      if (targetId && nextTopic) {
+        await deps.insightsStore.update(async ins => {
+          const articles = (await store.read()).articles
+          const view = buildInsights(ins, articles)
+          for (const d of view.details) {
+            if (d.draftId === targetId && !String(d.topic ?? '').trim()) {
+              const raw = (ins.details ?? []).find(item => item.key === d.key)
+              if (raw && !String(raw.topic ?? '').trim()) raw.topic = nextTopic
+            }
+          }
+        })
+      }
+      return ok()
+    }
     case 'articles/new': {
       const hasBody = typeof body.markdown === 'string' && body.markdown.trim()
       if (!hasBody && !String(body.topic ?? '').trim() && !String(body.material ?? '').trim()) throw Object.assign(new Error('写一句选题，或者贴入已有的文章。'), { status: 400 })
       const markdown = hasBody ? cleanImportedMarkdown(body.markdown) : body.markdown
-      const article = createArticle({ topic: body.topic, material: body.material, markdown })
+      const reviewTopic = normalizeReviewTopic(body.reviewTopic)
+      const attemptNote = String(body.attemptNote ?? '').trim().slice(0, 400)
+      const attemptId = typeof body.attemptId === 'string' && body.attemptId.trim() ? body.attemptId.trim() : ''
+      const article = createArticle({ topic: body.topic, reviewTopic, material: body.material, markdown })
       const urls = hasBody ? feishuImageUrls(article.blocks) : []
       if (urls.length) article.imageImport = { error: '图片转存中断，可以重试。', remaining: urls.length }
-      await store.update(state => {
-        if (state.lastLayoutPreferences) article.layoutPreferences = { ...state.lastLayoutPreferences }
-        if (state.lastEndMark) article.endMark = normalizeEndMark(state.lastEndMark, 'horizon')
-        if (state.lastImageFrame) article.imageFrame = normalizeImageFrame(state.lastImageFrame, 'window')
-        state.articles.push(article)
-        if (selection) {
-          selection.set(article.id)
-          if (!state.currentId) state.currentId = article.id
-        } else {
-          state.currentId = article.id
+      let claimedAttemptRollback = null
+      if (attemptId) {
+        if (!deps.insightsStore) {
+          throw Object.assign(new Error('找不到要带入的写作尝试，请刷新后重试。'), { status: 404 })
         }
-      })
+        await deps.insightsStore.update(ins => {
+          const exp = (ins.experiments ?? []).find(e => e.id === attemptId)
+          if (!exp) {
+            throw Object.assign(new Error('找不到要带入的写作尝试，可能已被删除，请刷新后重试。'), { status: 404 })
+          }
+          if (exp.draftId) {
+            throw Object.assign(new Error('这条写作尝试已关联其他稿件，请刷新后重新选择。'), { status: 409 })
+          }
+          if (exp.result) {
+            throw Object.assign(new Error('这条写作尝试已有结论，不能再关联到新稿。'), { status: 409 })
+          }
+          if (exp.adoption === 'skipped') {
+            throw Object.assign(new Error('这条写作尝试已标记为本次没试，不能直接带入新稿。'), { status: 409 })
+          }
+          claimedAttemptRollback = {
+            id: exp.id,
+            draftId: exp.draftId ?? null,
+            action: exp.action,
+            revision: exp.revision ?? 0,
+            hadPrimary: Boolean(ins.primaryAttemptByDraft && Object.hasOwn(ins.primaryAttemptByDraft, article.id)),
+            prevPrimary: ins.primaryAttemptByDraft?.[article.id],
+          }
+          exp.draftId = article.id
+          if (attemptNote && attemptNote.length <= 300) exp.action = attemptNote
+          exp.revision = (exp.revision ?? 0) + 1
+          const primaries = ins.primaryAttemptByDraft ??= {}
+          primaries[article.id] = exp.id
+        })
+      }
+      try {
+        await store.update(state => {
+          if (state.lastLayoutPreferences) article.layoutPreferences = { ...state.lastLayoutPreferences }
+          if (state.lastEndMark) article.endMark = normalizeEndMark(state.lastEndMark, 'horizon')
+          if (state.lastImageFrame) article.imageFrame = normalizeImageFrame(state.lastImageFrame, 'window')
+          state.articles.push(article)
+          if (selection) {
+            selection.set(article.id)
+            if (!state.currentId) state.currentId = article.id
+          } else {
+            state.currentId = article.id
+          }
+        })
+      } catch (err) {
+        if (claimedAttemptRollback && deps.insightsStore) {
+          await deps.insightsStore.update(ins => {
+            const exp = (ins.experiments ?? []).find(e => e.id === claimedAttemptRollback.id)
+            if (exp && exp.draftId === article.id) {
+              exp.draftId = claimedAttemptRollback.draftId
+              exp.action = claimedAttemptRollback.action
+              exp.revision = claimedAttemptRollback.revision
+            }
+            if (ins.primaryAttemptByDraft && ins.primaryAttemptByDraft[article.id] === claimedAttemptRollback.id) {
+              if (claimedAttemptRollback.hadPrimary) ins.primaryAttemptByDraft[article.id] = claimedAttemptRollback.prevPrimary
+              else delete ins.primaryAttemptByDraft[article.id]
+            }
+          }).catch(() => {})
+        }
+        throw err
+      }
       startImageImport(deps, article, urls)
-      if (!hasBody) pipeline.draft(article.id)
-      else if (!article.titles.length && body.titles !== false) pipeline.titles(article.id)
+      if (!hasBody) pipeline.draft(article.id, { attemptNote })
+      else if (!article.titles.length && body.titles !== false) pipeline.titles(article.id, { attemptNote })
       return ok()
     }
     case 'cover/select': {
@@ -2871,20 +3881,30 @@ export async function route(deps, req, res) {
       const failedCount = flush.remaining.filter(item => queuedKeys.has(pendingAssetKey(item))).length
       const snapshot = await snap()
       const assetCleanup = { ok: failedCount === 0, failedCount, pendingCount: flush.remaining.length }
+      const deleteWarning = failedCount > 0
+        ? (flush.blockedByStorageProblems
+          ? `稿件已删除，但工作区存在异常备份或损坏记录，已暂停清理 ${failedCount} 个附件文件${flush.storageProblems?.[0] ? `（${flush.storageProblems[0]}）` : ''}，已记录以便稍后重试。`
+          : `稿件已删除，但有 ${failedCount} 个附件文件未能清理，已记录以便稍后重试。`)
+        : null
       return json(res, 200, {
         ...snapshot,
         assetCleanup,
-        ...(failedCount > 0 ? { warnings: [`稿件已删除，但有 ${failedCount} 个附件文件未能清理，已记录以便稍后重试。`] } : {}),
+        ...(deleteWarning ? { warnings: [deleteWarning] } : {}),
       })
     }
     case 'assets/cleanup': {
       const flush = await flushPendingAssetCleanup(store, prepStore)
       const snapshot = await snap()
       const remainingCount = flush.remaining.length
+      const cleanupWarning = remainingCount > 0
+        ? (flush.blockedByStorageProblems
+          ? `工作区存在异常备份或损坏记录，已暂停清理 ${remainingCount} 个残留附件${flush.storageProblems?.[0] ? `（${flush.storageProblems[0]}）` : ''}，请先处理异常文件后再重试。`
+          : `仍有 ${remainingCount} 个残留附件未能清理，请检查目录权限后再重试。`)
+        : null
       return json(res, 200, {
         ...snapshot,
         assetCleanup: { ok: remainingCount === 0, remainingCount, pendingCount: remainingCount },
-        ...(remainingCount > 0 ? { warnings: [`仍有 ${remainingCount} 个残留附件未能清理，请检查目录权限后再重试。`] } : {}),
+        ...(cleanupWarning ? { warnings: [cleanupWarning] } : {}),
       })
     }
     case 'chat': {
@@ -2902,7 +3922,8 @@ export async function route(deps, req, res) {
     }
     case 'titles/regen': {
       const article = mustFind(await store.read(), body.id)
-      pipeline.titles(article.id)
+      const attemptNote = String(body.attemptNote ?? '').trim().slice(0, 400)
+      pipeline.titles(article.id, { attemptNote })
       return ok()
     }
     case 'headings/subtitles': {
@@ -3044,6 +4065,22 @@ export async function route(deps, req, res) {
         touch(article)
       })
       return ok()
+    case 'layout/previewed': {
+      // 旧 iframe 的就绪事件可能晚于正文保存。只接受渲染时对应的版本，不改变稿件排序。
+      const current = mustFind(await store.read(), body.id, selection)
+      const { fingerprint } = body
+      if (!fingerprint || fingerprint !== layoutFingerprint(current)) return json(res, 200, { accepted: false })
+      if (current.previewedLayout === fingerprint) return json(res, 200, { accepted: true })
+      // 获得写锁后重新核对，防止读取与落盘之间发生改稿。
+      let accepted = false
+      await store.update(state => {
+        const article = mustFind(state, current.id)
+        if (fingerprint !== layoutFingerprint(article)) return
+        article.previewedLayout = fingerprint
+        accepted = true
+      })
+      return json(res, 200, { accepted })
+    }
     case 'layout/preferences': {
       if (!STYLES.includes(body.style) || !(THEMES.includes(body.theme) || body.theme === 'custom')) {
         return json(res, 400, { error: '请选择有效的正文风格和配色。' })
@@ -3297,16 +4334,36 @@ export async function route(deps, req, res) {
     }
     case 'insights/match': {
       const key = String(body.key ?? '')
+      let syncedDraftId = null
+      let detailTopic = ''
       await deps.insightsStore.update(async state => {
         if (!state.tendency?.articles.some(a => a.key === key)) throw Object.assign(new Error('没有这篇导出文章'), { status: 404 })
         if (body.articleId === 'auto') delete state.matches[key]
         else if (body.articleId == null) state.matches[key] = null
         else {
-          const draft = (await store.read()).articles.find(a => a.id === body.articleId)
+          const articles = (await store.read()).articles
+          const draft = articles.find(a => a.id === body.articleId)
           if (!draft) throw Object.assign(new Error('没有这篇稿件'), { status: 404 })
           state.matches[key] = body.articleId
+          syncedDraftId = draft.id
+          const view = buildInsights(state, articles)
+          for (const d of view.details) {
+            if (d.articleKey !== key) continue
+            const raw = (state.details ?? []).find(item => item.key === d.key)
+            if (raw && !String(raw.topic ?? '').trim() && String(draft.reviewTopic ?? '').trim()) {
+              raw.topic = normalizeReviewTopic(draft.reviewTopic)
+            } else if (raw && String(raw.topic ?? '').trim() && !String(draft.reviewTopic ?? '').trim()) {
+              detailTopic = normalizeReviewTopic(raw.topic)
+            }
+          }
         }
       })
+      if (syncedDraftId && detailTopic) {
+        await store.update(state => {
+          const draft = state.articles.find(a => a.id === syncedDraftId)
+          if (draft && !String(draft.reviewTopic ?? '').trim()) draft.reviewTopic = detailTopic
+        })
+      }
       return json(res, 200, await insightsView(deps, body.range))
     }
     case 'insights/hook': {
@@ -3326,8 +4383,108 @@ export async function route(deps, req, res) {
     }
     case 'insights/rule-apply': {
       const [insights, state] = await Promise.all([deps.insightsStore.read(), store.read()])
-      const result = await applyRule(insights, state.articles, String(body.ruleId ?? ''), join(store.root, 'skills'), body.range)
-      return json(res, 200, result)
+      try {
+        const result = await applyRule(
+          insights,
+          state.articles,
+          String(body.ruleId ?? ''),
+          join(store.root, 'skills'),
+          body.range,
+          { expectedHash: body.expectedHash, confirmed: body.confirmed },
+        )
+        return json(res, 200, result)
+      } catch (err) {
+        if (err?.status === 409 && err?.preview) {
+          return json(res, 409, { error: err.message, code: err.code || 'SKILL_HASH_CONFLICT', preview: err.preview })
+        }
+        throw err
+      }
+    }
+    case 'insights/principle-skill-preview': {
+      const principleId = typeof body?.principleId === 'string' ? body.principleId.trim() : ''
+      const target = typeof body?.target === 'string' && body.target.trim() ? body.target.trim() : 'writer'
+      const mode = body?.mode === 'withdraw' ? 'withdraw' : 'apply'
+      if (!principleId) return json(res, 400, { error: '缺少准则标识' })
+      const insights = await deps.insightsStore.read()
+      const dict = insights?.writingPrinciples && typeof insights.writingPrinciples === 'object' ? insights.writingPrinciples : {}
+      const principle = Object.hasOwn(dict, principleId) ? dict[principleId] : null
+      if (mode === 'apply' && !principle) return json(res, 404, { error: '找不到这条个人准则' })
+      if (deps.supportsManagedSkills === false) {
+        return json(res, 200, {
+          managedSupported: false,
+          mode,
+          principleId,
+          target,
+          copyText: principle ? renderPrincipleBlock(principle) : '',
+          reason: '当前端不支持直接托管写入本地技能文件，请复制准则文本手动贴入，或继续使用稿面侧栏提醒。',
+        })
+      }
+      const preview = await previewPrincipleSkill(join(store.root, 'skills'), principle ?? { id: principleId }, { target, mode })
+      return json(res, 200, { managedSupported: true, ...preview })
+    }
+    case 'insights/principle-skill-apply': {
+      if (deps.supportsManagedSkills === false) {
+        return json(res, 400, { error: '当前端不支持托管写入本地技能文件，请复制准则文本或使用稿面提醒。' })
+      }
+      const principleId = typeof body?.principleId === 'string' ? body.principleId.trim() : ''
+      const target = typeof body?.target === 'string' && body.target.trim() ? body.target.trim() : 'writer'
+      const expectedRevision = body?.expectedRevision
+      if (!principleId) return json(res, 400, { error: '缺少准则标识' })
+      if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+        return json(res, 400, { error: '缺少或无效的准则版本号，请重新预览差异后再确认。' })
+      }
+      const insights = await deps.insightsStore.read()
+      const dict = insights?.writingPrinciples && typeof insights.writingPrinciples === 'object' ? insights.writingPrinciples : {}
+      if (!Object.hasOwn(dict, principleId)) return json(res, 404, { error: '找不到这条个人准则' })
+      const principle = dict[principleId]
+      try {
+        const result = await applyPrincipleSkill(join(store.root, 'skills'), principle, {
+          target,
+          expectedHash: body?.expectedHash,
+          expectedRevision,
+          confirmed: body?.confirmed === true,
+        })
+        return json(res, 200, {
+          ...result,
+          appliedPrincipleSkills: await readAppliedPrinciplesMap(join(store.root, 'skills')),
+        })
+      } catch (err) {
+        if (err?.status === 409 && err?.preview) {
+          return json(res, 409, {
+            error: err.message,
+            code: err.code || 'SKILL_HASH_CONFLICT',
+            preview: { managedSupported: true, ...err.preview },
+          })
+        }
+        throw err
+      }
+    }
+    case 'insights/principle-skill-withdraw': {
+      if (deps.supportsManagedSkills === false) {
+        return json(res, 400, { error: '当前端不支持托管写入本地技能文件。' })
+      }
+      const principleId = typeof body?.principleId === 'string' ? body.principleId.trim() : ''
+      const target = typeof body?.target === 'string' && body.target.trim() ? body.target.trim() : 'writer'
+      if (!principleId) return json(res, 400, { error: '缺少准则标识' })
+      const insights = await deps.insightsStore.read()
+      const dict = insights?.writingPrinciples && typeof insights.writingPrinciples === 'object' ? insights.writingPrinciples : {}
+      const principle = Object.hasOwn(dict, principleId) ? dict[principleId] : { id: principleId }
+      try {
+        const result = await withdrawPrincipleSkill(join(store.root, 'skills'), principle, {
+          target,
+          expectedHash: body?.expectedHash,
+          confirmed: body?.confirmed === true,
+        })
+        return json(res, 200, {
+          ...result,
+          appliedPrincipleSkills: await readAppliedPrinciplesMap(join(store.root, 'skills')),
+        })
+      } catch (err) {
+        if (err?.status === 409 && err?.preview) {
+          return json(res, 409, { error: err.message, code: err.code || 'SKILL_HASH_CONFLICT', preview: err.preview })
+        }
+        throw err
+      }
     }
     case 'style/analyze': {
       const [state, settings] = await Promise.all([store.read(), readSettings(store.root)])
@@ -3928,13 +5085,14 @@ export function createHandler(ctx, {
   isolateModel = false,
   hostLabel = 'dsh',
   saveDownload = null,
+  createCloudBackend = null,
 } = {}) {
   const ownerId = createJobOwner()
   const selection = createSelectionController({ isolateSelection, selectionFile })
   const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl, hostLabel, ownerId })
   const insightsStore = new JsonStore(store.root, { file: 'insights.json', empty: INSIGHTS_EMPTY })
   const versionChecker = createVersionChecker({ currentVersion: VERSION, fetchImpl })
-  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload }
+  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload, createCloudBackend }
   const startupReady = (async () => {
     const [state] = await Promise.all([store.read(), prepStore.read()])
     for (const problem of [...store.problems, ...prepStore.problems]) {
@@ -3973,9 +5131,16 @@ export function createHandler(ctx, {
       json(res, err.status || 500, { error: err.message, ...(err.code ? { code: err.code } : {}) })
     }
   }
+  handler.resetReview = () => {
+    insightsStore.reset()
+    deps.legacyLessons?.reset()
+    resetReviewCache(store)
+  }
   handler.dispose = () => {
     disposeJobOwner(ownerId)
+    gdriveAuthSessions.delete(resolve(store.root))
     void disposeChatGPTSubLogin().catch(() => {})
+    void disposeDesktopGDriveOAuth().catch(() => {})
   }
   return handler
 }

@@ -5,7 +5,7 @@ export const MODEL_SLOTS = [
     id: 'write',
     label: '写稿与改稿',
     shortLabel: '写稿改稿',
-    summary: '写初稿、对话改稿、按段 / 一键去 AI 味、写作口吻提炼与试写',
+    summary: '写初稿、对话改稿、按段 / 一键去 AI 味、写作口吻提炼与试写、单篇复盘',
     recommendVision: false,
   },
   {
@@ -36,6 +36,8 @@ export const MODEL_SLOT_IDS = MODEL_SLOTS.map(slot => slot.id)
 const SLOT_ID_SET = new Set(MODEL_SLOT_IDS)
 
 const TASK_TO_SLOT = {
+  'article-review': 'write',
+  'review-grouping': 'write',
   draft: 'write',
   chat: 'write',
   fix: 'write',

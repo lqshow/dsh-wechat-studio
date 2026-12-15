@@ -103,16 +103,18 @@ test('发布满 7 天且趋势表认得、又没有明细的稿件提醒导数�
   assert.deepEqual(items[0].action, { type: 'insights' })
 })
 
-test('写作尝试：两边 7 天数据都齐且未下结论才提醒', () => {
+test('写作尝试：已采用且两边 7 天数据都齐且未下结论才提醒', () => {
   const insights = {
     articles: [],
     details: [detail('src', 'a1', '2026-11-01'), detail('next', 'a2', '2026-11-10'), detail('short', 'a3', '2026-11-20', 3)],
     experiments: [
-      { id: 'e1', sourceKey: 'src', action: '首屏先放结果截图', draftId: 'a2', result: null },
-      { id: 'e2', sourceKey: 'src', action: '已下结论', draftId: 'a2', result: 'repeat' },
-      { id: 'e3', sourceKey: 'src', action: '新稿数据不齐', draftId: 'a3', result: null },
+      { id: 'e1', sourceKey: 'src', action: '首屏先放结果截图', draftId: 'a2', adoption: 'used', result: null },
+      { id: 'e_unconfirmed', sourceKey: 'src', action: '未确认采用', draftId: 'a2', result: null },
+      { id: 'e2', sourceKey: 'src', action: '已下结论', draftId: 'a2', adoption: 'used', result: 'repeat' },
+      { id: 'e_obs', sourceKey: 'src', action: '继续观察', draftId: 'a2', adoption: 'used', result: 'observe' },
+      { id: 'e3', sourceKey: 'src', action: '新稿数据不齐', draftId: 'a3', adoption: 'used', result: null },
       { id: 'e4', sourceKey: 'src', action: '还没关联新稿', draftId: null, result: null },
-      { id: 'e5', sourceKey: 'gone', action: '来源明细已删', draftId: 'a2', result: null },
+      { id: 'e5', sourceKey: 'gone', action: '来源明细已删', draftId: 'a2', adoption: 'used', result: null },
     ],
   }
   const { items } = buildToday({ now, articles: [], insights })
@@ -295,4 +297,31 @@ test('临期备稿区分已过期、当天和未来，跨年排期显示年份',
   const { groups } = summarizeTodayProof({ now, placeholders })
   assert.deepEqual(groups[0].items.map(item => proofMetric(item, now)), ['已过 1 天', '今天到期', '还剩 3 天'])
   assert.equal(proofMetric({ kind: 'overdue', scheduledFor: at(1, 8) }, new Date(2027, 0, 1)), '2026/12/01 08:00')
+})
+
+test('Task 9 今日台与复盘共用进度：仅已采用且数据可比才提醒，排除 skipped、observe 与未确认旧记录', () => {
+  const week = start => Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(`${start}T00:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + i)
+    return { channel: '全部', date: d.toISOString().slice(0, 10), reads: 100, shares: 5 }
+  })
+  const details = [
+    { key: 'src', title: '原稿', publishedAt: '2026-11-01', draftId: 'a0', daily: week('2026-11-01') },
+    { key: 'nxt', title: '新稿', publishedAt: '2026-11-10', draftId: 'a1', daily: week('2026-11-10') },
+  ]
+  const { items } = buildToday({
+    now,
+    articles: [],
+    insights: {
+      articles: [],
+      details,
+      experiments: [
+        { id: 'e_skip', sourceKey: 'src', draftId: 'a1', action: '跳过项', result: null, adoption: 'skipped' },
+        { id: 'e_obs', sourceKey: 'src', draftId: 'a1', action: '继续观察', result: 'observe', adoption: 'used' },
+        { id: 'e_legacy', sourceKey: 'src', draftId: 'a1', action: '未确认旧尝试', result: null },
+        { id: 'e_ready', sourceKey: 'src', draftId: 'a1', action: '已采用待结论', result: null, adoption: 'used' },
+      ],
+    },
+  })
+  assert.deepEqual(items.map(x => x.id), ['experiment:e_ready'])
 })

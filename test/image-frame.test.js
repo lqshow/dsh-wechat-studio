@@ -121,3 +121,23 @@ test('renderWindowImageHtml 支持极简视窗风格、暖纸与暗夜配色及�
   const page = renderPage('# T\n\n![HappyWan | 内测](a.png)\n', { outro: 'false', imageFrame: 'window' })
   assert.match(page.html, /data-image-frame=\\"window\\"/)
 })
+
+test('极简视窗顶栏紧凑，短标题单行，长说明保留在图下，原图等比显示', () => {
+  const note = '这段说明需要完整保留在配图下方，避免被收窄后的单行标题栏截断。'
+  for (const st of ['neo', 'muse', 'dark', 'noir']) {
+    for (const alt of ['', '封面', 'LibTV Arena | 模型竞技场', '实测 | ' + note]) {
+      const html = renderWindowImageHtml({ src: 'demo.png', alt, theme: { st } })
+      const [bar, image] = html.split('<img ')
+      assert.match(bar, /align-items:center;gap:8px;padding:4px 10px;/)
+      assert.match(bar, /width="30" height="7"/)
+      assert.match(bar, /padding:1px 8px;/)
+      assert.match(bar, /font-size:12px;line-height:1\.3;/)
+      assert.match(bar, /white-space:nowrap;overflow:hidden;text-overflow:ellipsis/)
+      assert.match(image, /max-width:100%;height:auto;/)
+      if (alt.includes(note)) {
+        assert.ok(!bar.includes(note))
+        assert.ok(image.includes(note))
+      }
+    }
+  }
+})

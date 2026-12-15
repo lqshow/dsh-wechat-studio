@@ -1,8 +1,10 @@
 // 复盘页「本期文章」：整行列表，点行就地展开诊断（三环节 + 下一篇试试 + 标签）。
 import React from 'react'
+import { ArticleReview, LessonShelf, useLessons } from './article-review.jsx'
+import { DraftPickerDialog } from './draft-picker.jsx'
 import { diagnoseArticle } from './article-score.js'
 import { HOOKS, HOOK_IDS } from '../src/article.js'
-import { matchInsight, setInsightHook } from './state.js'
+import { mutateGrowth, setInsightHook, useStudio } from './state.js'
 import { SlidingTabs } from './motion.jsx'
 import { STAGE_ACTIONS, scoreFeedback, verdictLabel } from './review-model.js'
 
@@ -60,9 +62,8 @@ function StageCells({ v }) {
   </div>
 }
 
-function Diagnosis({ row, v, drafts, onOpenDetail, onImport, renderExperiment }) {
+function Diagnosis({ lessons, row, v, drafts, onOpenDetail, onImport, renderExperiment, onBringLesson }) {
   const [recording, setRecording] = React.useState(false)
-  const [saved, setSaved] = React.useState(false)
   const suggestion = v.kind === 'none' || v.kind === 'partial' ? null : nextTry(v)
   const line = compareLine(v)
   return <div className="ws-review-diag">
@@ -74,71 +75,103 @@ function Diagnosis({ row, v, drafts, onOpenDetail, onImport, renderExperiment })
       <div className="ws-review-diag-actions"><button type="button" className="ws-review-btn" onClick={() => onOpenDetail(v.detail.key)}>全部数据</button></div>
     </div> : <>
       <StageCells v={v} />
-      {line ? <p className="ws-review-diag-line">{line}</p> : null}
-      {suggestion ? <p className="ws-review-diag-try"><strong>下一篇试试：</strong>{suggestion}</p> : null}
+      {v.reads7 != null ? <p className="ws-review-diag-line">发表后 7 天阅读 {fmt(v.reads7)}{line ? `，${line}（中位数 ${fmt(v.median)}）` : '，暂无足够样本比较'}</p> : null}
       <div className="ws-review-diag-actions">
-        <button type="button" className="ws-review-btn is-primary" aria-expanded={recording} onClick={() => { setRecording(!recording); setSaved(false) }}>记成写作尝试</button>
         <button type="button" className="ws-review-btn" onClick={() => onOpenDetail(v.detail.key)}>全部数据</button>
       </div>
-      {recording ? renderExperiment({ detail: v.detail, initialAction: suggestion ?? '', onDone: () => { setRecording(false); setSaved(true) } }) : null}
-      {saved ? <p className="ws-review-diag-saved" role="status">已记成写作尝试。</p> : null}
     </>}
+    <ArticleReview key={row.articleId ?? 'unmatched'} row={row} drafts={drafts} lessons={lessons}
+      recording={recording} setRecording={setRecording} verdict={v} suggestion={suggestion}
+      renderExperiment={renderExperiment} onBringLesson={onBringLesson} />
     <div className="ws-review-tags">
       <span>标题套路</span><HookSelect row={row} />
       <span className={row.banner ? '' : 'is-none'}>{row.bannerName ?? '横幅未记录'}</span>
       <span className={row.skin ? '' : 'is-none'}>{row.skinName ?? '皮肤未记录'}</span>
-      {!row.matched ? <label className="ws-review-hook">
-        <span>对应稿件</span>
-        <select value="" onChange={e => e.target.value && matchInsight(row.key, e.target.value)} aria-label={`给《${row.title}》选对应稿件`}>
-          <option value="">手动选一篇…</option>
-          {drafts.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}
-        </select>
-      </label> : null}
     </div>
   </div>
 }
 
 const NO_VERDICT = { kind: 'none', detail: null, delta: null, sameTopic: false, stages: [], stuck: null }
 
-export function ArticleList({ rows, verdicts, drafts, sort, onSort, filterGroup, onClearFilter, openKey, onToggle, onOpenDetail, onImport, renderExperiment }) {
+export function ArticleList({ status, onStatus, rows, verdicts, drafts, sort, onSort, filterGroup, onClearFilter, openKey, onToggle, onOpenDetail, onImport, renderExperiment }) {
+  const lessons = useLessons()
+  const draftReferences = useStudio(s => s.insights?.draftReferences ?? {})
+  const pending = useStudio(s => s.pending)
+  const [bringState, setBringState] = React.useState(null)
+  const onBringLesson = (lesson, sourceArticleId = null) => {
+    const matchedRow = sourceArticleId ? null : rows.find(r => r.key === lesson.key)
+    setBringState({ lesson, sourceId: sourceArticleId ?? matchedRow?.articleId ?? null })
+  }
+  const pinnedDraftIds = React.useMemo(() => {
+    if (!bringState?.lesson) return new Set()
+    const out = new Set()
+    for (const ref of Object.values(draftReferences)) {
+      if (ref?.lessonId === bringState.lesson.id && ref.state === 'pinned') out.add(ref.draftId)
+    }
+    return out
+  }, [bringState, draftReferences])
+  const kindOf = row => verdicts.get(row.key)?.kind ?? 'none'
+  const visible = status === 'all' ? rows : rows.filter(row => kindOf(row) === status)
+  const groups = [['all', '全部', rows.length], ['low', '偏低', rows.filter(row => kindOf(row) === 'low').length],
+    ['none', '缺明细', rows.filter(row => kindOf(row) === 'none').length]]
   const max = Math.max(1, ...rows.map(r => r.reads ?? 0))
   // 刚收起的那一行多留一帧内容，收起也走高度过渡。
   const lastOpen = React.useRef(openKey)
   const closing = lastOpen.current !== openKey ? lastOpen.current : null
   React.useEffect(() => { lastOpen.current = openKey })
   return <section className="ws-review-articles" aria-labelledby="ws-review-articles-title">
-    <div className="ws-review-head">
+    <div className="ws-review-index-head">
       <h2 id="ws-review-articles-title">本期文章</h2>
-      <span className="ws-review-head-hint">按发表后 7 天和平时比</span>
+      <div className="ws-review-scopes" role="group" aria-label="筛选文章">
+        {groups.map(([id, name, count]) => <button key={id} type="button" aria-pressed={status === id}
+          disabled={!count && status !== id && id !== 'all'} onClick={() => onStatus(id)}>{name}<b>{count}</b></button>)}
+      </div>
       {filterGroup ? <button type="button" className="ws-review-chip" onClick={onClearFilter} aria-label={`取消筛选：${filterGroup.name}`}>{filterGroup.name} ✕</button> : null}
       <SlidingTabs activeKey={sort} className="ws-tabs ws-review-tabs" role="group" aria-label="排序">
         <button type="button" className={sort === 'reads' ? 'is-on' : ''} aria-pressed={sort === 'reads'} onClick={() => onSort('reads')}>按阅读</button>
         <button type="button" className={sort === 'date' ? 'is-on' : ''} aria-pressed={sort === 'date'} onClick={() => onSort('date')}>按日期</button>
       </SlidingTabs>
     </div>
-    {rows.length ? <ul className="ws-review-rows">
-      {rows.map((row, index) => {
+    <LessonShelf lessons={lessons} onBringLesson={onBringLesson} />
+    <div className="ws-review-columns" aria-hidden="true">
+      <span>发表</span><span>文章标题</span><span>统计期阅读</span><span>首 7 天表现</span>
+    </div>
+    {visible.length ? <ul className="ws-review-rows">
+      {visible.map((row, index) => {
         const v = verdicts.get(row.key) ?? NO_VERDICT
         const label = verdictLabel(v)
         const open = openKey === row.key
         const panelId = `ws-review-panel-${index}`
         return <li key={row.key} className={`ws-review-row${open ? ' is-open' : ''}`}>
           <button type="button" className="ws-review-row-btn ws-calm-row" aria-expanded={open} aria-controls={panelId} onClick={() => onToggle(open ? null : row.key)}>
-            <span className="ws-review-row-date">{shortDate(row.publishedAt)}</span>
-            <span className="ws-review-row-title-wrap">
-              <span className="ws-review-row-title">{row.title}</span>
-              <i className="ws-toc-lead" aria-hidden="true" />
+            <span className="ws-review-row-date" title={row.publishedAt}>{shortDate(row.publishedAt)}</span>
+            <span className="ws-review-row-title" title={row.title}>{row.title}</span>
+            <span className="ws-review-row-reads" aria-label={`统计期阅读 ${fmt(row.reads)}`}>
+              {fmt(row.reads)}<i aria-hidden="true"><b style={{ width: `${(row.reads ?? 0) / max * 100}%` }} /></i>
             </span>
-            <span className={`ws-review-row-reads${v.kind === 'low' ? ' is-low' : ''}`}>
-              <i aria-hidden="true"><b style={{ width: `${(row.reads ?? 0) / max * 100}%` }} /></i>{fmt(row.reads)}
+            <span className="ws-review-row-verdict" data-kind={v.kind} title={compareLine(v) ?? undefined}>
+              {label.bad ? <strong>{Math.round(v.delta * 100)}%</strong> : null}
+              {label.text || '样本不足'}
             </span>
-            <span className={`ws-review-row-verdict${label.bad ? ' is-bad' : ''}`}>{label.bad ? <i className="ws-review-dot" aria-hidden="true" /> : null}{label.text}</span>
+            <svg className="ws-review-chevron" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m4 6 4 4 4-4" /></svg>
           </button>
           <div className="ws-review-expand" id={panelId}>
-            <div>{open || closing === row.key ? <Diagnosis row={row} v={v} drafts={drafts} onOpenDetail={onOpenDetail} onImport={onImport} renderExperiment={renderExperiment} /> : null}</div>
+            <div>{open || closing === row.key ? <Diagnosis lessons={lessons} row={row} v={v} drafts={drafts} onOpenDetail={onOpenDetail} onImport={onImport} renderExperiment={renderExperiment} onBringLesson={onBringLesson} /> : null}</div>
           </div>
         </li>
       })}
-    </ul> : <p className="ws-review-empty">{filterGroup ? '没有符合筛选的文章。' : '这个范围里没有文章。'}</p>}
+    </ul> : <p className="ws-review-empty">{filterGroup || status !== 'all' ? '没有符合筛选的文章。' : '这个范围里没有文章。'}</p>}
+    {bringState ? (
+      <DraftPickerDialog
+        purpose="target"
+        lesson={bringState.lesson}
+        sourceId={bringState.sourceId}
+        pinnedDraftIds={pinnedDraftIds}
+        drafts={drafts}
+        busy={pending === 'insights/growth'}
+        onSelect={draftId => mutateGrowth('reference.set', { draftId, lessonId: bringState.lesson.id, state: 'pinned' })}
+        onClose={() => setBringState(null)}
+      />
+    ) : null}
   </section>
 }

@@ -1,12 +1,20 @@
 // Compare complete calendar-day windows anchored to the recorded publication date.
 export function articleWindow(detail, days) {
   if (!detail.publishedAt) return null
-  const daily = new Map(detail.daily.filter(row => row.channel === '全部').map(row => [row.date, row]))
+  const daily = new Map()
+  const conflictDates = new Set()
+  for (const row of detail.daily) {
+    if (row.channel !== '全部') continue
+    const prev = daily.get(row.date)
+    if (prev && (prev.reads !== row.reads || prev.shares !== row.shares)) conflictDates.add(row.date)
+    else daily.set(row.date, row)
+  }
   const dates = Array.from({ length: days }, (_, index) => {
     const date = new Date(detail.publishedAt + 'T00:00:00Z')
     date.setUTCDate(date.getUTCDate() + index)
     return date.toISOString().slice(0, 10)
   })
+  if (dates.some(date => conflictDates.has(date))) return null
   const rows = dates.map(date => daily.get(date))
   if (rows.some(row => row?.reads == null)) return null
   const reads = rows.reduce((sum, row) => sum + row.reads, 0)

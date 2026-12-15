@@ -197,15 +197,13 @@ test('chrome job-lease shim: pagehide releases this page\'s leases', () => {
   lease.disposeJobOwner(owner)
 })
 
-test('CHROME_DEFINE: bundled skill dirs in src/ai.js, src/insights.js and src/writing-style.js resolve to /bundled/skills', async () => {
+test('CHROME_DEFINE: bundled skill dirs in src/ai.js and src/writing-style.js (shared by src/insights.js) resolve to /bundled/skills', async () => {
   assert.equal(COVER_SKILL_DIR, '/bundled/skills/linyuebanzi-cover-banner')
   setDefaultVfs(createVfs({ backend: createMemoryIdbBackend(), bundledFiles: { '/bundled/skills/writer.md': '---\nx: 1\n---\n# bundled writer' } }))
   assert.equal(await loadSkill('writer'), '# bundled writer')
-  for (const [file, name] of [['insights.js', 'BUNDLED'], ['writing-style.js', 'BUNDLED_SKILLS']]) {
-    const source = applyDefine(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'))
-    const expr = source.match(new RegExp(`const ${name} = (.+)`))[1]
-    assert.equal(new Function('join', 'dirname', 'fileURLToPath', `return ${expr}`)(join, dirname, fileURLToPath), '/bundled/skills', file)
-  }
+  const source = applyDefine(readFileSync(new URL('../src/writing-style.js', import.meta.url), 'utf8'))
+  const expr = source.match(/const BUNDLED_SKILLS = (.+)/)[1]
+  assert.equal(new Function('join', 'dirname', 'fileURLToPath', `return ${expr}`)(join, dirname, fileURLToPath), '/bundled/skills', 'writing-style.js')
 })
 
 async function freshEngine() {

@@ -1,4 +1,5 @@
 import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown, unescapeMarkdown } from '../src/article.js'
+import { composeReviewSeed, seedText } from '../src/review-growth/references.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, parseGalleryBlock } from '../src/gallery.js'
 import magentaPreview from './assets/cover-styles/magenta.webp'
 import { acceptsReferenceImage, COVER_PROVIDERS, providerFormats, providerMeta, COVER_RESOLUTIONS, MAX_COVER_COUNT } from '../src/cover-options.js'
@@ -13,7 +14,8 @@ import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
 import { ColophonSlipModal } from './colophon-slip.jsx'
-import { act, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dispatchAntigravityCollab, getState, loadCoverStyles, loadLayout, loadRevisions, loadSettings, loadVersion, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, replaceArticleText, retryAssetCleanup, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { act, checkCloudBannerOnStartup, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dismissCloudBanner, dispatchAntigravityCollab, getState, loadCoverStyles, loadInsights, loadLayout, loadRevisions, loadSettings, loadVersion, mutateGrowth, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, rememberLayoutPreview, replaceArticleText, retryAssetCleanup, runCloudBannerAction, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { describeCloudBanner } from './cloud-sync-model.js'
 import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
 import { SponsorDialog } from './sponsor-dialog.jsx'
@@ -29,8 +31,9 @@ import { hasUnsavedDeriveDrafts, hasUnsavedPlatformDraft } from './derive-draft-
 import { DeriveView } from './derive.jsx'
 import { buildDraftHome, canDeleteDraft, HOME_TABS, readMinutes, resolveHeroPlan, shelfSections, shelfStep } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
-import { LayoutPanel, runSectionSubtitles } from './layout-panel.jsx'
+import { ArtTooltip, LayoutPanel, runSectionSubtitles, useArtTooltip } from './layout-panel.jsx'
 import { InsightsView } from './insights.jsx'
+import { buildDraftContext } from './insights-context-model.js'
 import { InlineDiagramDialog, InlineDiagramPane } from './inline-diagrams.jsx'
 import { MoreMenu, useKeepInView } from './style-row.jsx'
 import { INSERT, SUMMARY, TITLE, paperInput, modelLabel, nextFlaggedId, noteLabel, paperH2Display, paperStatus, stackPaperAnnotations } from './paper-model.js'
@@ -2375,11 +2378,18 @@ function LayoutView({ article, brand, mp }) {
   const showFrame = Boolean(layout?.html) && !layout.loading && !layout.error
   // Chrome 的 CSP 转换把 window.studioLayout= 挪进了外置 layout-preview.js，不能据此判旧版
   const legacy = showFrame && getHostKind() !== 'chrome' && !layout.html.includes('window.studioLayout=')
+  const [renderedLayout, setRenderedLayout] = React.useState(null)
+  React.useEffect(() => {
+    if (showFrame && previewMode === 'article' && renderedLayout === layout) {
+      void rememberLayoutPreview(article.id, layout)
+    }
+  }, [showFrame, previewMode, renderedLayout, layout, article.id])
   const readInfo = () => {
     try {
       const bridge = frame.current?.contentWindow?.studioLayout
       if (!bridge) return
       setInfo(bridge.info())
+      setRenderedLayout(layout)
       setReady(true)
     } catch {
       // The frame is replaced when a new preview arrives.
@@ -2536,15 +2546,39 @@ const CHAT_QUICK_PROMPTS = [
   { label: '提炼金句', prompt: '在核心论证处提炼 2～3 句更有记忆点的短句，不要生硬说教。' },
 ]
 
-// 未发送指令只保留到本次会话结束，不写入文章或本地持久存储。
+// 未发送指令与待记用的个人准则均按稿件 ID 保留到本次会话结束，不写入文章或本地持久存储。
 const chatInputs = new Map()
+const chatPendingPrinciples = new Map()
+
+function snapshotPendingPrinciples(draftId) {
+  const set = chatPendingPrinciples.get(draftId)
+  return set && set.size ? [...set] : []
+}
+
+function commitPendingPrinciples(draftId, sentIds) {
+  if (!sentIds.length) return
+  const set = chatPendingPrinciples.get(draftId)
+  if (set) {
+    for (const id of sentIds) set.delete(id)
+    if (!set.size) chatPendingPrinciples.delete(draftId)
+  }
+  for (const id of sentIds) void mutateGrowth('principle.markUsed', { id })
+}
 
 function ChatPane({ article }) {
   const [text, setText] = React.useState(() => chatInputs.get(article.id) ?? '')
+  const [pendingSeed, setPendingSeed] = React.useState(null)
+  const [includeSeedQuote, setIncludeSeedQuote] = React.useState(true)
   React.useLayoutEffect(() => {
     if (text) chatInputs.set(article.id, text)
-    else chatInputs.delete(article.id)
+    else {
+      chatInputs.delete(article.id)
+      chatPendingPrinciples.delete(article.id)
+    }
   }, [article.id, text])
+  React.useEffect(() => {
+    setPendingSeed(prev => (prev && prev.draftId !== article.id ? null : prev))
+  }, [article.id])
   const seed = useStudio(s => s.chatDraftSeed)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
   const listRef = React.useRef(null)
@@ -2557,22 +2591,35 @@ function ChatPane({ article }) {
   const sendToAntigravity = async rawMessage => {
     const message = String(rawMessage ?? '').trim()
     if (!message) return false
+    const draftId = article.id
+    const sentPrinciples = snapshotPendingPrinciples(draftId)
     const res = await dispatchAntigravityCollab({
       task: 'chat',
       label: '对话改稿',
-      articleId: article.id,
+      articleId: draftId,
       params: { message },
       summary: `把本次改稿要求交给 Antigravity 对话执行（免费使用你的订阅套餐模型），改完后自动写回正文并支持撤销。`,
     })
-    if (res?.ok && chatInputs.get(article.id) === text) {
-      chatInputs.delete(article.id)
-      setText('')
+    if (res?.ok) {
+      commitPendingPrinciples(draftId, sentPrinciples)
+      if (chatInputs.get(draftId) === text) {
+        chatInputs.delete(draftId)
+        setText('')
+      }
     }
     return Boolean(res?.ok)
   }
   React.useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: scrollBehavior() }) }, [article.chat.length, busy])
   React.useEffect(() => {
-    if (!seed?.text) return
+    if (!seed) return
+    if (seed.kind === 'review-growth') {
+      setState({ chatDraftSeed: null })
+      if (seed.draftId && seed.draftId !== article.id) return
+      setIncludeSeedQuote(Boolean(seed.quote))
+      setPendingSeed(seed)
+      return
+    }
+    if (!seed.text) return
     setText(prev => prev.trim() ? `${prev.trim()} ${seed.text}` : seed.text)
     setState({ chatDraftSeed: null })
     requestAnimationFrame(() => {
@@ -2581,7 +2628,25 @@ function ChatPane({ article }) {
       el.focus()
       el.setSelectionRange(el.value.length, el.value.length)
     })
-  }, [seed])
+  }, [seed, article.id])
+  const applyPendingSeed = choice => {
+    if (!pendingSeed) return
+    const composed = composeReviewSeed({ action: pendingSeed.action, quote: pendingSeed.quote, includeQuote: includeSeedQuote })
+    if (choice === 'append' && composed) {
+      if (pendingSeed.principleId) {
+        if (!chatPendingPrinciples.has(article.id)) chatPendingPrinciples.set(article.id, new Set())
+        chatPendingPrinciples.get(article.id).add(pendingSeed.principleId)
+      }
+      setText(prev => seedText(prev, composed, 'append'))
+      requestAnimationFrame(() => {
+        const el = inputRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(el.value.length, el.value.length)
+      })
+    }
+    setPendingSeed(null)
+  }
   const send = async event => {
     event.preventDefault()
     const message = text.trim()
@@ -2590,9 +2655,14 @@ function ChatPane({ article }) {
       await sendToAntigravity(message)
       return
     }
-    if (await act('chat', { message }) && chatInputs.get(article.id) === text) {
-      chatInputs.delete(article.id)
-      setText('')
+    const draftId = article.id
+    const sentPrinciples = snapshotPendingPrinciples(draftId)
+    if (await act('chat', { message })) {
+      commitPendingPrinciples(draftId, sentPrinciples)
+      if (chatInputs.get(draftId) === text) {
+        chatInputs.delete(draftId)
+        setText('')
+      }
     }
   }
   const lastUndoable = article.canUndo ? article.chat.findLastIndex(turn => turn.undoable) : -1
@@ -2636,6 +2706,24 @@ function ChatPane({ article }) {
               title="改用 Antigravity 当前对话里的账户模型执行本次修改"
               onClick={() => void sendToAntigravity(text)}>发给 Antigravity</button>
           ) : null}
+        </div>
+      ) : null}
+      {pendingSeed ? (
+        <div className="ws-chat-seed-box" role="region" aria-label="确认带入复盘参考">
+          <p className="ws-chat-seed-text">{pendingSeed.action}</p>
+          {pendingSeed.quote ? (
+            <label className="ws-chat-seed-quote-toggle">
+              <input type="checkbox" checked={includeSeedQuote} onChange={e => setIncludeSeedQuote(e.target.checked)} />
+              <span>附带参考原句（仅参考写法，不搬用原句数字）</span>
+            </label>
+          ) : null}
+          {pendingSeed.quote && includeSeedQuote ? <blockquote className="ws-chat-seed-quote">{pendingSeed.quote}</blockquote> : null}
+          <div className="ws-chat-seed-actions">
+            <button type="button" className="ws-btn ws-btn-sm is-primary" onClick={() => applyPendingSeed('append')}>
+              {text.trim() ? '追加到末尾' : '填入输入框'}
+            </button>
+            <button type="button" className="ws-btn ws-btn-sm" onClick={() => applyPendingSeed('cancel')}>取消</button>
+          </div>
         </div>
       ) : null}
       <form className="ws-composer" onSubmit={send}>
@@ -3693,23 +3781,7 @@ function ArticleInfoPane({ article, cloudinaryReady, unsavedCount = 0 }) {
       </div>
       <p className="ws-side-title">{cleanDisplayTitle(article.title) || '还没有标题'}</p>
       {article.title ? <span className="ws-pp-title-count">{cleanDisplayTitle(article.title).length} 字</span> : null}
-      {showTitles || !article.title ? <div className="ws-sec ws-side-candidates">
-        <div className="ws-sec-head">
-          <h3 className="ws-pane-title">标题候选</h3>
-          <button type="button" className="ws-link" disabled={busy || !article.blocks.length} onClick={() => act('titles/regen')}>
-            {article.titles.length ? '重新出' : '出标题'}
-          </button>
-        </div>
-        {generating ? <p className="ws-shimmer">正在出标题…</p> : null}
-        {article.titles.map(item => (
-          <button type="button" key={item.text} className={`ws-choice ws-title-choice ${item.recommended ? 'is-recommended' : ''} ${item.text === article.title ? 'is-on' : ''}`}
-            aria-pressed={item.text === article.title} disabled={busy} onClick={async () => { if (await act('title/pick', { text: item.text })) setShowTitles(false) }}>
-            {item.recommended ? <span className="ws-title-recommendation"><Icon name="spark" size={13} />主推</span> : null}
-            <span>{cleanDisplayTitle(item.text)}</span>
-            {item.recommended && item.reason ? <small>{item.reason}</small> : null}
-          </button>
-        ))}
-      </div> : null}
+      {showTitles || !article.title ? <TitleCandidatesSection article={article} busy={busy} generating={generating} onPicked={() => setShowTitles(false)} /> : null}
     </section>
     <section className="ws-sec">
       <ArticleSummaryEditor article={article} busy={busy} />
@@ -3852,7 +3924,7 @@ function QualityPane({ article, ready, reviewTarget, onReviewJump, unsavedCount 
 
 const SIDE_TABS = [['article', '文章'], ['images', '配图'], ['quality', '质检']]
 
-function SidePane({ article, tab, onTab, tabId, steps, onStep, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
+function SidePane({ article, tab, onTab, tabId, plan, onStep, flagged, retest, ready, reviewTarget, onReviewJump, cloudinaryReady, unsavedCount }) {
   const pendingCount = flagged + retest + (article.preflight?.counts?.blocking ?? 0)
   return <aside className="ws-side" aria-label="稿面工具">
     <div className="ws-side-tabs">
@@ -3872,7 +3944,7 @@ function SidePane({ article, tab, onTab, tabId, steps, onStep, flagged, retest, 
         </button>)}
       </SlidingTabs>
     </div>
-    <ReadinessSeals steps={steps} size="sm" onSelect={onStep} />
+    <ReadinessSeals plan={plan} size="sm" onSelect={onStep} />
     {SIDE_TABS.map(([id]) => <div key={id} role="tabpanel" id={tabId + '-panel-' + id}
       aria-labelledby={tabId + '-' + id} className={`ws-side-content ${id === 'images' ? 'ws-images-panel' : ''}`} hidden={tab !== id} tabIndex={0}>
       {id === 'article' ? <ArticleInfoPane article={article} cloudinaryReady={cloudinaryReady} unsavedCount={unsavedCount} /> : id === 'images' ? <>
@@ -3961,14 +4033,64 @@ function Switcher({ data }) {
   )
 }
 
+function TitleCandidatesSection({ article, busy, generating, onPicked }) {
+  const insights = useStudio(s => s.insights)
+  const primaryAttempt = React.useMemo(() => {
+    if (article.publishedAt) return null
+    return buildDraftContext({ draftId: article.id, insights })?.attempts?.[0] ?? null
+  }, [article.publishedAt, article.id, insights])
+  const [bringAttempt, setBringAttempt] = React.useState(false)
+  React.useEffect(() => { setBringAttempt(false) }, [article.id])
+  return (
+    <div className="ws-sec ws-side-candidates">
+      <div className="ws-sec-head">
+        <h3 className="ws-pane-title">标题候选</h3>
+        <button
+          type="button"
+          className="ws-link"
+          disabled={busy || !article.blocks.length}
+          onClick={() => act('titles/regen', bringAttempt && primaryAttempt ? { attemptNote: primaryAttempt.action } : {})}
+        >
+          {article.titles.length ? '重新出' : '出标题'}
+        </button>
+      </div>
+      {primaryAttempt ? (
+        <label className="ws-title-attempt-opt">
+          <input type="checkbox" checked={bringAttempt} disabled={busy} onChange={e => setBringAttempt(e.target.checked)} />
+          <span>出标题时带上本篇想试：{primaryAttempt.action}</span>
+        </label>
+      ) : null}
+      {generating ? <p className="ws-shimmer">正在出标题…</p> : null}
+      {article.titles.map(item => (
+        <button type="button" key={item.text} className={`ws-choice ws-title-choice ${item.recommended ? 'is-recommended' : ''} ${item.text === article.title ? 'is-on' : ''}`}
+          aria-pressed={item.text === article.title} disabled={busy} onClick={async () => { if (await act('title/pick', { text: item.text })) onPicked() }}>
+          {item.recommended ? <span className="ws-title-recommendation"><Icon name="spark" size={13} />主推</span> : null}
+          <span>{cleanDisplayTitle(item.text)}</span>
+          {item.recommended && item.reason ? <small>{item.reason}</small> : null}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function NewDialog() {
   const hasPersonalWriterStyle = useStudio(s => s.data?.personalStyleScopes?.writer ?? s.data?.hasPersonalStyle)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
+  const insights = useStudio(s => s.insights)
   const savedDraft = React.useMemo(() => getState().newDialogDraft, [])
   const [tab, setTab] = React.useState(savedDraft?.tab ?? 'paste')
   const [topic, setTopic] = React.useState(savedDraft?.topic ?? '')
+  const [reviewTopic, setReviewTopic] = React.useState(savedDraft?.reviewTopic ?? '')
+  const [attemptId, setAttemptId] = React.useState(savedDraft?.attemptId ?? '')
+  const [attemptNote, setAttemptNote] = React.useState(savedDraft?.attemptNote ?? '')
   const [material, setMaterial] = React.useState(savedDraft?.material ?? '')
   const [markdown, setMarkdown] = React.useState(savedDraft?.markdown ?? '')
+  React.useEffect(() => { if (!getState().insights) void loadInsights() }, [])
+  const unlinkedAttempts = React.useMemo(
+    () => (insights?.experiments ?? []).filter(e => e && !e.draftId && !e.result && e.adoption !== 'skipped' && e.action),
+    [insights],
+  )
+  const topicOptions = insights?.topicOptions ?? []
   const [busy, setBusy] = React.useState(false)
   const [reading, setReading] = React.useState(false)
   const readingRef = React.useRef(false)
@@ -3988,25 +4110,39 @@ export function NewDialog() {
   }, [close])
 
   const openStyleFromNew = () => {
-    setState({ newDialogDraft: { tab, topic, material, markdown } })
+    setState({ newDialogDraft: { tab, topic, reviewTopic, attemptId, attemptNote, material, markdown } })
     openStyleWizard(1, { returnTo: 'new' })
   }
-  const canSubmit = !locked && (tab === 'paste' ? Boolean(markdown.trim()) : Boolean(topic.trim()))
+  const staleAttemptSelected = Boolean(attemptId && !unlinkedAttempts.some(e => e.id === attemptId))
+  const canSubmit = !locked && (tab === 'paste' ? Boolean(markdown.trim()) : Boolean(topic.trim()) && !staleAttemptSelected)
   const materialChars = Array.from(material.trim().replace(/\s/g, '')).length
 
   const submit = async event => {
     event.preventDefault()
-    if (busy || readingRef.current) return
+    if (busy || readingRef.current || staleAttemptSelected) return
+    const selectedAttempt = attemptId ? unlinkedAttempts.find(e => e.id === attemptId) : null
+    const resolvedAttemptNote = attemptNote.trim() || selectedAttempt?.action || ''
     if (useAntigravityWrite) {
       setBusy(true)
+      const draftRequestId = `draft_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
       const res = await dispatchAntigravityCollab({
         task: 'draft',
         label: '起草新文章',
-        params: { title: topic.trim(), brief: material.trim() },
+        params: {
+          requestId: draftRequestId,
+          title: topic.trim(),
+          brief: material.trim(),
+          ...(reviewTopic.trim() ? { reviewTopic: reviewTopic.trim() } : {}),
+          ...(attemptId ? { attemptId } : {}),
+          ...(resolvedAttemptNote ? { attemptNote: resolvedAttemptNote } : {}),
+        },
         summary: '使用你的 Antigravity 订阅模型按当前写作风格起草完整 Markdown，并自动写入工作台。',
       })
       setBusy(false)
-      if (res?.ok) setState({ dialog: null, newDialogDraft: null })
+      if (res?.ok) {
+        if (attemptId || reviewTopic.trim()) void loadInsights()
+        setState({ dialog: null, newDialogDraft: null })
+      }
       return
     }
     setBusy(true)
@@ -4014,10 +4150,21 @@ export function NewDialog() {
       id: undefined,
       ...(tab === 'paste'
         ? { markdown, ...(isAntigravity && !hasDirectModel ? { titles: false } : {}) }
-        : { topic, material }),
+        : {
+          topic,
+          material,
+          ...(reviewTopic.trim() ? { reviewTopic: reviewTopic.trim() } : {}),
+          ...(attemptId ? { attemptId } : {}),
+          ...(resolvedAttemptNote ? { attemptNote: resolvedAttemptNote } : {}),
+        }),
     })
     setBusy(false)
-    if (ok) setState({ dialog: null, newDialogDraft: null, module: 'paper', paperHome: false, view: 'paper', editing: null })
+    if (ok) {
+      if (attemptId || reviewTopic.trim()) void loadInsights()
+      setState({ dialog: null, newDialogDraft: null, module: 'paper', paperHome: false, view: 'paper', editing: null })
+    } else if (attemptId) {
+      void loadInsights()
+    }
   }
 
   return (
@@ -4083,6 +4230,58 @@ export function NewDialog() {
                       onChange={e => setTopic(e.target.value)}
                     />
                   </label>
+                  <div className="ws-new-growth-row">
+                    <label className="ws-ccw-field">
+                      <span className="ws-ccw-field-head"><span>题材标签（可选，用于复盘同题材对照）</span></span>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        list="ws-new-topic-options"
+                        disabled={locked}
+                        value={reviewTopic}
+                        placeholder="如：工具实测 / 教程"
+                        onChange={e => setReviewTopic(e.target.value)}
+                      />
+                      <datalist id="ws-new-topic-options">
+                        {topicOptions.map(t => <option key={t} value={t} />)}
+                      </datalist>
+                    </label>
+                    {unlinkedAttempts.length || staleAttemptSelected ? (
+                      <label className="ws-ccw-field">
+                        <span className="ws-ccw-field-head"><span>带上待试改法（可选，默认不带入）</span></span>
+                        <select
+                          disabled={locked}
+                          value={attemptId}
+                          onChange={e => {
+                            const nextId = e.target.value
+                            setAttemptId(nextId)
+                            const picked = unlinkedAttempts.find(item => item.id === nextId)
+                            setAttemptNote(picked ? picked.action : '')
+                          }}
+                        >
+                          <option value="">本次不带入</option>
+                          {staleAttemptSelected ? <option value={attemptId} disabled>该尝试已失效或已关联，请重新选择</option> : null}
+                          {unlinkedAttempts.map(e => <option key={e.id} value={e.id}>{e.action}</option>)}
+                        </select>
+                      </label>
+                    ) : null}
+                  </div>
+                  {attemptId ? (
+                    <label className="ws-ccw-field ws-new-attempt-edit">
+                      <span className="ws-ccw-field-head">
+                        <span>带入本篇的改法（提交前可微调，建稿后自动关联为本篇重点尝试）</span>
+                        <small className="ws-ccw-count">{attemptNote.trim().length} / 300</small>
+                      </span>
+                      <textarea
+                        rows={2}
+                        maxLength={300}
+                        disabled={locked}
+                        value={attemptNote}
+                        placeholder="可按本篇选题微调这句改法"
+                        onChange={e => setAttemptNote(e.target.value)}
+                      />
+                    </label>
+                  ) : null}
                 </section>
 
                 <section className="ws-ccw-group">
@@ -5003,6 +5202,7 @@ function PaperModule({ data }) {
         {model.warn ? <button type="button" className="ws-pp-warn" title={model.title} onClick={() => setState({ dialog: 'model' })}>{model.warnText}</button> : null}
         {moreItems.length ? <MoreMenu label="稿面更多操作" items={moreItems} /> : null}
       </header>
+      <CloudUpdateBanner />
       {storageFailed && unsaved.length ? <div className="ws-banner is-error" role="alert">本地暂存失败，离开工作区前请保存修改。</div> : null}
       {view !== 'paper' && unsaved.length ? (
         <div className="ws-banner" role="status">
@@ -5069,7 +5269,7 @@ function PaperModule({ data }) {
             : (view === 'derive' || view === 'newspic') ? <DeriveView newspic={view === 'newspic'} article={article} brand={data.brand} />
               : <Paper article={article} chars={draft?.chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
         </main>
-        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} steps={resolveHeroPlan(draft).steps} onStep={selectStep} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
+        {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} plan={resolveHeroPlan(draft)} onStep={selectStep} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}
       </div>
     </>
   )
@@ -5134,20 +5334,31 @@ function ShelfCover({ draft }) {
   )
 }
 
-function ShelfStep({ draft, open, busy }) {
-  const { label, hint, target, done, steps } = shelfStep(draft)
-  const readiness = { done, total: steps.length, items: steps.map(step => ({ ...step, done: step.state === 'done' })) }
+function ShelfStep({ draft, open, busy, tooltip }) {
+  const { label, hint, target, doneCount, totalCount, steps, quality, banner } = shelfStep(draft)
+  const readiness = { done: doneCount, total: totalCount, items: steps.map(step => ({ ...step, done: step.state === 'done' })) }
+  const title = cleanDisplayTitle(draft.title)
+  const progress = `成稿进度 ${doneCount}/${totalCount}`
   return (
-    <button type="button" className={`ws-shelf-step${draft.review ? ' is-flagged' : ''}`}
-      disabled={busy} onClick={() => open(draft, target)}
-      aria-label={`${label}，已完成 ${done}/5，${hint}：${cleanDisplayTitle(draft.title)}`}
-      title={`${hint} · 已完成 ${done}/5`}>
-      <ReadinessRing readiness={readiness} size={17} />{label}
-    </button>
+    <span className="ws-shelf-progress">
+      <button type="button" className="ws-shelf-step" disabled={busy} onClick={() => open(draft, target)}
+        aria-label={`${label}，${progress}：${title}`}
+        {...tooltip.bind({ id: `progress-${draft.id}`, kind: 'progress', title: progress, desc: `${hint} · ${banner.hint}` })}>
+        <ReadinessRing readiness={readiness} size={17} />{label}
+      </button>
+      <span className="ws-shelf-divider" aria-hidden="true" />
+      <button type="button" className="ws-shelf-quality" data-status={quality.state}
+        disabled={busy} onClick={() => open(draft, quality.target)}
+        aria-label={`${quality.hint}：${title}`}
+        {...tooltip.bind({ id: `quality-${draft.id}`, kind: 'quality', title: quality.title, desc: quality.desc })}>
+        <Icon name="scan" size={15} />
+      </button>
+    </span>
   )
 }
 
 function DraftHome({ data }) {
+  const tooltip = useArtTooltip()
   const [query, setQuery] = React.useState('')
   const [tab, setTab] = React.useState('active')
   const [compact, setCompact] = React.useState(() => {
@@ -5282,7 +5493,7 @@ function DraftHome({ data }) {
     )
   }
   const activeRow = ({ draft }, toggle) => row(draft,
-    <ShelfStep draft={draft} open={open} busy={Boolean(pending)} />,
+    <ShelfStep draft={draft} tooltip={tooltip} open={open} busy={Boolean(pending)} />,
     formatShortDate(draft.scheduledFor || draft.updatedAt), { toggle, scheduled: Boolean(draft.scheduledFor) })
   const hero = featured ? resolveHeroPlan(featured) : null
   const coverTarget = { view: 'paper', sideTab: 'images' }
@@ -5318,7 +5529,7 @@ function DraftHome({ data }) {
                 <span>约 {readMinutes(featured.chars)} 分钟读完</span>
                 <span>上次停在{featured.lastView === 'layout' ? '排版预览' : '稿面'}</span>
               </div>
-              <ReadinessSeals steps={hero.steps} disabled={Boolean(pending)} onSelect={step => open(featured, step.target)} />
+              <ReadinessSeals plan={hero} disabled={Boolean(pending)} onSelect={step => open(featured, step.target)} />
               <div className="ws-home-continue-actions">
                 <button type="button" className="ws-btn is-primary" disabled={Boolean(pending)}
                   onClick={() => open(featured, hero.primary.target)}>{hero.primary.label}</button>
@@ -5354,7 +5565,11 @@ function DraftHome({ data }) {
           </div>
           {data.pendingAssetCleanupCount > 0 ? (
             <div className="ws-dh-cleanup-banner" role="status">
-              <span>有 {data.pendingAssetCleanupCount} 个已删稿件的附件文件此前未能清理，可检查权限后重试。</span>
+              <span>
+                {data.storageProblems?.length
+                  ? `工作区存在异常备份或损坏记录（${data.storageProblems[0]}），已暂停清理 ${data.pendingAssetCleanupCount} 个已删稿件附件。`
+                  : `有 ${data.pendingAssetCleanupCount} 个已删稿件的附件文件此前未能清理，可检查权限后重试。`}
+              </span>
               <button type="button" className="ws-btn" disabled={Boolean(pending)} onClick={() => void handleRetryCleanup()}>
                 {pending === 'assets/cleanup' ? '正在清理…' : '重试清理'}
               </button>
@@ -5461,6 +5676,7 @@ function DraftHome({ data }) {
           </div>
         </div>
       ) : null}
+      <ArtTooltip id={tooltip.id} active={tooltip.active} resolve={tooltip.resolve} />
     </main>
   )
 }
@@ -5520,6 +5736,37 @@ function ChromePermissionPrompt({ note }) {
   )
 }
 
+function CloudUpdateBanner() {
+  const cloudBanner = useStudio(s => s.cloudBanner)
+  const dismissed = useStudio(s => s.cloudBannerDismissed)
+  const busy = useStudio(s => s.cloudBannerBusy)
+  const info = !dismissed ? describeCloudBanner(cloudBanner) : null
+  if (!info) return null
+  return (
+    <div className={`ws-banner ws-cloud-banner${info.kind === 'journal' ? ' is-warn' : ''}`} role="status">
+      <span className="ws-cloud-banner-text">{info.text}</span>
+      <div className="ws-cloud-banner-acts">
+        <button
+          type="button"
+          className="ws-btn is-primary"
+          disabled={busy}
+          onClick={() => void runCloudBannerAction()}
+        >
+          {busy ? (info.kind === 'journal' ? '正在恢复…' : '正在同步…') : info.actionLabel}
+        </button>
+        <button
+          type="button"
+          className="ws-btn"
+          disabled={busy}
+          onClick={() => dismissCloudBanner()}
+        >
+          忽略
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function Studio({ onOpenPlugin }) {
   const data = useStudio(s => s.data)
   const error = useStudio(s => s.error)
@@ -5540,7 +5787,13 @@ export function Studio({ onOpenPlugin }) {
   const note = useStudio(s => s.toast)
   const { mounted: toastMounted, closing: toastClosing, value: toastItem } = usePresenceValue(note)
   const item = MODULES.find(m => m.id === module) ?? MODULES.find(m => m.id === 'paper') ?? MODULES[0]
+  const cloudCheckedRef = React.useRef(false)
   React.useEffect(() => { loadVersion() }, [])
+  React.useEffect(() => {
+    if (!data || cloudCheckedRef.current) return
+    cloudCheckedRef.current = true
+    void checkCloudBannerOnStartup()
+  }, [Boolean(data)])
   React.useEffect(() => {
     const onKeyDown = event => {
       if (!isQuickCaptureShortcut(event)) return
@@ -5574,6 +5827,7 @@ export function Studio({ onOpenPlugin }) {
       <Rail module={item.id} />
       <div className="ws-col ws-view-enter" key={surfaceKey}>
         {!hasTopBar ? <div className="ws-drag-strip" data-window-drag="" aria-hidden="true" /> : null}
+        {!hasTopBar && data ? <CloudUpdateBanner /> : null}
         {data && error ? <div className="ws-banner is-error" role="status">
           <span>工作区同步失败，当前内容可能已过期。正在自动重试。</span>
           <button type="button" className="ws-btn" onClick={() => void refresh()}>立即重试</button>

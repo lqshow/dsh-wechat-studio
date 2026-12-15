@@ -167,8 +167,36 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
     const enc = typeof options === 'string' ? options : options?.encoding
     return typeof data === 'string' ? Uint8Array.from(Buffer.from(data, enc)) : Uint8Array.from(data)
   }
+  async function copyFileWith(from, to, mode, createFn) {
+    const src = await statEntry(abs(from), 'copyfile')
+    if (src.kind === 'dir') throw fsError('EISDIR', 'copyfile', abs(from))
+    await createFn(abs(to), Uint8Array.from(src.data), Boolean(mode & 1))
+  }
+  async function openWith(path, flags, createFn, targetVfs, trackTxLock) {
+    const p = abs(path)
+    if (trackTxLock && flags.includes('x') && isTxLock(p) && !txLocks.has(p)) {
+      await acquireHold()
+      try { await createFn(p, new Uint8Array(), true) } catch (err) { releaseHold(); throw err }
+      txLocks.add(p)
+    } else if (flags.includes('x')) await createFn(p, new Uint8Array(), true)
+    else if (flags.includes('a')) await createFn(p, (await getEntry(p))?.data ?? new Uint8Array(), false)
+    else if (flags.includes('w')) await createFn(p, new Uint8Array(), false)
+    else await statEntry(p, 'open')
+    return {
+      readFile: options => targetVfs.readFile(p, options),
+      writeFile: data => targetVfs.writeFile(p, data),
+      sync: async () => {},
+      close: async () => {},
+    }
+  }
+  async function mkdtempWith(prefix, targetVfs) {
+    const p = abs(`${prefix}${Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(3))).toString('hex')}`)
+    await targetVfs.mkdir(p, { recursive: true })
+    return p
+  }
 
-  const vfs = {
+  // Raw VFS bypasses gated() for exclusive 'workspace-write' transactions; public vfs wraps mutating ops in gated().
+  const rawVfs = {
     async init() {},
     async readFile(path, options) {
       const p = abs(path)
@@ -178,7 +206,7 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       const enc = typeof options === 'string' ? options : options?.encoding
       return enc ? buf.toString(enc) : buf
     },
-    writeFile: (path, data, options) => create(abs(path), toBytes(data, options), false),
+    writeFile: (path, data, options) => createNow(abs(path), toBytes(data, options), false),
     async mkdir(path, options) {
       const p = abs(path)
       const recursive = options?.recursive
@@ -249,7 +277,7 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
     },
     // Atomically make `to` hold exactly the subtree of `from` (which may live inside `to`, e.g. a staging dir):
     // one backend.batch, i.e. one IndexedDB transaction. No change notification: the caller sends one when done.
-    async replaceTree(from, to) {
+    async replaceTree(from, to, { keep } = {}) {
       const src = abs(from)
       const dst = abs(to)
       guard(src, 'rename'); guard(dst, 'rename')
@@ -258,8 +286,11 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       if (src === dst || isUnder(dst, src)) throw fsError('EINVAL', 'rename', dst)
       if ((await getEntry(src))?.kind === 'file' || (await getEntry(dst))?.kind === 'file') throw fsError('ENOTDIR', 'rename', dst)
       const kids = await layer.list(`${src}/`)
+      const delDst = (await layer.list(`${dst}/`))
+        .map(e => e.path)
+        .filter(p => !isUnder(p, src) && !keep?.(p.slice(dst.length + 1)))
       await layer.batch({
-        del: [...new Set([...(await layer.list(`${dst}/`)), ...kids].map(e => e.path).concat(src))],
+        del: [...new Set([...delDst, src, ...kids.map(e => e.path)])],
         put: kids.map(e => ({ ...e, path: dst + e.path.slice(src.length) })),
       })
     },
@@ -289,38 +320,14 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       await layerOf(p).batch({ del: [...kids, ...(entry ? [entry] : [])].map(e => e.path) })
       vfs.notifyChange({ path: p })
     },
-    async copyFile(from, to, mode = 0) {
-      const src = await statEntry(abs(from), 'copyfile')
-      if (src.kind === 'dir') throw fsError('EISDIR', 'copyfile', abs(from))
-      await create(abs(to), Uint8Array.from(src.data), Boolean(mode & 1))
-    },
-    async open(path, flags = 'r') {
-      const p = abs(path)
-      if (flags.includes('x') && isTxLock(p) && !txLocks.has(p)) {
-        await acquireHold()
-        try { await create(p, new Uint8Array(), true) } catch (err) { releaseHold(); throw err }
-        txLocks.add(p)
-      } else if (flags.includes('x')) await create(p, new Uint8Array(), true)
-      else if (flags.includes('a')) await create(p, (await getEntry(p))?.data ?? new Uint8Array(), false)
-      else if (flags.includes('w')) await create(p, new Uint8Array(), false)
-      else await statEntry(p, 'open')
-      return {
-        readFile: options => vfs.readFile(p, options),
-        writeFile: data => vfs.writeFile(p, data),
-        sync: async () => {},
-        close: async () => {},
-      }
-    },
-    async mkdtemp(prefix) {
-      const p = abs(`${prefix}${Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(3))).toString('hex')}`)
-      await vfs.mkdir(p, { recursive: true })
-      return p
-    },
+    copyFile: (from, to, mode = 0) => copyFileWith(from, to, mode, createNow),
+    open: (path, flags = 'r') => openWith(path, flags, createNow, rawVfs, false),
+    mkdtemp: prefix => mkdtempWith(prefix, rawVfs),
     async listFiles(prefix = '/') {
       const entries = (await descendants(abs(prefix))).filter(e => e.kind === 'file')
       return entries.map(e => e.path).sort()
     },
-    withLock: (key, fn) => lockRequest(`wechat-studio:${key}`, 'exclusive', fn),
+    withLock: (key, fn) => lockRequest(`wechat-studio:${key}`, 'exclusive', () => fn(key === 'workspace-write' ? rawVfs : vfs)),
     notifyChange(detail) { ch?.postMessage(detail ?? {}) },
     subscribeChanges(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     async resetWorkspace() {
@@ -328,8 +335,15 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
       vfs.notifyChange({ reset: true })
     },
   }
-  for (const [name, arity] of [['mkdir', 1], ['rename', 2], ['unlink', 1], ['rm', 1]]) {
-    const fn = vfs[name]
+  const vfs = {
+    ...rawVfs,
+    writeFile: (path, data, options) => create(abs(path), toBytes(data, options), false),
+    copyFile: (from, to, mode = 0) => copyFileWith(from, to, mode, create),
+    open: (path, flags = 'r') => openWith(path, flags, create, vfs, true),
+    mkdtemp: prefix => mkdtempWith(prefix, vfs),
+  }
+  for (const [name, arity] of [['mkdir', 1], ['rename', 2], ['replaceTree', 2], ['unlink', 1], ['rm', 1]]) {
+    const fn = rawVfs[name]
     vfs[name] = (...args) => gated(args.slice(0, arity).map(abs), () => fn(...args))
   }
   return vfs

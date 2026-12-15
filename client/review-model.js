@@ -1,3 +1,4 @@
+import { evaluateExperimentProgress } from '../src/review-growth/progress.js'
 import { articleWindow, diagnoseArticle, median } from './article-score.js'
 
 export const LOW = -0.3, HIGH = 0.1, STUCK = -0.2, MIN_POOL = 3
@@ -169,15 +170,7 @@ export function patternProgress(rows) {
 
 export const EXPERIMENT_RESULTS = { repeat: '值得再试', observe: '继续观察', stop: '到此为止' }
 
-// 写作尝试的进度：成绩单里的卡片和首页列表共用同一口径。draftId 默认取尝试已存的稿件，表单里改了就传当前值。
+// 写作尝试的进度：成绩单里的卡片、首页列表和今日台共用同一状态机。draftId 默认取尝试已存的稿件，表单里改了就传当前值。
 export function experimentProgress({ experiment, draftId = experiment?.draftId ?? '', source, details, drafts }) {
-  const savedDraft = drafts.find(draft => draft.id === draftId)
-  const sourceWindow = source && articleWindow(source, 7)
-  const next = details.filter(detail => savedDraft && detail.draftId === draftId && detail.key !== source?.key &&
-    (!source?.publishedAt || detail.publishedAt >= source.publishedAt))
-    .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
-    .map(detail => ({ detail, score: articleWindow(detail, 7) })).find(row => row.score)
-  const status = experiment?.result ? EXPERIMENT_RESULTS[experiment.result]
-    : !experiment?.draftId ? '待关联新稿' : sourceWindow && next ? '可以复盘' : '待补齐前 7 天数据'
-  return { savedDraft, sourceWindow, next, status }
+  return evaluateExperimentProgress({ experiment, draftId, source, details, drafts, resultLabels: EXPERIMENT_RESULTS })
 }

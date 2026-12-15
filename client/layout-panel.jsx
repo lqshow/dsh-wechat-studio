@@ -57,7 +57,7 @@ function fixedOrigin(el) {
   return { left: 0, top: 0 }
 }
 
-function useArtTooltip() {
+export function useArtTooltip() {
   const tipId = React.useId()
   const [active, setActive] = React.useState(null)
   const activeRef = React.useRef(null)
@@ -147,7 +147,7 @@ function useArtTooltip() {
   return { id: tipId, active, resolve, bind, hideNow }
 }
 
-function ArtTooltip({ id, active, resolve }) {
+export function ArtTooltip({ id, active, resolve }) {
   const { mounted, closing, value } = usePresenceValue(active, TIP_EXIT_MS)
   const tipRef = React.useRef(null)
   const [pos, setPos] = React.useState(null)

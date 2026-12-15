@@ -1,35 +1,49 @@
 // 复盘页下半部分：写作尝试列表、整体规律（规则 / 写法对比 / 哪天发更好）。
 import React from 'react'
 import { MIN_POOL, experimentProgress, patternProgress } from './review-model.js'
+import { ReviewMethods } from './review-methods.jsx'
 
 const fmt = n => Number(n ?? 0).toLocaleString('zh-CN')
 const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const weekdayIndex = date => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7
 const COMPARE = [['hook', '标题套路'], ['banner', '开头横幅'], ['skin', '正文皮肤']]
 
-export function Experiments({ experiments, details, drafts, onOpen }) {
+export function Experiments({ experiments, details, drafts, onOpen, renderPending, focusedExperimentId = null }) {
   if (!experiments.length) return null
+  const observing = experiments.filter(item => item.result === 'observe')
+  const mainList = experiments.filter(item => item.result !== 'observe')
+  const renderRow = item => {
+    const source = details.find(detail => detail.key === item.sourceKey)
+      ?? (item.sourceArticleKey ? details.find(detail => detail.articleKey === item.sourceArticleKey) : null)
+    const draft = drafts.find(row => row.id === item.draftId)
+    const { status } = experimentProgress({ experiment: item, source, details, drafts })
+    const body = <>
+      <span className="ws-review-line-copy"><b title={item.action}>{item.action}</b><small>{draft ? `用在《${draft.title}》` : item.draftId ? '原关联稿已删除' : '还没关联稿件'}</small></span>
+      <span className="ws-review-line-end">{status}</span>
+    </>
+    return <li key={item.id} id={`ws-review-exp-${item.id}`}>
+      {source ? <button type="button" className="ws-review-line ws-calm-row" onClick={() => onOpen(source.key, 'score', null, item.id)}>{body}</button>
+         : (item.sourceArticleKey || item.lessonId) && renderPending ? <details className="ws-review-diag" open={focusedExperimentId === item.id || undefined}>
+          <summary className="ws-review-line">{body}</summary>
+          <small>{item.sourceTitle ? `来自《${item.sourceTitle}》` : '来自收藏原句'} · 待补原稿明细</small>
+          {renderPending(item)}
+        </details> : <div className="ws-review-line">{body}</div>}
+    </li>
+  }
+  const hasFocusedObserve = Boolean(focusedExperimentId && observing.some(item => item.id === focusedExperimentId))
   return (
     <section className="ws-review-section" aria-labelledby="ws-review-exps-title">
       <div className="ws-review-head">
         <h2 id="ws-review-exps-title">写作尝试 <span>{experiments.length}</span></h2>
         <span className="ws-review-head-hint">诊断里记下的改法，下一篇发出后回来看结果</span>
       </div>
-      <ul className="ws-review-lines">
-        {experiments.map(item => {
-          const source = details.find(detail => detail.key === item.sourceKey)
-          const draft = drafts.find(row => row.id === item.draftId)
-          const { status } = experimentProgress({ experiment: item, source, details, drafts })
-          const body = <>
-            <span className="ws-review-line-copy"><b title={item.action}>{item.action}</b><small>{draft ? `用在《${draft.title}》` : '还没关联稿件'}</small></span>
-            <span className="ws-review-line-end">{status}</span>
-          </>
-          return <li key={item.id}>
-            {source ? <button type="button" className="ws-review-line ws-calm-row" onClick={() => onOpen(source.key, 'score', null, item.id)}>{body}</button>
-              : <div className="ws-review-line">{body}</div>}
-          </li>
-        })}
-      </ul>
+      {mainList.length ? <ul className="ws-review-lines">{mainList.map(renderRow)}</ul> : null}
+      {observing.length ? (
+        <details className="ws-review-fold" open={hasFocusedObserve || undefined}>
+          <summary>继续观察 <small>{observing.length} 项（不重复提醒）</small> <span aria-hidden="true">›</span></summary>
+          <ul className="ws-review-lines">{observing.map(renderRow)}</ul>
+        </details>
+      ) : null}
     </section>
   )
 }
@@ -98,13 +112,14 @@ function Weekdays({ rows }) {
   )
 }
 
-export function Patterns({ insights, filter, onPick, onPreviewRule, pending }) {
+export function Patterns({ insights, filter, onPick, onPreviewRule, onOpenArticle = null, pending }) {
   return (
     <section className="ws-review-section" aria-labelledby="ws-review-patterns-title">
       <div className="ws-review-head">
         <h2 id="ws-review-patterns-title">整体规律</h2>
         <span className="ws-review-head-hint">每种写法攒够 {insights.minSample} 篇才下结论</span>
       </div>
+      <ReviewMethods insights={insights} pending={pending} onOpenArticle={onOpenArticle} />
       {insights.rulesInsufficient ? <>
         <p className="ws-review-note">还看不出哪种写法更好。标完下面任意一项，够样本就会出结论。</p>
         <ul className="ws-review-progress">

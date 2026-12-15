@@ -1,8 +1,11 @@
 // 复盘页：导入公众号后台导出 → 概况 / 每日阅读 / 本期文章（就地诊断）/ 写作尝试 / 整体规律 / 底部折叠。
 // 只渲染导出里真有的指标；单篇阅读是导出窗口内的合计。显示名都由数据层算好，这里不引服务端模块。
 import React from 'react'
+import { PRIMARY_METRIC_LABELS, PRIMARY_METRICS } from '../src/review-growth/attempts.js'
+import { formatMetricDelta, missingWeekDates } from '../src/review-growth/comparison.js'
+import { retryPlan } from '../src/review-growth/decisions.js'
 import { compareArticle, diagnoseArticle } from './article-score.js'
-import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsightDetail, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setState, useStudio } from './state.js'
+import { applyInsightRule, closeInsightRule, importInsights, loadInsights, matchInsightDetail, mutateGrowth, previewInsightRule, saveInsightExperiment, setInsightDetailTopic, setState, useStudio } from './state.js'
 import { AnimatedNumber, SlidingTabs, scrollBehavior, useDialogClose } from './motion.jsx'
 import { EXPERIMENT_RESULTS, STAGE_ACTIONS, articleVerdicts, buildGaps, experimentProgress, overviewLine, scoreFeedback } from './review-model.js'
 import { ArticleList } from './review-articles.jsx'
@@ -141,7 +144,8 @@ function RuleDialog({ preview, pending }) {
         </div>
         <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={requestClose}><Icon name="close" /></button>
       </div>
-      <code className="ws-ins-rule-path">{preview.path}</code>
+      <code className="ws-ins-rule-path">{preview.path}{preview.baseHash ? ` · #${String(preview.baseHash).slice(0, 10)}` : ''}</code>
+      {preview.conflictMessage ? <p className="ws-muted ws-small" role="alert">{preview.conflictMessage}</p> : null}
       <pre className="ws-ins-rule-pre">{preview.section}</pre>
       <div className="ws-dialog-foot">
         <button type="button" className="ws-review-btn" onClick={requestClose}>取消</button>
@@ -157,12 +161,41 @@ function RuleDialog({ preview, pending }) {
 
 const RANGES = [['7', '近 7 天'], ['30', '近 30 天'], ['all', '全部']]
 
-function ExperimentCard({ experiment, source, details, drafts, pending, onSaved, reveal, initialAction }) {
+const OTHER_CHANGE_OPTIONS = ['题材不同', '推送位置不同', '篇幅变化', '同时改了标题']
+
+function ExperimentCard({ experiment, source, details, drafts, experiments = [], primaryAttemptByDraft = {}, reviewDecisions = {}, pending, onSaved, reveal, initialAction, initialMetric = null }) {
   const [action, setAction] = React.useState(experiment ? experiment.action ?? '' : initialAction ?? '')
   const [draftId, setDraftId] = React.useState(experiment?.draftId ?? '')
+  const [primaryMetric, setPrimaryMetric] = React.useState(experiment ? (experiment.primaryMetric ?? '') : (initialMetric ?? ''))
+  const existingPrimaryId = draftId ? primaryAttemptByDraft[draftId] : null
+  const existingPrimary = existingPrimaryId && existingPrimaryId !== experiment?.id
+    ? experiments.find(item => item.id === existingPrimaryId)
+    : null
+  const sameDraftExistingPrimary = Boolean(experiment && draftId && draftId === (experiment.draftId ?? '') && existingPrimary)
+  const [setPrimary, setSetPrimary] = React.useState(!sameDraftExistingPrimary)
   const [saved, setSaved] = React.useState(false)
+  const [editingActual, setEditingActual] = React.useState(false)
+  const [actualText, setActualText] = React.useState(experiment?.actual ?? '')
+  const [decResult, setDecResult] = React.useState('repeat')
+  const [decReason, setDecReason] = React.useState('')
+  const [decBasis, setDecBasis] = React.useState('auto')
+  const [otherChanges, setOtherChanges] = React.useState([])
+  const [showLiveOnStale, setShowLiveOnStale] = React.useState(false)
+  const [retryDraft, setRetryDraft] = React.useState(null)
+  const [retryBaseline, setRetryBaseline] = React.useState('original')
+  const [retryTargetId, setRetryTargetId] = React.useState('')
+  const [retryAction, setRetryAction] = React.useState('')
+  const requestIdRef = React.useRef(!experiment ? `exp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}` : null)
+  const decReqIdRef = React.useRef(`dec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`)
+  const retryReqIdRef = React.useRef(null)
   const cardRef = React.useRef(null)
   const actionRef = React.useRef(null)
+  React.useEffect(() => {
+    setSetPrimary(!sameDraftExistingPrimary)
+  }, [experiment?.id, experiment?.draftId, draftId, existingPrimaryId, sameDraftExistingPrimary])
+  React.useEffect(() => {
+    if (!editingActual) setActualText(experiment?.actual ?? '')
+  }, [experiment?.id, experiment?.actual, editingActual])
   React.useEffect(() => {
     if (experiment && !reveal) return
     const frame = requestAnimationFrame(() => {
@@ -172,50 +205,395 @@ function ExperimentCard({ experiment, source, details, drafts, pending, onSaved,
     })
     return () => cancelAnimationFrame(frame)
   }, [experiment?.id, reveal])
-  const { savedDraft, sourceWindow, next, status } = experimentProgress({ experiment, draftId, source, details, drafts })
+  const progress = experimentProgress({ experiment, draftId, source, details, drafts })
+  const { savedDraft, sourceWindow, next, status, targetDetail, ambiguousTargets, comparisons, comparable } = progress
+  const activeDecision = experiment?.activeDecisionId ? reviewDecisions[experiment.activeDecisionId] ?? null : null
   const clean = action.trim()
-  const dirty = clean !== experiment?.action || draftId !== (experiment?.draftId ?? '')
+  const primaryChanged = Boolean(sameDraftExistingPrimary && setPrimary)
+  const dirty = clean !== experiment?.action
+    || draftId !== (experiment?.draftId ?? '')
+    || (primaryMetric || null) !== (experiment?.primaryMetric ?? null)
+    || primaryChanged
   const save = async result => {
-    if (await saveInsightExperiment({ id: experiment?.id, sourceKey: source?.key, action: clean, draftId: draftId || null, result })) {
+    const nextResult = result !== undefined ? result : (experiment?.result ?? null)
+    if (await saveInsightExperiment({
+      id: experiment?.id,
+      requestId: !experiment ? requestIdRef.current : undefined,
+      sourceKey: source?.key,
+      sourceArticleKey: source?.sourceArticleKey,
+      action: clean,
+      draftId: draftId || null,
+      primaryMetric: primaryMetric || null,
+      setPrimary: existingPrimary ? setPrimary : undefined,
+      result: nextResult,
+    })) {
       setSaved(true)
       onSaved?.()
     }
   }
+  const submitAdoption = async (nextAdoption, nextActual = '') => {
+    const ok = await mutateGrowth('attempt.use', {
+      id: experiment.id,
+      draftId: experiment.draftId,
+      adoption: nextAdoption,
+      actual: nextActual,
+      expectedRevision: experiment.revision ?? 0,
+    })
+    if (ok) setEditingActual(false)
+  }
+  const toggleOtherChange = label => setOtherChanges(prev => (
+    prev.includes(label) ? prev.filter(item => item !== label) : [...prev, label]
+  ))
+  const submitDecision = async event => {
+    event.preventDefault()
+    const effectiveBasis = decBasis === 'self' || !comparable || !experiment?.primaryMetric ? 'self' : 'data'
+    const ok = await mutateGrowth('decision.save', {
+      experimentId: experiment.id,
+      result: decResult,
+      reason: decReason,
+      basis: effectiveBasis,
+      otherChanges,
+      expectedRevision: experiment.revision ?? 0,
+      previousId: experiment.activeDecisionId ?? null,
+      requestId: decReqIdRef.current,
+      expectedPrimaryMetric: experiment.primaryMetric ?? null,
+      expectedSourceVersion: progress.source?.importedAt ?? null,
+      expectedTargetVersion: targetDetail?.importedAt ?? null,
+    })
+    if (ok) {
+      setDecReason('')
+      setOtherChanges([])
+      setShowLiveOnStale(false)
+      decReqIdRef.current = `dec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+    }
+  }
+  const reopenDecision = async () => {
+    await mutateGrowth('decision.reopen', {
+      experimentId: experiment.id,
+      expectedRevision: experiment.revision ?? 0,
+    })
+  }
+  const openRetry = () => {
+    const plan = retryPlan(experiment)
+    setRetryDraft(plan)
+    setRetryAction(plan.action)
+    setRetryBaseline('original')
+    setRetryTargetId('')
+    retryReqIdRef.current = `retry_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  }
+  const submitRetry = async event => {
+    event.preventDefault()
+    if (!retryDraft || !retryAction.trim() || !retryTargetId) return
+    const usePrevTarget = retryBaseline === 'previousTarget' && next?.detail
+    const ok = await saveInsightExperiment({
+      requestId: retryReqIdRef.current ?? undefined,
+      previousExperimentId: retryDraft.previousExperimentId,
+      sourceKey: usePrevTarget ? next.detail.key : (progress.source?.key ?? experiment.sourceKey ?? undefined),
+      sourceArticleKey: usePrevTarget ? undefined : (experiment.sourceArticleKey ?? undefined),
+      part: retryDraft.part || undefined,
+      action: retryAction.trim(),
+      primaryMetric: retryDraft.primaryMetric ?? null,
+      draftId: retryTargetId,
+    })
+    if (ok) {
+      setRetryDraft(null)
+      retryReqIdRef.current = null
+    }
+  }
   const ratio = value => value == null ? '—' : `${(value * 100).toFixed(2)}%`
-  const signed = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${fmt(Math.abs(value))}`
+  const formatSnapVal = (id, val) => {
+    if (val == null || !Number.isFinite(val)) return '—'
+    if (id === 'duration') return `${fmt(Math.round(val))} 秒`
+    return ratio(val)
+  }
+  const snapshotRows = ['completion', 'openRate', 'duration']
+    .map(id => {
+      const cmp = comparisons?.[id]
+      if (!cmp || (cmp.before == null && cmp.after == null)) return null
+      const isPrimary = experiment?.primaryMetric === id
+      const frozenMatch = activeDecision?.stale && !showLiveOnStale && activeDecision.pair?.basis === 'snapshot' && activeDecision.pair?.metric === id
+        ? activeDecision.pair
+        : null
+      const before = frozenMatch ? frozenMatch.before : cmp.before
+      const after = frozenMatch ? frozenMatch.after : cmp.after
+      const delta = frozenMatch ? frozenMatch.delta : cmp.delta
+      const srcAge = frozenMatch ? frozenMatch.sourceAgeDays : cmp.sourceAgeDays
+      const tgtAge = frozenMatch ? frozenMatch.targetAgeDays : cmp.targetAgeDays
+      const ageLabel = Number.isInteger(srcAge) || Number.isInteger(tgtAge)
+        ? `原稿第 ${srcAge ?? '?'} 天快照 vs 新稿第 ${tgtAge ?? '?'} 天快照`
+        : '单篇明细快照'
+      return {
+        id,
+        label: `${PRIMARY_METRIC_LABELS[id]}${isPrimary ? ' · 主要' : ' · 快照'}`,
+        before: formatSnapVal(id, before),
+        after: formatSnapVal(id, after),
+        delta: delta != null ? `${formatMetricDelta(id, delta)}（参考）` : (cmp.reason || '暂不算差值'),
+        ageLabel,
+        isPrimary,
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
+  const missInfo = missingWeekDates(progress.source, targetDetail)
+  const retryDraftOptions = drafts.filter(d => d && !d.publishedAt && !d.archived && !d.matchedKey && d.id !== experiment?.draftId && d.id !== source?.draftId)
+  const displaySourceWin = activeDecision?.stale && !showLiveOnStale && activeDecision.sourceWindow
+    ? activeDecision.sourceWindow
+    : sourceWindow
+  const displayTargetWin = activeDecision?.stale && !showLiveOnStale && activeDecision.targetWindow
+    ? activeDecision.targetWindow
+    : next?.score ?? null
+  const comparisonRows = displaySourceWin && displayTargetWin
+    ? [
+      {
+        id: 'reads7',
+        label: `首七天阅读${experiment?.primaryMetric === 'reads7' ? ' · 主要' : ' · 背景'}`,
+        before: fmt(displaySourceWin.reads),
+        after: fmt(displayTargetWin.reads),
+        delta: formatMetricDelta('reads7', displayTargetWin.reads - displaySourceWin.reads),
+        isPrimary: experiment?.primaryMetric === 'reads7',
+      },
+      {
+        id: 'shareRate',
+        label: `分享比例${experiment?.primaryMetric === 'shareRate' ? ' · 主要' : ' · 辅助'}`,
+        before: ratio(displaySourceWin.shareRate),
+        after: ratio(displayTargetWin.shareRate),
+        delta: displaySourceWin.shareRate == null || displayTargetWin.shareRate == null
+          ? '—'
+          : formatMetricDelta('shareRate', displayTargetWin.shareRate - displaySourceWin.shareRate),
+        isPrimary: experiment?.primaryMetric === 'shareRate',
+      },
+    ].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
+    : []
   return <div className="ws-ins-experiment" ref={cardRef} tabIndex={-1}>
     {experiment ? <div className="ws-ins-block-head"><strong>已记录的尝试</strong><span className="ws-ins-highlight-label">{status}</span></div>
-      : <p className="ws-muted ws-small">先记下一个具体改法。关联新稿并导入明细后，这里会对比两篇发表后 7 天的阅读与分享。</p>}
-    <form onSubmit={event => { event.preventDefault(); void save(null) }}>
-      <label>下一篇试什么 <textarea ref={actionRef} rows={2} maxLength={300} required value={action}
+      : <p className="ws-muted ws-small">先记下一个具体改法。关联新稿并补齐两篇的单篇明细后，可对比首周阅读与分享。</p>}
+    <form onSubmit={event => { event.preventDefault(); void save(experiment?.result ?? null) }}>
+      <label>下一篇试什么 <textarea ref={actionRef} rows={2} maxLength={300} required value={action} disabled={Boolean(experiment?.activeDecisionId)}
         placeholder="例如：同类实测的首屏先放结果截图，把背景放到后面" onChange={event => setAction(event.target.value)} /></label>
-      <label>关联下一篇稿件 <select value={draftId} onChange={event => setDraftId(event.target.value)}>
+      <label>主要观察指标 <select value={primaryMetric} disabled={Boolean(experiment?.activeDecisionId)} onChange={event => setPrimaryMetric(event.target.value)}>
+        <option value="">暂不指定</option>
+        {PRIMARY_METRICS.map(id => <option key={id} value={id}>{PRIMARY_METRIC_LABELS[id]}</option>)}
+      </select></label>
+      <label>关联下一篇稿件 <select value={draftId} disabled={Boolean(experiment?.activeDecisionId)} onChange={event => setDraftId(event.target.value)}>
         <option value="">稍后关联</option>
         {draftId && !savedDraft ? <option value={draftId} disabled>稿件已不可用</option> : null}
         {drafts.filter(draft => draft.id !== source?.draftId).map(draft => <option key={draft.id} value={draft.id}>{draft.title}</option>)}
       </select></label>
-      <button className="ws-review-btn" type="submit" disabled={Boolean(pending) || !clean || !dirty || Boolean(draftId && !savedDraft)}>{experiment ? '保存修改' : '保存这条尝试'}</button>
+      {experiment?.activeDecisionId ? (
+        <p className="ws-muted ws-small">这条尝试已有生效判断；如需修改改法、指标或关联稿件，请先点下方「重新打开判断」。</p>
+      ) : null}
+      {existingPrimary ? (
+        <fieldset className="ws-ins-primary-choice">
+          <legend className="ws-muted ws-small">这篇稿已有重点尝试「{existingPrimary.action.slice(0, 32)}{existingPrimary.action.length > 32 ? '…' : ''}」</legend>
+          <label><input type="radio" name={`pri-${experiment?.id ?? 'new'}`} checked={!setPrimary} onChange={() => setSetPrimary(false)} /> 保留原计划为主，本条并存</label>
+          <label><input type="radio" name={`pri-${experiment?.id ?? 'new'}`} checked={setPrimary} onChange={() => setSetPrimary(true)} /> 改为本次重点（原计划保留）</label>
+        </fieldset>
+      ) : null}
+      <div className="ws-review-diag-actions">
+        <button className="ws-review-btn" type="submit" disabled={Boolean(pending) || !clean || !dirty || Boolean(draftId && !savedDraft)}>{experiment ? '保存修改' : '保存这条尝试'}</button>
+        {sameDraftExistingPrimary ? (
+          <button
+            type="button"
+            className="ws-link"
+            disabled={Boolean(pending)}
+            onClick={() => void mutateGrowth('attempt.setPrimary', { draftId: experiment.draftId, attemptId: experiment.id })}
+          >
+            直接设为本篇重点
+          </button>
+        ) : null}
+      </div>
     </form>
     {saved && !dirty ? <p className="ws-muted ws-small" role="status">已保存到复盘首页的「写作尝试」。</p> : null}
+    {experiment && experiment.draftId && !experiment.result && !dirty ? (
+      <div className="ws-ins-adoption-wrap">
+        <div className="ws-ins-adoption-row">
+          <span className="ws-muted ws-small">
+            采用状态：{experiment.adoption === 'used' ? `已采用${experiment.actual ? `（${experiment.actual}）` : ''}` : experiment.adoption === 'skipped' ? '本次没试' : '尚未确认'}
+          </span>
+          <div className="ws-review-diag-actions">
+            {experiment.adoption !== 'used' ? <>
+              <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => void submitAdoption('used', experiment.actual ?? '')}>我已采用</button>
+              <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => { if (!editingActual) setActualText(experiment.actual ?? ''); setEditingActual(v => !v) }}>实际有变</button>
+            </> : (
+              <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => { if (!editingActual) setActualText(experiment.actual ?? ''); setEditingActual(v => !v) }}>改实际做法</button>
+            )}
+            {experiment.adoption !== 'skipped' ? (
+              <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => void submitAdoption('skipped', '')}>本次没试</button>
+            ) : null}
+            {experiment.adoption === 'used' || experiment.adoption === 'skipped' ? (
+              <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => void submitAdoption('pending', '')}>撤销</button>
+            ) : null}
+          </div>
+        </div>
+        {editingActual ? (
+          <form className="ws-ctx-actual-form" onSubmit={e => { e.preventDefault(); void submitAdoption('used', actualText) }}>
+            <input
+              type="text"
+              maxLength={300}
+              value={actualText}
+              disabled={Boolean(pending)}
+              placeholder="写一句本篇实际怎么改的（可选）"
+              onChange={e => setActualText(e.target.value)}
+            />
+            <button type="submit" className="ws-link" disabled={Boolean(pending)}>确认采用</button>
+            <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => setEditingActual(false)}>取消</button>
+          </form>
+        ) : null}
+      </div>
+    ) : null}
     {experiment && !dirty ? <>
-      {sourceWindow && next ? <>
-        <p className="ws-muted ws-small">两篇都按发表后 7 天比较（含发表当天）。分享比例为分享日累计 ÷ 阅读日累计。</p>
-        <table><thead><tr><th scope="col">指标</th><th scope="col">原稿</th><th scope="col">新稿</th><th scope="col">变化</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">阅读日累计</th><td>{fmt(sourceWindow.reads)}</td><td>{fmt(next.score.reads)}</td><td>{signed(next.score.reads - sourceWindow.reads)}</td></tr>
-            <tr><th scope="row">分享比例</th><td>{ratio(sourceWindow.shareRate)}</td><td>{ratio(next.score.shareRate)}</td>
-              <td>{sourceWindow.shareRate == null || next.score.shareRate == null ? '—' : `${signed(Number(((next.score.shareRate - sourceWindow.shareRate) * 100).toFixed(2)))} 个百分点`}</td></tr>
-          </tbody></table>
-        <label>你的结论 <select disabled={Boolean(pending)} value={experiment.result ?? ''} onChange={event => void save(event.target.value || null)}>
-          <option value="">待记录</option>
-          {Object.entries(EXPERIMENT_RESULTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select></label>
-      </> : <p className="ws-muted ws-small">{!savedDraft ? '等待关联下一篇稿件。' : !sourceWindow ? '原稿还缺完整的前 7 天阅读数据。' : '等待新稿发布并导入单篇明细。明细需关联趋势卡片，趋势卡片需关联对应稿件。'}</p>}
+      <div className="ws-ins-decision-box">
+        <div className="ws-ins-plan-summary">
+          <p className="ws-small"><strong>计划改法：</strong>{experiment.action}</p>
+          {experiment.adoption === 'used' ? (
+            <p className="ws-small"><strong>实际改动：</strong>{experiment.actual || '按原计划执行'}</p>
+          ) : null}
+          {experiment.primaryMetric ? (
+            <p className="ws-muted ws-small">主观察指标：{PRIMARY_METRIC_LABELS[experiment.primaryMetric] ?? experiment.primaryMetric}</p>
+          ) : null}
+        </div>
+        {comparisonRows.length || snapshotRows.length ? <>
+          {comparisonRows.length ? <>
+            <p className="ws-muted ws-small">
+              <strong>首七天同口径</strong>：两篇均按发表日及其后 6 个自然日比较。分享比例为分享日累计 ÷ 阅读日累计。单篇变化仅作对照参考，不直接等同于因果。
+            </p>
+            <table className="ws-ins-compare-table">
+              <thead><tr><th scope="col">指标（首七天同口径）</th><th scope="col">原稿</th><th scope="col">新稿</th><th scope="col">变化</th></tr></thead>
+              <tbody>
+                {comparisonRows.map(row => (
+                  <tr key={row.id} className={row.isPrimary ? 'is-primary' : ''}>
+                    <th scope="row">{row.label}</th>
+                    <td data-label="原稿">{row.before}</td>
+                    <td data-label="新稿">{row.after}</td>
+                    <td data-label="变化">{row.delta}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </> : null}
+          {snapshotRows.length ? <>
+            <p className="ws-muted ws-small">
+              <strong>单篇明细快照</strong>（非首七天切分，{snapshotRows[0].ageLabel}；两篇均满 7 天且日龄相差 ≤ 3 天才显示参考差值）：
+            </p>
+            <table className="ws-ins-compare-table">
+              <thead><tr><th scope="col">指标（单篇快照）</th><th scope="col">原稿</th><th scope="col">新稿</th><th scope="col">变化 / 口径说明</th></tr></thead>
+              <tbody>
+                {snapshotRows.map(row => (
+                  <tr key={row.id} className={row.isPrimary ? 'is-primary' : ''}>
+                    <th scope="row">{row.label}</th>
+                    <td data-label="原稿">{row.before}</td>
+                    <td data-label="新稿">{row.after}</td>
+                    <td data-label="变化">{row.delta}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </> : null}
+        </> : (
+          <p className="ws-muted ws-small">
+            {!savedDraft
+              ? (experiment.draftId ? '原关联稿已删除，请重新关联。' : '等待关联下一篇稿件。')
+              : ambiguousTargets.length
+                ? `同一稿件匹配到 ${ambiguousTargets.length} 份不同发表明细，请先在单篇明细中确认唯一关联。`
+                : (missInfo.reason ? `暂不能做首七天同口径对照：${missInfo.reason}。` : '等待新稿发表并补齐首七天单篇明细。')}
+          </p>
+        )}
+
+        {experiment.decisionConflict ? (
+          <p className="ws-muted ws-small" role="alert">检测到双端分别保存了不同判断，请先点击「重新打开判断」确认最终采用哪一条。</p>
+        ) : null}
+
+        {experiment.result ? (
+          <div className="ws-ins-decision-frozen">
+            <div className="ws-ins-block-head">
+              <strong>作者判断：{EXPERIMENT_RESULTS[experiment.result] ?? experiment.result}</strong>
+              <span className="ws-muted ws-small">{activeDecision?.basis === 'data' ? '依据首七天同口径数据' : '作者自评'}</span>
+            </div>
+            {activeDecision?.reason ? <p className="ws-small">{activeDecision.reason}</p> : null}
+            {activeDecision?.otherChanges?.length ? (
+              <p className="ws-muted ws-small">其他同时变化：{activeDecision.otherChanges.join('、')}</p>
+            ) : null}
+            {activeDecision?.stale ? (
+              <div className="ws-review-diag-actions">
+                <span className="ws-muted ws-small">数据已更新，当前显示{showLiveOnStale ? '最新数据' : '判断时冻结快照'}</span>
+                <button type="button" className="ws-link" onClick={() => setShowLiveOnStale(v => !v)}>
+                  {showLiveOnStale ? '切回判断时快照' : '查看最新数值'}
+                </button>
+              </div>
+            ) : null}
+            <div className="ws-review-diag-actions">
+              <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => void reopenDecision()}>重新打开判断</button>
+              {experiment.result === 'repeat' && !retryDraft ? (
+                <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={openRetry}>再试一次</button>
+              ) : null}
+            </div>
+            {retryDraft ? (
+              <form className="ws-ins-retry-draft" onSubmit={submitRetry}>
+                <strong>发起下一次尝试（确认后才保存）</strong>
+                <label>沿用的改法
+                  <textarea rows={2} maxLength={300} required value={retryAction} onChange={e => setRetryAction(e.target.value)} />
+                </label>
+                <fieldset className="ws-ins-primary-choice">
+                  <legend className="ws-muted ws-small">选择对照基线（必选）</legend>
+                  <label><input type="radio" name={`retry-base-${experiment.id}`} checked={retryBaseline === 'original'} onChange={() => setRetryBaseline('original')} /> 沿用原始基线稿</label>
+                  {next?.detail ? (
+                    <label><input type="radio" name={`retry-base-${experiment.id}`} checked={retryBaseline === 'previousTarget'} onChange={() => setRetryBaseline('previousTarget')} /> 以上一篇新稿《{next.detail.title}》为新基线</label>
+                  ) : null}
+                </fieldset>
+                <label>选择新的目标稿件（必选）
+                  <select required value={retryTargetId} onChange={e => setRetryTargetId(e.target.value)}>
+                    <option value="">请选择一篇未发表新稿…</option>
+                    {retryDraftOptions.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  </select>
+                </label>
+                <div className="ws-review-diag-actions">
+                  <button type="submit" className="ws-review-btn" disabled={Boolean(pending) || !retryAction.trim() || !retryTargetId}>确认发起再试</button>
+                  <button type="button" className="ws-link" disabled={Boolean(pending)} onClick={() => { setRetryDraft(null); retryReqIdRef.current = null }}>取消</button>
+                </div>
+              </form>
+            ) : null}
+          </div>
+        ) : experiment.adoption === 'used' ? (
+          <form className="ws-ins-decision-form" onSubmit={submitDecision}>
+            <div className="ws-ins-block-head">
+              <strong>记录本次判断</strong>
+              <span className="ws-muted ws-small">
+                {comparable && experiment.primaryMetric ? '支持首七天数据冻结或作者自评' : '当前仅保存为作者自评，不伪造数据差值'}
+              </span>
+            </div>
+            <div className="ws-review-diag-actions" role="radiogroup" aria-label="判断结论">
+              {Object.entries(EXPERIMENT_RESULTS).map(([id, label]) => (
+                <label key={id} className="ws-small">
+                  <input type="radio" name={`dec-${experiment.id}`} checked={decResult === id} onChange={() => setDecResult(id)} /> {label}
+                </label>
+              ))}
+            </div>
+            <div className="ws-ins-other-changes">
+              <span className="ws-muted ws-small">其他同时变动（可选）：</span>
+              {OTHER_CHANGE_OPTIONS.map(opt => (
+                <label key={opt} className="ws-small">
+                  <input type="checkbox" checked={otherChanges.includes(opt)} onChange={() => toggleOtherChange(opt)} /> {opt}
+                </label>
+              ))}
+            </div>
+            {comparable && experiment.primaryMetric ? (
+              <label className="ws-small">
+                <input type="checkbox" checked={decBasis === 'self'} onChange={e => setDecBasis(e.target.checked ? 'self' : 'auto')} /> 仅记录作者自评（不绑定当前数值）
+              </label>
+            ) : null}
+            <label>判断理由（可选，最多 500 字）
+              <textarea rows={2} maxLength={500} value={decReason} disabled={Boolean(pending)}
+                placeholder="例如：虽然阅读高了，但同时改了标题，下一篇单独再试一次" onChange={e => setDecReason(e.target.value)} />
+            </label>
+            <button type="submit" className="ws-review-btn" disabled={Boolean(pending)}>保存判断</button>
+          </form>
+        ) : null}
+      </div>
     </> : null}
   </div>
 }
 
-function Scorecard({ detail, details, drafts, experiments, pending, initialPeer, initialExperiment }) {
+function Scorecard({ detail, details, drafts, experiments, primaryAttemptByDraft = {}, reviewDecisions = {}, pending, initialPeer, initialExperiment }) {
   const [days, setDays] = React.useState(7)
   const [topic, setTopic] = React.useState(detail.topic ?? '')
   const [peerKey, setPeerKey] = React.useState(initialPeer ?? '')
@@ -264,13 +642,13 @@ function Scorecard({ detail, details, drafts, experiments, pending, initialPeer,
     <button type="button" className="ws-review-btn ws-ins-record-experiment" aria-expanded={recording} onClick={() => setRecording(!recording)}>
       {recording ? '收起记录表单' : '记录下次尝试'}
     </button>
-    {recording ? <ExperimentCard source={detail} details={details} drafts={drafts} pending={pending} onSaved={() => {
+    {recording ? <ExperimentCard source={detail} details={details} drafts={drafts} experiments={experiments} primaryAttemptByDraft={primaryAttemptByDraft} reviewDecisions={reviewDecisions} pending={pending} onSaved={() => {
       setRecording(false)
       setJustSaved(true)
     }} /> : null}
     {justSaved ? <p className="ws-muted ws-small" role="status">已记录。下次可从复盘首页「写作尝试」打开。</p> : null}
     {savedExperiments.map((experiment, index) => (
-      <ExperimentCard key={experiment.id} experiment={experiment} source={detail} details={details} drafts={drafts} pending={pending}
+      <ExperimentCard key={experiment.id} experiment={experiment} source={detail} details={details} drafts={drafts} experiments={experiments} primaryAttemptByDraft={primaryAttemptByDraft} reviewDecisions={reviewDecisions} pending={pending}
         reveal={justSaved ? index === 0 : initialExperiment === experiment.id} />
     ))}
   </div>
@@ -319,7 +697,7 @@ function ArticleDiagnosis({ detail }) {
   </div>
 }
 
-function DetailDialog({ detail, details, drafts, experiments, targets, pending, initialSection, initialPeer, initialExperiment, onClose }) {
+function DetailDialog({ detail, details, drafts, experiments, primaryAttemptByDraft = {}, reviewDecisions = {}, targets, pending, initialSection, initialPeer, initialExperiment, onClose }) {
   const modal = React.useRef(null)
   const heading = React.useId()
   const [channel, setChannel] = React.useState(null)
@@ -369,7 +747,7 @@ function DetailDialog({ detail, details, drafts, experiments, targets, pending, 
     <div className="ws-ins-detail-body ws-view-enter" key={section}>
     {section === 'overview' ? metrics(detail.metrics) : null}
     {section === 'diagnosis' ? <ArticleDiagnosis detail={detail} /> : null}
-    {section === 'score' ? <Scorecard detail={detail} details={details} drafts={drafts} experiments={experiments} pending={pending} initialPeer={initialPeer} initialExperiment={initialExperiment} /> : null}
+    {section === 'score' ? <Scorecard detail={detail} details={details} drafts={drafts} experiments={experiments} primaryAttemptByDraft={primaryAttemptByDraft} reviewDecisions={reviewDecisions} pending={pending} initialPeer={initialPeer} initialExperiment={initialExperiment} /> : null}
     {section === 'trend' ? <>
       <div className="ws-ins-block-head"><h3>每日阅读与分享</h3><label>渠道 <select value={selected} onChange={event => setChannel(event.target.value)}>
         {channels.map(name => <option key={name}>{name}</option>)}</select></label></div>
@@ -399,21 +777,61 @@ export function InsightsView() {
   const preview = useStudio(s => s.insightsRulePreview)
   const [sort, setSort] = React.useState('reads')
   const [filter, setFilter] = React.useState(null)
+  const [status, setStatus] = React.useState('all')
   const [openKey, setOpenKey] = React.useState(null)
   const [detailView, setDetailView] = React.useState(null)
-  const openDetail = (key, section, peer, experiment) => setDetailView({ key, section, peer, experiment })
+  const [focusedExperimentId, setFocusedExperimentId] = React.useState(null)
+  const returnViewRef = React.useRef(null)
+  const openDetail = (key, section, peer, experiment) => {
+    returnViewRef.current = {
+      range,
+      openKey,
+      scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+      focusEl: typeof document !== 'undefined' ? document.activeElement : null,
+    }
+    setDetailView({ key, section, peer, experiment })
+  }
+  const closeDetail = () => {
+    setDetailView(null)
+    const saved = returnViewRef.current
+    returnViewRef.current = null
+    if (!saved) return
+    setOpenKey(saved.openKey)
+    requestAnimationFrame(() => {
+      if (typeof window !== 'undefined' && Number.isFinite(saved.scrollY)) {
+        window.scrollTo({ top: saved.scrollY, behavior: 'auto' })
+      }
+      if (saved.focusEl && typeof saved.focusEl.focus === 'function' && saved.focusEl.isConnected) {
+        saved.focusEl.focus({ preventScroll: true })
+      }
+    })
+  }
   const fileRef = React.useRef(null)
   React.useEffect(() => { loadInsights() }, [])
-  // 今日台留下的一次性信标：等复盘数据到位后再打开明细，否则弹窗找不到这份明细。
+  // 今日台留下的一次性信标：等复盘数据到位后再打开明细；若来源明细缺失，则展开列表里对应的尝试。
   const insightsOpen = useStudio(s => s.insightsOpen)
   React.useEffect(() => {
     if (!insightsOpen || !insights) return
-    openDetail(insightsOpen.key, insightsOpen.section, null, insightsOpen.experiment)
+    const hasDetail = insightsOpen.key && (insights.details ?? []).some(d => d.key === insightsOpen.key)
+    if (hasDetail) {
+      openDetail(insightsOpen.key, insightsOpen.section, null, insightsOpen.experiment)
+    } else if (insightsOpen.experiment) {
+      setFocusedExperimentId(insightsOpen.experiment)
+      requestAnimationFrame(() => {
+        document.getElementById(`ws-review-exp-${insightsOpen.experiment}`)?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
+      })
+    }
     setState({ insightsOpen: null })
   }, [insightsOpen, insights])
   const verdicts = React.useMemo(() => insights?.articles ? articleVerdicts(insights.articles, insights.details ?? []) : new Map(), [insights])
 
-  const pick = (dimension, id) => setFilter(cur => (cur && cur.dimension === dimension && cur.id === id ? null : { dimension, id }))
+  const showArticles = (status, group = null) => {
+    setStatus(status)
+    setFilter(group)
+    setOpenKey(null)
+    requestAnimationFrame(() => document.getElementById('ws-review-articles-title')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' }))
+  }
+  const pick = (dimension, id) => showArticles('all', filter?.dimension === dimension && filter.id === id ? null : { dimension, id })
   const onFile = e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) importInsights(file) }
   const chooseFile = () => fileRef.current?.click()
   const importing = pending === 'insights/import'
@@ -433,7 +851,7 @@ export function InsightsView() {
         <div className="ws-review-tools">
           {insights?.tendency ? <SlidingTabs activeKey={range} className="ws-tabs ws-review-tabs" role="group" aria-label="文章发表范围">
             {RANGES.map(([id, label]) => <button type="button" key={id} className={range === id ? 'is-on' : ''} aria-pressed={range === id}
-              onClick={() => { setFilter(null); setOpenKey(null); loadInsights(id) }}>{label}</button>)}
+              onClick={() => { setStatus('all'); setFilter(null); setOpenKey(null); loadInsights(id) }}>{label}</button>)}
           </SlidingTabs> : null}
           <button type="button" className="ws-review-btn" disabled={importing} onClick={chooseFile}>
             <Icon name="upload" size={15} />{importing ? '导入中…' : '导入后台数据'}
@@ -503,7 +921,7 @@ export function InsightsView() {
       : ruleCount > 0
         ? <button type="button" className="ws-ed-ulink" onClick={() => scrollTo('ws-review-patterns-title')}>去确认规矩</button>
         : lowCount > 0
-          ? <button type="button" className="ws-ed-ulink" onClick={() => scrollTo('ws-review-articles-title')}>查看偏低文章</button>
+          ? <button type="button" className="ws-ed-ulink" onClick={() => showArticles('low')}>查看偏低文章</button>
           : null
 
   return shell(<>
@@ -512,7 +930,7 @@ export function InsightsView() {
         label="本期提要"
         items={(
           <>
-            {lowCount > 0 ? <span className="ws-ed-proof-item is-warn"><b>{lowCount}</b> 篇低于同题材中位</span> : null}
+            {lowCount > 0 ? <span className="ws-ed-proof-item is-warn"><b>{lowCount}</b> 篇阅读偏低</span> : null}
             {ruleCount > 0 ? <span className="ws-ed-proof-item is-warn"><b>{ruleCount}</b> 条规矩待你确认</span> : null}
             {missingDetailCount > 0 ? <span className="ws-ed-proof-item"><b>{missingDetailCount}</b> 篇待补齐明细</span> : null}
             {otherGapCount > 0 ? <span className="ws-ed-proof-item"><b>{otherGapCount}</b> 项资料待补</span> : null}
@@ -522,51 +940,52 @@ export function InsightsView() {
       />
     ) : null}
     <section className="ws-review-summary" aria-label="本期概况">
-      <h1 className="ws-review-headline">{overview.first}{overview.first && overview.second ? <br /> : null}{overview.second ? <span>{overview.second}</span> : null}</h1>
+      <h1 className="ws-review-headline">{overview.first}{overview.second ? <span>{overview.second}</span> : null}</h1>
       {tendency && numCards.length ? <dl className="ws-review-nums">
         {numCards.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><AnimatedNumber value={Number(value)} format={fmt} /></dd></div>)}
       </dl> : null}
     </section>
-    <div className="ws-review-body">
-      <div className="ws-review-main">
+    <div className="ws-review-main">
+      <div className="ws-review-body" data-trend={Boolean(tendency)}>
         {tendency ? <div className="ws-review-trend-wrap">
           <DailyReads daily={insights.daily} articles={insights.detailTargets} window={tendency.window} onImport={chooseFile} />
           <SourceBar daily={insights.daily} />
         </div> : null}
-        {tendency ? <ArticleList rows={rows} verdicts={verdicts} drafts={insights.drafts} sort={sort} onSort={setSort}
-          filterGroup={filterGroup} onClearFilter={() => setFilter(null)} openKey={openKey} onToggle={setOpenKey}
-          onOpenDetail={key => openDetail(key)} onImport={chooseFile}
-          renderExperiment={({ detail, initialAction, onDone }) => <ExperimentCard source={detail} initialAction={initialAction}
-            details={details} drafts={insights.drafts} pending={pending} onSaved={onDone} />} /> : null}
-
-        <Experiments experiments={experiments} details={details} drafts={insights.drafts} onOpen={openDetail} />
-        {tendency ? <Patterns insights={insights} filter={filter} onPick={pick} onPreviewRule={previewInsightRule} pending={pending} /> : null}
-        <div className="ws-review-folds">
-          {growth ? <details className="ws-review-fold">
-            <summary>用户增长 <span aria-hidden="true">›</span></summary>
-            <div className="ws-review-fold-table"><table><thead><tr><th scope="col">日期</th><th scope="col">新关注</th><th scope="col">取消关注</th><th scope="col">净增</th></tr></thead>
-              <tbody>{insights.growthDaily.map(day => <tr key={day.date}><td>{day.date}</td><td>{fmt(day.newFollows)}</td><td>{fmt(day.unfollows)}</td><td>{fmt(day.net)}</td></tr>)}</tbody>
-            </table></div>
-          </details> : null}
-          <details className="ws-review-fold" open={!tendency && details.length > 0}>
-            <summary>已导入的数据 <small>账号统计 {tendency ? 1 : 0} 份 · 单篇明细 {details.length} 份</small> <span aria-hidden="true">›</span></summary>
-            <ul className="ws-review-lines">
-              {accountFiles.map(([label, file]) => <li key={label}><div className="ws-review-line">
-                <span className="ws-review-line-copy"><b title={file.fileName}>{label} · {file.fileName}</b><small>{file.window.from} 至 {file.window.to} · 导入于 {stamp(file.importedAt)}</small></span>
-              </div></li>)}
-              {details.map(detail => <li key={detail.key}><button type="button" className="ws-review-line ws-calm-row" onClick={() => openDetail(detail.key)}>
-                <span className="ws-review-line-copy"><b title={detail.fileName}>{detail.title}</b>
-                  <small>{[detail.fileName, detail.window ? `${detail.window.from} 至 ${detail.window.to}` : null, `导入于 ${stamp(detail.importedAt)}`].filter(Boolean).join(' · ')}</small></span>
-                <span className="ws-review-line-end">{detail.articleKey ? '打开' : '待匹配'}</span>
-              </button></li>)}
-            </ul>
-          </details>
-        </div>
+        <GapsPanel gaps={gaps} drafts={insights.drafts} pending={pending} onImport={chooseFile} onOpenDetail={openDetail} />
       </div>
-      <GapsPanel gaps={gaps} drafts={insights.drafts} pending={pending} onImport={chooseFile} onOpenDetail={openDetail} />
+      {tendency ? <ArticleList status={status} onStatus={value => { setStatus(value); setOpenKey(null) }} rows={rows} verdicts={verdicts} drafts={insights.drafts} sort={sort} onSort={setSort}
+        filterGroup={filterGroup} onClearFilter={() => setFilter(null)} openKey={openKey} onToggle={setOpenKey}
+        onOpenDetail={key => openDetail(key)} onImport={chooseFile}
+        renderExperiment={({ detail, initialAction, initialMetric, onDone }) => <ExperimentCard source={detail} initialAction={initialAction} initialMetric={initialMetric}
+          details={details} drafts={insights.drafts} experiments={experiments} primaryAttemptByDraft={insights.primaryAttemptByDraft ?? {}} pending={pending} onSaved={onDone} />} /> : null}
+
+      <Experiments experiments={experiments} details={details} drafts={insights.drafts} onOpen={openDetail} focusedExperimentId={focusedExperimentId}
+        renderPending={item => <ExperimentCard experiment={item} source={{ draftId: insights.articles.find(a => a.key === item.sourceArticleKey)?.articleId }} details={details} drafts={insights.drafts} experiments={experiments} primaryAttemptByDraft={insights.primaryAttemptByDraft ?? {}} reviewDecisions={insights.reviewDecisions ?? {}} pending={pending} />} />
+      {tendency ? <Patterns insights={insights} filter={filter} onPick={pick} onPreviewRule={previewInsightRule} onOpenArticle={key => { setOpenKey(key); document.getElementById('ws-review-articles-title')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' }) }} pending={pending} /> : null}
+      <div className="ws-review-folds">
+        {growth ? <details className="ws-review-fold">
+          <summary>用户增长 <span aria-hidden="true">›</span></summary>
+          <div className="ws-review-fold-table"><table><thead><tr><th scope="col">日期</th><th scope="col">新关注</th><th scope="col">取消关注</th><th scope="col">净增</th></tr></thead>
+            <tbody>{insights.growthDaily.map(day => <tr key={day.date}><td>{day.date}</td><td>{fmt(day.newFollows)}</td><td>{fmt(day.unfollows)}</td><td>{fmt(day.net)}</td></tr>)}</tbody>
+          </table></div>
+        </details> : null}
+        <details className="ws-review-fold" open={!tendency && details.length > 0}>
+          <summary>已导入的数据 <small>账号统计 {tendency ? 1 : 0} 份 · 单篇明细 {details.length} 份</small> <span aria-hidden="true">›</span></summary>
+          <ul className="ws-review-lines">
+            {accountFiles.map(([label, file]) => <li key={label}><div className="ws-review-line">
+              <span className="ws-review-line-copy"><b title={file.fileName}>{label} · {file.fileName}</b><small>{file.window.from} 至 {file.window.to} · 导入于 {stamp(file.importedAt)}</small></span>
+            </div></li>)}
+            {details.map(detail => <li key={detail.key}><button type="button" className="ws-review-line ws-calm-row" onClick={() => openDetail(detail.key)}>
+              <span className="ws-review-line-copy"><b title={detail.fileName}>{detail.title}</b>
+                <small>{[detail.fileName, detail.window ? `${detail.window.from} 至 ${detail.window.to}` : null, `导入于 ${stamp(detail.importedAt)}`].filter(Boolean).join(' · ')}</small></span>
+              <span className="ws-review-line-end">{detail.articleKey ? '打开' : '待匹配'}</span>
+            </button></li>)}
+          </ul>
+        </details>
+      </div>
     </div>
 
-    {selectedDetail ? <DetailDialog key={selectedDetail.key} detail={selectedDetail} details={details} drafts={insights.drafts} experiments={experiments} targets={insights.detailTargets} pending={pending} initialSection={detailView.section} initialPeer={detailView.peer} initialExperiment={detailView.experiment} onClose={() => setDetailView(null)} /> : null}
+    {selectedDetail ? <DetailDialog key={selectedDetail.key} detail={selectedDetail} details={details} drafts={insights.drafts} experiments={experiments} primaryAttemptByDraft={insights.primaryAttemptByDraft ?? {}} reviewDecisions={insights.reviewDecisions ?? {}} targets={insights.detailTargets} pending={pending} initialSection={detailView.section} initialPeer={detailView.peer} initialExperiment={detailView.experiment} onClose={closeDetail} /> : null}
     {preview ? <RuleDialog preview={preview} pending={pending} /> : null}
   </>)
 }

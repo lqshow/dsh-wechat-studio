@@ -5,16 +5,16 @@ import { articleExcerpt, cleanDisplayTitle, createArticle, listMeta } from '../s
 
 const makeReadiness = doneCount => ({
   done: doneCount,
-  total: 5,
-  items: ['正文', '标题', '质检', '封面', '横幅'].map((label, i) => ({ id: String(i), label, done: i < doneCount })),
+  total: 4,
+  items: ['正文', '标题', '封面', '排版'].map((label, i) => ({ id: String(i), label, done: i < doneCount })),
 })
 
 test('readMinutes 与 isDraftReady 计算边界', () => {
   assert.equal(readMinutes(0), 1)
   assert.equal(readMinutes(420), 1)
   assert.equal(readMinutes(2158), 5)
-  assert.equal(isDraftReady({ readiness: makeReadiness(5) }), true)
-  assert.equal(isDraftReady({ readiness: makeReadiness(4) }), false)
+  assert.equal(isDraftReady({ readiness: makeReadiness(4) }), true)
+  assert.equal(isDraftReady({ readiness: makeReadiness(2) }), false)
   assert.equal(isDraftReady({}), false)
 })
 
@@ -29,8 +29,8 @@ test('canDeleteDraft 仅允许已归档稿件删除', () => {
 
 const NOW = new Date(2026, 11, 2, 18, 0).getTime()
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
-const STEPS = ['正文', '标题', '质检', '封面', '横幅']
-const ready = done => ({ done, total: 5, items: STEPS.map((label, i) => ({ id: ['body', 'title', 'quality', 'cover', 'banner'][i], label, done: i < done })) })
+const STEPS = ['正文', '标题', '封面', '排版']
+const ready = done => ({ done, total: 4, items: STEPS.map((label, i) => ({ id: ['body', 'title', 'cover', 'layout'][i], label, done: i < done })) })
 const draft = (id, extra = {}) => ({ id, title: `稿 ${id}`, updatedAt: at(2026, 12, 1), chars: 1000, review: 0, archivedAt: null, publishedAt: null, scheduledFor: null, readiness: ready(2), ...extra })
 
 test('页签：三个阶段互斥，数量不受搜索影响', () => {
@@ -74,17 +74,17 @@ test('进行中：待发按时间升序，过点随后倒序，在写保持原�
   assert.deepEqual(buildDraftHome([draft('w1')], { now: NOW }).groups.map(g => g.id), ['writing'])
 })
 
-test('行状态：过点、标红、就绪和在写依次优先', () => {
-  assert.deepEqual(draftStatus(draft('a', { review: 3, scheduledFor: at(2026, 12, 5, 20) }), NOW), { tone: 'bad', text: '标红 3 段' })
+test('行状态：过点、就绪和在写依次优先', () => {
+  assert.deepEqual(draftStatus(draft('a', { review: 3, scheduledFor: at(2026, 12, 5, 20) }), NOW), { tone: 'none', text: '1,000 字' })
   assert.deepEqual(draftStatus(draft('b', { review: 3, scheduledFor: at(2026, 12, 1, 8) }), NOW), { tone: 'bad', text: '过点，待确认' })
-  assert.deepEqual(draftStatus(draft('e', { readiness: ready(5) }), NOW), { tone: 'ready', text: '已就绪' })
+  assert.deepEqual(draftStatus(draft('e', { readiness: ready(4) }), NOW), { tone: 'ready', text: '已就绪' })
   assert.deepEqual(draftStatus(draft('f'), NOW), { tone: 'none', text: '1,000 字' })
   assert.deepEqual(draftStatus(draft('g', { chars: 0, readiness: undefined, scheduledFor: '不是日期' }), NOW), { tone: 'none', text: '在写' })
 })
 
 test('就绪提示：列出还差的项，全过时提示可以排期，缺数据时为空', () => {
-  assert.equal(readinessHint(draft('a')), '还差质检、封面、横幅')
-  assert.equal(readinessHint(draft('b', { readiness: ready(5) })), '可以排期了')
+  assert.equal(readinessHint(draft('a')), '还差封面、排版')
+  assert.equal(readinessHint(draft('b', { readiness: ready(4) })), '可以排期了')
   assert.equal(readinessHint(draft('c', { readiness: undefined })), '')
   assert.equal(readinessHint(draft('d', { readiness: { done: 0, total: 0, items: [] } })), '')
 })
@@ -174,7 +174,7 @@ test('在写：同名和副本收拢到最新一篇下面，已排期的不参�
   assert.deepEqual(groups[1].rows[0].copies[0].status, { tone: 'none', text: '1,000 字' })
 })
 
-test('在写按最近 7 天分层：更早的收进折叠组，标红的始终留在上面', () => {
+test('在写按最近 7 天分层：更早的收进折叠组，质检不改变排序', () => {
   const articles = [
     draft('new', { updatedAt: at(2026, 11, 25, 18) }),
     draft('old', { updatedAt: at(2026, 11, 20) }),
@@ -187,10 +187,10 @@ test('在写按最近 7 天分层：更早的收进折叠组，标红的始终�
   const { groups } = buildDraftHome(articles, { now: NOW })
   assert.deepEqual(groups.map(g => [g.id, g.label, g.defaultOpen, g.rows.map(r => r.draft.id)]), [
     ['scheduled', '已排期', undefined, ['s']],
-    ['writing', '在写', undefined, ['new', 'flag', 'fam']],
-    ['older', '更早的草稿', false, ['old', 'bad-date']],
+    ['writing', '在写', undefined, ['new', 'fam']],
+    ['older', '更早的草稿', false, ['old', 'flag', 'bad-date']],
   ])
-  assert.equal(groups[1].draftCount, 4)
+  assert.equal(groups[1].draftCount, 3)
   assert.equal(groups[2].collapsible, true)
 })
 
@@ -215,16 +215,20 @@ test('导语优先摘要，跳过标题、代码和图片，标题转义只在�
   assert.equal(articleExcerpt({ blocks: [{ text: '## 目录' }] }), '')
 })
 
-test('案头主操作和五点刻度走同一套工序，已排期直接预览', () => {
+test('案头主操作和四点刻度走同一套工序，已排期直接预览', () => {
   const incomplete = draft('featured')
   const plan = resolveHeroPlan(incomplete)
-  assert.deepEqual(draftDotStates(incomplete), ['done', 'done', 'next', 'pending', 'pending'])
-  assert.equal(plan.steps[2].glyph, '检')
-  assert.equal(plan.steps[3].target.sideTab, 'images')
-  assert.equal(plan.primary.label, '去做质检 →')
-  assert.equal(plan.primary.target.sideTab, 'quality')
-  assert.equal(plan.note, '还差 3 道工序就能排期')
-  const complete = draft('ready', { readiness: ready(5) })
+  assert.deepEqual(draftDotStates(incomplete), ['done', 'done', 'next', 'pending'])
+  assert.equal(plan.steps[2].glyph, '封')
+  assert.equal(plan.steps[2].target.sideTab, 'images')
+  assert.equal(plan.primary.label, '去生成封面 →')
+  assert.equal(plan.primary.target.sideTab, 'images')
+  assert.equal(plan.note, '还差 2 道工序就能排期')
+  const preview = shelfStep(draft('preview', { readiness: ready(3) }))
+  assert.equal(preview.label, '待确认排版')
+  assert.equal(preview.target.view, 'layout')
+  assert.equal(preview.primary.label, '去预览排版 →')
+  const complete = draft('ready', { readiness: ready(4) })
   assert.deepEqual(resolveHeroPlan(complete).primary.target, { type: 'schedule', draftId: 'ready' })
   const scheduled = resolveHeroPlan({ ...complete, scheduledFor: at(2026, 12, 5) })
   assert.equal(scheduled.primary.label, '预览成稿 →')
@@ -242,9 +246,29 @@ test('稿件目录按排期状态分区，保留时间顺序与搜索结果', ()
   assert.deepEqual(list('无匹配'), [])
 })
 
-test('稿件目录工序跳转与案头一致，标红优先进入质检', () => {
-  assert.equal(shelfStep({ readiness: { done: 3 } }).target.sideTab, 'images')
-  assert.equal(shelfStep({ readiness: { done: 3 }, review: 2 }).target.sideTab, 'quality')
-  assert.equal(shelfStep({ readiness: { done: 5 } }).target.type, 'schedule')
-  assert.equal(shelfStep({ readiness: { done: 5 }, scheduledFor: '2026-12-10' }).target.view, 'layout')
+test('稿件目录工序跳转与案头一致，质检独立跳转', () => {
+  assert.equal(shelfStep({ readiness: { done: 2 } }).target.sideTab, 'images')
+  const flagged = shelfStep({ readiness: ready(4), review: 2 })
+  assert.equal(flagged.label, '已就绪')
+  assert.equal(flagged.quality.target.sideTab, 'quality')
+  assert.equal(flagged.quality.state, 'review')
+  assert.match(flagged.quality.hint, /质检提醒 · 2 段待复核/)
+  assert.match(shelfStep(draft('unchecked')).quality.hint, /尚未质检/)
+  assert.match(shelfStep(draft('checked', { checked: true })).quality.hint, /暂无待复核段落/)
+  assert.equal(flagged.target.type, 'schedule')
+  assert.match(flagged.banner.hint, /选填/)
+  assert.equal(shelfStep({ readiness: ready(2), review: 2 }).label, '待配封面')
+  assert.equal(shelfStep({ readiness: { done: 4 } }).target.type, 'schedule')
+  assert.equal(shelfStep({ readiness: { done: 4 }, scheduledFor: '2026-12-10' }).target.view, 'layout')
+})
+
+test('辅助印章独立显示质检和横幅状态，不改变成稿进度', () => {
+  for (const [bannerStatus, expected] of [['ready', 'ready'], ['off', 'off'], ['empty', 'optional'], [undefined, 'optional']]) {
+    const plan = shelfStep(draft('a', { bannerStatus, checked: true }))
+    assert.equal(plan.banner.state, expected)
+    assert.equal(plan.quality.state, 'checked')
+    assert.equal(plan.doneCount, 2)
+    assert.equal(plan.totalCount, 4)
+    if (bannerStatus === 'ready') assert.equal(plan.banner.hint, '横幅已生成')
+  }
 })

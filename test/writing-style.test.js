@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -22,6 +22,10 @@ import {
   restoreDefaultStyle,
   analyzeWritingStyle,
   previewWritingStyle,
+  previewPrincipleSkill,
+  applyPrincipleSkill,
+  withdrawPrincipleSkill,
+  readAppliedPrinciplesMap,
 } from '../src/writing-style.js'
 
 const SAMPLE_PROFILE = {
@@ -571,4 +575,144 @@ test('analyzeWritingStyle and previewWritingStyle forward AbortSignal to callMod
 
   assert.equal(seenSignals[0], c1.signal)
   assert.equal(seenSignals[1], c2.signal)
+})
+
+test('Task 18 统一技能写入通道：二次应用、撤回、并发冲突 409、写入中断、无权限、个人文风重建与手写/数据复盘规则共存', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ws-unified-skill-'))
+  const skillsDir = join(root, 'skills')
+  await mkdir(skillsDir, { recursive: true })
+  try {
+    // 准备已有手写段 + ## 数据复盘规则 的 writer.md 与 headline.md
+    const initialWriter = [
+      '# 作者手写正文规范',
+      '',
+      '## 手写保留段',
+      '',
+      '- 这一段是作者手写的，绝不能被任何自动操作覆盖。',
+      '',
+      '## 数据复盘规则',
+      '',
+      '- 原有数据复盘规则，必须与个人准则共存。',
+      '',
+    ].join('\n')
+    await writeFile(join(skillsDir, 'writer.md'), initialWriter, 'utf8')
+
+    const priA = { id: 'pri_a', name: '成果前置', scope: '工具实测', action: '前两段先展示成果截图', exception: '涉及账号安全先讲风险', revision: 1 }
+    const priB = { id: 'pri_b', name: '实测数字', scope: '工具实测', action: '结论后附实测样本量', exception: '', revision: 1 }
+
+    // 1) 只读预览不改文件，未确认拒绝写入
+    const pvA = await previewPrincipleSkill(skillsDir, priA, { target: 'writer', mode: 'apply' })
+    assert.equal(await readFile(join(skillsDir, 'writer.md'), 'utf8'), initialWriter)
+    assert.equal(pvA.principleVersion, 1)
+    assert.equal(pvA.summary.hasInsightsRule, true)
+    await assert.rejects(
+      applyPrincipleSkill(skillsDir, priA, { target: 'writer', expectedHash: pvA.baseHash, confirmed: false }),
+      err => err.status === 400,
+    )
+
+    // 2) 首次写入：备份原文件 + 原子写入读回校验 + 保留手写段与数据复盘规则
+    const appliedA = await applyPrincipleSkill(skillsDir, priA, { target: 'writer', expectedHash: pvA.baseHash, confirmed: true })
+    assert.ok(appliedA.backedUp)
+    const afterA = await readFile(join(skillsDir, 'writer.md'), 'utf8')
+    assert.match(afterA, /## 手写保留段/)
+    assert.match(afterA, /原有数据复盘规则/)
+    assert.match(afterA, /前两段先展示成果截图/)
+    assert.deepEqual((await readAppliedPrinciplesMap(skillsDir)).writer, ['pri_a'])
+
+    // 3) 并发编辑：两个请求持同一 baseHash 同时写入，一个成功，另一个在互斥区内检出哈希变化返回 409 + 最新预览
+    const pvConcurrent = await previewPrincipleSkill(skillsDir, priB, { target: 'writer', mode: 'apply' })
+    const [r1, r2] = await Promise.allSettled([
+      applyPrincipleSkill(skillsDir, { ...priA, action: '首段直接放结果', revision: 2 }, { target: 'writer', expectedHash: pvConcurrent.baseHash, confirmed: true }),
+      applyPrincipleSkill(skillsDir, priB, { target: 'writer', expectedHash: pvConcurrent.baseHash, confirmed: true }),
+    ])
+    const fulfilled = [r1, r2].filter(r => r.status === 'fulfilled')
+    const rejected = [r1, r2].filter(r => r.status === 'rejected')
+    assert.equal(fulfilled.length, 1)
+    assert.equal(rejected.length, 1)
+    assert.equal(rejected[0].reason.status, 409)
+    assert.equal(rejected[0].reason.code, 'SKILL_HASH_CONFLICT')
+    assert.ok(rejected[0].reason.preview?.baseHash)
+    assert.notEqual(rejected[0].reason.preview.baseHash, pvConcurrent.baseHash)
+
+    // 用最新预览再次应用 priB（二次应用：此时 pri_a 已更新为 v2 且只有一个托管段，再追加 pri_b）
+    const pvB2 = await previewPrincipleSkill(skillsDir, priB, { target: 'writer', mode: 'apply' })
+    await applyPrincipleSkill(skillsDir, priB, { target: 'writer', expectedHash: pvB2.baseHash, confirmed: true })
+    const afterBoth = await readFile(join(skillsDir, 'writer.md'), 'utf8')
+    assert.equal((afterBoth.match(/ws-principle:start:pri_a/g) ?? []).length, 1)
+    assert.deepEqual((await readAppliedPrinciplesMap(skillsDir)).writer.sort(), ['pri_a', 'pri_b'])
+
+    // 4) 外部手动改动触发 409，返回新差异，不修改文件也不恢复默认文风
+    const pvBeforeExt = await previewPrincipleSkill(skillsDir, priA, { target: 'writer', mode: 'withdraw' })
+    await writeFile(join(skillsDir, 'writer.md'), `${afterBoth}\n## 外部新加手写段\n\n- 刚补的笔记\n`, 'utf8')
+    const extErr = await assert.rejects(
+      withdrawPrincipleSkill(skillsDir, priA, { target: 'writer', expectedHash: pvBeforeExt.baseHash, confirmed: true }),
+      err => err.status === 409 && err.code === 'SKILL_HASH_CONFLICT' && Boolean(err.preview?.baseHash),
+    )
+    assert.equal(extErr, undefined) // assert.rejects resolves to undefined when predicate passes
+    const stillHasExt = await readFile(join(skillsDir, 'writer.md'), 'utf8')
+    assert.match(stillHasExt, /外部新加手写段/)
+    assert.match(stillHasExt, /ws-principle:start:pri_a/)
+
+    // 5) 写入中断（模拟 rename 失败）：清理 .tmp，原文件毫发无损
+    const pvInt = await previewPrincipleSkill(skillsDir, priA, { target: 'writer', mode: 'withdraw' })
+    const beforeInt = await readFile(join(skillsDir, 'writer.md'), 'utf8')
+    await assert.rejects(
+      withdrawPrincipleSkill(skillsDir, priA, {
+        target: 'writer',
+        expectedHash: pvInt.baseHash,
+        confirmed: true,
+        renameImpl: async () => { throw Object.assign(new Error('模拟磁盘中断'), { code: 'EIO' }) },
+      }),
+      /模拟磁盘中断/,
+    )
+    assert.equal(await readFile(join(skillsDir, 'writer.md'), 'utf8'), beforeInt)
+    const tmpLeftovers = (await readdir(skillsDir)).filter(f => f.endsWith('.tmp'))
+    assert.equal(tmpLeftovers.length, 0)
+
+    // 6) 正常撤回 pri_a：仅移除 pri_a，保留 pri_b、手写段、外部新加段与 ## 数据复盘规则
+    await withdrawPrincipleSkill(skillsDir, priA, { target: 'writer', expectedHash: pvInt.baseHash, confirmed: true })
+    const afterWithdraw = await readFile(join(skillsDir, 'writer.md'), 'utf8')
+    assert.doesNotMatch(afterWithdraw, /ws-principle:start:pri_a/)
+    assert.match(afterWithdraw, /ws-principle:start:pri_b/)
+    assert.match(afterWithdraw, /## 手写保留段/)
+    assert.match(afterWithdraw, /## 外部新加手写段/)
+    assert.match(afterWithdraw, /原有数据复盘规则/)
+
+    // 7) 个人文风重建（applyWritingStyle + restoreDefaultStyle）完整保留 ## 个人写作准则 与 ## 数据复盘规则
+    await applyWritingStyle(root, SAMPLE_PROFILE, { scopes: { writer: true, headline: false } })
+    const afterStyle = await readFile(join(skillsDir, 'writer.md'), 'utf8')
+    assert.match(afterStyle, new RegExp(MANAGED_MARKER))
+    assert.match(afterStyle, /ws-principle:start:pri_b/)
+    assert.match(afterStyle, /原有数据复盘规则/)
+
+    const restored = await restoreDefaultStyle(root, { restoreBackup: false })
+    assert.equal(restored.preservedPrinciples, true)
+    assert.equal(restored.preservedInsights, true)
+    const afterRestore = await readFile(join(skillsDir, 'writer.md'), 'utf8')
+    assert.doesNotMatch(afterRestore, new RegExp(MANAGED_MARKER))
+    assert.match(afterRestore, /ws-principle:start:pri_b/)
+    assert.match(afterRestore, /原有数据复盘规则/)
+
+    // 8) 无写入权限目录报错且不损坏原文件（非 root 环境）
+    if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+      const roRoot = await mkdtemp(join(tmpdir(), 'ws-ro-skill-'))
+      const roSkills = join(roRoot, 'skills')
+      await mkdir(roSkills, { recursive: true })
+      await writeFile(join(roSkills, 'writer.md'), '# 只读技能\n', 'utf8')
+      const pvRo = await previewPrincipleSkill(roSkills, priA, { target: 'writer', mode: 'apply' })
+      await chmod(roSkills, 0o500)
+      try {
+        await assert.rejects(
+          applyPrincipleSkill(roSkills, priA, { target: 'writer', expectedHash: pvRo.baseHash, confirmed: true }),
+          err => err.code === 'EACCES' || err.code === 'EPERM',
+        )
+        assert.equal(await readFile(join(roSkills, 'writer.md'), 'utf8'), '# 只读技能\n')
+      } finally {
+        await chmod(roSkills, 0o700)
+        await rm(roRoot, { recursive: true, force: true })
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

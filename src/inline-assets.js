@@ -159,7 +159,7 @@ function inlineAssetIds(diagrams) {
 
 export async function removeInlineImageFiles(root, diagrams) {
   const ids = [...inlineAssetIds(diagrams)]
-  const results = await Promise.allSettled(ids.map(id => rm(join(root, 'inline-images', `${id}.png`), { force: true })))
+  const results = await Promise.allSettled(ids.map(id => rm(join(root, 'inline-images', `${id}.png`), { force: true, maxRetries: 5, retryDelay: 30 })))
   const removed = []
   const failed = []
   for (let i = 0; i < ids.length; i++) {

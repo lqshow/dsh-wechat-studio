@@ -70,6 +70,12 @@ export class JsonStore {
     this.problems = []
   }
 
+  reset() {
+    this.cache = null
+    this.diskSig = undefined
+    this.problems = []
+  }
+
   async read({ bypassWriting = false } = {}) {
     if (this.loading) return this.loading
     if (this.cache) {
@@ -131,6 +137,15 @@ export class Store {
     this.problems = []
     this.failedArticleIds = new Set()
     this.written = new Map() // id -> { articleHash, historyHash }
+    this.writtenIndex = null
+  }
+
+  reset() {
+    this.cache = null
+    this.indexSig = undefined
+    this.problems = []
+    this.failedArticleIds.clear()
+    this.written.clear()
     this.writtenIndex = null
   }
 

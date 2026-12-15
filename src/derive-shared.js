@@ -1,3 +1,4 @@
+import { contentFingerprint } from './content-fingerprint.js'
 import { normalizeVisualMatch } from './xhs-visual-match.js'
 export const DERIVE_PLATFORMS = ['thread', 'xhs']
 export const THREAD_VARIANTS = ['jike', 'x']
@@ -494,14 +495,7 @@ export function cardContentVersion(card) {
     pageCss: card?.pageCss ?? '',
     ...(card?.visualMatch ? { visualMatch:normalizeVisualMatch(card.visualMatch) } : {}),
   })
-  let h1 = 0x811c9dc5
-  let h2 = 0x9e3779b9
-  for (let i = 0; i < payload.length; i++) {
-    const c = payload.charCodeAt(i)
-    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
-    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0
-  }
-  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+  return contentFingerprint(payload)
 }
 
 function parseTagAttributes(rawAttrs) {

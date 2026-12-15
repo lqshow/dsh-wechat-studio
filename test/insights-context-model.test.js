@@ -94,3 +94,122 @@ test('残缺数据：缺字段的明细和空条目不抛错', () => {
 test('填入对话框的前缀文案固定', () => {
   assert.equal(CONTEXT_SEED_PREFIX, '按复盘里记下的改法调整本篇：')
 })
+
+test('Task 5 只有收藏参考也能出卡，主尝试排第一，隐藏项不进可选收藏', () => {
+  const insights = {
+    details: [],
+    experiments: [attempt('e1', 'src', 'a1', null, '第一条'), attempt('e2', 'src', 'a1', null, '主尝试')],
+    primaryAttemptByDraft: { a1: 'e2' },
+    savedLessons: {
+      l1: { id: 'l1', key: 'k1', title: '旧文一', part: '正文', text: '讲效果紧跟实测数字', quote: '216 条消息' },
+      l2: { id: 'l2', key: 'k2', title: '旧文二', part: '', text: '短句收尾', quote: '' },
+    },
+    draftReferences: {
+      '["a1","l1"]': { draftId: 'a1', lessonId: 'l1', state: 'pinned', revision: 1 },
+      '["a1","l2"]': { draftId: 'a1', lessonId: 'l2', state: 'hidden', revision: 1 },
+    },
+  }
+  const ctx = buildDraftContext({ draftId: 'a1', insights })
+  assert.equal(ctx.attempts[0].id, 'e2')
+  assert.equal(ctx.primaryAttemptId, 'e2')
+  assert.equal(ctx.pinnedReferences.length, 1)
+  assert.equal(ctx.pinnedReferences[0].quote, '216 条消息')
+  assert.deepEqual(ctx.pickableLessons.map(x => x.id), ['l1'])
+
+  // 没有任何尝试和结论、只有一条 pinned 收藏参考也能出卡
+  const onlyRef = buildDraftContext({
+    draftId: 'a1',
+    insights: {
+      details: [],
+      experiments: [],
+      savedLessons: { l1: insights.savedLessons.l1 },
+      draftReferences: { '["a1","l1"]': { draftId: 'a1', lessonId: 'l1', state: 'pinned', revision: 1 } },
+    },
+  })
+  assert.ok(onlyRef)
+  assert.equal(onlyRef.pinnedReferences.length, 1)
+})
+
+test('Task 7 可选的相关参考：同环节同题材优先、去重、排除隐藏与 stop 写法，不按阅读量排序', () => {
+  const insights = {
+    details: [
+      detail('d_tool', { topic: '工具', reads: 10 }),
+      detail('d_life', { topic: '随笔', reads: 99999 }),
+    ],
+    drafts: [{ id: 'a1', reviewTopic: '工具' }],
+    experiments: [
+      { id: 'e_cur', sourceKey: 'd_tool', action: '首段直接给截图', draftId: 'a1', part: '开头', result: null },
+      { id: 'e_stop', sourceKey: 'd_tool', action: '已停用写法', draftId: 'old', lessonId: 'l_stop', methodId: 'm_stop', result: 'stop' },
+    ],
+    savedLessons: {
+      l_pinned: { id: 'l_pinned', key: 'row-d_tool', part: '开头', text: '已手选', quote: 'q0', savedAt: '2026-12-05T00:00:00Z' },
+      l_hidden: { id: 'l_hidden', key: 'row-d_tool', part: '开头', text: '已隐藏', quote: 'qh', savedAt: '2026-12-06T00:00:00Z' },
+      l_stop: { id: 'l_stop', key: 'row-d_tool', part: '开头', text: '已到此为止', quote: 'qs', savedAt: '2026-12-07T00:00:00Z' },
+      l_high_reads_other_topic: { id: 'l_high_reads_other_topic', key: 'row-d_life', part: '开头', text: '高阅读异题材', quote: 'q2', savedAt: '2026-12-09T00:00:00Z' },
+      l_same_topic: { id: 'l_same_topic', key: 'row-d_tool', part: '开头', text: '同题材同环节', quote: 'q1', savedAt: '2026-12-01T00:00:00Z' },
+      l_same_topic_dup: { id: 'l_same_topic_dup', key: 'row-d_tool', part: '开头', text: '同来源重复句', quote: 'q1', savedAt: '2026-12-01T00:00:00Z' },
+    },
+    draftReferences: {
+      '["a1","l_pinned"]': { draftId: 'a1', lessonId: 'l_pinned', state: 'pinned', revision: 1 },
+      '["a1","l_hidden"]': { draftId: 'a1', lessonId: 'l_hidden', state: 'hidden', revision: 1 },
+    },
+  }
+  const ctx = buildDraftContext({ draftId: 'a1', insights, draftTopic: '工具' })
+  assert.deepEqual(ctx.suggestedReferences.map(r => r.id), ['l_same_topic', 'l_high_reads_other_topic'])
+
+  // 回归：待判断再试（result: null）排在更早的 stop 之前时，仍按最近已判断结论 stop 排除
+  const withPendingRetry = {
+    ...insights,
+    experiments: [
+      { id: 'e_cur', sourceKey: 'd_tool', action: '首段直接给截图', draftId: 'a1', part: '开头', result: null },
+      { id: 'e_retry_pending', sourceKey: 'd_tool', action: '再试一次（待判断）', draftId: 'a2', lessonId: 'l_stop', methodId: 'm_stop', result: null },
+      { id: 'e_stop', sourceKey: 'd_tool', action: '已停用写法', draftId: 'old', lessonId: 'l_stop', methodId: 'm_stop', result: 'stop', activeDecisionId: 'dec_stop' },
+    ],
+    reviewDecisions: {
+      dec_stop: { id: 'dec_stop', experimentId: 'e_stop', result: 'stop', decidedAt: '2026-12-01T10:00:00Z' },
+    },
+  }
+  const ctxRetry = buildDraftContext({ draftId: 'a1', insights: withPendingRetry, draftTopic: '工具' })
+  assert.equal(ctxRetry.suggestedReferences.some(r => r.id === 'l_stop'), false)
+
+  // 回归：按 decidedAt 判断最近结论，不按数组顺序误判
+  const byDecidedAt = {
+    ...insights,
+    experiments: [
+      { id: 'e_cur', sourceKey: 'd_tool', action: '首段直接给截图', draftId: 'a1', part: '开头', result: null },
+      // 数组排在前面，但判断时间更早（repeat）
+      { id: 'e_earlier_repeat', sourceKey: 'd_tool', action: '旧再试', draftId: 'a2', lessonId: 'l_stop', methodId: 'm_stop', result: 'repeat', activeDecisionId: 'dec_old' },
+      // 数组排在后面，但判断时间更晚（stop）
+      { id: 'e_later_stop', sourceKey: 'd_tool', action: '新停用', draftId: 'a3', lessonId: 'l_stop', methodId: 'm_stop', result: 'stop', activeDecisionId: 'dec_new' },
+    ],
+    reviewDecisions: {
+      dec_old: { id: 'dec_old', experimentId: 'e_earlier_repeat', result: 'repeat', decidedAt: '2026-12-01T10:00:00Z' },
+      dec_new: { id: 'dec_new', experimentId: 'e_later_stop', result: 'stop', decidedAt: '2026-12-05T10:00:00Z' },
+    },
+  }
+  assert.equal(buildDraftContext({ draftId: 'a1', insights: byDecidedAt, draftTopic: '工具' }).suggestedReferences.some(r => r.id === 'l_stop'), false)
+
+  // 当更晚的判断是 repeat 时，重新允许出现在建议中
+  byDecidedAt.reviewDecisions.dec_old.decidedAt = '2026-12-08T10:00:00Z'
+  assert.equal(buildDraftContext({ draftId: 'a1', insights: byDecidedAt, draftTopic: '工具' }).suggestedReferences.some(r => r.id === 'l_stop'), true)
+})
+
+test('Task 16 稿面个人准则仅按未发表稿 reviewTopic 触发，暂停/待复核/按稿隐藏均不出现', () => {
+  const insights = {
+    details: [],
+    experiments: [],
+    writingPrinciples: {
+      p1: { id: 'p1', name: '成果前置', scope: '工具实测', action: '前两段先放截图', exception: '风险先讲', enabled: true, needsReview: false },
+      p_paused: { id: 'p_paused', name: '已暂停', scope: '工具实测', action: '不该出现', enabled: false, needsReview: false },
+      p_review: { id: 'p_review', name: '待复核', scope: '工具实测', action: '不该出现', enabled: true, needsReview: true },
+      p_other: { id: 'p_other', name: '其他题材', scope: '观点', action: '不该出现', enabled: true, needsReview: false },
+    },
+    principleDismissals: {
+      '["a2","p1"]': { draftId: 'a2', principleId: 'p1', revision: 1 },
+    },
+  }
+  const hit = buildDraftContext({ draftId: 'a1', insights, draftTopic: '工具实测' })
+  assert.deepEqual(hit.principles.map(p => p.id), ['p1'])
+  assert.equal(buildDraftContext({ draftId: 'a2', insights, draftTopic: '工具实测' }), null)
+  assert.equal(buildDraftContext({ draftId: 'a1', insights, draftTopic: '' }), null)
+})

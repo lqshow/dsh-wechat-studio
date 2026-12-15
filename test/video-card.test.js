@@ -53,7 +53,7 @@ test('video-card 拒绝非 HTTP(S) 或带凭证的 poster 并转义 HTML', () =>
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
 })
 
-test('video-card 全部 6 套风格在 15 套排版皮肤下输出公众号合规 HTML 且含 data-video-slot', () => {
+test('video-card 全部 10 套风格在 15 套排版皮肤下输出公众号合规 HTML 且含 data-video-slot', () => {
   for (const style of VIDEO_CARD_STYLE_IDS) {
     const md = `# 标题\n\n${formatVideoCardMarkdown({
       style,
@@ -100,8 +100,8 @@ test('video-card 在朱雀纯文本中剔除并在通用 Markdown 导出中优�
   assert.equal(exported.warnings.length, 1)
 })
 
-test('video-card 全部 6 套风格联动 15 套主题色、兼容缺省字段与暗夜模式，且动态硬件风含 SMIL 动效', () => {
-  assert.deepEqual(VIDEO_CARD_STYLES.map(s => s.name), ['原色钛金属', '典藏白页', '悬浮视窗', '导演监视器', '田野磁带机', '放映暗盒'])
+test('video-card 全部 10 套风格联动 15 套主题色、兼容缺省字段与暗夜模式，且动态硬件风含 SMIL 动效', () => {
+  assert.deepEqual(VIDEO_CARD_STYLES.map(s => s.name), ['原色钛金属', '典藏白页', '悬浮视窗', '导演监视器', '田野磁带机', '放映暗盒', '月相银幕', '水墨长卷', '工程蓝图', '松影剧场'])
   for (const style of VIDEO_CARD_STYLE_IDS) {
     for (const [themeKey, palette] of Object.entries(THEMES)) {
       const html = renderVideoCardHtml({
@@ -135,5 +135,43 @@ test('video-card 全部 6 套风格联动 15 套主题色、兼容缺省字段�
     // 暗夜皮肤应输出深色适配
     const darkHtml = renderVideoCardHtml({ style, index: 'CASE 01', title: '暗夜实测', duration: '00:30' }, { st: 'dark', ...THEMES.orange })
     assert.notEqual(darkHtml, renderVideoCardHtml({ style, index: 'CASE 01', title: '暗夜实测', duration: '00:30' }, { st: 'std', ...THEMES.orange }))
+  }
+})
+
+test('十款装裱可往返编辑，模拟成片仅用于预览，真实封面优先', () => {
+  for (const style of VIDEO_CARD_STYLE_IDS) {
+    const card = parseVideoCardBlock(formatVideoCardMarkdown({ style, title: '山湖之间', note: '落日' }))
+    assert.equal(card.style, style)
+    const preview = { previewSlotHtml: '<section>模拟成片</section>' }
+    assert.match(renderVideoCardHtml(card, {}, preview), /模拟成片/)
+    const exported = renderVideoCardHtml(card)
+    assert.doesNotMatch(exported, /模拟成片/)
+    assert.match(exported, /删掉此行/)
+    assert.match(exported, /落日/)
+    const poster = renderVideoCardHtml({ ...card, poster: 'https://example.org/a.png' }, {}, preview)
+    assert.doesNotMatch(poster, /模拟成片|删掉此行/)
+    assert.match(poster, /<img src="https:\/\/example\.org\/a\.png"/)
+  }
+})
+
+test('松影剧场沿用旧稿 classic 标识，参数在画面上方，标题与时长在下方', () => {
+  const card = parseVideoCardBlock('```video classic\nindex: CASE 01\nmodel: 1080P\nspec: REC.709\ntitle: 林月半子的AI笔记\nduration: 01:34\n```')
+  assert.equal(card.style, 'classic')
+  const html = renderVideoCardHtml(card)
+  const [head, body] = html.split('data-video-slot=')
+  assert.match(head, /CASE 01.*1080P.*REC\.709/)
+  assert.match(body, /删掉此行.*林月半子的AI笔记.*01:34/)
+})
+
+test('旧票根稿件在整篇排版和公众号导出中都使用月相银幕', () => {
+  const md = '# 测试\n\n```video ticket\nindex: CASE 01\nmodel: 1080P\ntitle: 月色\nduration: 00:30\n```'
+  for (const render of [renderPage, renderFragment]) {
+    const { html } = render(md, { style: 'std', theme: 'orange', outro: 'false' })
+    assert.match(html, /#E3E7F5/)
+    assert.doesNotMatch(html, /ADMIT ONE|#FFF1D9/)
+    const slot = html.indexOf('data-video-slot=')
+    assert.ok(slot > 0)
+    assert.match(html.slice(0, slot), /CASE 01.*1080P/)
+    assert.match(html.slice(slot), /删掉此行.*月色.*00:30/)
   }
 })

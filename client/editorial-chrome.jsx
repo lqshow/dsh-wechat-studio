@@ -36,26 +36,29 @@ export function ProofBar({ label, items, action, expanded, children }) {
   )
 }
 
-export function ReadinessSeals({ steps, size = 'md', onSelect, disabled = false }) {
+export function ReadinessSeals({ plan, size = 'md', onSelect, disabled = false }) {
+  const seal = step => (
+    <li key={step.id}>
+      <button
+        type="button"
+        className="ws-ed-seal"
+        data-status={step.state}
+        aria-current={step.state === 'next' ? 'step' : undefined}
+        title={step.hint}
+        aria-label={step.hint ?? (step.state === 'done' ? `${step.label}，已完成` : step.label)}
+        disabled={disabled}
+        onClick={() => onSelect(step)}
+      >
+        <span aria-hidden="true">{step.glyph}</span>
+        {step.id === 'banner' && step.state === 'optional' && size === 'md' ? '横幅可选' : step.label}
+      </button>
+    </li>
+  )
   return (
-    <ol className={`ws-ed-seals ws-ed-seals--${size}`} aria-label="成稿工序">
-      {steps.map(step => (
-        <li key={step.id}>
-          <button
-            type="button"
-            className="ws-ed-seal"
-            data-status={step.state}
-            aria-current={step.state === 'next' ? 'step' : undefined}
-            aria-label={step.state === 'done' ? `${step.label}，已完成` : step.label}
-            disabled={disabled}
-            onClick={() => onSelect(step)}
-          >
-            <span aria-hidden="true">{step.glyph}</span>
-            {step.label}
-          </button>
-        </li>
-      ))}
-    </ol>
+    <div className={`ws-ed-seals ws-ed-seals--${size}`}>
+      <ol aria-label="成稿工序">{plan.steps.map(seal)}</ol>
+      <ul aria-label="可选工具">{[plan.quality, plan.banner].map(seal)}</ul>
+    </div>
   )
 }
 

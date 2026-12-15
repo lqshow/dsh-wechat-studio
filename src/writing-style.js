@@ -5,20 +5,102 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { callModel, extractJson } from './ai.js'
 import { HOOKS, HOOK_IDS } from './article.js'
-import { extractInsightsSection, replaceInsightsSection } from './insights.js'
+import {
+  canApply,
+  extractPrincipleBlock,
+  extractPrinciplesSection,
+  listAppliedPrincipleIds,
+  removePrincipleBlock,
+  renderPrincipleBlock,
+  replacePrinciplesSection,
+  upsertPrincipleBlock,
+  validPrincipleId,
+} from './review-growth/principles.js'
 import { buildSampleBundle, normalizeStyleProfile } from './writing-style-shared.js'
 
 export const MANAGED_MARKER = 'managed_by: dsh-wechat-studio-personal-style'
+export const PRINCIPLE_SKILL_TARGETS = ['writer', 'headline']
 
 const BUNDLED_SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
 const PROFILE_FILE = 'style-profile.json'
 const SCOPE_NAMES = ['writer', 'headline']
+const skillFileLocks = new Map()
+
+/** 按 (skillsDir, skillName) 串行化所有技能文件写操作，防止并发覆盖。 */
+export function withSkillFileLock(skillsDir, name, fn) {
+  const key = `${skillsDir}::${name}`
+  const prev = skillFileLocks.get(key) ?? Promise.resolve()
+  const next = prev.then(fn)
+  const tail = next.then(() => {}, () => {}).finally(() => {
+    if (skillFileLocks.get(key) === tail) skillFileLocks.delete(key)
+  })
+  skillFileLocks.set(key, tail)
+  return next
+}
+
+export function fileContentHash(text) {
+  return createHash('sha256').update(String(text ?? '').replace(/\r\n?/g, '\n'), 'utf8').digest('hex')
+}
+
+export function extractInsightsSection(base) {
+  const lines = String(base ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const start = lines.findIndex(line => /^## 数据复盘规则\s*$/.test(line))
+  if (start === -1) return null
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^## /.test(lines[i])) { end = i; break }
+  }
+  return lines.slice(start, end).join('\n').trimEnd()
+}
+
+export function replaceInsightsSection(base, section) {
+  const normalized = String(base ?? '').replace(/\r\n?/g, '\n')
+  const cleanSection = String(section ?? '').replace(/\r\n?/g, '\n').trimEnd()
+  const lines = normalized.split('\n')
+  const start = lines.findIndex(line => /^## 数据复盘规则\s*$/.test(line))
+  if (start === -1) {
+    if (!normalized) return `${cleanSection}\n`
+    const sep = normalized.endsWith('\n\n') ? '' : normalized.endsWith('\n') ? '\n' : '\n\n'
+    return `${normalized}${sep}${cleanSection}\n`
+  }
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^## /.test(lines[i])) { end = i; break }
+  }
+  const before = lines.slice(0, start)
+  const after = lines.slice(end)
+  const sectionLines = cleanSection.split('\n')
+  if (after.length === 0) return `${[...before, ...sectionLines].join('\n')}\n`
+  return [...before, ...sectionLines, '', ...after].join('\n')
+}
 
 async function atomicWrite(filePath, content) {
   await mkdir(dirname(filePath), { recursive: true })
   const tmp = `${filePath}.${randomUUID()}.tmp`
-  await writeFile(tmp, content, { mode: 0o600 })
-  await rename(tmp, filePath)
+  try {
+    await writeFile(tmp, content, { mode: 0o600 })
+    await rename(tmp, filePath)
+  } catch (err) {
+    await unlink(tmp).catch(() => {})
+    throw err
+  }
+}
+
+async function atomicWriteVerified(filePath, content, { writeImpl = writeFile, renameImpl = rename } = {}) {
+  await mkdir(dirname(filePath), { recursive: true })
+  const tmp = `${filePath}.${randomUUID()}.tmp`
+  try {
+    await writeImpl(tmp, content, { mode: 0o600 })
+    await renameImpl(tmp, filePath)
+  } catch (err) {
+    await unlink(tmp).catch(() => {})
+    throw err
+  }
+  const readBack = await readFile(filePath, 'utf8')
+  if (fileContentHash(readBack) !== fileContentHash(content)) {
+    throw Object.assign(new Error('技能文件写入后读回校验失败，请重试。'), { status: 500, code: 'SKILL_READBACK_MISMATCH' })
+  }
+  return readBack
 }
 
 async function readOptional(filePath) {
@@ -39,9 +121,9 @@ async function fileExists(filePath) {
   }
 }
 
-function stripInsightsForHash(text) {
+function stripSectionByHeading(text, headingRe) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n')
-  const start = lines.findIndex(line => /^## 数据复盘规则\s*$/.test(line))
+  const start = lines.findIndex(line => headingRe.test(line))
   if (start === -1) return lines.join('\n').trim()
   let end = lines.length
   for (let i = start + 1; i < lines.length; i++) {
@@ -51,9 +133,22 @@ function stripInsightsForHash(text) {
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
-function contentHash(name, text) {
-  const normalized = name === 'headline' ? stripInsightsForHash(text) : String(text ?? '').replace(/\r\n?/g, '\n').trim()
-  return createHash('sha256').update(normalized, 'utf8').digest('hex')
+function stripManagedSectionsForHash(text) {
+  const withoutInsights = stripSectionByHeading(text, /^## 数据复盘规则\s*$/)
+  return stripSectionByHeading(withoutInsights, /^## 个人写作准则\s*$/)
+}
+
+function contentHash(_name, text) {
+  return createHash('sha256').update(stripManagedSectionsForHash(text), 'utf8').digest('hex')
+}
+
+function preserveManagedSections(rendered, existingMd = '') {
+  let out = rendered
+  const insightsSection = extractInsightsSection(existingMd)
+  if (insightsSection) out = replaceInsightsSection(out, insightsSection)
+  const principlesSection = extractPrinciplesSection(existingMd)
+  if (principlesSection) out = replacePrinciplesSection(out, principlesSection)
+  return out
 }
 
 function formatTimestamp(date = new Date()) {
@@ -85,9 +180,9 @@ function bulletList(items, fallback) {
 }
 
 /**
- * 渲染中性的个人 writer.md：注入结构化风格特征与原文代表句，同时强制保留管道结构契约与防 AI 味底线。
+ * 渲染中性的个人 writer.md：注入结构化风格特征与原文代表句，强制保留管道契约、防 AI 味底线及既有托管段（## 数据复盘规则 / ## 个人写作准则）。
  */
-export function renderWriterSkill(rawProfile) {
+export function renderWriterSkill(rawProfile, existingWriterMd = '') {
   const profile = normalizeStyleProfile(rawProfile)
   const sections = [
     '---',
@@ -156,7 +251,7 @@ export function renderWriterSkill(rawProfile) {
     '',
   )
 
-  return sections.join('\n')
+  return preserveManagedSections(sections.join('\n'), existingWriterMd)
 }
 
 /**
@@ -206,8 +301,7 @@ export function renderHeadlineSkill(rawProfile, existingHeadlineMd = '') {
     '',
   ].join('\n')
 
-  const insightsSection = extractInsightsSection(existingHeadlineMd)
-  return insightsSection ? replaceInsightsSection(base, insightsSection) : base
+  return preserveManagedSections(base, existingHeadlineMd)
 }
 
 async function readSavedRecord(root) {
@@ -249,16 +343,18 @@ export async function readStyleState(root) {
   }
 }
 
-async function deactivateManagedHeadline(skillsDir, existingText) {
-  const filePath = join(skillsDir, 'headline.md')
+async function deactivateManagedSkill(skillsDir, name, existingText) {
+  const filePath = join(skillsDir, `${name}.md`)
   const latestInsights = extractInsightsSection(existingText)
-  if (!latestInsights) {
+  const latestPrinciples = extractPrinciplesSection(existingText)
+  if (!latestInsights && !latestPrinciples) {
     await unlink(filePath)
-    return { preservedInsights: false }
+    return { preservedInsights: false, preservedPrinciples: false }
   }
-  const bundled = await readFile(join(BUNDLED_SKILLS, 'headline.md'), 'utf8')
-  await atomicWrite(filePath, replaceInsightsSection(bundled, latestInsights))
-  return { preservedInsights: true }
+  const bundled = await readFile(join(BUNDLED_SKILLS, `${name}.md`), 'utf8')
+  const rebuilt = preserveManagedSections(bundled, existingText)
+  await atomicWriteVerified(filePath, rebuilt)
+  return { preservedInsights: Boolean(latestInsights), preservedPrinciples: Boolean(latestPrinciples) }
 }
 
 /**
@@ -292,39 +388,37 @@ export async function applyWritingStyle(
   const backedUp = []
 
   for (const name of SCOPE_NAMES) {
-    const filePath = join(skillsDir, `${name}.md`)
-    const existing = await readOptional(filePath)
+    await withSkillFileLock(skillsDir, name, async () => {
+      const filePath = join(skillsDir, `${name}.md`)
+      const existing = await readOptional(filePath)
 
-    if (targetScopes[name]) {
-      if (existing != null) {
+      if (targetScopes[name]) {
+        if (existing != null) {
+          const isManaged = existing.includes(MANAGED_MARKER)
+          const matchesLastHash = Boolean(prevHashes[name]) && contentHash(name, existing) === prevHashes[name]
+          if (!isManaged || !matchesLastHash) {
+            backedUp.push(await backupExistingFile(skillsDir, name, existing))
+          }
+        }
+        const rendered = name === 'writer'
+          ? renderWriterSkill(profile, existing ?? '')
+          : renderHeadlineSkill(profile, existing ?? '')
+        await atomicWriteVerified(filePath, rendered)
+        nextHashes[name] = contentHash(name, rendered)
+        written.push(name)
+      } else if (existing != null) {
         const isManaged = existing.includes(MANAGED_MARKER)
         const matchesLastHash = Boolean(prevHashes[name]) && contentHash(name, existing) === prevHashes[name]
-        if (!isManaged || !matchesLastHash) {
-          backedUp.push(await backupExistingFile(skillsDir, name, existing))
+        if (isManaged) {
+          if (!matchesLastHash) {
+            backedUp.push(await backupExistingFile(skillsDir, name, existing))
+          }
+          await deactivateManagedSkill(skillsDir, name, existing)
+          nextHashes[name] = null
+          removed.push(name)
         }
       }
-      const rendered = name === 'writer'
-        ? renderWriterSkill(profile)
-        : renderHeadlineSkill(profile, existing ?? '')
-      await atomicWrite(filePath, rendered)
-      nextHashes[name] = contentHash(name, rendered)
-      written.push(name)
-    } else if (existing != null) {
-      const isManaged = existing.includes(MANAGED_MARKER)
-      const matchesLastHash = Boolean(prevHashes[name]) && contentHash(name, existing) === prevHashes[name]
-      if (isManaged) {
-        if (!matchesLastHash) {
-          backedUp.push(await backupExistingFile(skillsDir, name, existing))
-        }
-        if (name === 'headline') {
-          await deactivateManagedHeadline(skillsDir, existing)
-        } else {
-          await unlink(filePath)
-        }
-        nextHashes[name] = null
-        removed.push(name)
-      }
-    }
+    })
   }
 
   const titles = Array.isArray(sampleTitles)
@@ -362,40 +456,41 @@ export async function restoreDefaultStyle(root, { restoreBackup = false } = {}) 
   const restored = []
   const backedUp = []
   let preservedInsights = false
+  let preservedPrinciples = false
 
   for (const name of SCOPE_NAMES) {
-    const filePath = join(skillsDir, `${name}.md`)
-    const bakPath = join(skillsDir, `${name}.md.bak`)
-    const existing = await readOptional(filePath)
-    const bakContent = restoreBackup ? await readOptional(bakPath) : null
-    const isManaged = Boolean(existing && existing.includes(MANAGED_MARKER))
-    const matchesLastHash = Boolean(existing && prevHashes[name]) && contentHash(name, existing) === prevHashes[name]
-    const latestInsights = name === 'headline' && existing ? extractInsightsSection(existing) : null
+    await withSkillFileLock(skillsDir, name, async () => {
+      const filePath = join(skillsDir, `${name}.md`)
+      const bakPath = join(skillsDir, `${name}.md.bak`)
+      const existing = await readOptional(filePath)
+      const bakContent = restoreBackup ? await readOptional(bakPath) : null
+      const isManaged = Boolean(existing && existing.includes(MANAGED_MARKER))
+      const matchesLastHash = Boolean(existing && prevHashes[name]) && contentHash(name, existing) === prevHashes[name]
+      const latestInsights = existing ? extractInsightsSection(existing) : null
+      const latestPrinciples = existing ? extractPrinciplesSection(existing) : null
 
-    if (restoreBackup && bakContent != null) {
-      if (existing != null && (!isManaged || !matchesLastHash)) {
+      if (restoreBackup && bakContent != null) {
+        if (existing != null && (!isManaged || !matchesLastHash)) {
+          backedUp.push(await backupExistingFile(skillsDir, name, existing))
+        }
+        const finalBak = existing ? preserveManagedSections(bakContent, existing) : bakContent
+        await atomicWriteVerified(filePath, finalBak)
+        await unlink(bakPath).catch(() => {})
+        restored.push(name)
+        if (latestInsights) preservedInsights = true
+        if (latestPrinciples) preservedPrinciples = true
+        return
+      }
+
+      if (!isManaged) return
+      if (!matchesLastHash) {
         backedUp.push(await backupExistingFile(skillsDir, name, existing))
       }
-      const finalBak = latestInsights ? replaceInsightsSection(bakContent, latestInsights) : bakContent
-      await atomicWrite(filePath, finalBak)
-      await unlink(bakPath).catch(() => {})
-      restored.push(name)
-      if (latestInsights) preservedInsights = true
-      continue
-    }
-
-    if (!isManaged) continue
-    if (!matchesLastHash) {
-      backedUp.push(await backupExistingFile(skillsDir, name, existing))
-    }
-    if (name === 'headline' && latestInsights) {
-      const res = await deactivateManagedHeadline(skillsDir, existing)
+      const res = await deactivateManagedSkill(skillsDir, name, existing)
       removed.push(name)
       if (res.preservedInsights) preservedInsights = true
-    } else {
-      await unlink(filePath)
-      removed.push(name)
-    }
+      if (res.preservedPrinciples) preservedPrinciples = true
+    })
   }
 
   if (saved.profile) {
@@ -415,6 +510,260 @@ export async function restoreDefaultStyle(root, { restoreBackup = false } = {}) 
     restored,
     backedUp,
     preservedInsights,
+    preservedPrinciples,
+  }
+}
+
+// ---------- 统一技能文件托管写入通道（数据复盘规则 + 个人写作准则共用） ----------
+
+function summarizeSkillFile(text, fromUser) {
+  const normalized = String(text ?? '').replace(/\r\n?/g, '\n')
+  const lines = normalized ? normalized.split('\n').length : 0
+  return {
+    source: fromUser ? '用户覆盖目录' : '内置模板副本',
+    lines,
+    hasPersonalStyle: normalized.includes(MANAGED_MARKER),
+    hasInsightsRule: Boolean(extractInsightsSection(normalized)),
+    appliedPrincipleIds: listAppliedPrincipleIds(normalized),
+  }
+}
+
+async function readSkillForManagedEdit(skillsDir, name) {
+  const userPath = join(skillsDir, `${name}.md`)
+  const userText = await readOptional(userPath)
+  if (userText != null) {
+    return {
+      text: userText,
+      fromUser: true,
+      path: userPath,
+      baseHash: fileContentHash(userText),
+      summary: summarizeSkillFile(userText, true),
+    }
+  }
+  const bundledPath = join(BUNDLED_SKILLS, `${name}.md`)
+  const bundledText = await readOptional(bundledPath)
+  if (bundledText == null) {
+    throw Object.assign(new Error(`找不到 skill：${name}.md`), { status: 404 })
+  }
+  return {
+    text: bundledText,
+    fromUser: false,
+    path: userPath,
+    baseHash: fileContentHash(bundledText),
+    summary: summarizeSkillFile(bundledText, false),
+  }
+}
+
+/** 只读预览：读取目标技能并执行服务端纯变换，不写磁盘。 */
+export async function previewManagedSkillEdit(skillsDir, name, transform) {
+  const meta = await readSkillForManagedEdit(skillsDir, name)
+  const detail = transform(meta.text, meta)
+  return {
+    skill: name,
+    target: name,
+    path: meta.path,
+    isCopy: !meta.fromUser,
+    baseHash: meta.baseHash,
+    summary: meta.summary,
+    ...detail,
+  }
+}
+
+/**
+ * 统一托管写入：在同一互斥区内重新读取 → 校验哈希 → 备份 → 原子写入 → 读回校验。
+ * 绝不接受客户端传入的目标全文；外部修改一律返回 409 并附带最新预览，不调用恢复默认文风。
+ */
+export async function applyManagedSkillEdit(
+  skillsDir,
+  name,
+  { expectedHash, confirmed = false, requireConfirm = true, transform, writeImpl = writeFile, renameImpl = rename } = {},
+) {
+  return withSkillFileLock(skillsDir, name, async () => {
+    const meta = await readSkillForManagedEdit(skillsDir, name)
+    if (requireConfirm) {
+      if (confirmed !== true) {
+        throw Object.assign(new Error('请先预览差异并明确确认后再写入技能文件。'), { status: 400 })
+      }
+      if (!canApply(expectedHash, meta.baseHash, true)) {
+        const freshDetail = transform(meta.text, meta, { forConflictPreview: true })
+        const err = Object.assign(
+          new Error('目标技能文件已被外部修改，已中止写入，请核对最新差异后再确认。'),
+          {
+            status: 409,
+            code: 'SKILL_HASH_CONFLICT',
+            preview: {
+              skill: name,
+              target: name,
+              path: meta.path,
+              isCopy: !meta.fromUser,
+              baseHash: meta.baseHash,
+              summary: meta.summary,
+              ...freshDetail,
+            },
+          },
+        )
+        throw err
+      }
+    } else if (expectedHash !== undefined) {
+      if (!canApply(expectedHash, meta.baseHash, confirmed !== false)) {
+        const freshDetail = transform(meta.text, meta, { forConflictPreview: true })
+        throw Object.assign(
+          new Error('目标技能文件已被外部修改，已中止写入，请核对最新差异后再确认。'),
+          {
+            status: 409,
+            code: 'SKILL_HASH_CONFLICT',
+            preview: {
+              skill: name,
+              target: name,
+              path: meta.path,
+              isCopy: !meta.fromUser,
+              baseHash: meta.baseHash,
+              summary: meta.summary,
+              ...freshDetail,
+            },
+          },
+        )
+      }
+    }
+
+    const detail = transform(meta.text, meta, { forConflictPreview: false })
+    if (typeof detail?.newContent !== 'string') {
+      throw Object.assign(new Error('无法生成目标技能内容。'), { status: 500 })
+    }
+    await mkdir(skillsDir, { recursive: true })
+    let backedUp = null
+    if (meta.fromUser) {
+      backedUp = await backupExistingFile(skillsDir, name, meta.text)
+    }
+    const verified = await atomicWriteVerified(meta.path, detail.newContent, { writeImpl, renameImpl })
+    return {
+      skill: name,
+      target: name,
+      path: meta.path,
+      hash: fileContentHash(verified),
+      backedUp,
+      ...(detail.extra ?? {}),
+    }
+  })
+}
+
+function assertPrincipleTarget(target) {
+  const clean = typeof target === 'string' ? target.trim() : 'writer'
+  if (!PRINCIPLE_SKILL_TARGETS.includes(clean)) {
+    throw Object.assign(new Error('个人准则仅支持写入 writer 或 headline 技能文件。'), { status: 400 })
+  }
+  return clean
+}
+
+function buildPrincipleTransform(principle, mode) {
+  const id = validPrincipleId(typeof principle === 'string' ? principle : principle?.id)
+  if (!id) throw Object.assign(new Error('无效的准则标识'), { status: 400 })
+  return (text, _meta, opts = {}) => {
+    const existingBlock = extractPrincipleBlock(text, id)
+    if (mode === 'withdraw') {
+      if (!existingBlock && !opts.forConflictPreview) {
+        throw Object.assign(new Error('该准则尚未写入此技能文件，无需撤回。'), { status: 404 })
+      }
+      const newContent = existingBlock ? removePrincipleBlock(text, id) : text
+      return {
+        mode: 'withdraw',
+        principleId: id,
+        principleName: typeof principle === 'object' ? (principle?.name ?? '') : '',
+        principleVersion: typeof principle === 'object' ? (principle?.revision ?? 0) : 0,
+        scope: typeof principle === 'object' ? (principle?.scope ?? '') : '',
+        exception: typeof principle === 'object' ? (principle?.exception ?? '') : '',
+        alreadyApplied: Boolean(existingBlock),
+        replaces: false,
+        addition: '',
+        removal: existingBlock ?? '',
+        newContent,
+        extra: { principleId: id, mode: 'withdraw' },
+      }
+    }
+    const block = renderPrincipleBlock(principle)
+    const newContent = upsertPrincipleBlock(text, principle)
+    return {
+      mode: 'apply',
+      principleId: id,
+      principleName: principle.name,
+      principleVersion: principle.revision ?? 0,
+      scope: principle.scope ?? '',
+      exception: principle.exception ?? '',
+      alreadyApplied: Boolean(existingBlock),
+      replaces: Boolean(existingBlock),
+      addition: block,
+      removal: existingBlock ?? '',
+      newContent,
+      extra: { principleId: id, principleVersion: principle.revision ?? 0, mode: 'apply' },
+    }
+  }
+}
+
+/** 只读预览将单条个人写作准则写入或撤回目标技能文件的精确差异。 */
+export async function previewPrincipleSkill(skillsDir, principle, { target = 'writer', mode = 'apply' } = {}) {
+  const cleanTarget = assertPrincipleTarget(target)
+  const cleanMode = mode === 'withdraw' ? 'withdraw' : 'apply'
+  return previewManagedSkillEdit(skillsDir, cleanTarget, buildPrincipleTransform(principle, cleanMode))
+}
+
+/** 经作者确认后按准则 ID 写入/更新目标技能的唯一托管段（文件外部改动或准则版本变化均返回 409）。 */
+export async function applyPrincipleSkill(
+  skillsDir,
+  principle,
+  { target = 'writer', expectedHash, expectedRevision, confirmed = false, writeImpl = writeFile, renameImpl = rename } = {},
+) {
+  const cleanTarget = assertPrincipleTarget(target)
+  if (principle?.needsReview) {
+    throw Object.assign(new Error('该准则来源证据已变更，请先复核确认后再写入长期技能。'), { status: 409 })
+  }
+  const currentRevision = Number.isInteger(principle?.revision) ? principle.revision : 0
+  if (expectedRevision !== undefined && expectedRevision !== currentRevision) {
+    const freshPreview = await previewPrincipleSkill(skillsDir, principle, { target: cleanTarget, mode: 'apply' })
+    throw Object.assign(
+      new Error('该条个人准则已更新，请重新核对最新差异后再确认写入。'),
+      {
+        status: 409,
+        code: 'PRINCIPLE_VERSION_CONFLICT',
+        preview: freshPreview,
+      },
+    )
+  }
+  return applyManagedSkillEdit(skillsDir, cleanTarget, {
+    expectedHash,
+    confirmed,
+    requireConfirm: true,
+    writeImpl,
+    renameImpl,
+    transform: buildPrincipleTransform(principle, 'apply'),
+  })
+}
+
+/** 经作者确认后仅撤回该准则对应的托管段，保留其余准则、数据复盘规则和手写段落。 */
+export async function withdrawPrincipleSkill(
+  skillsDir,
+  principleOrId,
+  { target = 'writer', expectedHash, confirmed = false, writeImpl = writeFile, renameImpl = rename } = {},
+) {
+  const cleanTarget = assertPrincipleTarget(target)
+  return applyManagedSkillEdit(skillsDir, cleanTarget, {
+    expectedHash,
+    confirmed,
+    requireConfirm: true,
+    writeImpl,
+    renameImpl,
+    transform: buildPrincipleTransform(principleOrId, 'withdraw'),
+  })
+}
+
+/** 读取本机覆盖目录中各技能文件当前已写入的个人准则 ID 列表（不触碰内置技能，不触发写入）。 */
+export async function readAppliedPrinciplesMap(skillsDir) {
+  const [writerMd, headlineMd] = await Promise.all([
+    readOptional(join(skillsDir, 'writer.md')),
+    readOptional(join(skillsDir, 'headline.md')),
+  ])
+  return {
+    writer: writerMd ? listAppliedPrincipleIds(writerMd) : [],
+    headline: headlineMd ? listAppliedPrincipleIds(headlineMd) : [],
   }
 }
 

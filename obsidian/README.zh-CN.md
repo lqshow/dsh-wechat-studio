@@ -71,7 +71,7 @@
 
 | 方式 | 适用场景 | 操作步骤 |
 | --- | --- | --- |
-| **Obsidian 社区插件市场** *（上架审核通过后）* | 绝大多数用户 | **设置 → 第三方插件 → 浏览** → 搜索 **公众号成稿台** → 安装并启用 |
+| **Obsidian 社区插件市场** *（上架审核通过后）* | 绝大多数用户 | **设置 → 第三方插件 → 浏览** → 搜索 **WeChat Studio** → 安装并启用 |
 | **BRAT 插件** *（立即可用、自动更新）* | 抢先体验与自动升级 | 安装 [BRAT](https://github.com/TfTHacker/obsidian42-brat) → **Add Beta plugin** → 输入 `lqshow/wechat-studio-obsidian` |
 | **Release 手动安装** | 离线环境 / 固定版本 | 从 [Releases](https://github.com/lqshow/wechat-studio-obsidian/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<vault>/.obsidian/plugins/wechat-studio/` |
 
@@ -162,7 +162,7 @@ npm run build
 
 ## 公众号成稿台生态
 
-本插件与 [dsh-wechat-studio](https://github.com/lqshow/dsh-wechat-studio) 共享同一套排版与发布引擎，同时提供 **DeepSeek Harness 插件**、**Antigravity 原生 MCP App**、**独立 CLI（`wechat-studio`）** 与 **Chrome 扩展**。
+本插件与 [dsh-wechat-studio](https://github.com/lqshow/dsh-wechat-studio) 共享同一套排版与发布引擎，同时提供 **DeepSeek Harness 插件**、**Antigravity 原生 MCP App**、**独立 CLI（`wechat-studio`）** 与 **[Chrome 扩展](https://chromewebstore.google.com/detail/bpfbalpkkhjembmoonpncflkkbcgcgch)**。
 
 <p align="center">
   <sub>基于 <a href="LICENSE">MIT License</a> 开源 · 由 <a href="https://github.com/lqshow">lqshow</a> 维护</sub>

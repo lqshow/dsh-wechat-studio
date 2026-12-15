@@ -232,19 +232,38 @@ test('patternProgress 计数和顺序', () => {
   assert.deepEqual(patternProgress([]).map(p => [p.done, p.total]), [[0, 0], [0, 0], [0, 0]])
 })
 
-test('experimentProgress 状态口径：结论 > 待关联新稿 > 可以复盘 > 待补齐前 7 天数据', () => {
+test('experimentProgress 七种统一状态：已判断 / 本次没试 / 待关联 / 稿件已删 / 待确认 / 待发表 / 待补数据 / 可以对照', () => {
   const source = detail('a', 700, { key: 'src', draftId: 'd0' })
   const next = detail('b', 900, { key: 'nxt', draftId: 'd1', publishedAt: '2026-11-10', importedAt: '2026-11-25T00:00:00Z' })
-  const drafts = [{ id: 'd0', title: '原稿' }, { id: 'd1', title: '新稿' }]
+  const drafts = [
+    { id: 'd0', title: '原稿', publishedAt: '2026-11-03' },
+    { id: 'd1', title: '已发新稿', publishedAt: '2026-11-10' },
+    { id: 'd2', title: '未发新稿', publishedAt: null },
+  ]
   const state = experiment => experimentProgress({ experiment, source, details: [source, next], drafts })
-  assert.equal(state({ id: 'e', draftId: null }).status, '待关联新稿')
+  assert.equal(state({ id: 'e', draftId: null }).status, '待关联')
+  assert.equal(state({ id: 'e', draftId: 'd1', adoption: 'skipped' }).status, '本次没试')
   assert.equal(state({ id: 'e', draftId: 'd1', result: 'repeat' }).status, '值得再试')
-  const ready = state({ id: 'e', draftId: 'd1' })
-  assert.equal(ready.status, '可以复盘')
-  assert.equal(ready.savedDraft.title, '新稿')
+  assert.equal(state({ id: 'e', draftId: 'd_gone', adoption: 'used' }).code, 'missing-draft')
+  assert.equal(state({ id: 'e', draftId: 'd1' }).status, '待确认')
+  assert.equal(state({ id: 'e', draftId: 'd2', adoption: 'used' }).status, '待发表')
+  const ready = state({ id: 'e', draftId: 'd1', adoption: 'used' })
+  assert.equal(ready.code, 'ready')
+  assert.equal(ready.status, '可以对照')
+  assert.equal(ready.savedDraft.title, '已发新稿')
   assert.equal(ready.next.detail.key, 'nxt')
   assert.equal(ready.sourceWindow.reads, 700)
-  assert.equal(experimentProgress({ experiment: { id: 'e', draftId: 'd1' }, source, details: [source], drafts }).status, '待补齐前 7 天数据')
-  assert.equal(experimentProgress({ experiment: { id: 'e', draftId: 'd1' }, source: undefined, details: [next], drafts }).status, '待补齐前 7 天数据')
+  assert.equal(experimentProgress({ experiment: { id: 'e', draftId: 'd1', adoption: 'used' }, source, details: [source], drafts }).status, '待补数据')
+  assert.equal(experimentProgress({ experiment: { id: 'e', draftId: 'd1', adoption: 'used' }, source: undefined, details: [next], drafts }).status, '待补数据')
   assert.equal(experimentProgress({ experiment: null, draftId: 'd1', source, details: [source, next], drafts }).next.detail.key, 'nxt')
+
+  // Task 8：同一天多个全部渠道行冲突不算差值，多个不同发表明细对应同稿标歧义
+  const conflicted = detail('b', 900, { key: 'nxt-bad', draftId: 'd1', publishedAt: '2026-11-10' })
+  conflicted.daily.push({ date: '2026-11-10', channel: '全部', reads: 9999, shares: 1 })
+  assert.equal(experimentProgress({ experiment: { id: 'e', draftId: 'd1', adoption: 'used' }, source, details: [source, conflicted], drafts }).next, null)
+  const next2 = detail('c', 1200, { key: 'nxt2', draftId: 'd1', publishedAt: '2026-11-12', importedAt: '2026-11-26T00:00:00Z' })
+  const ambig = experimentProgress({ experiment: { id: 'e', draftId: 'd1', adoption: 'used' }, source, details: [source, next, next2], drafts })
+  assert.equal(ambig.next, null)
+  assert.equal(ambig.ambiguousTargets.length, 2)
+  assert.equal(ambig.status, '多篇候选待手选')
 })

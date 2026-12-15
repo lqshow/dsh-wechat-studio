@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { clearSchedule, correctPublishedAt, createArticle, listMeta, markPublished, readiness, setSchedule, unpublish } from '../src/article.js'
+import { clearSchedule, correctPublishedAt, createArticle, layoutFingerprint, listMeta, markPublished, readiness, setSchedule, unpublish } from '../src/article.js'
 import { route } from '../src/host.js'
 import { addDays, atOn, dayKey, isOverdue, mondayOf, parseDay, scheduleTime } from '../src/schedule-time.js'
 import { Store } from '../src/store.js'
@@ -68,27 +68,35 @@ test('排期边界：同一时刻不算过点，下一刻才算', () => {
   assert.equal(isOverdue('2026-11-16T20:00:00Z', at + 1), true)
 })
 
-test('readiness：五项体检，缺什么报什么', () => {
+test('readiness：四项体检，缺什么报什么', () => {
   const empty = createArticle({ topic: '只有选题' })
   const report = readiness(empty)
-  assert.equal(report.total, 5)
+  const untitled = createArticle({ markdown: '仅正文' })
+  assert.equal(layoutFingerprint({ ...untitled, title: undefined }), layoutFingerprint({ ...untitled, title: '' }))
+  assert.equal(report.total, 4)
   assert.equal(report.done, 0)
-  assert.deepEqual(report.items.map(i => i.id), ['body', 'title', 'quality', 'cover', 'banner'])
+  assert.deepEqual(report.items.map(i => i.id), ['body', 'title', 'cover', 'layout'])
+  assert.equal(readiness(createArticle({ markdown: FULL_MD })).done, 2)
   const full = readyArticle()
-  assert.equal(readiness(full, { bannerReady: true }).done, 5)
+  assert.equal(readiness(full).done, 3)
   full.blocks[0].check = { status: 'flag' }
-  const flagged = readiness(full, { bannerReady: true })
-  assert.equal(flagged.done, 4)
-  assert.equal(flagged.items.find(i => i.id === 'quality').done, false)
+  const flagged = readiness(full)
+  assert.equal(flagged.done, 3)
+  assert.equal(flagged.items.some(i => i.id === 'quality'), false)
 })
 
 test('listMeta 透出排期、发布和体检结果', () => {
   const article = readyArticle()
-  const meta = listMeta(article, { bannerReady: true })
+  article.bannerStyle = 'poster'
+  assert.equal(listMeta(article).bannerStatus, 'empty')
+  assert.equal(listMeta(article).readiness.done, 3)
+  article.banners = { poster: { spec: {} } }
+  const meta = listMeta(article)
+  assert.equal(meta.bannerStatus, 'ready')
   assert.equal(meta.scheduledFor, null)
   assert.equal(meta.publishedAt, null)
   assert.equal(meta.publishMarkedAt, null)
-  assert.equal(meta.readiness.done, 5)
+  assert.equal(meta.readiness.done, 3)
 })
 
 test('排期与发布标记：写入、清除都更新 updatedAt', () => {
@@ -234,12 +242,50 @@ test('旧发布记录：没有标记时间仍可读取，不清空原排期', as
   assert.equal(metaOf(corrected.body, article.id).publishMarkedAt, '2026-11-10T12:00:00.000Z')
 })
 
-test('state 投影：横幅就绪计入体检，排期字段随路由变化', async () => {
+test('state 投影：横幅独立于体检，排期字段随路由变化', async () => {
   const { article, request } = await setup()
   const state = await request('state')
   const meta = metaOf(state.body, article.id)
-  assert.equal(meta.readiness.done, 5, 'bannerStyle=none 时横幅视为就绪')
+  assert.equal(meta.readiness.done, 3)
+  assert.equal(meta.bannerStatus, 'off')
   await request('schedule/set', { id: article.id, at: '2026-11-21T20:00:00Z' })
   const after = await request('state')
   assert.equal(metaOf(after.body, article.id).scheduledFor, '2026-11-21T20:00:00.000Z')
+})
+
+test('排版进度只接受已渲染的当前稿件版本，改稿后旧回执无效', async () => {
+  const { store, article, request } = await setup()
+  const id = article.id
+  const progress = async () => metaOf((await request('state')).body, id).readiness.done
+  const preview = async () => (await request('layout?id=' + id)).body.fingerprint
+  const confirm = async fingerprint => (await request('layout/previewed', { id, fingerprint })).body.accepted
+  await request('articles/view', { id, view: 'layout' })
+  const first = await preview()
+  assert.ok(first)
+  assert.equal(await progress(), 3)
+  assert.equal(await confirm(first), true)
+  const update = store.update
+  store.update = () => assert.fail('重复回执不应进入写锁')
+  try {
+    assert.equal(await confirm(first), true)
+  } finally {
+    store.update = update
+  }
+  assert.equal(await progress(), 4)
+  assert.equal((await store.read()).articles[0].updatedAt, article.updatedAt)
+  await store.update(state => {
+    const draft = state.articles[0]
+    draft.blocks[0].check = { status: 'flag' }
+    draft.blocks[0].text += '  '
+    draft.cover.id = 'cover-2'
+    draft.bannerStyle = 'poster'
+  })
+  assert.equal(await progress(), 4)
+  await store.update(state => { state.articles[0].blocks[0].text += '补一段内容。' })
+  assert.equal(await progress(), 3)
+  assert.equal(await confirm(first), false)
+  assert.equal(await confirm(await preview()), true)
+  assert.equal(await progress(), 4)
+  await store.update(state => { state.articles[0].title = '新标题' })
+  assert.equal(await progress(), 3)
 })

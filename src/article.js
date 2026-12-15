@@ -1,3 +1,5 @@
+import { contentFingerprint } from './content-fingerprint.js'
+import { DEFAULT_BANNER } from './banner.js'
 import { parseGalleryBlock } from './gallery.js'
 
 // 文章模型：Markdown 按段切成块，所有修改都落到某一块上，改一段不会碰到别的段。
@@ -203,7 +205,7 @@ export function isCheckable(text) {
   return ['para', 'quote', 'list'].includes(kind) && plainOf(text).length >= 20
 }
 
-export function createArticle({ id, topic = '', material = '', markdown = '', sourceBagId, sponsoredSnapshot } = {}) {
+export function createArticle({ id, topic = '', reviewTopic = '', material = '', markdown = '', sourceBagId, sponsoredSnapshot } = {}) {
   if (id !== undefined && id !== null) {
     if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
       throw Object.assign(new Error(`非法稿件 ID：${id}`), { status: 400 })
@@ -214,6 +216,7 @@ export function createArticle({ id, topic = '', material = '', markdown = '', so
   const article = {
     id: id ?? newId('a'), createdAt: now, updatedAt: now,
     topic: String(topic).trim().slice(0, 400), material: String(material).slice(0, 60000),
+    ...(String(reviewTopic ?? '').trim() ? { reviewTopic: String(reviewTopic).normalize('NFKC').trim().replace(/\s+/g, ' ').slice(0, 40) } : {}),
     front: parsed.front, title: parsed.title, titles: [], summary: '', hook: null,
     blocks: parsed.blocks.map(text => ({ id: newId(), text, check: null })),
     chat: [], history: [], revisionCount: 0, zhuque: { round: 0, lastAt: null }, inlineDiagrams: [],
@@ -400,15 +403,19 @@ export function numbered(article) {
   return article.blocks.map((block, index) => `【${index + 1}】${block.text}`).join('\n\n')
 }
 
-/** 发车体检：五项全过才算就绪。横幅是否就绪由 Host 传入，避免依赖 banner.js。 */
-export function readiness(article, { bannerReady = false } = {}) {
-  const pending = article.blocks.some(block => ['flag', 'fixed'].includes(block.check?.status))
+// 忽略段落 ID、质检、排期等元数据。保留 Markdown 内部空格和换行。
+export function layoutFingerprint(article) {
+  if (!article.blocks.length) return null
+  return contentFingerprint(JSON.stringify([article.id, (article.title ?? '').trim(), ...article.blocks.map(b => b.text.trimEnd().replace(/\r\n?/g, '\n'))]))
+}
+
+/** 成稿进度统计正文、标题、封面和排版预览。质检、横幅单独提示。 */
+export function readiness(article) {
   const items = [
     { id: 'body', label: '正文', done: article.blocks.length > 0 },
     { id: 'title', label: '标题', done: Boolean(article.title) },
-    { id: 'quality', label: '质检', done: Boolean(article.zhuque?.round) && !pending },
     { id: 'cover', label: '封面', done: Boolean(article.cover?.id) },
-    { id: 'banner', label: '横幅', done: bannerReady },
+    { id: 'layout', label: '排版', done: Boolean(article.previewedLayout) && article.previewedLayout === layoutFingerprint(article) },
   ]
   return { items, done: items.filter(item => item.done).length, total: items.length }
 }
@@ -457,7 +464,8 @@ export function articleExcerpt(article, maxLen = 96) {
   return chars.length > maxLen ? `${chars.slice(0, maxLen).join('')}…` : chars.join('')
 }
 
-export function listMeta(article, { bannerReady = false } = {}) {
+export function listMeta(article) {
+  const style = article.bannerStyle ?? DEFAULT_BANNER
   const chars = article.blocks.reduce((sum, block) => sum + plainOf(block.text).length, 0)
   const historyLen = Array.isArray(article.history) ? article.history.length : 0
   const revisionCount = Math.max(Number.isFinite(article.revisionCount) ? article.revisionCount : 0, historyLen)
@@ -478,7 +486,8 @@ export function listMeta(article, { bannerReady = false } = {}) {
     publishedAt: article.publishedAt ?? null,
     publishMarkedAt: article.publishMarkedAt ?? null,
     sourceBagId: article.sourceBagId ?? null,
-    readiness: readiness(article, { bannerReady }),
+    bannerStatus: style === 'none' ? 'off' : article.banners?.[style] ? 'ready' : 'empty',
+    readiness: readiness(article),
   }
 }
 

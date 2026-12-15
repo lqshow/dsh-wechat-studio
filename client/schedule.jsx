@@ -504,7 +504,7 @@ export function ScheduleView({ data }) {
               </div>
               <h2><button type="button" className="ws-sched-next-title" onClick={() => openDraft(nextDraft)}>{cleanDisplayTitle(nextDraft.title)}</button></h2>
               <div className="ws-sched-next-meta">
-                <span>{nextDraft.readiness.done >= nextDraft.readiness.total ? '五道工序已齐' : `还差 ${nextDraft.readiness.total - nextDraft.readiness.done} 道工序`}</span>
+                <span>{nextDraft.readiness.done >= nextDraft.readiness.total ? '成稿已就绪' : `还差 ${nextDraft.readiness.total - nextDraft.readiness.done} 道工序`}</span>
                 <span>{(nextDraft.chars ?? 0).toLocaleString('zh-CN')} 字</span>
                 <span>{nextDraft.coverId ? '封面已定' : '封面待定'}</span>
               </div>

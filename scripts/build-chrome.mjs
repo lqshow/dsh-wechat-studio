@@ -264,7 +264,10 @@ const files = {
   'layout-preview.js': await bundle({ ...common, format: 'iife', entryPoints: [join(ROOT, 'chrome/layout-preview.js')] }),
   'studio.html': readFileSync(join(ROOT, 'chrome/studio.html'), 'utf8'),
   'sidepanel.html': readFileSync(join(ROOT, 'chrome/sidepanel.html'), 'utf8'),
-  'manifest.json': `${JSON.stringify(buildChromeManifest({ version: pkg.version }), null, 2)}\n`,
+  'manifest.json': `${JSON.stringify(buildChromeManifest({
+    version: pkg.version,
+    gdriveClientId: process.env.WECHAT_STUDIO_GDRIVE_CLIENT_ID || '',
+  }), null, 2)}\n`,
 }
 for (const size of [16, 32, 48, 128]) files[`icons/icon-${size}.png`] = iconPng(size)
 selfCheck(files)

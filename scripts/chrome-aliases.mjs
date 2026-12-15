@@ -27,6 +27,7 @@ export const CHROME_ALIASES = {
   [at('node_modules/pngjs/lib/sync-inflate.js')]: at('chrome/shims/pngjs-sync-inflate.cjs'),
   [at('src/job-lease.js')]: shim('job-lease'),
   [at('src/chatgpt-sub.js')]: shim('chatgpt-sub'),
+  [at('src/cloud-gdrive-oauth.js')]: shim('cloud-gdrive-oauth'),
   [at('src/version.js')]: shim('version'),
   [at('dist/unpdf.mjs')]: shim('unpdf'),
   [at('dist/image-crop.mjs')]: at('src/image-crop.js'),

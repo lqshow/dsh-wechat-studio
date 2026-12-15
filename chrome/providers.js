@@ -112,8 +112,10 @@ export function createProviderStore(storageArea = globalThis.chrome?.storage?.lo
     return data
   }
 
+  const checkRecord = r => { cleanBaseUrl(r?.baseUrl) }
+
   return {
-    checkRecord: r => { cleanBaseUrl(r?.baseUrl) },
+    checkRecord,
     list: load,
     listPublic: async () => (await load()).map(toPublic),
     upsert: patch => mutate(providers => toPublic(upsertInto(providers, patch ?? {}))),
@@ -145,6 +147,21 @@ export function createProviderStore(storageArea = globalThis.chrome?.storage?.lo
         if (!record || typeof record !== 'object') continue
         const { apiKey, ...rest } = record
         upsertInto(providers, mode === 'merge-full' ? record : rest)
+      }
+      return providers.length
+    }),
+    applySyncedProviders: (mergedSanitized, removedIds = []) => mutate(providers => {
+      const removed = new Set(Array.isArray(removedIds) ? removedIds : [])
+      if (removed.size) {
+        for (let i = providers.length - 1; i >= 0; i--) {
+          if (removed.has(providers[i].id)) providers.splice(i, 1)
+        }
+      }
+      for (const record of Array.isArray(mergedSanitized) ? mergedSanitized : []) {
+        if (!record || typeof record !== 'object') continue
+        checkRecord(record)
+        const { apiKey, ...rest } = record
+        upsertInto(providers, rest)
       }
       return providers.length
     }),

@@ -990,7 +990,7 @@ export async function removeCoverFiles(root, entries) {
     seen.add(key)
     items.push({ id, format, file: join(root, 'covers', key) })
   }
-  const results = await Promise.allSettled(items.map(item => rm(item.file, { force: true })))
+  const results = await Promise.allSettled(items.map(item => rm(item.file, { force: true, maxRetries: 5, retryDelay: 30 })))
   const removed = []
   const failed = []
   for (let i = 0; i < items.length; i++) {

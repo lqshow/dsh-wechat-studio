@@ -1,14 +1,19 @@
 // 复盘：导入公众号后台导出 → 按标题对上稿面 → 聚合对比 → 提炼规则。
 // 只算导出里真有的指标；单篇阅读是导出窗口内的合计，不是历史总阅读。
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { HOOKS, HOOK_IDS } from './article.js'
+import { blockKind, HOOKS, HOOK_IDS, plainOf } from './article.js'
 import { BANNER_STYLES } from './banner.js'
 import { STYLE_NAMES, THEME_NAMES } from './layout.js'
+import { resolveExperimentPair } from './review-growth/comparison.js'
+import { isDecisionStale } from './review-growth/decisions.js'
+import { summarizeMethodEvidence, summarizeNoteEvidence } from './review-growth/evidence.js'
+import {
+  applyManagedSkillEdit,
+  extractInsightsSection,
+  previewManagedSkillEdit,
+  replaceInsightsSection,
+} from './writing-style.js'
 import { parseWorkbook } from './xls.js'
 
-const BUNDLED = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
 const MIN_SAMPLE = 3
 export const INSIGHTS_EMPTY = { v: 1, tendency: null, growth: null, matches: {}, hooks: {}, details: [], experiments: [] }
 export const EXPERIMENT_RESULTS = { repeat: '值得再试', observe: '继续观察', stop: '到此为止' }
@@ -314,10 +319,137 @@ export function buildInsights(state, drafts, range = 'all') {
     days: [...byDate.entries()].filter(([date]) => inRange(date)).map(([date, list]) => ({ date, count: list.length, avgReads: avg(list.map(r => r.reads)), titles: list.map(r => r.title) })),
   }
   const rules = buildRules(rows)
+  const savedLessons = state.lessons && typeof state.lessons === 'object' ? { ...state.lessons } : {}
+  const draftIdSet = new Set(drafts.map(d => d.id))
+  const draftReferences = {}
+  if (state.draftReferences && typeof state.draftReferences === 'object') {
+    for (const [refKey, ref] of Object.entries(state.draftReferences)) {
+      if (!ref || typeof ref !== 'object') continue
+      if (!Object.hasOwn(savedLessons, ref.lessonId) || !draftIdSet.has(ref.draftId)) continue
+      draftReferences[refKey] = ref
+    }
+  }
+  const experiments = (state.experiments ?? []).map(item => {
+    if (!item.sourceArticleKey) return item
+    const detail = details.filter(d => d.articleKey === item.sourceArticleKey)
+      .sort((a, b) => b.importedAt.localeCompare(a.importedAt))[0]
+    return { ...item, sourceKey: detail?.key ?? null }
+  })
+  const experimentIdSet = new Set(experiments.map(item => item.id))
+  const primaryAttemptByDraft = {}
+  if (state.primaryAttemptByDraft && typeof state.primaryAttemptByDraft === 'object') {
+    for (const [draftId, attemptId] of Object.entries(state.primaryAttemptByDraft)) {
+      if (draftIdSet.has(draftId) && experimentIdSet.has(attemptId)) primaryAttemptByDraft[draftId] = attemptId
+    }
+  }
+  const draftsList = (() => {
+    const boundBy = new Map()
+    for (const row of allRows) {
+      if (row.articleId && !boundBy.has(row.articleId)) boundBy.set(row.articleId, { key: row.key, title: row.title })
+    }
+    return drafts.map(d => {
+      const texts = (d.blocks ?? []).map(b => b?.text?.trim()).filter(t =>
+        t && !['media', 'comment', 'placeholder', 'rule', 'code'].includes(blockKind(t)))
+      let chars = 0
+      let excerpt = ''
+      for (const t of texts) {
+        const plain = plainOf(t).replace(/\s+/g, ' ').trim()
+        if (!plain) continue
+        chars += plain.length
+        if (!excerpt && blockKind(t) !== 'heading') excerpt = plain.slice(0, 88)
+      }
+      if (!excerpt && texts.length) excerpt = plainOf(texts[0]).replace(/\s+/g, ' ').trim().slice(0, 88)
+      const bound = boundBy.get(d.id)
+      return {
+        id: d.id,
+        title: d.title || '未命名文章',
+        hook: d.hook ?? null,
+        reviewTopic: d.reviewTopic ?? '',
+        chars,
+        excerpt,
+        updatedAt: d.updatedAt ?? d.createdAt ?? null,
+        publishedAt: d.publishedAt ?? null,
+        archived: Boolean(d.archivedAt),
+        matchedKey: bound?.key ?? null,
+        matchedTitle: bound?.title ?? null,
+      }
+    })
+  })()
+  const rawDecisions = state.reviewDecisions && typeof state.reviewDecisions === 'object' && !Array.isArray(state.reviewDecisions)
+    ? state.reviewDecisions
+    : {}
+  const reviewDecisions = {}
+  const expById = new Map(experiments.map(e => [e.id, e]))
+  for (const [id, dec] of Object.entries(rawDecisions)) {
+    if (!dec || typeof dec !== 'object') continue
+    const exp = expById.get(dec.experimentId)
+    let stale = false
+    if (exp) {
+      const pairInfo = resolveExperimentPair({ experiment: exp, details, drafts: draftsList })
+      const metric = dec.primaryMetric ?? exp.primaryMetric ?? null
+      const liveCmp = metric && Object.hasOwn(pairInfo.comparisons, metric) ? pairInfo.comparisons[metric] : null
+      const currentPair = liveCmp && Number.isFinite(liveCmp.delta)
+        ? {
+          before: liveCmp.before,
+          after: liveCmp.after,
+          delta: liveCmp.delta,
+          ...(liveCmp.basis === 'snapshot' ? { sourceAgeDays: liveCmp.sourceAgeDays, targetAgeDays: liveCmp.targetAgeDays } : {}),
+        }
+        : null
+      const sourceWindow = pairInfo.sourceWindow
+        ? { ...pairInfo.sourceWindow, dates: pairInfo.sourceCheck?.dates ?? [] }
+        : null
+      const targetWindow = pairInfo.next?.score
+        ? { ...pairInfo.next.score, dates: pairInfo.targetCheck?.dates ?? [] }
+        : null
+      stale = isDecisionStale(dec, { currentPair, sourceWindow, targetWindow })
+    }
+    reviewDecisions[id] = { ...dec, stale }
+  }
+  const reviewEvidence = state.reviewEvidence && typeof state.reviewEvidence === 'object' && !Array.isArray(state.reviewEvidence)
+    ? state.reviewEvidence
+    : {}
+  const rawPrinciples = state.writingPrinciples && typeof state.writingPrinciples === 'object' && !Array.isArray(state.writingPrinciples)
+    ? state.writingPrinciples
+    : {}
+  const writingPrinciples = {}
+  for (const [id, p] of Object.entries(rawPrinciples)) {
+    if (!p || typeof p !== 'object') continue
+    const missingSource = Array.isArray(p.evidenceIds) && p.evidenceIds.some(evId => !Object.hasOwn(reviewEvidence, evId))
+    writingPrinciples[id] = {
+      ...p,
+      missingSource: Boolean(p.missingSource || missingSource),
+      needsReview: Boolean(p.needsReview || (missingSource && p.missingSource !== true)),
+    }
+  }
+  const principleDismissals = state.principleDismissals && typeof state.principleDismissals === 'object' && !Array.isArray(state.principleDismissals)
+    ? state.principleDismissals
+    : {}
+  const methodSummary = summarizeMethodEvidence({
+    experiments,
+    reviewDecisions,
+    articles: allRows,
+    details,
+    drafts: draftsList,
+  })
+  const notePatternSummary = summarizeNoteEvidence({ reviewEvidence })
   return {
     hasData: Boolean(tendency || state.growth || details.length),
     details,
-    experiments: state.experiments ?? [],
+    experiments,
+    savedLessons,
+    draftReferences,
+    primaryAttemptByDraft,
+    reviewDecisions,
+    reviewEvidence,
+    writingPrinciples,
+    principleDismissals,
+    methodSummary,
+    notePatternSummary,
+    topicOptions: [...new Set([
+      ...details.map(d => String(d.topic ?? '').trim()),
+      ...drafts.map(d => String(d.reviewTopic ?? '').trim()),
+    ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN')),
     detailTargets: allRows.map(({ key, title, publishedAt }) => ({ key, title, publishedAt })),
     articleRange: window ? { from: rangeStart, to: window.to } : null,
     tendency: tendency ? { fileName: tendency.fileName, importedAt: tendency.importedAt, window } : null,
@@ -334,7 +466,7 @@ export function buildInsights(state, drafts, range = 'all') {
     compare, calendar, rules,
     rulesInsufficient: rules.length === 0,
     unmatched: allRows.filter(r => !r.matched),
-    drafts: drafts.map(d => ({ id: d.id, title: d.title || '未命名文章', hook: d.hook ?? null })),
+    drafts: draftsList,
     minSample: MIN_SAMPLE,
   }
 }
@@ -357,64 +489,52 @@ function ruleSection(rule, window) {
   return lines.join('\n')
 }
 
-export function extractInsightsSection(base) {
-  const lines = String(base ?? '').replace(/\r\n?/g, '\n').split('\n')
-  const start = lines.findIndex(line => /^## 数据复盘规则\s*$/.test(line))
-  if (start === -1) return null
-  let end = lines.length
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^## /.test(lines[i])) { end = i; break }
-  }
-  return lines.slice(start, end).join('\n').trimEnd()
-}
+export { extractInsightsSection, replaceInsightsSection }
 
-function replaceSection(base, section) {
-  const lines = base.split('\n')
-  const start = lines.findIndex(line => /^## 数据复盘规则\s*$/.test(line))
-  if (start === -1) return `${base.replace(/\s+$/, '')}\n\n${section}\n`
-  let end = lines.length
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^## /.test(lines[i])) { end = i; break }
-  }
-  lines.splice(start, end - start, ...section.split('\n'))
-  return lines.join('\n')
-}
-
-export { replaceSection as replaceInsightsSection }
-
-async function readSkillRaw(skillsDir, name) {
-  for (const dir of [skillsDir, BUNDLED]) {
-    try { return { text: await readFile(join(dir, `${name}.md`), 'utf8'), fromUser: dir === skillsDir } } catch (err) {
-      if (err.code !== 'ENOENT') throw err
-    }
-  }
-  throw new Error(`找不到 skill：${name}.md`)
-}
-
-/** 生成要写入的预览。不写文件。 */
-export async function previewRule(state, drafts, ruleId, skillsDir, range = 'all') {
+function resolveInsightRule(state, drafts, ruleId, range = 'all') {
   const scope = buildInsights(state, drafts, range)
   const rule = scope.rules.find(r => r.id === ruleId)
   if (!rule) throw Object.assign(new Error('这条规则已经不成立了，数据可能变了'), { status: 409 })
   if (!rule.target) throw Object.assign(new Error('皮肤对比只作参考，不写进 skill'), { status: 400 })
-  const { text, fromUser } = await readSkillRaw(skillsDir, rule.target)
   const section = ruleSection(rule, state.tendency.window) +
     (range !== 'all' ? `\n- 文章发表范围：${scope.articleRange.from} 至 ${scope.articleRange.to}。` : '')
-  return {
-    ruleId, skill: rule.target, path: join(skillsDir, `${rule.target}.md`),
-    isCopy: !fromUser, section, newContent: replaceSection(text, section),
-    replaces: /^## 数据复盘规则/m.test(text),
-  }
+  return { rule, section }
 }
 
-/** 确认后写入。服务端重新算一遍，不信客户端传来的内容。 */
-export async function applyRule(state, drafts, ruleId, skillsDir, range = 'all') {
-  const preview = await previewRule(state, drafts, ruleId, skillsDir, range)
-  await mkdir(skillsDir, { recursive: true })
-  const tmp = `${preview.path}.${process.pid}.tmp`
-  await writeFile(tmp, preview.newContent, { mode: 0o600 })
-  await rename(tmp, preview.path)
-  return { skill: preview.skill, path: preview.path }
+/** 生成要写入的预览。不写文件，走统一托管通道并返回目标文件哈希。 */
+export async function previewRule(state, drafts, ruleId, skillsDir, range = 'all') {
+  const { rule, section } = resolveInsightRule(state, drafts, ruleId, range)
+  const preview = await previewManagedSkillEdit(skillsDir, rule.target, text => ({
+    ruleId,
+    section,
+    newContent: replaceInsightsSection(text, section),
+    replaces: /^## 数据复盘规则/m.test(text),
+  }))
+  return preview
+}
+
+/** 确认后写入。走与个人准则、个人文风相同的统一互斥/备份/哈希校验/读回通道，绝不信任客户端传来的全文。 */
+export async function applyRule(
+  state,
+  drafts,
+  ruleId,
+  skillsDir,
+  range = 'all',
+  { expectedHash, confirmed } = {},
+) {
+  const { rule, section } = resolveInsightRule(state, drafts, ruleId, range)
+  const result = await applyManagedSkillEdit(skillsDir, rule.target, {
+    expectedHash,
+    confirmed,
+    requireConfirm: false,
+    transform: text => ({
+      ruleId,
+      section,
+      newContent: replaceInsightsSection(text, section),
+      replaces: /^## 数据复盘规则/m.test(text),
+    }),
+  })
+  return { skill: result.skill, path: result.path, hash: result.hash, backedUp: result.backedUp }
 }
 
 export { HOOKS, HOOK_IDS, STYLE_NAMES, THEME_NAMES, bannerName }

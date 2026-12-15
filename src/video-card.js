@@ -43,6 +43,34 @@ export const VIDEO_CARD_STYLES = [
     tag: '35mm 胶片 · 光学扫线',
     desc: '深墨电影暗盒配微雕胶片齿孔、双轨光学电平与流光扫描细线，适合短片与电影感样片',
   },
+  {
+    id: 'ticket',
+    name: '月相银幕',
+    en: 'LUNA',
+    tag: '月相序列 · 雾蓝银灰',
+    desc: '雾蓝银灰底色与五枚月相，满月随主题色变化，适合短片、音乐与影像随笔',
+  },
+  {
+    id: 'ink',
+    name: '水墨长卷',
+    en: 'INK',
+    tag: '宋体题签 · 山水人文',
+    desc: '宋体题签、薄墨山影与一轮落日，适合旅行、人文和纪录片',
+  },
+  {
+    id: 'blueprint',
+    name: '工程蓝图',
+    en: 'BLUEPRINT',
+    tag: '精密标尺 · 技术演示',
+    desc: '深蓝底色、制图刻度与等宽标注，适合技术拆解和产品演示',
+  },
+  {
+    id: 'classic',
+    name: '松影剧场',
+    en: 'PINE',
+    tag: '松绿色 · 香槟金细框',
+    desc: '松绿底色、金色落日纹章与宋体片名，适合影像作品、访谈和专题短片',
+  },
 ]
 
 export const VIDEO_CARD_STYLE_IDS = VIDEO_CARD_STYLES.map(s => s.id)
@@ -725,15 +753,15 @@ function renderReelCard(card, T, previewSlotHtml) {
 
   return `<section style="margin:26px 0;border-radius:16px;padding:0;overflow:hidden;background:${shellBg};border:1px solid ${shellBorder};box-shadow:${shellShadow};">`
     + `<section style="padding:9px 14px 8px;background:${headBg};">`
-    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;line-height:1.5;overflow-wrap:anywhere;">`
     + `<section style="display:inline-flex;align-items:center;gap:8px;min-width:0;">`
-    + `<span style="display:inline-block;padding:2px 6px;border-radius:3px;border:1px solid ${T.main};background:rgba(255,255,255,0.04);font-family:${MONO};font-size:9px;font-weight:700;letter-spacing:1.2px;color:${T.main};line-height:1.2;">35MM</span>`
-    + `<span style="font-family:${MONO};font-size:10px;font-weight:600;letter-spacing:1.1px;color:#D8D5CE;">${esc(leftMeta)}</span>`
+    + `<span style="display:inline-block;flex:none;padding:2px 6px;border-radius:3px;border:1px solid ${T.main};background:rgba(255,255,255,0.04);font-family:${MONO};font-size:9px;font-weight:700;letter-spacing:1.2px;color:${T.main};line-height:1.2;">35MM</span>`
+    + `<span style="font-family:${MONO};font-size:10px;font-weight:600;letter-spacing:0.6px;color:#D8D5CE;">${esc(leftMeta)}</span>`
     + `</section>`
-    + `<section style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">`
+    + `<section style="display:inline-flex;align-items:center;gap:8px;min-width:0;">`
     + reelOpticalVuSvg(T.main)
     + (rightMeta
-      ? `<span style="font-family:${MONO};font-size:10px;letter-spacing:1px;color:#8E8C86;">${esc(rightMeta)}</span>`
+      ? `<span style="font-family:${MONO};font-size:10px;letter-spacing:0.5px;color:#8E8C86;">${esc(rightMeta)}</span>`
       : '')
     + `</section>`
     + `</section>`
@@ -746,6 +774,105 @@ function renderReelCard(card, T, previewSlotHtml) {
     + `</section>`
 }
 
+// 沿用 ticket，旧稿直接使用新版月相装裱。
+function renderLunaCard(card, T, previewSlotHtml) {
+  const dark = T.st === 'dark' || T.st === 'noir'
+  const ink = dark ? '#EBEFFB' : '#293149'
+  const secondary = dark ? '#B5BCD4' : '#57617B'
+  const rim = dark ? '#444B64' : '#D5DAE9'
+  const paper = dark ? '#1D2234' : '#EFF2FA'
+  const wash = dark ? '#2B3049' : '#E3E7F5'
+  const meta = [card.model, card.spec].filter(Boolean).join(' · ')
+  const phases = `<svg xmlns="http://www.w3.org/2000/svg" width="52" height="12" viewBox="0 0 70 14" style="flex:none;">`
+    + `<path fill="${secondary}" d="M9 2a5 5 0 0 0 0 10Q2 7 9 2M21 2a5 5 0 0 0 0 10Z M49 2a5 5 0 0 1 0 10Z M61 2a5 5 0 0 1 0 10Q68 7 61 2"/>`
+    + `<circle cx="35" cy="7" r="5" fill="${T.main}"/></svg>`
+  const row = `display:flex;align-items:center;gap:6px 8px;font-family:${MONO};font-size:10px;line-height:1.5;letter-spacing:0.3px;color:${secondary};`
+  const footer = card.title || card.duration
+    ? `<section style="${row}margin:11px 4px 0;">`
+      + (card.title ? `<span style="flex:1;min-width:0;font-family:${SANS};font-size:13px;font-weight:500;letter-spacing:0.2px;color:${ink};">${esc(card.title)}</span>` : '')
+      + (card.duration ? `<span style="margin-left:auto;max-width:46%;">${esc(card.duration)}</span>` : '')
+      + '</section>' : ''
+  return `<section style="margin:24px 0;padding:0 10px 12px;border:1px solid ${rim};border-radius:15px;background-color:${paper};background-image:linear-gradient(120deg,${wash},${paper} 52%,${wash});text-align:left;overflow-wrap:anywhere;">`
+    + `<section style="${row}padding:12px 4px;flex-wrap:wrap;">`
+    + phases
+    + (card.index ? `<span style="letter-spacing:1px;color:${ink};">${esc(card.index)}</span>` : '')
+    + (meta ? `<span style="margin-left:auto;">${esc(meta)}</span>` : '')
+    + '</section>'
+    + `<section data-video-slot="${esc(card.title || card.index || '月相视频框')}" style="font-size:0;line-height:0;border-radius:7px;overflow:hidden;">`
+    + renderApertureInner(card, { bg: dark ? '#141828' : '#FAFBFF', color: secondary }, previewSlotHtml)
+    + '</section>' + footer
+    + (card.note ? `<p style="margin:6px 4px 0;font-family:${SANS};font-size:12px;line-height:1.65;color:${secondary};text-align:left;">${esc(card.note)}</p>` : '')
+    + '</section>'
+}
+
+// 水墨长卷与工程蓝图共用视频槽和图注。
+function renderPrintCard(card, T, previewSlotHtml) {
+  const dark = T.st === 'dark' || T.st === 'noir'
+  const ink = card.style === 'ink'
+  const blue = card.style === 'blueprint'
+  const paper = blue ? (dark ? '#101E36' : '#173A68')
+    : dark ? '#242420' : '#F8F7F1'
+  const text = blue ? '#F3FAFF' : dark ? '#FAF6EA' : '#263934'
+  const muted = blue ? '#B1D5FC' : dark ? '#C0BDB4' : '#586B64'
+  const rule = blue ? '#547AA5' : dark ? '#595950' : '#CDCEC2'
+  const title = card.title
+    ? `<section style="font-family:${ink ? "'Songti SC',STSong,serif" : SANS};font-weight:${ink ? 500 : 700};font-size:${ink ? 14 : 16}px;letter-spacing:${ink ? 0.5 : 0.3}px;line-height:1.45;">${esc(card.title)}</section>` : ''
+  const note = card.note ? `<p style="margin:5px 0 0;color:${muted};font:12px/1.7 ${SANS};">${esc(card.note)}</p>` : ''
+  const row = `display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;font:${ink ? 400 : 600} 10px/1.5 ${MONO};letter-spacing:${ink ? 0.4 : 1}px;color:${muted};`
+  const meta = esc([card.model, card.spec].filter(Boolean).join(' · '))
+  const time = esc(card.duration)
+  const number = esc(card.index || (blue ? 'FIG. 01' : '卷一'))
+  const slot = `<section data-video-slot="${esc(card.title || card.index || '视频')}" style="font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: blue ? '#102B50' : dark ? '#191A18' : '#EBEDE6', color: muted }, previewSlotHtml)
+    + '</section>'
+  const base = `margin:24px 0;text-align:left;overflow-wrap:anywhere;background:${paper};color:${text};`
+
+  if (ink) {
+    const hills = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20" viewBox="0 0 84 28"><circle cx="60" cy="9" r="7" fill="${T.main}"/><path fill="${muted}" opacity=".32" d="M0 26L19 15 27 18 44 4 67 23 79 19 84 26Z"/><path fill="${text}" opacity=".68" d="M8 26L29 13 41 21 51 17 74 26Z"/></svg>`
+    return `<section style="${base}padding:16px;border-top:1px solid ${rule};border-bottom:1px solid ${rule};">`
+      + `<section style="display:flex;align-items:center;gap:10px;margin-bottom:12px;"><span style="border-left:2px solid ${T.main};padding-left:7px;font:10px/1.4 ${MONO};letter-spacing:0.6px;color:${muted};">${number}</span>${title}</section>`
+      + slot + `<section style="${row}margin-top:10px;">${hills}<span>${[meta,time].filter(Boolean).join(' · ')}</span></section>${note}</section>`
+  }
+  const ticks = `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="9" viewBox="0 0 400 9" preserveAspectRatio="none"><path stroke="${rule}" stroke-width="6" stroke-dasharray="1 9" d="M0 6H400"/><path stroke="${text}" stroke-width="9" stroke-dasharray="1 49" d="M0 5H400"/></svg>`
+  return `<section style="${base}border:1px solid ${rule};border-radius:5px;padding:12px;">`
+    + `<section style="${row}margin-bottom:8px;"><span style="border-left:5px solid ${T.main};padding-left:8px;color:${text};">${number}</span><span>${meta}</span></section>`
+    + `<section style="line-height:0;">${ticks}</section>${slot}`
+    + `<section style="${row}padding-top:11px;color:${text};"><section style="flex:1;">${title}</section><span>＋ ${time}</span></section>${note}</section>`
+}
+
+// 保留 classic 标识，旧稿无需迁移。落日纹章和计时刻度均放在视频槽外。
+function renderPineCard(card, T, previewSlotHtml) {
+  const dark = T.st === 'dark' || T.st === 'noir'
+  const pine = dark ? '#101F1D' : '#142D29'
+  const rim = dark ? '#52625A' : '#233D36'
+  const gold = '#E4C593'
+  const specs = [card.model, card.spec].filter(Boolean).join('  ·  ')
+  const emblem = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20" viewBox="0 0 30 20" style="flex:none;">`
+    + `<path d="M4 13a11 11 0 0 1 22 0M7 13a8 8 0 0 1 16 0M0 13h30M4 16h22M10 19h10" fill="none" stroke="${gold}" stroke-width="1.1"/>`
+    + `<path d="M10 12a5 5 0 0 1 10 0Z" fill="${T.main}"/></svg>`
+  const duration = card.duration
+    ? `<section style="display:flex;align-items:center;gap:6px;max-width:100%;margin-left:auto;color:${gold};font-family:${MONO};font-size:11px;letter-spacing:0.8px;">`
+      + `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 14 14" style="flex:none;"><circle cx="7" cy="7" r="6" fill="none" stroke="${gold}"/><path d="M7 3v4l3 1.5" fill="none" stroke="${gold}" stroke-linecap="round"/></svg>`
+      + `<span>${esc(card.duration)}</span></section>` : ''
+  const caption = card.title || duration
+    ? `<section style="display:flex;align-items:center;gap:12px;margin:11px 4px 0;line-height:1.5;">`
+      + (card.title ? `<span style="flex:1;min-width:0;font-family:'Songti SC',STSong,'Noto Serif SC',Georgia,serif;font-size:13.5px;font-weight:500;color:#F3EFE4;letter-spacing:0.35px;">${esc(card.title)}</span>` : '')
+      + duration + '</section>' : ''
+
+  return `<section style="margin:26px 0;padding:0 12px 12px;text-align:left;overflow-wrap:anywhere;border-radius:12px;border:1px solid ${rim};background-color:${pine};background-image:linear-gradient(125deg,${dark ? '#1A322D' : '#23443B'},${pine} 55%,#0F2422);box-shadow:0 10px 22px rgba(12,33,29,0.15);">`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:12px 4px;font-family:${MONO};font-size:10px;line-height:1.5;">`
+    + `<section style="display:flex;align-items:center;gap:10px;min-width:0;color:${gold};font-weight:600;letter-spacing:1.5px;">${emblem}`
+    + (card.index ? `<span>${esc(card.index)}</span>` : '') + '</section>'
+    + (specs ? `<span style="min-width:0;color:#C0D0C9;letter-spacing:0.55px;">${esc(specs)}</span>` : '')
+    + '</section>'
+    + `<section style="padding:1px;border-radius:5px;background:#A9936F;background-image:linear-gradient(118deg,#E6CC99,#786C4F 44%,#BFAB81 85%,#EBD5AD);">`
+    + `<section data-video-slot="${esc(card.title || card.index || '松影剧场视频框')}" style="font-size:0;line-height:0;border-radius:4px;overflow:hidden;">`
+    + renderApertureInner(card, { bg: '#0D1D1B', color: '#C4D3CB' }, previewSlotHtml)
+    + '</section></section>' + caption
+    + (card.note ? `<p style="margin:${caption ? 5 : 12}px 4px 0;text-align:left;font-family:${SANS};font-size:12.5px;line-height:1.65;color:#B8C9C1;">${esc(card.note)}</p>` : '')
+    + '</section>'
+}
+
 export function renderVideoCardHtml(rawCard, theme = {}, options = {}) {
   const card = normalizeVideoCard(rawCard)
   const T = { ...DEFAULT_THEME, ...(theme || {}) }
@@ -754,6 +881,9 @@ export function renderVideoCardHtml(rawCard, theme = {}, options = {}) {
   if (card.style === 'studio') return renderAirCard(card, T, previewSlotHtml)
   if (card.style === 'monitor') return renderMonitorCard(card, T, previewSlotHtml)
   if (card.style === 'field') return renderFieldCard(card, T, previewSlotHtml)
+  if (card.style === 'classic') return renderPineCard(card, T, previewSlotHtml)
   if (card.style === 'reel') return renderReelCard(card, T, previewSlotHtml)
+  if (card.style === 'ticket') return renderLunaCard(card, T, previewSlotHtml)
+  if (['ink', 'blueprint'].includes(card.style)) return renderPrintCard(card, T, previewSlotHtml)
   return renderTitaniumCard(card, T, previewSlotHtml)
 }

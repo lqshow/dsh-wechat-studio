@@ -33,10 +33,11 @@ export async function openDraft(draft, view) {
 }
 
 export function ReadinessRing({ readiness, size = 22 }) {
+  if (!(readiness?.total > 0) || !readiness.items?.length) return null
   const r = 8, c = 10, gap = 0.14
   const arc = index => {
-    const start = (index / 5) * Math.PI * 2 - Math.PI / 2 + gap
-    const end = ((index + 1) / 5) * Math.PI * 2 - Math.PI / 2 - gap
+    const start = (index / readiness.total) * Math.PI * 2 - Math.PI / 2 + gap
+    const end = ((index + 1) / readiness.total) * Math.PI * 2 - Math.PI / 2 - gap
     return `M${(c + r * Math.cos(start)).toFixed(2)} ${(c + r * Math.sin(start)).toFixed(2)} A${r} ${r} 0 0 1 ${(c + r * Math.cos(end)).toFixed(2)} ${(c + r * Math.sin(end)).toFixed(2)}`
   }
   return (

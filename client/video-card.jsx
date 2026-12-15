@@ -6,6 +6,7 @@ import {
   normalizeVideoCard,
   parseVideoCardBlock,
   renderVideoCardHtml,
+  sanitizePosterUrl,
   VIDEO_CARD_STYLES,
 } from '../src/video-card.js'
 import { useDialogClose } from './motion.jsx'
@@ -24,181 +25,66 @@ function themeOf(layoutStyle, palette) {
   }
 }
 
-// 仅用于弹窗舞台「模拟成片」视觉预演，绝不写入 Markdown 或复制到公众号剪贴板
-function buildSamplePreviewHtml(styleId, accent, isDark) {
-  if (styleId === 'studio') {
-    const bg = isDark
-      ? 'radial-gradient(circle at 82% 22%,rgba(99,145,255,0.24) 0%,transparent 48%),radial-gradient(circle at 18% 82%,rgba(201,100,62,0.20) 0%,transparent 50%),linear-gradient(180deg,#181B24 0%,#10131A 100%)'
-      : 'radial-gradient(circle at 82% 22%,rgba(164,206,255,0.68) 0%,transparent 48%),radial-gradient(circle at 18% 82%,rgba(255,212,186,0.75) 0%,transparent 50%),linear-gradient(180deg,#F4F6FA 0%,#E8EDF6 100%)'
-    const winBg = isDark ? 'rgba(28,30,38,0.88)' : 'rgba(255,255,255,0.88)'
-    const winBorder = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.96)'
-    const barBg = isDark ? 'rgba(255,255,255,0.12)' : '#E8EBF1'
-    const labelColor = isDark ? '#A1A1A6' : '#6E6E73'
-    return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;padding:14px;">`
-      + `<section style="width:76%;height:96px;border-radius:10px;background:${winBg};border:1px solid ${winBorder};box-shadow:0 12px 28px rgba(15,23,42,${isDark ? '0.32' : '0.07'});padding:10px 12px;display:flex;flex-direction:column;justify-content:space-between;">`
-      + `<section style="display:flex;align-items:center;justify-content:space-between;">`
-      + `<span style="font-size:10px;font-weight:600;color:${labelColor};letter-spacing:0.4px;">Workflow Benchmark</span>`
-      + `<span style="font-family:ui-monospace,Menlo,monospace;font-size:10px;font-weight:600;color:${accent};">60 FPS</span>`
-      + `</section>`
-      + `<section style="display:flex;align-items:flex-end;gap:7px;height:42px;">`
-      + `<span style="flex:1;height:40%;border-radius:3.5px;background:${barBg};"></span>`
-      + `<span style="flex:1;height:64%;border-radius:3.5px;background:${barBg};"></span>`
-      + `<span style="flex:1;height:50%;border-radius:3.5px;background:${barBg};"></span>`
-      + `<span style="flex:1;height:94%;border-radius:3.5px;background:${accent};"></span>`
-      + `<span style="flex:1;height:74%;border-radius:3.5px;background:${barBg};"></span>`
-      + `<span style="flex:1;height:82%;border-radius:3.5px;background:${barBg};"></span>`
-      + `</section></section></section>`
-  }
+// 仅在弹窗内展示。固定同一幅样片，方便对比不同装裱。
+const sampleSlotHtml = `<section class="ws-video-scene" aria-hidden="true">
+  <svg viewBox="0 0 800 450" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="574" cy="154" r="46" fill="#fff6cf"/>
+    <path fill="#c98778" d="M0 152L115 134 153 142 244 99 283 120 312 124 353 151 396 167 424 158 460 172 517 181 598 197 800 124V270H0Z"/>
+    <path fill="#976774" d="M0 118L74 139 128 179 208 154 254 166 275 162 374 205 490 221 595 214 646 179 675 174 753 128 800 140V270H0Z"/>
+    <path fill="#60566b" d="M0 134L78 155 143 195 184 192 255 217 328 230 356 243 535 253 607 229 651 224 708 190 800 175V283H0Z"/>
+    <path fill="#35445b" d="M0 170L69 201 127 211 149 226 210 241 231 255 307 268 416 275 538 269 635 246 689 242 800 201V283H0Z"/>
+    <path fill="#ffdfa3" opacity=".84" d="M533 284h77l-49 4 36 3-57 3 40 3-26 2 52 3-72 4 62 3-42 5 42 5-56 4 47 3-31 3 52 5-76 4 57 4-36 4 45 3-65 5 60 7-48 2 47 5-24 4 64 7-112 4 63-5-42-6 31-5-52-5 44-5-56-4 57-6-31-5 19-5-45-3 50-6-39-6 31-5-34-4 47-5-28-7 19-6-43-4 40-4Z"/>
+    <path fill="#172d40" d="M0 212L31 223 86 266 138 278 191 306 273 326 342 335 202 341 0 336ZM800 249L766 261 731 286 657 299 800 304Z"/>
+    <path fill="#102331" d="M0 298L120 361 175 370 249 399 350 417 415 450H0ZM800 314L768 330 745 356 684 367 637 397 542 413 498 450H800Z"/>
+    <g stroke="#453849" fill="none" stroke-width="2.5" stroke-linecap="round">
+      <path d="M455 91q11 0 15 8 3-10 14-13M494 69q6 0 10 5 3-6 9-7M420 77q7 0 10 6 3-6 9-7"/>
+    </g>
+    <circle cx="400" cy="225" r="39" fill="#0a1728" fill-opacity=".42" stroke="#ffffff99" stroke-width="2"/>
+    <path fill="white" d="M391 209L416 225 391 241Z"/>
+  </svg>
+</section>`
 
-  if (styleId === 'monitor' || styleId === 'reel') {
-    const bg = styleId === 'reel'
-      ? 'radial-gradient(circle at 68% 36%,rgba(255,112,67,0.28) 0%,transparent 54%),radial-gradient(circle at 22% 74%,rgba(86,128,196,0.26) 0%,transparent 56%),linear-gradient(155deg,#12141A 0%,#1B1A1F 52%,#0D0E12 100%)'
-      : 'radial-gradient(circle at 30% 34%,rgba(92,158,214,0.34) 0%,transparent 54%),radial-gradient(circle at 76% 68%,rgba(218,162,118,0.24) 0%,transparent 56%),linear-gradient(155deg,#11161D 0%,#191C22 54%,#0F1115 100%)'
-    return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;">`
-      + `<section style="width:42px;height:42px;border-radius:50%;background:rgba(20,21,26,0.68);border:1px solid rgba(255,255,255,0.26);box-shadow:0 8px 24px rgba(0,0,0,0.36);display:flex;align-items:center;justify-content:center;">`
-      + `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="13" viewBox="0 0 13 14" style="display:block;margin-left:2px;"><polygon points="1.5,1 12,7 1.5,13" fill="#F5F5F7"/></svg>`
-      + `</section></section>`
-  }
-  if (styleId === 'field') {
-    const bg = isDark
-      ? 'radial-gradient(circle at 72% 30%,rgba(255,90,44,0.26) 0%,transparent 56%),linear-gradient(155deg,#1D1C1A 0%,#141312 100%)'
-      : 'radial-gradient(circle at 72% 30%,rgba(255,180,140,0.52) 0%,transparent 56%),radial-gradient(circle at 24% 76%,rgba(196,208,224,0.55) 0%,transparent 55%),linear-gradient(155deg,#EFECE5 0%,#E2DDD2 54%,#D6CFC2 100%)'
-    const ringBg = isDark ? 'rgba(24,24,26,0.78)' : 'rgba(23,23,22,0.82)'
-    return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;">`
-      + `<section style="width:42px;height:42px;border-radius:50%;background:${ringBg};border:1px solid rgba(255,255,255,0.22);box-shadow:0 8px 22px rgba(23,23,22,0.18);display:flex;align-items:center;justify-content:center;">`
-      + `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="13" viewBox="0 0 13 14" style="display:block;margin-left:2px;"><polygon points="1.5,1 12,7 1.5,13" fill="#FAF7F2"/></svg>`
-      + `</section></section>`
-  }
-
-  const bg = styleId === 'editorial'
-    ? (isDark
-      ? 'radial-gradient(circle at 64% 34%,rgba(218,186,148,0.28) 0%,transparent 56%),linear-gradient(160deg,#23201C 0%,#171513 100%)'
-      : 'radial-gradient(circle at 64% 34%,rgba(246,226,200,0.86) 0%,transparent 56%),radial-gradient(circle at 24% 70%,rgba(214,222,232,0.65) 0%,transparent 55%),linear-gradient(160deg,#F3F0EA 0%,#E4DDD4 52%,#D7CFC5 100%)')
-    : (isDark
-      ? 'radial-gradient(circle at 75% 28%,rgba(232,168,128,0.34) 0%,transparent 60%),radial-gradient(circle at 22% 78%,rgba(120,152,204,0.25) 0%,transparent 58%),linear-gradient(145deg,#1A1C22 0%,#232024 52%,#17171A 100%)'
-      : 'radial-gradient(circle at 75% 28%,rgba(255,224,198,0.92) 0%,rgba(232,168,128,0.38) 34%,transparent 65%),radial-gradient(circle at 22% 78%,rgba(196,214,242,0.72) 0%,transparent 58%),linear-gradient(145deg,#ECEEF4 0%,#F7F5F2 50%,#E7E2DC 100%)')
-
-  const ringBg = isDark ? 'rgba(28,28,32,0.72)' : 'rgba(255,255,255,0.82)'
-  const ringBorder = isDark ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.95)'
-  const triColor = isDark ? '#F5F5F7' : '#1D1D1F'
-
-  return `<section style="height:138px;background:${bg};display:flex;align-items:center;justify-content:center;">`
-    + `<section style="width:42px;height:42px;border-radius:50%;background:${ringBg};border:1px solid ${ringBorder};box-shadow:0 8px 22px rgba(0,0,0,${isDark ? '0.28' : '0.08'});display:flex;align-items:center;justify-content:center;">`
-    + `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="13" viewBox="0 0 13 14" style="display:block;margin-left:2px;"><polygon points="1.5,1 12,7 1.5,13" fill="${triColor}"/></svg>`
-    + `</section></section>`
-}
-
-function StyleSwatchThumb({ styleId, accent, soft }) {
-  if (styleId === 'editorial') {
+function StyleSwatchThumb({ styleId, accent }) {
+  if (styleId === 'ticket') {
     return (
-      <div className="ws-video-mini is-editorial" aria-hidden="true">
-        <div className="ws-video-mini-ed-head">
-          <span className="ws-video-mini-bar" style={{ width: 10, height: 1.5, background: accent }} />
-          <span className="ws-video-mini-bar" style={{ width: 28, height: 3, background: '#1D1D1F' }} />
-        </div>
-        <div className="ws-video-mini-ed-well" />
-        <div className="ws-video-mini-row">
-          <span className="ws-video-mini-bar" style={{ width: 20, height: 1.5, background: '#C5C5CC' }} />
-          <span className="ws-video-mini-bar" style={{ width: 8, height: 1.5, background: '#8E8E93' }} />
-        </div>
-      </div>
+      <svg className="ws-video-mini is-ticket" viewBox="0 0 68 42" aria-hidden="true">
+        <circle cx="8" cy="5" r="1.7" fill={accent} />
+        <path d="M4 3a2 2 0 0 0 0 4ZM12 3a2 2 0 0 1 0 4Z" fill="#59617D" />
+        <path d="M46 5H63M5 37H24M56 37H63" stroke="#59617D" strokeWidth="1.5" />
+        <rect x="4" y="9" width="60" height="23" rx="2" fill="#BBC4DE" />
+        <path d="M5 32L22 18 36 28 45 22 63 32Z" fill="#8895BC" />
+        <circle cx="49" cy="15" r="3" fill="white" />
+      </svg>
     )
   }
-  if (styleId === 'studio') {
+  if (styleId === 'classic') {
     return (
-      <div className="ws-video-mini is-studio" aria-hidden="true">
-        <div className="ws-video-mini-air-card">
-          <div className="ws-video-mini-air-well" />
-          <div className="ws-video-mini-air-chin">
-            <span className="ws-video-mini-inline">
-              <span className="ws-video-mini-chip" style={{ background: soft }} />
-              <span className="ws-video-mini-bar" style={{ width: 18, height: 2, background: '#1D1D1F' }} />
-            </span>
-            <span className="ws-video-mini-bar" style={{ width: 10, height: 1.5, background: '#AEAEB2' }} />
-          </div>
-        </div>
-      </div>
+      <svg className="ws-video-mini" viewBox="0 0 68 42" aria-hidden="true">
+        <rect width="68" height="42" rx="4" fill="#16332D" />
+        <path d="M5 7a3 3 0 0 1 6 0Z" fill={accent} stroke="#E4C593" />
+        <path d="M14 6h10M42 6h21M54 37h9" stroke="#E4C593" />
+        <rect x="4" y="10" width="60" height="22" rx="1" fill="#466057" stroke="#C8AC7D" />
+        <path d="M5 31L21 17 38 27 47 21 63 31Z" fill="#8EA39B" />
+        <circle cx="49" cy="16" r="3" fill="#F1D8AE" />
+        <path d="M5 37h23" stroke="#FBF5E8" strokeWidth="2" />
+      </svg>
     )
   }
-  if (styleId === 'monitor') {
-    return (
-      <div className="ws-video-mini is-monitor" aria-hidden="true">
-        <div className="ws-video-mini-row">
-          <span className="ws-video-mini-inline">
-            <span className="ws-video-mini-dot" style={{ background: '#FF453A' }} />
-            <span className="ws-video-mini-bar" style={{ width: 9, height: 2, background: '#E5E7EB' }} />
-          </span>
-          <span className="ws-video-mini-vu">
-            <span style={{ background: '#E8E4DC' }} />
-            <span style={{ background: '#E8E4DC' }} />
-            <span style={{ background: '#F5A623' }} />
-            <span style={{ background: accent }} />
-          </span>
-          <span className="ws-video-mini-bar" style={{ width: 7, height: 3, background: '#32D74B' }} />
-        </div>
-        <div className="ws-video-mini-dark-well" />
-        <div className="ws-video-mini-row">
-          <span className="ws-video-mini-bar" style={{ width: 22, height: 2, background: '#D4D6DC' }} />
-          <span className="ws-video-mini-bar" style={{ width: 10, height: 1.5, background: '#6E717C' }} />
-        </div>
-      </div>
-    )
-  }
-  if (styleId === 'field') {
-    return (
-      <div className="ws-video-mini is-field" aria-hidden="true">
-        <div className="ws-video-mini-field-hud">
-          <span className="ws-video-mini-reel-dot" style={{ borderColor: accent }} />
-          <span className="ws-video-mini-wave">
-            <span style={{ height: 3, background: '#8E887E' }} />
-            <span style={{ height: 6, background: '#FAF7F2' }} />
-            <span style={{ height: 7, background: accent }} />
-            <span style={{ height: 5, background: '#FAF7F2' }} />
-            <span style={{ height: 3, background: '#8E887E' }} />
-          </span>
-          <span className="ws-video-mini-chip" style={{ width: 7, height: 4, background: accent }} />
-        </div>
-        <div className="ws-video-mini-ti-well" />
-        <div className="ws-video-mini-row">
-          <span className="ws-video-mini-bar" style={{ width: 22, height: 2, background: '#171716' }} />
-          <span className="ws-video-mini-bar" style={{ width: 9, height: 1.5, background: '#8E887E' }} />
-        </div>
-      </div>
-    )
-  }
-  if (styleId === 'reel') {
-    return (
-      <div className="ws-video-mini is-reel" aria-hidden="true">
-        <div className="ws-video-mini-row">
-          <span className="ws-video-mini-chip" style={{ width: 10, height: 4, background: accent }} />
-          <span className="ws-video-mini-bar" style={{ width: 14, height: 2, background: '#8E8C86' }} />
-        </div>
-        <span className="ws-video-mini-scan" style={{ background: accent }} />
-        <div className="ws-video-mini-dark-well" />
-        <div className="ws-video-mini-row">
-          <span className="ws-video-mini-bar" style={{ width: 20, height: 2, background: '#EAE6DD' }} />
-          <span className="ws-video-mini-sprockets">
-            <span /><span /><span />
-          </span>
-        </div>
-      </div>
-    )
-  }
+  const dark = ['monitor', 'reel', 'blueprint'].includes(styleId)
+  const pen = dark ? '#e6edf7' : '#383935'
   return (
-    <div className="ws-video-mini is-cinema" aria-hidden="true">
-      <div className="ws-video-mini-row">
-        <span className="ws-video-mini-inline">
-          <span className="ws-video-mini-dot" style={{ background: accent }} />
-          <span className="ws-video-mini-bar" style={{ width: 14, height: 2, background: '#8F8A80' }} />
-        </span>
-        <span className="ws-video-mini-pill" />
-      </div>
-      <div className="ws-video-mini-ti-well" />
-      <div className="ws-video-mini-row">
-        <span className="ws-video-mini-bar" style={{ width: 24, height: 2.5, background: '#2C2B28' }} />
-        <span className="ws-video-mini-bar" style={{ width: 10, height: 2, background: '#9E9A90' }} />
-      </div>
-    </div>
+    <svg className={`ws-video-mini is-${styleId}`} viewBox="0 0 68 42" aria-hidden="true">
+      <rect x="4" y="10" width="60" height="22" rx={styleId === 'ink' ? 0 : 2} fill={dark ? '#ffffff19' : '#40485812'} />
+      <path d="M4 31L19 18 34 27 44 21 64 32H4Z" fill={pen} opacity=".21" />
+      <circle cx="51" cy="17" r="3" fill={styleId === 'ink' ? accent : pen} opacity=".72" />
+      <path stroke={pen} strokeWidth="2" d="M5 37H27M54 37H63" />
+      {styleId === 'field' ? <rect x="4" y="2" width="60" height="7" rx="2" fill="#232321" /> : null}
+      <path stroke={accent} strokeWidth="3" d="M5 6H12" />
+      <path stroke={pen} strokeWidth="1.5" d="M15 6H27" />
+      {styleId === 'monitor' && <path stroke="#56cc7c" strokeWidth="3" d="M57 6H63" />}
+      {['reel', 'monitor', 'field', 'blueprint'].includes(styleId) &&
+        <path stroke={styleId === 'field' ? '#fff' : pen} strokeWidth="4" strokeDasharray="1.5 2" d={styleId === 'blueprint' ? 'M30 6H64' : 'M32 6H49'} />}
+    </svg>
   )
 }
 
@@ -238,18 +124,23 @@ export function VideoCardBlock({ text, layoutStyle, palette, onEdit }) {
         </div>
       </div>
       <div
-        className={`ws-paper-video-stage${layoutStyle === 'dark' ? ' is-dark' : ''}`}
+        className={`ws-paper-video-stage${['dark', 'noir'].includes(layoutStyle) ? ' is-dark' : ''}`}
         dangerouslySetInnerHTML={{ __html: html }}
       />
     </div>
   )
 }
 
+const columnTitle = '林月半子的AI笔记'
+
 export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose, onUpload, Icon }) {
   const fileInput = React.useRef(null)
   const heading = React.useId()
   const existing = React.useMemo(() => parseVideoCardBlock(card.selection), [card.selection])
-  const initialTitle = existing ? existing.title : (card.selection?.trim() && !card.selection.includes('\n') ? card.selection.trim() : '实机演示片段')
+  const titleId = React.useId()
+  const selectedTitle = card.selection?.includes('\n') ? '' : card.selection?.trim()
+  const initialTitle = existing?.title ?? (selectedTitle || columnTitle)
+  const [previousTitle, setPreviousTitle] = React.useState(null)
 
   const [style, setStyle] = React.useState(existing?.style ?? 'cinema')
   const [index, setIndex] = React.useState(existing ? existing.index : 'CASE 01')
@@ -264,7 +155,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
   const [uploading, setUploading] = React.useState(false)
   const [error, setError] = React.useState('')
   const [previewMode, setPreviewMode] = React.useState('sample')
-  const [stagePaper, setStagePaper] = React.useState(layoutStyle === 'dark' ? 'dark' : 'light')
+  const [stagePaper, setStagePaper] = React.useState(['dark', 'noir'].includes(layoutStyle) ? 'dark' : 'light')
   const [dragOver, setDragOver] = React.useState(false)
 
   const { closing, requestClose } = useDialogClose(onClose)
@@ -288,7 +179,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
     return () => URL.revokeObjectURL(url)
   }, [file])
 
-  const posterInvalid = Boolean(!file && poster.trim() && !/^https?:\/\/\S+$/i.test(poster.trim()))
+  const posterInvalid = Boolean(!file && poster.trim() && !sanitizePosterUrl(poster))
   const hasRealPoster = Boolean(localPreview || (!posterInvalid && poster.trim()))
 
   const draftSpec = React.useMemo(() => normalizeVideoCard({
@@ -302,26 +193,19 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
     poster: localPreview ? '' : poster,
   }), [style, index, title, model, duration, spec, note, poster, localPreview])
 
-  const previewSpec = React.useMemo(() => ({
-    ...draftSpec,
-    poster: localPreview || draftSpec.poster,
-  }), [draftSpec, localPreview])
-
+  const current = VIDEO_CARD_STYLES.find(item => item.id === style)
   const theme = React.useMemo(() => themeOf(layoutStyle, palette), [layoutStyle, palette])
   const stageTheme = React.useMemo(
-    () => themeOf(stagePaper === 'dark' ? 'dark' : (layoutStyle === 'dark' ? 'std' : layoutStyle), palette),
+    () => themeOf(stagePaper === 'dark' ? 'dark' : (['dark', 'noir'].includes(layoutStyle) ? 'std' : layoutStyle), palette),
     [stagePaper, layoutStyle, palette],
   )
-  const sampleSlotHtml = React.useMemo(
-    () => (previewMode === 'sample' && !hasRealPoster
-      ? buildSamplePreviewHtml(style, stageTheme.main, stagePaper === 'dark')
-      : ''),
-    [previewMode, hasRealPoster, style, stageTheme.main, stagePaper],
-  )
-  const stageHtml = React.useMemo(
-    () => renderVideoCardHtml(previewSpec, stageTheme, { previewSlotHtml: sampleSlotHtml }),
-    [previewSpec, stageTheme, sampleSlotHtml],
-  )
+  const stageHtml = React.useMemo(() => {
+    // 本地对象地址只用于预览，导出仍要求上传后的 HTTP(S) 地址。
+    const previewSlotHtml = localPreview
+      ? `<img src="${localPreview}" style="display:block;width:100%;height:auto;"/>`
+      : previewMode === 'sample' ? sampleSlotHtml : ''
+    return renderVideoCardHtml(draftSpec, stageTheme, { previewSlotHtml })
+  }, [draftSpec, stageTheme, localPreview, previewMode])
   // 复制给公众号的富文本永远使用真实文章皮肤与安全空槽（绝不混入模拟成片占位）
   const exportHtml = React.useMemo(() => renderVideoCardHtml(draftSpec, theme), [draftSpec, theme])
 
@@ -344,7 +228,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
         setPoster(nextPoster)
         setFile(null)
       }
-      if (nextPoster && !/^https?:\/\/\S+$/i.test(nextPoster)) {
+      if (nextPoster && !sanitizePosterUrl(nextPoster)) {
         throw new Error('封面地址需要是有效的 HTTP 或 HTTPS 链接。')
       }
       await onInsert(formatVideoCardMarkdown({
@@ -381,7 +265,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
               <h2 id={heading} className="ws-dialog-title">{existing ? '编辑视频装裱' : '视频装裱'}</h2>
               <span className="ws-video-theme-pill">
                 <span className="ws-video-theme-dot" style={{ background: theme.main }} aria-hidden="true" />
-                联动当前主题色
+                跟随文章主题色
               </span>
             </div>
             <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={uploading} onClick={close}>
@@ -390,15 +274,49 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
           </div>
 
           <div className="ws-video-workbench">
-            {/* 左侧：画廊舞台优先 + 材质缩略选择卡 */}
+            <div className="ws-video-library">
+              <div className="ws-video-library-head">装裱风格 <span>{String(VIDEO_CARD_STYLES.length).padStart(2, '0')}</span></div>
+              <div className="ws-video-swatches" role="radiogroup" aria-label="视频装裱样式">
+                {VIDEO_CARD_STYLES.map((item, i) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={style === item.id}
+                    tabIndex={style === item.id ? 0 : -1}
+                    className="ws-video-swatch"
+                    title={item.desc}
+                    disabled={uploading}
+                    onClick={() => setStyle(item.id)}
+                    onKeyDown={event => {
+                      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key]
+                      if (!step) return
+                      event.preventDefault()
+                      const count = VIDEO_CARD_STYLES.length
+                      const next = (i + step + count) % count
+                      setStyle(VIDEO_CARD_STYLES[next].id)
+                      event.currentTarget.parentElement.children[next].focus()
+                    }}
+                  >
+                    <StyleSwatchThumb styleId={item.id} accent={theme.main} />
+                    <span className="ws-video-swatch-meta">
+                      {item.name}
+                      <span>{item.en}</span>
+                    </span>
+                    {style === item.id && <span className="ws-video-check" aria-hidden="true">✓</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
             <aside className="ws-video-stage-col" aria-label="装裱实时预览舞台">
               <div className="ws-video-stage-bar">
-                <span className="ws-video-stage-label">LIVE STAGE · 1:1 阅读比例</span>
+                <span className="ws-video-stage-label">实时预览</span>
                 <div className="ws-video-stage-toggles">
                   {!hasRealPoster ? (
                     <div className="ws-video-seg" role="group" aria-label="预览画面模式">
                       <button
                         type="button"
+                        aria-pressed={previewMode === 'empty'}
                         className={previewMode === 'empty' ? 'is-on' : ''}
                         onClick={() => setPreviewMode('empty')}
                       >
@@ -406,6 +324,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
                       </button>
                       <button
                         type="button"
+                        aria-pressed={previewMode === 'sample'}
                         className={previewMode === 'sample' ? 'is-on' : ''}
                         onClick={() => setPreviewMode('sample')}
                       >
@@ -416,6 +335,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
                   <div className="ws-video-seg" role="group" aria-label="文章纸面明暗">
                     <button
                       type="button"
+                      aria-pressed={stagePaper === 'light'}
                       className={stagePaper === 'light' ? 'is-on' : ''}
                       onClick={() => setStagePaper('light')}
                     >
@@ -423,6 +343,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
                     </button>
                     <button
                       type="button"
+                      aria-pressed={stagePaper === 'dark'}
                       className={stagePaper === 'dark' ? 'is-on' : ''}
                       onClick={() => setStagePaper('dark')}
                     >
@@ -434,51 +355,17 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
 
               <div className="ws-video-stage-center">
                 <div className={`ws-video-paper-strip${stagePaper === 'dark' ? ' is-dark' : ''}`}>
-                  <div className="ws-video-ghost-line is-short" aria-hidden="true" />
                   <div
                     key={`${style}-${stagePaper}`}
                     className="ws-video-live-card ws-view-enter"
                     dangerouslySetInnerHTML={{ __html: stageHtml }}
                   />
-                  <div className="ws-video-ghost-line is-bottom" aria-hidden="true" />
                 </div>
               </div>
 
               <div className="ws-video-stage-bottom">
-                <div className="ws-video-swatches" role="radiogroup" aria-label="视频装裱样式">
-                  {VIDEO_CARD_STYLES.map(item => {
-                    const active = style === item.id
-                    const animated = item.id === 'monitor' || item.id === 'field' || item.id === 'reel'
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        className={`ws-video-swatch${active ? ' is-on' : ''}`}
-                        title={`${item.name}（${item.tag}）— ${item.desc}`}
-                        disabled={uploading}
-                        onClick={() => setStyle(item.id)}
-                      >
-                        <StyleSwatchThumb styleId={item.id} accent={theme.main} soft={theme.soft} />
-                        <div className="ws-video-swatch-meta">
-                          <span className="ws-video-swatch-name">{item.name}</span>
-                          <span className="ws-video-swatch-en">
-                            {animated ? <span className="ws-video-swatch-live" style={{ background: theme.main }} aria-hidden="true" /> : null}
-                            {item.en}
-                          </span>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-                <p className="ws-video-whisper">
-                  <span className="ws-video-whisper-mark" style={{ color: theme.main }} aria-hidden="true">ⓘ</span>
-                  <span>
-                    <strong>{(VIDEO_CARD_STYLES.find(item => item.id === style) ?? VIDEO_CARD_STYLES[0]).tag}</strong>
-                    {' · '}贴进公众号删掉框内提示行，点顶部「视频」插入原片
-                  </span>
-                </p>
+                <div aria-live="polite"><strong>{current.name}</strong><span>{current.tag}</span></div>
+                <p>{file ? '插入时会上传封面图。' : hasRealPoster ? '封面图会随装裱卡一起复制。' : '粘贴到公众号后，删除提示行，点顶部「视频」插入原片。'}</p>
               </div>
             </aside>
 
@@ -486,30 +373,51 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
             <div className="ws-video-inspector">
               <div className="ws-video-group">
                 <div className="ws-video-group-head">
-                  <span>展签文案</span>
+                  <span>标题与说明</span>
                   <span className="ws-video-group-en">COPY</span>
                 </div>
-                <label className="ws-video-field">
-                  <span className="ws-video-field-label">视频标题</span>
+                <div className="ws-video-field">
+                  <div className="ws-video-field-label">
+                    <label htmlFor={titleId}>视频标题</label>
+                    {title !== columnTitle || previousTitle !== null ? (
+                      <button
+                        type="button"
+                        className="ws-link ws-video-title-action"
+                        disabled={uploading}
+                        onClick={() => {
+                          if (title === columnTitle) {
+                            setTitle(previousTitle)
+                            setPreviousTitle(null)
+                          } else {
+                            setPreviousTitle(title)
+                            setTitle(columnTitle)
+                          }
+                        }}
+                      >
+                        {title === columnTitle ? '恢复原标题' : '用「林月半子的AI笔记」'}
+                      </button>
+                    ) : null}
+                  </div>
                   <input
+                    id={titleId}
                     className="ws-video-input-hero"
                     value={title}
                     maxLength={60}
                     disabled={uploading}
-                    placeholder="实机演示片段"
+                    placeholder={columnTitle}
                     onChange={e => setTitle(e.target.value)}
                   />
-                </label>
+                </div>
                 <label className="ws-video-field">
                   <span className="ws-video-field-label">
-                    <span>底部注记</span>
+                    <span>视频说明</span>
                     <span className="ws-video-opt">选填 · 导语或演示说明</span>
                   </span>
                   <input
                     value={note}
                     maxLength={140}
                     disabled={uploading}
-                    placeholder="例如：一镜到底实测，从打开到出结果全程 30 秒"
+                    placeholder="例如：30 秒实机演示"
                     onChange={e => setNote(e.target.value)}
                   />
                 </label>
@@ -517,7 +425,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
 
               <div className="ws-video-group">
                 <div className="ws-video-group-head">
-                  <span>画幅铭牌 · 选填</span>
+                  <span>视频参数 · 选填</span>
                   <span className="ws-video-group-en">METADATA</span>
                 </div>
                 <div className="ws-video-grid-2">
@@ -572,7 +480,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
 
               <div className="ws-video-group">
                 <div className="ws-video-group-head">
-                  <span>稿面预览图 · 选填</span>
+                  <span>封面图 · 选填</span>
                   <span className="ws-video-group-en">POSTER</span>
                 </div>
                 <div
@@ -594,7 +502,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
                         清空
                       </button>
                     ) : (
-                      <span className="ws-video-poster-hint">留空则生成安全单行视频槽</span>
+                      <span className="ws-video-poster-hint">可拖入图片或 GIF</span>
                     )}
                   </div>
                   {file ? (

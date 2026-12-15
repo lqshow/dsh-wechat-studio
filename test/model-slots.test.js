@@ -17,7 +17,7 @@ import { publicSettings, readSettings, updateSettings } from '../src/settings.js
 
 test('slotForTask: maps all studio tasks to the 4 non-overlapping scene slots', () => {
   assert.deepEqual(MODEL_SLOTS.map(s => s.id), ['write', 'prep', 'derive', 'visual'])
-  for (const task of ['draft', 'chat', 'fix', 'fixall', 'style-analyze', 'style-preview', 'write']) {
+  for (const task of ['article-review', 'review-grouping', 'draft', 'chat', 'fix', 'fixall', 'style-analyze', 'style-preview', 'write']) {
     assert.equal(slotForTask(task), 'write', task)
   }
   for (const task of ['prep-extract-brief', 'prep-cluster-notes', 'titles', 'subtitles', 'banner', 'report', 'prep']) {

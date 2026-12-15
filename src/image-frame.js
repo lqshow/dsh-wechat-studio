@@ -203,7 +203,7 @@ function windowPalette(style) {
 }
 
 function windowDotsSvg([c1, c2, c3]) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 8" width="36" height="8" style="display:block;flex-shrink:0;overflow:visible;">`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 8" width="30" height="7" style="display:block;flex-shrink:0;overflow:visible;">`
     + `<circle cx="4" cy="4" r="3.4" fill="${c1}"/>`
     + `<circle cx="16" cy="4" r="3.4" fill="${c2}"/>`
     + `<circle cx="28" cy="4" r="3.4" fill="${c3}"/>`
@@ -246,15 +246,15 @@ export function renderWindowImageHtml({ src, alt = '', theme = {}, captionHtml }
     }
   }
 
-  const barHtml = `<section style="display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;background:${pal.barBg};border-bottom:1px solid ${pal.barDivider};box-shadow:${pal.barHighlight};box-sizing:border-box;">`
+  const barHtml = `<section style="display:flex;align-items:center;gap:8px;padding:4px 10px;background:${pal.barBg};border-bottom:1px solid ${pal.barDivider};box-shadow:${pal.barHighlight};box-sizing:border-box;">`
     + windowDotsSvg(pal.dots)
-    + `<section style="flex:1;min-width:0;background:${pal.pillBg};border:1px solid ${pal.pillBorder};border-radius:6px;padding:4px 11px;box-shadow:${pal.pillShadow};font-family:${SANS};font-size:12px;line-height:1.35;letter-spacing:0.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;">${pillInner}</section>`
+    + `<section style="flex:1;min-width:0;max-width:82%;background:${pal.pillBg};border:1px solid ${pal.pillBorder};border-radius:4px;padding:1px 8px;box-shadow:${pal.pillShadow};font-family:${SANS};font-size:12px;line-height:1.3;letter-spacing:0.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;">${pillInner}</section>`
     + `</section>`
 
   const imgStyle = 'display:block;max-width:100%;height:auto;margin:0 auto;vertical-align:top;'
   const viewportHtml = `<section style="line-height:0;font-size:0;overflow:hidden;"><img src="${safeSrc}" style="${imgStyle}"/></section>`
 
-  const shellStyle = `display:inline-block;max-width:100%;text-align:left;vertical-align:top;background:${pal.shellBg};border:1px solid ${pal.shellBorder};border-radius:12px;overflow:hidden;box-shadow:${pal.shellShadow};box-sizing:border-box;`
+  const shellStyle = `display:inline-block;max-width:100%;text-align:left;vertical-align:top;background:${pal.shellBg};border:1px solid ${pal.shellBorder};border-radius:9px;overflow:hidden;box-shadow:${pal.shellShadow};box-sizing:border-box;`
   const card = `<section style="${shellStyle}">${barHtml}${viewportHtml}</section>`
 
   const bottomCap = bottomNote

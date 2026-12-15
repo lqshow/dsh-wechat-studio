@@ -1,7 +1,7 @@
 // 稿面首页「今日台」的纯函数模型：把排期、质检、备稿、复盘四处的待办收成一个有序列表。
 import { formatMastheadDate } from './ui-skin.js'
 import { dayKey } from '../src/schedule-time.js'
-import { articleWindow } from './article-score.js'
+import { evaluateExperimentProgress } from '../src/review-growth/progress.js'
 import { draftFamilyKey, isDraftReady } from './draft-home-model.js'
 
 export const TODAY_LIMIT = 6
@@ -23,7 +23,6 @@ const DATA_MIN_DAYS = 7
 const DATA_MAX_DAYS = 30
 const pad = value => String(value).padStart(2, '0')
 const time = value => (value ? Date.parse(value) : Number.NaN)
-const week = detail => (Array.isArray(detail?.daily) ? articleWindow(detail, 7) : null)
 
 /** 'YYYY-MM-DD' 的本地零点；格式不对或日期不存在时返回 NaN。 */
 function localDay(key) {
@@ -103,15 +102,23 @@ function collectToday({ articles, placeholders, insights = null, now = Date.now(
     all.push({ id: `needs-data:${draft.id}`, kind: 'needs-data', label: '待导数据', title: draft.title, publishedAt: draft.publishedAt, note: '发布满 7 天，还没导入单篇明细', action: { type: 'insights' } })
   }
 
-  // 新稿明细的挑选规则与 client/insights.jsx 的 ExperimentCard 保持一致。
+  // 与复盘页共用同一进度状态机：仅 code === 'ready'（已采用 + 已发表 + 口径可比 + 未下结论）才进入今日台。
+  const draftCatalog = Array.isArray(insights?.drafts)
+    ? insights.drafts
+    : active.length ? active : null
   for (const item of experiments) {
-    if (!item || item.result || !item.draftId) continue
-    const source = details.find(row => row?.key === item.sourceKey)
-    if (!source || !week(source)) continue
-    const next = details.some(row => row?.draftId === item.draftId && row.key !== source.key
-      && (!source.publishedAt || row.publishedAt >= source.publishedAt) && week(row))
-    if (!next) continue
-    all.push({ id: `experiment:${item.id}`, kind: 'experiment', label: '尝试待结论', title: item.action, note: '新稿数据齐了，可以下结论', action: { type: 'insights-detail', key: source.key, experimentId: item.id } })
+    if (!item || typeof item !== 'object') continue
+    const progress = evaluateExperimentProgress({ experiment: item, details, drafts: draftCatalog })
+    if (progress.code !== 'ready') continue
+    const sourceKey = progress.source?.key ?? null
+    all.push({
+      id: `experiment:${item.id}`,
+      kind: 'experiment',
+      label: '尝试待结论',
+      title: item.action,
+      note: '新稿数据齐了，可以下结论',
+      action: { type: 'insights-detail', key: sourceKey, experimentId: item.id },
+    })
   }
 
   return all

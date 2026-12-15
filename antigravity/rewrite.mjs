@@ -49,3 +49,12 @@ export function rewritePreviewFields(requestPath, payload, basePrefix) {
 
   return next
 }
+
+export function buildTransportError(body, status) {
+  const error = new Error(body?.error || `请求失败（${status}）`)
+  error.status = status
+  if (body?.code) error.code = body.code
+  if (body?.activeJobId) error.activeJobId = body.activeJobId
+  if (Array.isArray(body?.affectedPaths)) error.affectedPaths = body.affectedPaths
+  return error
+}

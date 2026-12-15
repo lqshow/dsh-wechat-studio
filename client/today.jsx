@@ -38,7 +38,7 @@ const GROUP_META = {
   today: { label: '今日待发', caption: '按今天的发出时间排列', action: '看排期', icon: 'M3 4h14v13H3zM3 8h14M7 2v4m6-4v4' },
   review: { label: '质检标红', caption: '标红段落多的稿件排在前面', action: '去质检', icon: 'M4 17V3c4-3 8 3 13 0v9c-5 3-9-3-13 0' },
   'bag-due': { label: '备稿临期', caption: '已过期或 3 天内到期的选题袋', action: '看备稿', icon: 'M2 5a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9H2zM3 9h14' },
-  ready: { label: '待排期', caption: '五道工序已完成，可以安排发出时间', action: '去排期', icon: 'M3 10l5 5 9-10' },
+  ready: { label: '待排期', caption: '成稿已就绪，可以安排发出时间', action: '去排期', icon: 'M3 10l5 5 9-10' },
   'needs-data': { label: '待导明细', caption: '发布已满 7 天，可补充单篇明细', action: '去复盘', icon: 'M3 3v14h14M7 13V9m4 4V4m4 9V7' },
   experiment: { label: '待写结论', caption: '对照数据已齐，可写复盘结论', action: '写结论', icon: 'M3 17l1-5L14 2l4 4L8 16zM12 4l4 4' },
 }

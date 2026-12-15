@@ -124,7 +124,7 @@ jobs:
         if: steps.guard.outputs.ready == 'true'
         shell: bash
         run: |
-          rsync -a --delete --exclude '.git' staged-repo/ target-repo/
+          rsync -ac --delete --exclude '.git' staged-repo/ target-repo/
           cd target-repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

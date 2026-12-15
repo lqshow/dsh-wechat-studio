@@ -1,9 +1,9 @@
 {
   "id": "wechat-studio",
-  "name": "公众号成稿台",
+  "name": "WeChat Studio",
   "version": "0.0.0",
   "minAppVersion": "1.11.4",
-  "description": "把当前笔记排成公众号版式，一键复制或推送草稿箱。",
+  "description": "Format notes for WeChat Official Account with 15 editorial styles, live preview, rich-text copy, and draft box push.",
   "author": "lqshow",
   "authorUrl": "https://github.com/lqshow/dsh-wechat-studio",
   "isDesktopOnly": true
