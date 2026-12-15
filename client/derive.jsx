@@ -1385,11 +1385,13 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     const onPointerDown = event => {
       const target = event.target
       if (!target || typeof target.nodeType !== 'number') return
+      if (target.closest?.('.ws-xpt-detail-backdrop')) return
       if (promptPopoverRef.current?.contains(target) || promptTriggerRef.current?.contains(target)) return
       setPromptPopoverOpen(false)
     }
     const onKeyDown = event => {
       if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        if (document.querySelector('.ws-xpt-detail-backdrop')) return
         event.preventDefault()
         event.stopPropagation()
         setPromptPopoverOpen(false)

@@ -931,3 +931,111 @@ test('Task 11 UI 回归: 顶栏 overflow 容器内点击收藏说明「?」按�
   assert.ok(result.height > 80, `弹层高度应完整展示（>80px），实际 ${result.height}px`)
   assert.equal(result.closedAfterEsc, true)
 })
+
+test('Task 12 UI 回归: 详情弹窗 Portal 挂载在浮层外部时，点击重命名并保存不会误触发外层浮层的点击外部关闭', async () => {
+  const result = await runInHeadlessChrome(`
+    import React, { useEffect, useRef, useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { XhsPersonalTemplateLibrary } from './client/xhs-template-library.jsx'
+
+    const report = payload => fetch('/result', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+
+    const waitTick = (ms = 40) => new Promise(r => setTimeout(r, ms))
+
+    ;(async () => {
+      try {
+        const renamedCalls = []
+        const initialTpl = {
+          id: 'xpt_rename01',
+          name: '暖砂 · 分栏 01',
+          revision: 1,
+          createdAt: '2026-12-15T10:00:00.000Z',
+          extraction: { status: 'basic', eligiblePages: 4, totalPages: 7 },
+          spec: { deckStyle: 'editorial', palette: { paper: '#FBF8EF', ink: '#1A160D', primary: '#96590A' }, layouts: [] },
+        }
+
+        function Harness() {
+          const [popoverOpen, setPopoverOpen] = useState(true)
+          const [templates, setTemplates] = useState([initialTpl])
+          const popRef = useRef(null)
+          useEffect(() => {
+            if (!popoverOpen) return undefined
+            const onPointerDown = event => {
+              const target = event.target
+              if (!target || typeof target.nodeType !== 'number') return
+              if (target.closest?.('.ws-xpt-detail-backdrop')) return
+              if (popRef.current?.contains(target)) return
+              setPopoverOpen(false)
+            }
+            document.addEventListener('pointerdown', onPointerDown, true)
+            return () => document.removeEventListener('pointerdown', onPointerDown, true)
+          }, [popoverOpen])
+
+          return React.createElement('div', { className: 'ws-root' },
+            popoverOpen ? React.createElement('div', { ref: popRef, className: 'ws-cd-floating-popover' },
+              React.createElement(XhsPersonalTemplateLibrary, {
+                templates,
+                selectedId: '',
+                onSelect: () => {},
+                onLoadDetail: async id => templates.find(t => t.id === id),
+                onRename: async ({ id, name, expectedRevision }) => {
+                  renamedCalls.push({ id, name, expectedRevision })
+                  const updated = { ...templates[0], name, revision: expectedRevision + 1 }
+                  setTemplates([updated])
+                  return { outcome: 'updated', template: updated }
+                },
+                onDelete: async () => ({ outcome: 'deleted' }),
+              }),
+            ) : null,
+          )
+        }
+
+        const mount = document.createElement('div')
+        document.body.appendChild(mount)
+        createRoot(mount).render(React.createElement(Harness))
+        await waitTick(40)
+
+        mount.querySelector('[data-template-detail="xpt_rename01"]').click()
+        await waitTick(60)
+        const renameBtn = [...document.querySelectorAll('.ws-xpt-detail-dialog button')].find(b => b.textContent.trim() === '重命名')
+        renameBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+        renameBtn.click()
+        await waitTick(40)
+
+        const input = document.querySelector('.ws-xpt-rename-form input')
+        const popoverStillOpen = Boolean(document.querySelector('.ws-cd-floating-popover'))
+        const hasRenameInput = Boolean(input)
+        if (input) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+          setter.call(input, '暖砂孔版印刷')
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          await waitTick(20)
+          const saveBtn = document.querySelector('.ws-xpt-rename-form button[type="submit"]')
+          saveBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+          saveBtn.click()
+          await waitTick(60)
+        }
+
+        await report({
+          popoverStillOpen,
+          hasRenameInput,
+          renamedCalls,
+          titleText: document.querySelector('.ws-xpt-detail-title-wrap strong')?.textContent || '',
+        })
+      } catch (err) {
+        await report({ error: String(err && err.stack || err) })
+      }
+    })()
+  `)
+
+  assert.equal(result.error, undefined, result.error)
+  assert.equal(result.popoverStillOpen, true)
+  assert.equal(result.hasRenameInput, true)
+  assert.equal(result.renamedCalls.length, 1)
+  assert.equal(result.renamedCalls[0].name, '暖砂孔版印刷')
+  assert.equal(result.titleText, '暖砂孔版印刷')
+})
