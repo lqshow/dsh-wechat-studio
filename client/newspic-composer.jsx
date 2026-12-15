@@ -2,11 +2,22 @@ import React from 'react'
 import { hasInput } from './newspic-home-model.js'
 
 const SAMPLE_PROMPT = '把「新手 3 步跑通 n8n 自动化」拆成 6 页公众号贴图，每页一个核心动作'
+const ROLE_LABELS = { content: '资料', original: '原图', style: '风格参考', fixed: '固定元素' }
+const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,.md,.markdown,.txt,.pdf,.docx'
+
+function refLabel(ref) {
+  if (ref?.kind === 'article') return '稿面'
+  const role = (ref?.roles ?? [])[0]
+  return ROLE_LABELS[role] || '素材'
+}
 
 export function NewspicComposer({
   prompt,
   onPromptChange,
   refs = [],
+  onAddFiles,
+  onRemoveRef,
+  uploading = false,
   pageCount,
   onPageCountChange,
   collapsed,
@@ -49,6 +60,12 @@ export function NewspicComposer({
           }
           onFocusChange?.(false)
         }}
+        onPaste={event => {
+          const files = [...(event.clipboardData?.files ?? [])]
+          if (!files.length || !onAddFiles) return
+          event.preventDefault()
+          onAddFiles(files)
+        }}
         onCompositionStart={() => onComposingChange?.(true)}
         onCompositionEnd={() => onComposingChange?.(false)}
         onChange={event => {
@@ -61,6 +78,36 @@ export function NewspicComposer({
           onPromptChange(event.target.value)
         }}
       />
+      {refs.length || onAddFiles ? (
+        <div className="ws-newspic-refs" aria-label="已添加素材">
+          {refs.map(ref => (
+            <span key={ref.id} className={`ws-newspic-ref${ref.parseError ? ' is-warn' : ''}`} title={ref.parseError || ''}>
+              <em>{refLabel(ref)}</em>
+              <span className="ws-newspic-ref-name">{ref.originalName || ref.id}</span>
+              {onRemoveRef ? (
+                <button type="button" aria-label={`移除 ${ref.originalName || ref.id}`} onClick={() => onRemoveRef(ref.id)}>×</button>
+              ) : null}
+            </span>
+          ))}
+          {onAddFiles ? (
+            <label className={`ws-newspic-ref-add${uploading ? ' is-busy' : ''}`}>
+              {uploading ? '上传中…' : '+ 添加素材'}
+              <input
+                type="file"
+                multiple
+                accept={ACCEPT}
+                hidden
+                disabled={uploading}
+                onChange={event => {
+                  const files = [...(event.target.files ?? [])]
+                  event.target.value = ''
+                  if (files.length) onAddFiles(files)
+                }}
+              />
+            </label>
+          ) : null}
+        </div>
+      ) : null}
       {extraSlot}
       {showSample && !prompt.trim() ? (
         <button type="button" className="ws-newspic-sample" onClick={() => onPromptChange(SAMPLE_PROMPT)}>

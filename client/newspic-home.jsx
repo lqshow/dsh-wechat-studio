@@ -25,6 +25,7 @@ import {
   setState,
   toast,
   undoNewspicOutlineAction,
+  uploadNewspicAssetAction,
   useStudio,
 } from './state.js'
 import {
@@ -66,6 +67,7 @@ export function NewspicHomeView({ data }) {
     useBrand,
   }
   const [submitting, setSubmitting] = React.useState(false)
+  const [uploading, setUploading] = React.useState(false)
   const [draftWorkId, setDraftWorkId] = React.useState(null)
   const [saveState, setSaveState] = React.useState('idle')
   const [saveError, setSaveError] = React.useState('')
@@ -167,6 +169,34 @@ export function NewspicHomeView({ data }) {
     setSaveState('idle')
     setSaveError('')
     textareaRef.current?.focus()
+  }
+
+  // 上传进素材池拿到摘要：图片默认作原图原样排入，文档带上服务端提取的文字作事实资料
+  const handleAddFiles = async files => {
+    setUploading(true)
+    try {
+      for (const file of files) {
+        try {
+          const { asset } = await uploadNewspicAssetAction(file)
+          const isImage = asset.kind === 'image'
+          setRefs(prev => (prev.some(r => r.hash === asset.hash) ? prev : [...prev, {
+            id: `ref_${asset.hash.slice(0, 12)}`,
+            kind: 'asset',
+            hash: asset.hash,
+            originalName: asset.originalName || file.name,
+            mimeType: asset.mimeType,
+            roles: [isImage ? 'original' : 'content'],
+            ...(asset.extractedText ? { extractedText: asset.extractedText } : {}),
+            ...(asset.parseError ? { parseError: asset.parseError } : {}),
+          }]))
+          if (asset.parseError) toast(`${file.name}：${asset.parseError}`, true)
+        } catch (err) {
+          toast(`${file.name} 上传失败：${err?.message || '请重试'}`, true)
+        }
+      }
+    } finally {
+      setUploading(false)
+    }
   }
 
   const handleOpenWork = async item => {
@@ -355,7 +385,7 @@ export function NewspicHomeView({ data }) {
     hasError: saveState === 'error',
   })
   const visibleWorks = filterAndSortWorks(works, { query, sourceKind: sourceFilter, status: statusFilter, sortBy })
-  const readyToGenerate = hasInput({ text: prompt, refs }) && !submitting
+  const readyToGenerate = hasInput({ text: prompt, refs }) && !submitting && !uploading
 
   return (
     <div
@@ -363,7 +393,12 @@ export function NewspicHomeView({ data }) {
       onScroll={event => setScrollTop(event.currentTarget.scrollTop)}
       onDragOver={event => { event.preventDefault(); setDragging(true) }}
       onDragLeave={() => setDragging(false)}
-      onDrop={event => { event.preventDefault(); setDragging(false) }}
+      onDrop={event => {
+        event.preventDefault()
+        setDragging(false)
+        const files = [...(event.dataTransfer?.files ?? [])]
+        if (files.length) void handleAddFiles(files)
+      }}
     >
       <header className="ws-newspic-head">
         <div>
@@ -380,6 +415,9 @@ export function NewspicHomeView({ data }) {
           prompt={prompt}
           onPromptChange={val => { setMentionDismissed(false); setPrompt(val) }}
           refs={refs}
+          onAddFiles={files => void handleAddFiles(files)}
+          onRemoveRef={id => setRefs(prev => prev.filter(r => r.id !== id))}
+          uploading={uploading}
           pageCount={pageCount}
           onPageCountChange={setPageCount}
           collapsed={collapsed}

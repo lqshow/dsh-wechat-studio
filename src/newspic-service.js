@@ -1,5 +1,8 @@
 // 独立贴图统一作品服务：收敛作品读写、文章关联、旧数据按需迁移、版本选择与共享画布适配。
+import { toMarkdown } from './article.js'
+import { readBriefFile } from './brief-file.js'
 import { readNewspicAsset, storeNewspicAsset } from './newspic-assets.js'
+import { NEWSPIC_INPUT_LIMITS } from './newspic-input.js'
 import {
   buildOutlineCandidateFromRun,
   legacyKey,
@@ -182,9 +185,39 @@ export async function deleteNewspicWork({ newspicStore, store, workId } = {}) {
   return { ok: true, id: workId }
 }
 
+/** 上传素材；文本、PDF、Word 复用备稿的文字提取，提取结果随素材返回，供作品作为事实资料引用。 */
 export async function uploadNewspicAsset({ store, root, buffer, filename, declaredMime } = {}) {
   const dataRoot = root ?? store.root
-  return storeNewspicAsset(dataRoot, buffer, { filename, declaredMime })
+  const saved = await storeNewspicAsset(dataRoot, buffer, { filename, declaredMime })
+  if (saved.kind !== 'text' && saved.kind !== 'document') return saved
+  const ext = saved.mimeType === 'application/pdf' ? '.pdf'
+    : saved.kind === 'document' ? '.docx'
+      : saved.mimeType.startsWith('text/markdown') ? '.md' : '.txt'
+  try {
+    const { text, warning } = await readBriefFile(Buffer.from(buffer), `upload${ext}`)
+    return { ...saved, extractedText: text, ...(warning ? { parseWarning: warning } : {}) }
+  } catch (err) {
+    return { ...saved, parseError: err?.message || '无法提取文字' }
+  }
+}
+
+/**
+ * 策划前补齐素材正文：@ 引用的稿面文章读当前正文，来自文章的作品带上来源文章正文。只用于本次策划，不回写作品。
+ */
+export async function hydrateNewspicInput({ store, work, sourceText = '' } = {}) {
+  const state = store ? await store.read() : null
+  const articles = Array.isArray(state?.articles) ? state.articles : []
+  const textOf = id => {
+    const article = articles.find(a => a.id === id)
+    return article ? toMarkdown(article).trim().slice(0, NEWSPIC_INPUT_LIMITS.maxTotalFactChars) : null
+  }
+  const refs = (work?.input?.refs ?? []).map(ref => {
+    if (ref?.kind !== 'article' || ref.extractedText || ref.text) return ref
+    const text = textOf(ref.id)
+    return text ? { ...ref, extractedText: text } : { ...ref, parseError: '引用的文章已被删除' }
+  })
+  const fromSource = !sourceText && work?.source?.kind === 'article' && work.source.id ? textOf(work.source.id) : null
+  return { refs, sourceText: sourceText || fromSource || '' }
 }
 
 export async function loadNewspicAsset({ store, root, hash } = {}) {

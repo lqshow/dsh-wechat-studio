@@ -26,6 +26,7 @@ import {
   saveNewspicRun,
   saveNewspicWork,
   selectNewspicRun,
+  hydrateNewspicInput,
   uploadNewspicAsset,
 } from './newspic-service.js'
 
@@ -210,6 +211,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         sourceText: body.sourceText ?? '',
         callPlanner: deps.planNewspicOutline ?? body.callPlanner,
         freezeChoices: work => freezeGenerationChoices(newspicStore.root, work.input),
+        hydrateInput: (work, sourceText) => hydrateNewspicInput({ store, work, sourceText }),
       }))
 
     case 'newspic/outline/revise': {
