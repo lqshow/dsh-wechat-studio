@@ -1789,7 +1789,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     }
     setRepair({ page: pages })
     try {
-      const res = await renderNewspicWorkAction({ workId: article.workId || article.id, runId: activeRunId, targetPageIds: ids, cardPrompt })
+      const res = await renderNewspicWorkAction({ workId: article.workId || article.id, runId: activeRunId, targetPageIds: ids, cardPrompt, wait: true })
       if (res?.collab) return
       if (res?.status === 'completed') toast(`已重绘第 ${pages} 页（其余页面保持不变）`)
       else toast(`重绘未全部完成（${res?.status || '未知状态'}），可稍后再试`, true)
@@ -5963,7 +5963,7 @@ export function WorkCanvasView({ work, runs = [], brand, pending = null, onGener
     if (!work?.id) return
     try {
       const res = await renderNewspicWorkAction({ workId: work.id })
-      if (!res?.collab) toast('已重新生成贴图卡片')
+      if (!res?.collab) toast('已开始重新生成贴图卡片')
     } catch (err) {
       toast(err?.message || '重新生成失败', true)
     }

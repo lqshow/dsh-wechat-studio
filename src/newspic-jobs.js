@@ -70,6 +70,7 @@ async function executeRenderPages({
   concurrency = 2,
   host = 'dsh',
   ownerId = null,
+  background = false,
   now = () => new Date().toISOString(),
 }) {
   if (typeof renderPage !== 'function') throw bad('缺少页面渲染执行器', 503)
@@ -80,6 +81,7 @@ async function executeRenderPages({
     kind: NEWSPIC_JOB_SCOPE,
   })
   const jobId = lease.lease.jobId
+  let handedOff = false
 
   try {
     const initialWork = await newspicStore.get(workId)
@@ -124,6 +126,8 @@ async function executeRenderPages({
       id: jobId,
       workId,
       runId: resolvedRunId,
+      // 按页重绘/补绘的任务：画布照常停留在该版本上，不切进度页
+      targetPageIds: targetPageIds ? [...targetPageIds] : null,
       status: 'running',
       cancelled: false,
       pages: pageMeta,
@@ -136,127 +140,148 @@ async function executeRenderPages({
       { id: jobId, hash },
     )
 
-    const pagesToRender = outline.pages
-      .map((page, index) => ({ page, index, hash: pageHashes[page.id] }))
-      .filter(item => targetSet.has(item.page.id))
+    const renderAll = async () => {
+      const pagesToRender = outline.pages
+        .map((page, index) => ({ page, index, hash: pageHashes[page.id] }))
+        .filter(item => targetSet.has(item.page.id))
 
-    const failedPageIds = []
-    let writeChain = Promise.resolve()
+      const failedPageIds = []
+      let writeChain = Promise.resolve()
 
-    const serializeWrite = fn => {
-      const next = writeChain.then(fn, fn)
-      writeChain = next.catch(() => {})
-      return next
-    }
-
-    await runWithConcurrency(pagesToRender, concurrency, async ({ page, index, hash }) => {
-      // 渲染前先检查是否已取消或被新任务取代
-      const preJob = await newspicStore.readJob(workId)
-      if (preJob?.id !== jobId || preJob?.cancelled) return
-      const pre = await newspicStore.get(workId)
-
-      let renderedCard = null
-      let pageError = null
-      try {
-        renderedCard = await renderPage({ work: pre, outline, page, index, total, runId: resolvedRunId, cardPrompt })
-      } catch (err) {
-        pageError = err?.message || '单页生成失败'
+      const serializeWrite = fn => {
+        const next = writeChain.then(fn, fn)
+        writeChain = next.catch(() => {})
+        return next
       }
 
-      // 逐页原子合并写回，严格校验 jobId、cancelled 与 pageInputHash（单次锁内同时更新 run 与 work）
-      await serializeWrite(async () => {
-        if (pageError) {
-          failedPageIds.push(page.id)
-          await newspicStore.updateJob(workId, job => {
-            if (!isCurrentJob(job, page.id, hash)) return null
-            job.pages[page.id] = { state: 'failed', hash, error: pageError }
-            job.completedPages = countReady(job.pages)
-            return job
-          })
-          return
+      await runWithConcurrency(pagesToRender, concurrency, async ({ page, index, hash }) => {
+        // 渲染前先检查是否已取消或被新任务取代
+        const preJob = await newspicStore.readJob(workId)
+        if (preJob?.id !== jobId || preJob?.cancelled) return
+        const pre = await newspicStore.get(workId)
+
+        let renderedCard = null
+        let pageError = null
+        try {
+          renderedCard = await renderPage({ work: pre, outline, page, index, total, runId: resolvedRunId, cardPrompt })
+        } catch (err) {
+          pageError = err?.message || '单页生成失败'
         }
 
-        const mergeIntoRun = existingRunNow => {
-          const baseRun = existingRunNow ?? {
-            id: resolvedRunId,
-            workId,
-            styleId: initialWork.input?.style || 'auto',
-            createdAt: now(),
-            outlineSnapshot: structuredClone(outline),
-            templateSnapshot: outline.templateSnapshot ? structuredClone(outline.templateSnapshot) : null,
-            brandSnapshot: outline.brandSnapshot ? structuredClone(outline.brandSnapshot) : null,
-            payload: {
-              title: outline.title,
-              body: outline.publishCopy || '',
-              tags: outline.tags ?? [],
-              cards: [],
-              // 画布与导出按 payload 的模式、风格提示词与模板快照还原整套视觉
-              ...structuredClone(newspicDeckStyle(outline)),
-            },
+        // 逐页原子合并写回，严格校验 jobId、cancelled 与 pageInputHash（单次锁内同时更新 run 与 work）
+        await serializeWrite(async () => {
+          if (pageError) {
+            failedPageIds.push(page.id)
+            await newspicStore.updateJob(workId, job => {
+              if (!isCurrentJob(job, page.id, hash)) return null
+              job.pages[page.id] = { state: 'failed', hash, error: pageError }
+              job.completedPages = countReady(job.pages)
+              return job
+            })
+            return
           }
-          baseRun.payload ||= { cards: [] }
-          const cardsById = new Map((baseRun.payload.cards ?? []).map(c => [c.id, c]))
-          cardsById.set(page.id, { ...renderedCard, id: page.id })
-          baseRun.payload.cards = outline.pages
-            .map(p => cardsById.get(p.id))
-            .filter(Boolean)
-          baseRun.outlineSnapshot = structuredClone(outline)
-          baseRun.pageFingerprints = { ...(baseRun.pageFingerprints ?? {}), [page.id]: hash }
-          baseRun.editedAt = now()
-          return baseRun
-        }
 
-        let outlineChanged = false
-        await newspicStore.saveRunAndMutateWork(workId, {
-          allowUnchecked: true,
-          runId: resolvedRunId,
-          run: mergeIntoRun,
-          setActive: true,
-          mutateJob(job, _run, currentWork) {
-            if (!isCurrentJob(job, page.id, hash)) return false
-            if (outlineFromWork && computePageFingerprints(currentWork?.outline)[page.id] !== hash) {
-              outlineChanged = true
-              return false
+          const mergeIntoRun = existingRunNow => {
+            const baseRun = existingRunNow ?? {
+              id: resolvedRunId,
+              workId,
+              styleId: initialWork.input?.style || 'auto',
+              createdAt: now(),
+              outlineSnapshot: structuredClone(outline),
+              templateSnapshot: outline.templateSnapshot ? structuredClone(outline.templateSnapshot) : null,
+              brandSnapshot: outline.brandSnapshot ? structuredClone(outline.brandSnapshot) : null,
+              payload: {
+                title: outline.title,
+                body: outline.publishCopy || '',
+                tags: outline.tags ?? [],
+                cards: [],
+                // 画布与导出按 payload 的模式、风格提示词与模板快照还原整套视觉
+                ...structuredClone(newspicDeckStyle(outline)),
+              },
             }
-            job.pages[page.id] = { state: 'ready', hash, error: null }
-            job.completedPages = countReady(job.pages)
-            return true
-          },
-          now: now(),
-        })
-        if (outlineChanged) {
-          failedPageIds.push(page.id)
-          await newspicStore.updateJob(workId, job => {
-            if (!isCurrentJob(job, page.id, hash)) return null
-            job.pages[page.id] = { state: 'failed', hash, error: '生成期间这一页的大纲已改动，旧结果未写回，请补绘' }
-            job.completedPages = countReady(job.pages)
-            return job
-          })
-        }
-      })
-    })
+            baseRun.payload ||= { cards: [] }
+            const cardsById = new Map((baseRun.payload.cards ?? []).map(c => [c.id, c]))
+            cardsById.set(page.id, { ...renderedCard, id: page.id })
+            baseRun.payload.cards = outline.pages
+              .map(p => cardsById.get(p.id))
+              .filter(Boolean)
+            baseRun.outlineSnapshot = structuredClone(outline)
+            baseRun.pageFingerprints = { ...(baseRun.pageFingerprints ?? {}), [page.id]: hash }
+            baseRun.editedAt = now()
+            return baseRun
+          }
 
-    // 锁内收尾任务状态，再把结果落成 work.json 上的作品状态（error 随同步传播，其他设备据此拦截交付）
-    let finalOutcome = { jobId, runId: resolvedRunId, status: 'superseded', failedPageIds }
-    await newspicStore.updateJob(workId, job => {
-      if (!job || job.id !== jobId) return null
-      if (job.cancelled) {
-        finalOutcome = { jobId, runId: resolvedRunId, status: 'cancelled', failedPageIds }
-        return { ...job, status: 'cancelled', finishedAt: now() }
+          let outlineChanged = false
+          await newspicStore.saveRunAndMutateWork(workId, {
+            allowUnchecked: true,
+            runId: resolvedRunId,
+            run: mergeIntoRun,
+            setActive: true,
+            mutateJob(job, _run, currentWork) {
+              if (!isCurrentJob(job, page.id, hash)) return false
+              if (outlineFromWork && computePageFingerprints(currentWork?.outline)[page.id] !== hash) {
+                outlineChanged = true
+                return false
+              }
+              job.pages[page.id] = { state: 'ready', hash, error: null }
+              job.completedPages = countReady(job.pages)
+              return true
+            },
+            now: now(),
+          })
+          if (outlineChanged) {
+            failedPageIds.push(page.id)
+            await newspicStore.updateJob(workId, job => {
+              if (!isCurrentJob(job, page.id, hash)) return null
+              job.pages[page.id] = { state: 'failed', hash, error: '生成期间这一页的大纲已改动，旧结果未写回，请补绘' }
+              job.completedPages = countReady(job.pages)
+              return job
+            })
+          }
+        })
+      })
+
+      // 锁内收尾任务状态，再把结果落成 work.json 上的作品状态（error 随同步传播，其他设备据此拦截交付）
+      let finalOutcome = { jobId, runId: resolvedRunId, status: 'superseded', failedPageIds }
+      await newspicStore.updateJob(workId, job => {
+        if (!job || job.id !== jobId) return null
+        if (job.cancelled) {
+          finalOutcome = { jobId, runId: resolvedRunId, status: 'cancelled', failedPageIds }
+          return { ...job, status: 'cancelled', finishedAt: now() }
+        }
+        const remainingFailed = Object.entries(job.pages ?? {}).filter(([, s]) => s.state !== 'ready').map(([id]) => id)
+        const finalStatus = remainingFailed.length === 0 ? 'completed' : 'partial'
+        finalOutcome = { jobId, runId: resolvedRunId, status: finalStatus, failedPageIds: remainingFailed }
+        return { ...job, status: finalStatus, completedPages: countReady(job.pages ?? {}), finishedAt: now() }
+      })
+      if (finalOutcome.status !== 'superseded') {
+        await settleWorkStatus(newspicStore, workId, finalOutcome.status, now())
       }
-      const remainingFailed = Object.entries(job.pages ?? {}).filter(([, s]) => s.state !== 'ready').map(([id]) => id)
-      const finalStatus = remainingFailed.length === 0 ? 'completed' : 'partial'
-      finalOutcome = { jobId, runId: resolvedRunId, status: finalStatus, failedPageIds: remainingFailed }
-      return { ...job, status: finalStatus, completedPages: countReady(job.pages ?? {}), finishedAt: now() }
-    })
-    if (finalOutcome.status !== 'superseded') {
-      await settleWorkStatus(newspicStore, workId, finalOutcome.status, now())
+
+      return finalOutcome
     }
 
-    return finalOutcome
+    if (!background) return await renderAll()
+    // 后台跑：请求只等到任务建好就返回，页面按任务文件轮询进度；租约随任务结束释放
+    handedOff = true
+    void renderAll()
+      .catch(err => failRenderJob({ newspicStore, workId, jobId, err, now }))
+      .finally(() => lease.release())
+    return { jobId, runId: resolvedRunId, status: 'running', failedPageIds: [] }
   } finally {
-    lease.release()
+    if (!handedOff) lease.release()
   }
+}
+
+// 后台任务意外中断：任务记为 interrupted 并把作品落成 error，补绘入口可接着补
+async function failRenderJob({ newspicStore, workId, jobId, err, now }) {
+  let mine = false
+  await newspicStore.updateJob(workId, job => {
+    if (!job || job.id !== jobId || job.status !== 'running') return null
+    mine = true
+    return { ...job, status: 'interrupted', error: err?.message || '生成任务中断', finishedAt: now() }
+  }).catch(() => {})
+  if (mine) await settleWorkStatus(newspicStore, workId, 'interrupted', now()).catch(() => {})
 }
 
 // 任务结束后作品落盘状态：部分失败/中断为 error，其余回到可编辑或待确认（覆盖策划阶段写下的 generating）
@@ -278,7 +303,7 @@ export async function startRenderJob(params) {
   return executeRenderPages(params)
 }
 
-export async function retryFailedPages({ root, newspicStore, workId, renderPage, concurrency = 2, host = 'dsh', ownerId = null } = {}) {
+export async function retryFailedPages({ root, newspicStore, workId, renderPage, concurrency = 2, host = 'dsh', ownerId = null, background = false } = {}) {
   const work = await newspicStore.get(workId)
   const activeJob = work.jobs?.active
   const runId = activeJob?.runId ?? work.activeRunId
@@ -305,6 +330,7 @@ export async function retryFailedPages({ root, newspicStore, workId, renderPage,
     concurrency,
     host,
     ownerId,
+    background,
   })
 }
 

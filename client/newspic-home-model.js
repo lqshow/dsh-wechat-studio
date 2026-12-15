@@ -88,6 +88,8 @@ export function hasRunningWorkJobs(works = []) {
 
 export function workResumeTarget(work) {
   if (!work) return 'composer'
+  const pageJob = work.jobs?.active?.status === 'running' && Array.isArray(work.jobs.active.targetPageIds)
+  if (pageJob && (work.activeRunId || work.runCount)) return 'canvas'
   if (work.jobStatus === 'running' || work.status === 'generating') return 'progress'
   if (work.status === 'awaiting-review') return 'outline'
   if ((work.runCount ?? 0) > 0 || work.activeRunId) return 'canvas'

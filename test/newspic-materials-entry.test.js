@@ -100,7 +100,7 @@ test('上传图片作原图：带摘要的素材被策划绑定并注入到卡�
   })
   const planned = await call('newspic/plan', { workId: work.id, expectedRev: work.rev, mode: 'direct' })
   assert.deepEqual(planned.body.outline.pages[0].assetIds, ['ref_img'])
-  await call('newspic/render', { workId: work.id })
+  await call('newspic/render', { workId: work.id, wait: true })
   const detail = await newspicStore.get(work.id, { includeRuns: true })
   assert.match(detail.runs[0].payload.cards[0].html, new RegExp(`data-trusted-original="1"[^>]*hash=${up.body.asset.hash}|hash=${up.body.asset.hash}[^>]*data-trusted-original`))
 })

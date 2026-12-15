@@ -263,6 +263,8 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         concurrency: body.concurrency ?? 2,
         host: deps.hostLabel || 'dsh',
         ownerId: deps.ownerId ?? null,
+        // 默认后台跑、立即返回任务 ID；脚本或测试要等结果时传 wait: true
+        background: body.wait !== true,
       }))
 
     case 'newspic/retry':
@@ -274,6 +276,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         concurrency: body.concurrency ?? 2,
         host: deps.hostLabel || 'dsh',
         ownerId: deps.ownerId ?? null,
+        background: body.wait !== true,
       }))
 
     case 'newspic/cancel':

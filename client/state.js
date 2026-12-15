@@ -2945,7 +2945,23 @@ export async function undoNewspicOutlineAction({ workId, expectedRev } = {}) {
   return res
 }
 
-export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '' } = {}) {
+// 后台渲染任务结束前轮询作品详情（画布要等结果给提示时用）；返回该任务的终态
+async function waitNewspicJob(workId, jobId, { intervalMs = 1200, timeoutMs = 30 * 60 * 1000 } = {}) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, intervalMs))
+    const res = await openNewspicWork(workId, { includeRuns: true }).catch(() => null)
+    const job = res?.work?.jobs?.active ?? (snap.activeWorkId === workId ? snap.activeWork?.jobs?.active : null)
+    if (job && job.id !== jobId) return { status: 'superseded', failedPageIds: [] }
+    if (job && job.status !== 'running') {
+      const failedPageIds = Object.entries(job.pages ?? {}).filter(([, p]) => p.state !== 'ready').map(([id]) => id)
+      return { status: job.status, failedPageIds }
+    }
+  }
+  return { status: 'running', failedPageIds: [] }
+}
+
+export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '', wait = false } = {}) {
   if (isZeroKeyAntigravity()) {
     return dispatchNewspicCollab('newspic_card', targetPageIds ? '重画贴图页' : '生成贴图', {
       workId,
@@ -2961,7 +2977,10 @@ export async function renderNewspicWorkAction({ workId, runId = null, targetPage
   })
   await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
   void loadNewspicWorks({ includeArchived: true }).catch(() => {})
-  return res
+  if (!wait || res?.status !== 'running' || !res?.jobId) return res
+  const done = await waitNewspicJob(workId, res.jobId)
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return { ...res, ...done }
 }
 
 export async function retryNewspicWorkAction({ workId } = {}) {

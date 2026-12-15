@@ -74,6 +74,11 @@ test('作品画廊和后台进度：翻页索引边界、按作品去重、筛�
   assert.equal(workResumeTarget(works[0]), 'canvas')
   assert.equal(workResumeTarget({ status: 'awaiting-review' }), 'outline')
   assert.equal(workResumeTarget({ status: 'draft', runCount: 0 }), 'composer')
+  // 按页重绘的任务进行中：已有版本的作品留在画布；整套生成才进进度页
+  const pageJob = { status: 'running', targetPageIds: ['p2'] }
+  assert.equal(workResumeTarget({ status: 'generating', activeRunId: 'r1', jobs: { active: pageJob } }), 'canvas')
+  assert.equal(workResumeTarget({ status: 'generating', activeRunId: null, jobs: { active: pageJob } }), 'progress')
+  assert.equal(workResumeTarget({ status: 'generating', activeRunId: 'r1', jobs: { active: { status: 'running', targetPageIds: null } } }), 'progress')
 })
 
 test('newspic-home-model.js 零 node: / DOM 依赖', () => {

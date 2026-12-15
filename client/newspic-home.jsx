@@ -104,13 +104,16 @@ export function NewspicHomeView({ data }) {
     void loadXhsTemplates().catch(() => {})
   }, [])
 
+  // 渲染在后台跑：列表里有任务时刷新列表；打开中的作品在生成时刷新详情，进度页逐页前进、结束后自动切到画布
+  const watchingActive = Boolean(activeWorkId && activeWork?.status === 'generating')
   React.useEffect(() => {
-    if (!hasRunningWorkJobs(works)) return undefined
+    if (!hasRunningWorkJobs(works) && !watchingActive) return undefined
     const timer = setInterval(() => {
       void loadNewspicWorks({ includeArchived: true }).catch(() => {})
-    }, 3000)
+      if (watchingActive) void openNewspicWork(activeWorkId, { includeRuns: true }).catch(() => {})
+    }, watchingActive ? 1500 : 3000)
     return () => clearInterval(timer)
-  }, [works])
+  }, [works, watchingActive, activeWorkId])
 
   const flushSave = React.useCallback(async (nextPrompt, nextRefs, nextStyle, nextPageCount) => {
     if (!hasInput({ text: nextPrompt, refs: nextRefs })) return true

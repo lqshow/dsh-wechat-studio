@@ -326,7 +326,7 @@ test('Review C2, C6, I10, I11: 默认策划/渲染器、受控原图与品牌标
     outline: outlineWithMedia,
   })
 
-  const rendered = await call(handler, 'POST', 'newspic/render', { workId: w.id })
+  const rendered = await call(handler, 'POST', 'newspic/render', { workId: w.id, wait: true })
   assert.equal(rendered.status, 200)
   assert.equal(rendered.body.status, 'completed')
   const detail = await newspicStore.get(w.id, { includeRuns: true })

@@ -98,7 +98,7 @@ test('个人模板与品牌：策划冻结快照，逐页设计带上模板与�
 
   // 冻结后删除模板不影响生成
   await deletePersonalTemplate(root, { id: tpl.id })
-  const rendered = await call('newspic/render', { workId: work.id })
+  const rendered = await call('newspic/render', { workId: work.id, wait: true })
   assert.equal(rendered.status, 200)
   assert.equal(rendered.body.status, 'completed')
 
@@ -123,7 +123,7 @@ test('内置风格：按风格 ID 取完整设计提示词，版本记录风格�
   assert.equal(planned.status, 200)
   assert.equal(planned.body.outline.kit, 'monocle')
   assert.equal(planned.body.outline.brandSnapshot, null)
-  await call('newspic/render', { workId: work.id })
+  await call('newspic/render', { workId: work.id, wait: true })
 
   const cardPrompt = calls.find(c => c.task !== 'newspic-plan')
   assert.match(cardPrompt.system + cardPrompt.user, /Monocle/)
