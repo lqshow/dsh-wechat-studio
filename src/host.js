@@ -65,6 +65,8 @@ import {
 } from './custom-cover-styles.js'
 import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeImageFrame, STYLES, THEMES, detectionText, renderLayout, resolveLayoutPreferences, themeColors } from './layout.js'
 import { isLibraryPath, routeLibrary } from './library-routes.js'
+import { NewspicStore } from './newspic-store.js'
+import { ensureArticleNewspicDetached } from './newspic-migrate.js'
 import { normalizeHex } from './custom-theme.js'
 import { ensureMigratedLessons, listGrowthCandidates, proposeEvidenceGroups, reviewArticle, reviewLessons, readPublicArticle, resetReviewCache, resolveReviewNoteExcerpt } from './article-review.js'
 import { newAttemptFields, normalizePrimaryMetric, recordUse, REVIEW_PARTS } from './review-growth/attempts.js'
@@ -3948,6 +3950,10 @@ export async function route(deps, req, res) {
       }
       return ok()
     case 'articles/delete': {
+      const preState = await store.read()
+      const preArticle = mustFind(preState, body.id, selection)
+      mustArchived(preArticle, '未归档稿件不能直接删除，请先归档后再删除。')
+      await ensureArticleNewspicDetached({ root: store.root, newspicStore: deps.newspicStore, article: preArticle })
       const queued = await store.update(state => {
         const article = mustFind(state, body.id, selection)
         mustArchived(article, '未归档稿件不能直接删除，请先归档后再删除。')
@@ -5224,6 +5230,7 @@ export function requestRejection(ctx, req) {
 export function createHandler(ctx, {
   store = new Store(),
   prepStore = new JsonStore(store.root, { file: 'prep.json', empty: PREP_EMPTY }),
+  newspicStore = new NewspicStore(store.root),
   fetchImpl = fetch,
   getAuthCtx,
   isolateSelection = false,
@@ -5238,7 +5245,7 @@ export function createHandler(ctx, {
   const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl, hostLabel, ownerId })
   const insightsStore = new JsonStore(store.root, { file: 'insights.json', empty: INSIGHTS_EMPTY })
   const versionChecker = createVersionChecker({ currentVersion: VERSION, fetchImpl })
-  const deps = { ctx, store, prepStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload, createCloudBackend }
+  const deps = { ctx, store, prepStore, newspicStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload, createCloudBackend }
   const startupReady = (async () => {
     const [state] = await Promise.all([store.read(), prepStore.read()])
     for (const problem of [...store.problems, ...prepStore.problems]) {
