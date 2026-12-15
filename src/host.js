@@ -69,6 +69,7 @@ import { NewspicStore } from './newspic-store.js'
 import { ensureArticleNewspicDetached } from './newspic-migrate.js'
 import { isNewspicPath, routeNewspic } from './newspic-routes.js'
 import { deleteNewspicRun, resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
+import { listAllWorkPublications } from './newspic-delivery.js'
 import { normalizeHex } from './custom-theme.js'
 import { ensureMigratedLessons, listGrowthCandidates, proposeEvidenceGroups, reviewArticle, reviewLessons, readPublicArticle, resetReviewCache, resolveReviewNoteExcerpt } from './article-review.js'
 import { newAttemptFields, normalizePrimaryMetric, recordUse, REVIEW_PARTS } from './review-growth/attempts.js'
@@ -238,13 +239,14 @@ async function applyDraftTopicBackfills(store, backfills) {
 
 async function insightsView(deps, range = 'all') {
   await ensureMigratedLessons(deps)
-  const [insights, state, appliedPrincipleSkills] = await Promise.all([
+  const [insights, state, appliedPrincipleSkills, workPublications] = await Promise.all([
     deps.insightsStore.read(),
     deps.store.read(),
     readAppliedPrinciplesMap(join(deps.store.root, 'skills')),
+    deps.newspicStore ? listAllWorkPublications(deps.newspicStore).catch(() => []) : Promise.resolve([]),
   ])
   return {
-    ...buildInsights(insights, state.articles, ['7', '30', 'all'].includes(range) ? range : 'all'),
+    ...buildInsights(insights, state.articles, ['7', '30', 'all'].includes(range) ? range : 'all', { workPublications }),
     appliedPrincipleSkills,
     supportsManagedSkills: deps.supportsManagedSkills !== false,
   }

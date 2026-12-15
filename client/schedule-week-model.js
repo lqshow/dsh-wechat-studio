@@ -16,7 +16,10 @@ export function countdown(at, now) {
   return `还有 ${Math.floor(diff / 86400000)} 天 ${Math.floor(diff % 86400000 / 3600000)} 小时`
 }
 
-const byTimeThenId = (a, b) => new Date(pubSlot(a)) - new Date(pubSlot(b)) || a.id.localeCompare(b.id)
+const byTimeThenId = (a, b) => (
+  new Date(pubSlot(a)) - new Date(pubSlot(b))
+  || String(a.entryKey ?? a.id ?? '').localeCompare(String(b.entryKey ?? b.id ?? ''))
+)
 const weekKeyOf = key => dayKey(mondayOf(parseDay(key)))
 
 export function buildWeek({ articles, placeholders, weekKey, now }) {

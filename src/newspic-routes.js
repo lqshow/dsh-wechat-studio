@@ -2,6 +2,12 @@
 // /wechat-studio/newspic/* 独立贴图路由模块，从 host.js 分流挂载，避免继续膨胀 host.js。
 import { NEWSPIC_ASSET_LIMITS } from './newspic-assets.js'
 import { BrandStore } from './newspic-brand.js'
+import {
+  clearWorkSchedule,
+  listAllWorkSchedules,
+  markWorkPublished,
+  setWorkSchedule,
+} from './newspic-delivery.js'
 import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
@@ -71,6 +77,10 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
     if (path === 'newspic/brands') {
       const brandStore = new BrandStore(store.root)
       return helpers.json(res, 200, await brandStore.list())
+    }
+
+    if (path === 'newspic/schedules') {
+      return helpers.json(res, 200, { items: await listAllWorkSchedules(newspicStore) })
     }
 
     return helpers.json(res, 404, { error: '未知的贴图接口' })
@@ -258,10 +268,49 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       return helpers.json(res, 200, { ok: true, ...(await brandStore.list()) })
     }
 
+    case 'newspic/schedule/set':
+      return helpers.json(res, 200, {
+        work: await setWorkSchedule({
+          newspicStore,
+          workId: body.workId || body.id,
+          expectedRev: body.expectedRev,
+          runId: body.runId,
+          appId: body.appId,
+          at: body.at,
+        }),
+      })
+
+    case 'newspic/schedule/clear':
+      return helpers.json(res, 200, {
+        work: await clearWorkSchedule({
+          newspicStore,
+          workId: body.workId || body.id,
+          expectedRev: body.expectedRev,
+          runId: body.runId,
+          appId: body.appId,
+        }),
+      })
+
+    case 'newspic/publish':
+      return helpers.json(res, 200, {
+        work: await markWorkPublished({
+          newspicStore,
+          workId: body.workId || body.id,
+          expectedRev: body.expectedRev,
+          runId: body.runId,
+          appId: body.appId,
+          at: body.at,
+        }),
+      })
+
     default:
       if (path === 'newspic/brands') {
       const brandStore = new BrandStore(store.root)
       return helpers.json(res, 200, await brandStore.list())
+    }
+
+    if (path === 'newspic/schedules') {
+      return helpers.json(res, 200, { items: await listAllWorkSchedules(newspicStore) })
     }
 
     return helpers.json(res, 404, { error: '未知的贴图接口' })
