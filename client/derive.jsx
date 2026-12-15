@@ -6070,3 +6070,52 @@ export function DeriveView({ article, brand, newspic }) {
     </div>
   )
 }
+
+/** 将独立作品及其版本投影为共享画布（XhsPanel）可直接消费的上下文，避免复制编辑器。 */
+export function workToCanvasArticle(work, runs = []) {
+  const list = Array.isArray(runs) ? runs : []
+  const activeRun = list.find(r => r.id === work?.activeRunId) ?? list.at(-1) ?? null
+  const normalizedRuns = list.map(run => ({
+    ...run,
+    platform: 'xhs',
+    active: run.id === activeRun?.id,
+    cardCount: run.payload?.cards?.length ?? 0,
+  }))
+  return {
+    id: work?.id ?? '',
+    workId: work?.id ?? '',
+    rev: work?.rev ?? 1,
+    isStandaloneWork: true,
+    title: work?.title || activeRun?.payload?.title || '未命名贴图',
+    archivedAt: work?.archivedAt ?? null,
+    source: work?.source ?? null,
+    derivatives: activeRun ? [{ ...activeRun, platform: 'xhs', active: true }] : [],
+    xhsRuns: normalizedRuns,
+    blocks: [],
+    images: [],
+  }
+}
+
+export function WorkCanvasView({ work, runs = [], brand, pending = null, onGenerate, onDelete, onBack }) {
+  const canvasArticle = React.useMemo(() => workToCanvasArticle(work, runs), [work, runs])
+  return (
+    <div className="ws-derive is-newspic is-standalone-work">
+      {onBack ? (
+        <div className="ws-newspic-canvas-bar">
+          <button type="button" className="ws-btn is-ghost" onClick={onBack}>← 返回贴图作品库</button>
+          <span className="ws-newspic-canvas-title">{canvasArticle.title}</span>
+        </div>
+      ) : null}
+      <div className="ws-derive-body ws-view-enter is-xhs-studio">
+        <XhsPanel
+          newspic
+          article={canvasArticle}
+          brand={brand}
+          pending={pending}
+          onGenerate={onGenerate ?? (() => {})}
+          onDelete={onDelete ?? (() => {})}
+        />
+      </div>
+    </div>
+  )
+}

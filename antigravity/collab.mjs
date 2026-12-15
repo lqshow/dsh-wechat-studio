@@ -61,6 +61,7 @@ import { coverRuns } from '../src/duplicate-article.js'
 import { captureDiagramAnalysis, MAX_DIAGRAM_SUGGESTIONS, mergeDiagramSuggestions, parseDiagramSuggestions } from '../src/inline-diagrams.js'
 import { inlineAnalysisSkill } from '../src/inline-skill.js'
 import { busyLeaseMessage, readActiveJobLeaseSync } from '../src/job-lease.js'
+import { resolveMigratedWorkForArticle, saveNewspicRun } from '../src/newspic-service.js'
 import { checkBanner } from '../src/layout.js'
 import { buildSvgCardPrompt, normalizeSvgCard, serializeSvgCard, SVG_CARD_KINDS, resolveSvgSource } from '../src/svg-cards.js'
 import {
@@ -2483,6 +2484,10 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       },
     })
     clearPromptSnapshot(store, key)
+    const migrated = await resolveMigratedWorkForArticle({ store, articleId: resolvedTarget.id, workId: params.workId || null })
+    if (migrated && record) {
+      await saveNewspicRun({ store, workId: migrated.id, expectedRev: migrated.rev, run: record, setActive: true }).catch(() => {})
+    }
     const cardCount = record?.payload?.cards?.length || 0
     return {
       ok: true,
@@ -2559,13 +2564,18 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       touch(target)
       clearPromptSnapshot(store, key)
       recordCollabCompletion(state, { task, articleId: target.id })
-      return { articleId: target.id, title: target.title || '未命名', runId: targetRun.id, cardIndex, warnings }
+      return { articleId: target.id, title: target.title || '未命名', runId: targetRun.id, updatedRun: structuredClone(targetRun), cardIndex, warnings }
     })
+    const migrated = await resolveMigratedWorkForArticle({ store, articleId: out.articleId, workId: params.workId || null })
+    if (migrated && out.updatedRun) {
+      await saveNewspicRun({ store, workId: migrated.id, expectedRev: migrated.rev, run: out.updatedRun, setActive: false }).catch(() => {})
+    }
+    const { updatedRun: _omitUpdatedRun, ...publicOut } = out
     return {
       ok: true,
       task,
-      ...out,
-      summary: `已更新稿件《${out.title}》小红书第 ${cardIndex + 1} 页卡片设计，画布会自动刷新。`,
+      ...publicOut,
+      summary: `已更新稿件《${publicOut.title}》小红书第 ${cardIndex + 1} 页卡片设计，画布会自动刷新。`,
     }
   }
 

@@ -67,6 +67,8 @@ import { END_MARK_STYLE_IDS, IMAGE_FRAME_STYLE_IDS, normalizeEndMark, normalizeI
 import { isLibraryPath, routeLibrary } from './library-routes.js'
 import { NewspicStore } from './newspic-store.js'
 import { ensureArticleNewspicDetached } from './newspic-migrate.js'
+import { isNewspicPath, routeNewspic } from './newspic-routes.js'
+import { deleteNewspicRun, resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
 import { normalizeHex } from './custom-theme.js'
 import { ensureMigratedLessons, listGrowthCandidates, proposeEvidenceGroups, reviewArticle, reviewLessons, readPublicArticle, resetReviewCache, resolveReviewNoteExcerpt } from './article-review.js'
 import { newAttemptFields, normalizePrimaryMetric, recordUse, REVIEW_PARTS } from './review-growth/attempts.js'
@@ -1926,6 +1928,12 @@ export async function route(deps, req, res) {
         isCoverBusy: articleId => Boolean(activeCoverJob(store, articleId, ownerId)),
         isDiagramBusy: articleId => Boolean(activeDiagramJob(store, articleId, ownerId)),
       },
+    })
+  }
+
+  if (isNewspicPath(path)) {
+    return routeNewspic({ ...deps, prepStore }, req, res, path, url, {
+      json, readBuffer, readJson,
     })
   }
 
@@ -4857,6 +4865,17 @@ export async function route(deps, req, res) {
       const state = await store.read()
       const article = mustFind(state, body.id, selection)
       await updateDerivative(store, { id: article.id, platform: body.platform, payload: body.payload, runId: body.runId })
+      if (body.platform === 'xhs') {
+        const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
+        if (migrated) {
+          const latestState = await store.read()
+          const latestArticle = latestState.articles.find(a => a.id === article.id)
+          const updatedRun = (latestArticle?.xhsRuns ?? []).find(r => r.id === (body.runId || migrated.activeRunId)) || latestArticle?.derivatives?.xhs
+          if (updatedRun) {
+            await saveNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, expectedRev: migrated.rev, run: updatedRun, setActive: false }).catch(() => {})
+          }
+        }
+      }
       return ok()
     }
     case 'derive/delete': {
@@ -4875,6 +4894,10 @@ export async function route(deps, req, res) {
         return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
       }
       await selectXhsRun(store, { id: article.id, runId: body.runId })
+      const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
+      if (migrated && body.runId) {
+        await selectNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, expectedRev: migrated.rev, runId: body.runId }).catch(() => {})
+      }
       return ok()
     }
     case 'derive/xhs/delete-run': {
@@ -4884,6 +4907,10 @@ export async function route(deps, req, res) {
         return json(res, 409, { error: '图卡正在生成、重设计或推送贴图，请稍候。' })
       }
       await deleteXhsRun(store, { id: article.id, runId: body.runId })
+      const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
+      if (migrated && body.runId) {
+        await deleteNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, expectedRev: migrated.rev, runId: body.runId }).catch(() => {})
+      }
       return ok()
     }
     case 'prep/notes': {

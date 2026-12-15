@@ -15,7 +15,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, xhsTemplates: null, xhsTemplateCaptures: {}, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, xhsTemplates: null, xhsTemplateCaptures: {}, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null, newspicWorks: [], newspicTotal: 0, newspicLoading: false, activeWorkId: null, activeWork: null, activeWorkRuns: [], newspicReturnFilter: null }
 const listeners = new Set()
 snap.uiSkin = readCachedUiSkin()
 snap.uiPalette = readCachedUiPalette()
@@ -2688,4 +2688,141 @@ export function openColophonSlip(payload) {
 
 export function closeColophonSlip() {
   setState({ colophonModal: null })
+}
+
+export async function loadNewspicWorks(params = {}) {
+  const q = new URLSearchParams()
+  if (params.includeArchived) q.set('includeArchived', '1')
+  if (params.onlyArchived) q.set('onlyArchived', '1')
+  if (params.sourceKind) q.set('sourceKind', params.sourceKind)
+  if (params.sourceId) q.set('sourceId', params.sourceId)
+  if (params.status) q.set('status', params.status)
+  if (params.query) q.set('q', params.query)
+  if (params.sortBy) q.set('sortBy', params.sortBy)
+  const qs = q.toString() ? `?${q.toString()}` : ''
+  setState({ newspicLoading: true })
+  try {
+    const res = await request(`newspic/list${qs}`)
+    setState({ newspicWorks: res.items ?? [], newspicTotal: res.total ?? 0, newspicLoading: false })
+    return res
+  } catch (err) {
+    setState({ newspicLoading: false, error: err.message })
+    throw err
+  }
+}
+
+export async function openNewspicWork(workId, { includeRuns = true } = {}) {
+  if (!workId) {
+    setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+    return null
+  }
+  const q = new URLSearchParams({ id: workId, ...(includeRuns ? { includeRuns: '1' } : {}) })
+  const res = await request(`newspic/get?${q.toString()}`)
+  setState({
+    activeWorkId: res.work?.id ?? workId,
+    activeWork: res.work ?? null,
+    activeWorkRuns: res.runs ?? [],
+  })
+  return res
+}
+
+export async function createNewspicWorkAction(payload = {}) {
+  const res = await request('newspic/create', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  setState({ activeWorkId: res.work.id, activeWork: res.work, activeWorkRuns: [] })
+  void loadNewspicWorks().catch(() => {})
+  return res
+}
+
+export async function saveNewspicWorkAction({ workId, expectedRev, patch }) {
+  const res = await request('newspic/save', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, patch }),
+  })
+  if (snap.activeWorkId === workId) setState({ activeWork: res.work })
+  return res
+}
+
+export async function saveNewspicRunAction({ workId, expectedRev, run, setActive = true }) {
+  const res = await request('newspic/run/save', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, run, setActive }),
+  })
+  if (snap.activeWorkId === workId) {
+    const runs = [...(snap.activeWorkRuns ?? [])]
+    const idx = runs.findIndex(r => r.id === res.run.id)
+    if (idx >= 0) runs[idx] = res.run
+    else runs.push(res.run)
+    setState({ activeWork: res.work, activeWorkRuns: runs })
+  }
+  return res
+}
+
+export async function selectNewspicRunAction({ workId, expectedRev, runId }) {
+  const res = await request('newspic/run/select', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, runId }),
+  })
+  if (snap.activeWorkId === workId) setState({ activeWork: res.work })
+  return res
+}
+
+export async function deleteNewspicRunAction({ workId, expectedRev, runId }) {
+  const res = await request('newspic/run/delete', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, runId }),
+  })
+  if (snap.activeWorkId === workId) {
+    setState({
+      activeWork: res.work,
+      activeWorkRuns: (snap.activeWorkRuns ?? []).filter(r => r.id !== runId),
+    })
+  }
+  return res
+}
+
+export async function archiveNewspicWorkAction({ workId, expectedRev }) {
+  const res = await request('newspic/archive', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev }),
+  })
+  void loadNewspicWorks().catch(() => {})
+  return res
+}
+
+export async function restoreNewspicWorkAction({ workId, expectedRev }) {
+  const res = await request('newspic/restore', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev }),
+  })
+  void loadNewspicWorks().catch(() => {})
+  return res
+}
+
+export async function copyNewspicWorkAction({ workId, title }) {
+  const res = await request('newspic/copy', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, title }),
+  })
+  void loadNewspicWorks().catch(() => {})
+  return res
+}
+
+export async function uploadNewspicAssetAction(file) {
+  const query = file?.name ? `?name=${encodeURIComponent(file.name)}` : ''
+  return request(`newspic/assets${query}`, {
+    method: 'POST',
+    headers: { 'content-type': file.type || 'application/octet-stream' },
+    body: file,
+  })
 }

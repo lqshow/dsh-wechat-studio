@@ -14,6 +14,7 @@ import { COVER_STYLES } from './cover-styles.js'
 import { listCoverStyles, resolveCoverReferenceImage, resolveCoverStyle } from './custom-cover-styles.js'
 import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
 import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, recordXhsNewspicPush, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
+import { resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, computeNewspicCardKey, normalizeXhsTweaks, threadClipboardText, xhsClipboardText, xhsNewspicContent } from './derive-shared.js'
 import { XHS_DESIGN_STYLE_OPTIONS, isStandardShanshui, resolveXhsDesignPromptOption, resolveXhsStyleKit } from './xhs-style-kits.js'
@@ -1714,7 +1715,10 @@ async function handleDeriveXhs(rest, io, secrets) {
     const state = await store.read()
     const article = state.articles.find(a => a.id === id)
     if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
-    const runs = xhsRunsView(article)
+    const migrated = await resolveMigratedWorkForArticle({ store, articleId: id })
+    const runs = migrated?.runs?.length
+      ? migrated.runs.map(run => ({ ...run, active: run.id === migrated.activeRunId, cardCount: run.payload?.cards?.length ?? 0 }))
+      : xhsRunsView(article)
     const summaryRuns = runs.map((run, idx) => ({
       index: idx + 1,
       id: run.id,
@@ -1745,6 +1749,10 @@ async function handleDeriveXhs(rest, io, secrets) {
     const runId = positionals[2]
     if (!id || !runId) throw new UsageError(usage)
     const selected = await selectXhsRun(store, { id, runId })
+    const migrated = await resolveMigratedWorkForArticle({ store, articleId: id })
+    if (migrated) {
+      await selectNewspicRun({ store, workId: migrated.id, expectedRev: migrated.rev, runId }).catch(() => {})
+    }
     const human = `已将稿件 ${id} 的当前小红书版本切换为 ${selected.id}（${selected.styleLabel} · 《${selected.payload?.title || '未命名'}》）。`
     return emitSuccess(io, values.json, {
       id,
@@ -1764,10 +1772,13 @@ async function handleDeriveXhs(rest, io, secrets) {
     const article = state.articles.find(a => a.id === id)
     if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
     const requestedRunId = typeof values.run === 'string' ? values.run.trim() : ''
-    const runs = xhsRunsView(article)
+    const migrated = await resolveMigratedWorkForArticle({ store, articleId: id })
+    const runs = migrated?.runs?.length
+      ? migrated.runs.map(run => ({ ...run, active: run.id === migrated.activeRunId, cardCount: run.payload?.cards?.length ?? 0 }))
+      : xhsRunsView(article)
     const existing = requestedRunId
       ? runs.find(run => run.id === requestedRunId)
-      : article.derivatives?.xhs
+      : (migrated ? (runs.find(r => r.active) ?? runs.at(-1)) : article.derivatives?.xhs)
     if (!existing?.payload?.cards?.length) {
       throw Object.assign(
         new Error(requestedRunId
@@ -1794,6 +1805,15 @@ async function handleDeriveXhs(rest, io, secrets) {
           syncActiveXhsRun(target)
         }
       })
+      if (migrated && existing?.id) {
+        await saveNewspicRun({
+          store,
+          workId: migrated.id,
+          expectedRev: migrated.rev,
+          run: { ...existing, payload: nextPayload },
+          setActive: false,
+        }).catch(() => {})
+      }
     }
     const settings = await readSettings(dataDir)
     const exported = await exportXhsDeckToDir({
