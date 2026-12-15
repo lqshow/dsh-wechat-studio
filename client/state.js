@@ -2316,6 +2316,16 @@ export async function renameXhsPersonalTemplate({ id, name, expectedRevision }) 
   }
 }
 
+export function setXhsTemplateCaptureState(slotKey, value) {
+  if (!slotKey) return
+  setState(s => ({
+    xhsTemplateCaptures: {
+      ...(s.xhsTemplateCaptures || {}),
+      [slotKey]: value,
+    },
+  }))
+}
+
 export async function deleteXhsPersonalTemplate({ id, expectedRevision = null }) {
   try {
     const res = await postJson('xhs-templates/delete', { id, expectedRevision })

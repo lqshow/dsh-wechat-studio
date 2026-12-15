@@ -36,8 +36,10 @@ import {
 } from './derive-draft-model.js'
 import {
   clearDeriveDraft,
+  collectXhsPersonalTemplate,
   copyText,
   deleteDerivative,
+  deleteXhsPersonalTemplate,
   deleteXhsRun,
   dismissXhsError,
   downloadBlob,
@@ -48,6 +50,7 @@ import {
   saveDerivative,
   selectXhsRun,
   setDeriveDraft,
+  setXhsTemplateCaptureState,
   toast,
   useStudio,
   visibleXhsError,
@@ -67,6 +70,7 @@ import {
   themeVarsToCssText,
 } from './xhs-card-html.js'
 import { freezeXhsTemplateCapture } from './xhs-template-capture.js'
+import { XhsTemplateCollectBanner, XhsTemplateCollectButton } from './xhs-template-actions.jsx'
 import {
   annotateArtboardDom,
   applyDomImageFraming,
@@ -1246,6 +1250,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const dismissedXhsErrors = useStudio(s => s.dismissedXhsErrors)
   const collabWatch = useStudio(s => s.collabWatch)
   const modelSupportsImages = useStudio(s => s.data?.modelSupportsImages ?? null)
+  const activeModelLabel = useStudio(s => s.data?.model?.model || s.data?.model?.name || '')
+  const xhsTemplateCaptures = useStudio(s => s.xhsTemplateCaptures || {})
+  const [collectNotice, setCollectNotice] = React.useState(null)
   const record = article.derivatives?.find(item => item.platform === 'xhs') ?? null
   const xhsHistorySupported = Array.isArray(article.xhsRuns)
   const xhsRuns = React.useMemo(() => {
@@ -2799,6 +2806,25 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               </button>
             ) : null}
 
+            {activeRun ? (
+              <XhsTemplateCollectButton
+                articleId={article.id}
+                run={activeRun}
+                runOrder={activeRunOrder}
+                xhsRuns={xhsRuns}
+                activeRecord={record}
+                deriveDrafts={deriveDrafts}
+                styleSource={styleSource}
+                palette={palette}
+                captureState={xhsTemplateCaptures[`${article.id}:${activeRun.id}`] || null}
+                onCaptureState={setXhsTemplateCaptureState}
+                onNotice={setCollectNotice}
+                collectFn={collectXhsPersonalTemplate}
+                modelLabel={activeModelLabel}
+                disabled={generatingXhs}
+              />
+            ) : null}
+
             <span className="ws-grow" />
 
             {dirty ? (
@@ -2828,6 +2854,22 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
             </button>
           </div>
         ) : null}
+
+        <XhsTemplateCollectBanner
+          notice={collectNotice}
+          onDismiss={() => setCollectNotice(null)}
+          onView={() => {
+            setCollectNotice(null)
+            setPromptPopoverOpen(true)
+          }}
+          onUndo={async ({ id, expectedRevision, articleId: undoArticleId, runId: undoRunId }) => {
+            await deleteXhsPersonalTemplate({ id, expectedRevision })
+            setXhsTemplateCaptureState(`${undoArticleId}:${undoRunId}`, null)
+            toast('已撤销本次个人模板收藏')
+          }}
+          collectFn={collectXhsPersonalTemplate}
+          onNotice={setCollectNotice}
+        />
 
         {record && draft && paletteMounted ? (
           <div
@@ -3142,6 +3184,23 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         </span>
                       </span>
                     </button>
+                    <XhsTemplateCollectButton
+                      articleId={article.id}
+                      run={run}
+                      runOrder={order}
+                      xhsRuns={xhsRuns}
+                      activeRecord={record}
+                      deriveDrafts={deriveDrafts}
+                      styleSource={styleSource}
+                      palette={palette}
+                      captureState={xhsTemplateCaptures[`${article.id}:${run.id}`] || null}
+                      onCaptureState={setXhsTemplateCaptureState}
+                      onNotice={setCollectNotice}
+                      collectFn={collectXhsPersonalTemplate}
+                      modelLabel={activeModelLabel}
+                      compact
+                      disabled={generatingXhs}
+                    />
                     <button
                       type="button"
                       className="ws-cd-history-delete"
@@ -3523,6 +3582,23 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               《{runPayload.title || article.title || '未命名'}》 · {runCards.length} 页 · {formatXhsRunTime(run.createdAt)}
                             </span>
                             <div className="ws-cd-compare-row-actions">
+                              <XhsTemplateCollectButton
+                                articleId={article.id}
+                                run={run}
+                                runOrder={runOrder}
+                                xhsRuns={xhsRuns}
+                                activeRecord={record}
+                                deriveDrafts={deriveDrafts}
+                                styleSource={styleSource}
+                                palette={palette}
+                                captureState={xhsTemplateCaptures[`${article.id}:${run.id}`] || null}
+                                onCaptureState={setXhsTemplateCaptureState}
+                                onNotice={setCollectNotice}
+                                collectFn={collectXhsPersonalTemplate}
+                                modelLabel={activeModelLabel}
+                                compact
+                                disabled={generatingXhs}
+                              />
                               {!isActiveRun ? (
                                 <button
                                   type="button"

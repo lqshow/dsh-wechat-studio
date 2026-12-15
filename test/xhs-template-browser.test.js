@@ -382,3 +382,185 @@ test('Task 8: 脱敏 SVG 样张在真实浏览器以独立 <img> 加载，比例
   // 注意：采集阶段测量原页时浏览器会加载 1 次原图，样张加载进 <img> 时不应产生第二次请求
   assert.equal(forbiddenHits.length, 1, '预览 SVG 加载过程不应请求来源图片资源')
 })
+
+test('Task 11: 收藏历史版本不切换当前版本与选区、去重不显示撤销、同源变化另存新版复用原冻结包', async () => {
+  const result = await runInHeadlessChrome(`
+    import React, { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { XhsTemplateCollectBanner, XhsTemplateCollectButton } from './client/xhs-template-actions.jsx'
+    import { freezeXhsTemplateCapture } from './client/xhs-template-capture.js'
+
+    const report = payload => fetch('/result', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+
+    const waitTick = (ms = 40) => new Promise(r => setTimeout(r, ms))
+
+    ;(async () => {
+      try {
+        const requests = []
+        const makeCard = (title, accent) => ({
+          kind: 'steps',
+          badge: '栏目',
+          heading: title,
+          lines: [title + ' 第一步说明', title + ' 第二步说明'],
+          html: \`
+            <header class="cd-header" style="display:flex;justify-content:space-between"><span>栏目</span><span>02 / 05</span></header>
+            <main class="cd-main" style="display:flex;flex-direction:column;gap:20px;flex:1">
+              <h1 style="font-size:58px;color:var(--xhs-ink)">\${title}</h1>
+              <p style="font-size:28px;color:var(--xhs-ink)">\${title} 第一步说明</p>
+              <p style="font-size:28px;color:var(--xhs-ink)">\${title} 第二步说明</p>
+              <svg viewBox="0 0 944 200" style="width:944px;height:200px">
+                <path d="M0 160 Q240 90 480 140 T944 120 L944 200 L0 200 Z" fill="\${accent}" fill-opacity="0.28" />
+              </svg>
+            </main>
+          \`,
+        })
+
+        const runs = [
+          { id: 'r2', order: 2, styleLabel: '当前版本', payload: { mode: 'auto', deckStyle: 'tech', tweaks: { preset: 'tech', accent: '#2563EB' }, cards: [makeCard('当前页', '#2563EB')] } },
+          { id: 'r6', order: 6, styleLabel: '历史青绿', payload: { mode: 'auto', deckStyle: 'editorial', tweaks: { preset: 'emerald', accent: '#127C64' }, cards: [makeCard('已存历史', '#127C64')] } },
+          { id: 'r_kit', order: 7, styleLabel: '内置手账', payload: { mode: 'kit', deckStyle: 'editorial', designPrompt: '红笔手账备课本', cards: [makeCard('手账', '#C83E31')] } },
+        ]
+        // 历史版本 r6 存在未保存内存草稿（改了主色 #0F766E）
+        const deriveDrafts = {
+          'a1:xhs:r6': {
+            payload: { mode: 'auto', deckStyle: 'editorial', tweaks: { preset: 'emerald', accent: '#0F766E', accent2: '#C84B36' }, cards: [makeCard('未保存历史草稿', '#0F766E')] },
+          },
+        }
+
+        let scenario = 'dedup'
+        let stateApi = null
+        function App() {
+          const [activeArticleId, setActiveArticleId] = useState('a1')
+          const [activeRunId, setActiveRunId] = useState('r2')
+          const [selectedCard, setSelectedCard] = useState(0)
+          const [undoDepth, setUndoDepth] = useState(3)
+          const [captures, setCaptures] = useState({})
+          const [notice, setNotice] = useState(null)
+
+          stateApi = {
+            getState: () => ({ activeArticleId, activeRunId, selectedCard, undoDepth }),
+            setActiveArticleId,
+          }
+
+          const collectFn = async payload => {
+            requests.push(payload)
+            if (scenario === 'create') {
+              return { outcome: 'created', status: 201, id: 'xpt_11223344', created: true, template: { id: 'xpt_11223344', name: '青绿 · 流程 01', revision: 1 } }
+            }
+            if (scenario === 'dedup') {
+              return { outcome: 'deduplicated', status: 200, id: 'xpt_11223344', created: false, template: { id: 'xpt_11223344', name: '青绿 · 流程 01', revision: 1 } }
+            }
+            if (scenario === 'conflict') {
+              if (payload.onSourceConflict === 'create') {
+                return { outcome: 'created', status: 201, id: 'xpt_55667788', created: true, template: { id: 'xpt_55667788', name: '青绿 · 流程 02', revision: 1 } }
+              }
+              return { outcome: 'source_modified', status: 200, conflict: 'source_modified', created: false, existing: [{ id: 'xpt_11223344', name: '青绿 · 流程 01' }] }
+            }
+            throw new Error('disk_full')
+          }
+
+          return React.createElement('div', null,
+            React.createElement('div', { id: 'runs' },
+              runs.map(run => React.createElement(XhsTemplateCollectButton, {
+                key: run.id,
+                articleId: 'a1',
+                run,
+                runOrder: run.order,
+                xhsRuns: runs,
+                deriveDrafts,
+                captureState: captures[\`a1:\${run.id}\`] || null,
+                onCaptureState: (key, val) => setCaptures(prev => ({ ...prev, [key]: val })),
+                onNotice: setNotice,
+                collectFn,
+                modelLabel: 'Gemini 4',
+                freezeCapture: () => freezeXhsTemplateCapture({ articleId: 'a1', runId: run.id, xhsRuns: runs, deriveDrafts }),
+              })),
+            ),
+            React.createElement(XhsTemplateCollectBanner, {
+              notice,
+              onDismiss: () => setNotice(null),
+              onView: () => {},
+              onUndo: async () => { setNotice(null) },
+              collectFn,
+              onNotice: setNotice,
+            }),
+          )
+        }
+
+        const mount = document.createElement('div')
+        document.body.appendChild(mount)
+        const root = createRoot(mount)
+        root.render(React.createElement(App))
+        await waitTick(60)
+
+        const kitButtons = mount.querySelectorAll('[data-collect-run="r_kit"]').length
+        const btnR6 = mount.querySelector('[data-collect-run="r6"]')
+        if (!btnR6) throw new Error('missing_r6_collect_button')
+
+        // 1. 去重结果：收藏历史版本 r6，当前版本仍为 r2，且不显示撤销按钮
+        scenario = 'dedup'
+        btnR6.click()
+        for (let i = 0; i < 40 && requests.length < 1; i++) await waitTick(40)
+        await waitTick(60)
+        const afterDedupState = stateApi.getState()
+        const undoVisibleOnDedup = [...mount.querySelectorAll('button')].some(b => b.textContent.includes('撤销'))
+        const firstReq = requests[0]
+
+        // 2. 新建结果：显示撤销按钮
+        scenario = 'create'
+        btnR6.click()
+        for (let i = 0; i < 40 && requests.length < 2; i++) await waitTick(40)
+        await waitTick(60)
+        const undoVisibleOnCreate = [...mount.querySelectorAll('button')].some(b => b.textContent.includes('撤销'))
+
+        // 3. 同源变化冲突 -> 切换文章后再点「另存新版」仍提交原冻结包 r6 与新 operationId
+        scenario = 'conflict'
+        btnR6.click()
+        for (let i = 0; i < 40 && requests.length < 3; i++) await waitTick(40)
+        await waitTick(60)
+        stateApi.setActiveArticleId('a_other_article')
+        await waitTick(40)
+        const saveNewBtn = [...mount.querySelectorAll('button')].find(b => b.textContent.includes('另存新版'))
+        if (!saveNewBtn) throw new Error('missing_save_new_button')
+        saveNewBtn.click()
+        for (let i = 0; i < 40 && requests.length < 4; i++) await waitTick(40)
+        await waitTick(60)
+        const checkReq = requests[2]
+        const createReq = requests[3]
+
+        await report({
+          kitButtons,
+          selectedRun: afterDedupState.activeRunId,
+          selectedCard: afterDedupState.selectedCard,
+          undoDepth: afterDedupState.undoDepth,
+          storedSource: firstReq?.source?.runId,
+          capturedAccent: firstReq?.spec?.tweaks?.accent,
+          undoVisibleOnDedup,
+          undoVisibleOnCreate,
+          conflictCreateSource: createReq?.source?.runId,
+          conflictCreateMode: createReq?.onSourceConflict,
+          conflictOpChanged: checkReq?.operationId !== createReq?.operationId,
+        })
+      } catch (err) {
+        await report({ error: String(err && err.stack || err) })
+      }
+    })()
+  `)
+
+  assert.equal(result.error, undefined, result.error)
+  assert.equal(result.kitButtons, 0, '内置 kit 版本不开放收藏按钮')
+  assert.equal(result.selectedRun, 'r2')
+  assert.equal(result.selectedCard, 0)
+  assert.equal(result.undoDepth, 3)
+  assert.equal(result.storedSource, 'r6')
+  assert.equal(result.capturedAccent, '#0F766E', '应采集 r6 未保存草稿中的最新色值')
+  assert.equal(result.undoVisibleOnDedup, false)
+  assert.equal(result.undoVisibleOnCreate, true)
+  assert.equal(result.conflictCreateSource, 'r6')
+  assert.equal(result.conflictCreateMode, 'create')
+  assert.equal(result.conflictOpChanged, true)
+})
