@@ -90,6 +90,8 @@ test('取消任务后晚到的页面结果被丢弃，断线孤立任务标记�
   const work = await store.create({ title: '取消测试', outline: sampleOutline() })
 
   let releaseSlow
+  let enteredP1
+  const p1Started = new Promise(resolve => { enteredP1 = resolve })
   const slowGate = new Promise(resolve => { releaseSlow = resolve })
   const jobPromise = startRenderJob({
     root,
@@ -97,6 +99,7 @@ test('取消任务后晚到的页面结果被丢弃，断线孤立任务标记�
     workId: work.id,
     renderPage: async ({ page }) => {
       if (page.id === 'p1') {
+        enteredP1()
         await slowGate
       }
       return { id: page.id, heading: page.heading, html: `<div>晚到_${page.id}</div>` }
@@ -104,8 +107,8 @@ test('取消任务后晚到的页面结果被丢弃，断线孤立任务标记�
     concurrency: 1,
   })
 
-  // 等待任务进入 running 后取消
-  await new Promise(r => setTimeout(r, 20))
+  // 等待真正进入 p1 渲染（此时 jobs.active 已落盘）后再取消
+  await p1Started
   await cancelRenderJob({ newspicStore: store, workId: work.id })
   releaseSlow()
   const finished = await jobPromise

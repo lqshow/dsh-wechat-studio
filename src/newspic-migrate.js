@@ -10,6 +10,7 @@ import { findAsset, libraryStoreFor, readLibraryFile } from './image-library.js'
 import { readInlineAsset } from './inline-assets.js'
 import { newspicAssetUrl, readNewspicAsset, storeNewspicAsset } from './newspic-assets.js'
 import { createWork, summarizeRun } from './newspic-model.js'
+import { NewspicStore } from './newspic-store.js'
 import { readPrepAsset } from './prep.js'
 import { Store, withFileLock } from './store.js'
 
@@ -140,6 +141,7 @@ export async function migrateArticleLegacyXhs({
   now = new Date().toISOString(),
 } = {}) {
   if (!article?.id) return { migrated: false, work: null, committed: false }
+  const ns = newspicStore ?? new NewspicStore(root)
   const runs = xhsRunsOf(article)
   if (!runs.length) return { migrated: false, work: null, committed: false }
 
@@ -148,11 +150,11 @@ export async function migrateArticleLegacyXhs({
   const lockFile = join(root, 'newspic', `.migrate-${workId}.lock`)
 
   return withFileLock(lockFile, async () => {
-    const idx = await newspicStore.readIndex()
+    const idx = await ns.readIndex()
     const mapped = idx?.legacyMap?.[key]
     if (mapped?.workId) {
       try {
-        const existing = await newspicStore.get(mapped.workId)
+        const existing = await ns.get(mapped.workId)
         return { migrated: false, work: existing, committed: true, alreadyMapped: true }
       } catch (err) {
         if (err?.status === 404) {
@@ -166,15 +168,15 @@ export async function migrateArticleLegacyXhs({
     // 映射未写入前若崩溃，先检查确定性 workId 是否已落盘，避免重复创建
     let recoveredWork = null
     try {
-      recoveredWork = await newspicStore.get(workId)
+      recoveredWork = await ns.get(workId)
     } catch (err) {
       if (err?.status !== 404) throw err
     }
 
     if (recoveredWork) {
       if (!stopBeforeMapping) {
-        await newspicStore.syncIndexForWork(recoveredWork)
-        await newspicStore.indexStore.update(index => {
+        await ns.syncIndexForWork(recoveredWork)
+        await ns.indexStore.update(index => {
           index.legacyMap ||= {}
           index.legacyMap[key] = { workId, articleId: article.id, migratedAt: now }
         })
@@ -220,14 +222,14 @@ export async function migrateArticleLegacyXhs({
     work.updatedAt = article.updatedAt || now
 
     // 3. 先落盘所有版本分片和 work.json，并校验可读
-    const runsDir = join(newspicStore.workDir(workId), 'runs')
+    const runsDir = join(ns.workDir(workId), 'runs')
     await mkdir(runsDir, { recursive: true })
     for (const run of detachedRuns) {
-      await writeJsonAtomic(newspicStore.runFile(workId, run.id), run)
+      await writeJsonAtomic(ns.runFile(workId, run.id), run)
     }
-    await writeJsonAtomic(newspicStore.workFile(workId), work)
+    await writeJsonAtomic(ns.workFile(workId), work)
 
-    const verified = await newspicStore.get(workId, { includeRuns: true })
+    const verified = await ns.get(workId, { includeRuns: true })
     if (verified.runs.length !== detachedRuns.length) {
       throw bad('迁移校验失败：落盘版本数不匹配', 500)
     }
@@ -237,8 +239,8 @@ export async function migrateArticleLegacyXhs({
     }
 
     // 4. 原子更新索引和映射
-    await newspicStore.syncIndexForWork(work)
-    await newspicStore.indexStore.update(index => {
+    await ns.syncIndexForWork(work)
+    await ns.indexStore.update(index => {
       index.legacyMap ||= {}
       index.legacyMap[key] = { workId, articleId: article.id, migratedAt: now }
     })
@@ -265,12 +267,13 @@ export async function migrateAllLegacyArticles({ root, newspicStore, articles = 
 /** 删文前确保该文章关联的旧图卡与独立作品素材已完全脱离文章目录。 */
 export async function ensureArticleNewspicDetached({ root, newspicStore, article } = {}) {
   if (!article?.id) return { ok: true }
+  const ns = newspicStore ?? new NewspicStore(root)
   if (xhsRunsOf(article).length > 0) {
-    await migrateArticleLegacyXhs({ root, newspicStore, article })
+    await migrateArticleLegacyXhs({ root, newspicStore: ns, article })
   }
-  const linked = await newspicStore.listBySource(article.id)
+  const linked = await ns.listBySource(article.id)
   for (const summary of linked) {
-    const detail = await newspicStore.get(summary.id, { includeRuns: true })
+    const detail = await ns.get(summary.id, { includeRuns: true })
     for (const run of detail.runs ?? []) {
       for (const card of run?.payload?.cards ?? []) {
         const html = String(card?.html ?? '')
