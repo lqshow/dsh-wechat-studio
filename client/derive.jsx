@@ -35,6 +35,7 @@ import {
   xhsCardDraftSignature,
 } from './derive-draft-model.js'
 import {
+  act,
   clearDeriveDraft,
   collectXhsPersonalTemplate,
   copyText,
@@ -46,7 +47,10 @@ import {
   generateDerivative,
   getState,
   loadPortableMarkdown,
+  loadXhsTemplateDetail,
+  loadXhsTemplates,
   redesignXhsCard,
+  renameXhsPersonalTemplate,
   saveDerivative,
   selectXhsRun,
   setDeriveDraft,
@@ -71,6 +75,7 @@ import {
 } from './xhs-card-html.js'
 import { freezeXhsTemplateCapture } from './xhs-template-capture.js'
 import { XhsTemplateCollectBanner, XhsTemplateCollectButton } from './xhs-template-actions.jsx'
+import { buildStyleInputKey, XhsPersonalTemplateLibrary } from './xhs-template-library.jsx'
 import {
   annotateArtboardDom,
   applyDomImageFraming,
@@ -1252,7 +1257,13 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const modelSupportsImages = useStudio(s => s.data?.modelSupportsImages ?? null)
   const activeModelLabel = useStudio(s => s.data?.model?.model || s.data?.model?.name || '')
   const xhsTemplateCaptures = useStudio(s => s.xhsTemplateCaptures || {})
+  const xhsTemplatesState = useStudio(s => s.xhsTemplates)
+  const allArticles = useStudio(s => s.data?.articles || [])
+  const personalTemplates = xhsTemplatesState?.templates ?? []
   const [collectNotice, setCollectNotice] = React.useState(null)
+  const [stylePickerTab, setStylePickerTab] = React.useState('builtin')
+  const [selectedPersonalTemplateId, setSelectedPersonalTemplateId] = React.useState('')
+  const [stylePromptMap, setStylePromptMap] = React.useState({})
   const record = article.derivatives?.find(item => item.platform === 'xhs') ?? null
   const xhsHistorySupported = Array.isArray(article.xhsRuns)
   const xhsRuns = React.useMemo(() => {
@@ -2568,47 +2579,135 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     ? zoomPresets
     : [...zoomPresets, roundedZoom].sort((a, b) => a - b)
 
-  const selectedStyle = resolveXhsLayoutStyle(designPrompt)?.id || 'auto'
-  const designPromptCount = charCount(designPrompt)
+  const selectedStyle = selectedPersonalTemplateId ? 'personal' : (resolveXhsLayoutStyle(designPrompt)?.id || 'auto')
+  const selectedPersonalTemplate = React.useMemo(
+    () => (selectedPersonalTemplateId ? personalTemplates.find(t => t.id === selectedPersonalTemplateId) ?? null : null),
+    [personalTemplates, selectedPersonalTemplateId],
+  )
+  const activeGenerationMode = selectedPersonalTemplate ? 'personal' : (selectedStyle === 'auto' ? 'auto' : 'kit')
+  const activePromptInputKey = buildStyleInputKey(
+    article.id,
+    activeGenerationMode,
+    activeGenerationMode === 'personal' ? selectedPersonalTemplate.id : (activeGenerationMode === 'kit' ? selectedStyle : ''),
+  )
+  const activePromptValue = activeGenerationMode === 'personal'
+    ? (stylePromptMap[activePromptInputKey] ?? '')
+    : designPrompt
+  const updateActivePrompt = nextValue => {
+    if (activeGenerationMode === 'personal') {
+      setStylePromptMap(prev => ({ ...prev, [activePromptInputKey]: nextValue }))
+    } else {
+      setDesignPrompt(nextValue)
+      setStylePromptMap(prev => ({ ...prev, [activePromptInputKey]: nextValue }))
+    }
+    if (charCount(nextValue) <= DERIVE_LIMITS.xhs.designPrompt) {
+      setDesignPasteOver(null)
+    }
+  }
+
+  React.useEffect(() => {
+    if (!record || promptPopoverOpen || stylePickerTab === 'personal') {
+      void loadXhsTemplates()
+    }
+  }, [record, promptPopoverOpen, stylePickerTab])
+
+  const designPromptCount = charCount(activePromptValue)
   const designPromptOver = designPromptCount > DERIVE_LIMITS.xhs.designPrompt
   const cardPromptCount = charCount(cardPrompt)
   const cardPromptOver = cardPromptCount > DERIVE_LIMITS.xhs.cardPrompt
   const renderPromptBar = () => (
     <div className="ws-cd-prompt-bar" aria-label="视觉设计想法">
-      <span className="ws-cd-prompt-label">版式</span>
-      <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
-        {DESIGN_PROMPT_CHIPS.map(chip => {
-          const active = selectedStyle === chip.id
-          return (
-            <button
-              key={chip.id}
-              data-style={chip.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              className={`ws-style-card ${active ? 'is-on' : ''}`}
-              disabled={busy || archived}
-              onClick={() => {
-                setDesignPrompt(chip.value)
-                setDesignPasteOver(null)
-              }}
-            >
-              <div className="ws-style-thumb-frame">
-                <StyleTemplateThumbnail id={chip.id} />
-                {active ? (
-                  <span className="ws-style-thumb-check">
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
-                  </span>
-                ) : null}
-              </div>
-              <span className="ws-style-card-title">{chip.label}</span>
-              {chip.id === 'auto' && <span className="ws-style-auto-note">{chip.tagline}</span>}
-            </button>
-          )
-        })}
+      <div className="ws-xpt-picker-tabs" role="tablist" aria-label="选择版式来源">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={stylePickerTab === 'builtin'}
+          className={`ws-xpt-picker-tab ${stylePickerTab === 'builtin' ? 'is-on' : ''}`}
+          onClick={() => setStylePickerTab('builtin')}
+        >
+          自由与内置
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={stylePickerTab === 'personal'}
+          className={`ws-xpt-picker-tab ${stylePickerTab === 'personal' ? 'is-on' : ''}`}
+          onClick={() => {
+            setStylePickerTab('personal')
+            void loadXhsTemplates()
+          }}
+        >
+          我的模板（{personalTemplates.length}）
+        </button>
       </div>
+
+      {stylePickerTab === 'personal' ? (
+        <XhsPersonalTemplateLibrary
+          templates={personalTemplates}
+          loading={Boolean(xhsTemplatesState?.loading)}
+          selectedId={selectedPersonalTemplate?.id || ''}
+          disabled={busy || archived}
+          onSelect={tpl => {
+            setSelectedPersonalTemplateId(tpl?.id || '')
+            setDesignPasteOver(null)
+          }}
+          onLoadDetail={loadXhsTemplateDetail}
+          onRename={renameXhsPersonalTemplate}
+          onDelete={deleteXhsPersonalTemplate}
+          hasSource={src => Boolean(src?.articleId && allArticles.some(a => a.id === src.articleId))}
+          onLocateSource={tpl => {
+            if (!tpl?.source?.articleId) return
+            setPromptPopoverOpen(false)
+            if (tpl.source.articleId !== article.id) {
+              void act('articles/select', { id: tpl.source.articleId })
+            } else if (tpl.source.runId) {
+              void selectXhsRun({ id: article.id, runId: tpl.source.runId })
+            }
+          }}
+        />
+      ) : (
+        <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
+          {DESIGN_PROMPT_CHIPS.map(chip => {
+            const active = activeGenerationMode !== 'personal' && selectedStyle === chip.id
+            return (
+              <button
+                key={chip.id}
+                data-style={chip.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`ws-style-card ${active ? 'is-on' : ''}`}
+                disabled={busy || archived}
+                onClick={() => {
+                  setSelectedPersonalTemplateId('')
+                  const nextKey = buildStyleInputKey(article.id, chip.id === 'auto' ? 'auto' : 'kit', chip.id === 'auto' ? '' : chip.id)
+                  const restored = chip.id === 'auto' ? (stylePromptMap[nextKey] ?? chip.value) : chip.value
+                  setDesignPrompt(restored)
+                  setDesignPasteOver(null)
+                }}
+              >
+                <div className="ws-style-thumb-frame">
+                  <StyleTemplateThumbnail id={chip.id} />
+                  {active ? (
+                    <span className="ws-style-thumb-check">
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                    </span>
+                  ) : null}
+                </div>
+                <span className="ws-style-card-title">{chip.label}</span>
+                {chip.id === 'auto' && <span className="ws-style-auto-note">{chip.tagline}</span>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
       <div className="ws-cd-prompt-head">
-        <span className="ws-cd-prompt-label is-section">设计想法（可选）</span>
+        <span className="ws-cd-prompt-label is-section">
+          {selectedPersonalTemplate
+            ? `本次补充要求（可选） · 已选「${selectedPersonalTemplate.name}」`
+            : '设计想法（可选）'}
+        </span>
         <span
           className={`ws-derive-count ${designPromptOver ? 'is-over' : ''}`}
           aria-live="polite"
@@ -2617,20 +2716,16 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         </span>
       </div>
       <textarea
-        aria-label="设计想法（可选）"
+        aria-label={selectedPersonalTemplate ? '本次补充要求（可选）' : '设计想法（可选）'}
         aria-invalid={designPromptOver || undefined}
         className={`ws-cd-prompt-input ${designPromptOver ? 'is-over' : ''}`}
         rows={3}
-        placeholder="比如：深色底，大号数字，少用图标。不写就按文章内容自己定。"
-        value={designPrompt}
+        placeholder={selectedPersonalTemplate
+          ? '比如：这次用暖色落日、少用插画。不写就完整沿用所选模板。'
+          : '比如：深色底，大号数字，少用图标。不写就按文章内容自己定。'}
+        value={activePromptValue}
         disabled={busy || archived}
-        onChange={e => {
-          const nextValue = e.target.value
-          setDesignPrompt(nextValue)
-          if (charCount(nextValue) <= DERIVE_LIMITS.xhs.designPrompt) {
-            setDesignPasteOver(null)
-          }
-        }}
+        onChange={e => updateActivePrompt(e.target.value)}
         onPaste={event => {
           const files = extractClipboardImageFiles(event)
           if (files.length) {
@@ -2860,7 +2955,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           onDismiss={() => setCollectNotice(null)}
           onView={() => {
             setCollectNotice(null)
+            setStylePickerTab('personal')
             setPromptPopoverOpen(true)
+            void loadXhsTemplates()
           }}
           onUndo={async ({ id, expectedRevision, articleId: undoArticleId, runId: undoRunId }) => {
             await deleteXhsPersonalTemplate({ id, expectedRevision })

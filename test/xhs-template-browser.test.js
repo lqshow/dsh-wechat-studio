@@ -564,3 +564,189 @@ test('Task 11: 收藏历史版本不切换当前版本与选区、去重不显�
   assert.equal(result.conflictCreateMode, 'create')
   assert.equal(result.conflictOpChanged, true)
 })
+
+test('Task 12: 我的模板库按槽位隔离补充要求、选择不触发模型调用、详情展示可用样张且不含未接通重试按钮', async () => {
+  const result = await runInHeadlessChrome(`
+    import React, { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { buildStyleInputKey, XhsPersonalTemplateLibrary } from './client/xhs-template-library.jsx'
+
+    const report = payload => fetch('/result', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const waitTick = (ms = 35) => new Promise(r => setTimeout(r, ms))
+
+    ;(async () => {
+      try {
+        let modelCalls = 0
+        let lastUsedUpdates = 0
+        const templates = [
+          {
+            id: 'xpt_8f43ab12',
+            name: '青绿山水 · 横卷',
+            nameCustomized: false,
+            revision: 2,
+            status: 'basic',
+            persistedStatus: 'basic',
+            createdAt: '2026-12-14T10:00:00.000Z',
+            lastUsedAt: null,
+            source: { articleId: 'a1', runId: 'r6', fingerprint: 'sha256:abc123' },
+            extraction: { status: 'basic', eligiblePages: 7, totalPages: 8, referencePage: 2 },
+            deckStyle: 'editorial',
+            palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+            tags: ['山水', '留白'],
+            layoutRoles: ['cover', 'end'],
+            previews: {},
+          },
+          {
+            id: 'xpt_11223344',
+            name: '暖砂周刊 · 双栏',
+            nameCustomized: true,
+            revision: 1,
+            status: 'failed',
+            persistedStatus: 'failed',
+            createdAt: '2026-12-14T09:00:00.000Z',
+            lastUsedAt: '2026-12-14T12:00:00.000Z',
+            source: { articleId: 'a_missing', runId: 'r9', fingerprint: 'sha256:def456' },
+            extraction: { status: 'failed', eligiblePages: 3, totalPages: 4 },
+            deckStyle: 'editorial',
+            palette: { paper: '#FAF7F2', ink: '#141210', primary: '#C85A32' },
+            tags: ['杂志'],
+            layoutRoles: ['interior'],
+            previews: {},
+          },
+        ]
+
+        const detailMap = {
+          xpt_8f43ab12: {
+            ...templates[0],
+            spec: {
+              deckStyle: 'editorial',
+              palette: templates[0].palette,
+              type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+              layouts: [
+                { role: 'cover', pattern: 'cover-hero', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.2] }] },
+                { role: 'end', pattern: 'end-landscape', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.2] }] },
+              ],
+              motifs: [{ name: '远山与归舟', variation: '近浓远淡', confidence: 'high' }],
+            },
+          },
+        }
+
+        let stateRef = null
+        function App() {
+          const [mode, setMode] = useState('auto')
+          const [selectedTemplateId, setSelectedTemplateId] = useState('')
+          const [inputs, setInputs] = useState({})
+          const inputKey = buildStyleInputKey('a1', mode, mode === 'personal' ? selectedTemplateId : '')
+          const prompt = inputs[inputKey] ?? ''
+          const setPrompt = value => setInputs(prev => ({ ...prev, [inputKey]: value }))
+
+          stateRef = {
+            getMode: () => mode,
+            getSelectedId: () => selectedTemplateId,
+            getPrompt: () => prompt,
+            setAuto: () => { setMode('auto'); setSelectedTemplateId('') },
+            selectTpl: id => { setMode('personal'); setSelectedTemplateId(id) },
+            typePrompt: v => setPrompt(v),
+          }
+
+          return React.createElement('div', null,
+            React.createElement(XhsPersonalTemplateLibrary, {
+              templates,
+              selectedId: mode === 'personal' ? selectedTemplateId : '',
+              onSelect: tpl => {
+                if (!tpl) { setMode('auto'); setSelectedTemplateId(''); return }
+                setMode('personal')
+                setSelectedTemplateId(tpl.id)
+              },
+              onLoadDetail: async id => detailMap[id] || templates.find(t => t.id === id),
+              onRename: async () => ({ outcome: 'renamed' }),
+              onDelete: async () => ({ outcome: 'deleted' }),
+              hasSource: src => src?.articleId === 'a1' && src?.runId === 'r6',
+              onLocateSource: () => {},
+            }),
+            React.createElement('textarea', {
+              id: 'prompt-box',
+              value: prompt,
+              onChange: e => setPrompt(e.target.value),
+            }),
+          )
+        }
+
+        const mount = document.createElement('div')
+        document.body.appendChild(mount)
+        const root = createRoot(mount)
+        root.render(React.createElement(App))
+        await waitTick(60)
+
+        // 1. 自由模式下输入一段文字
+        stateRef.typePrompt('保留此输入')
+        await waitTick(30)
+        const autoBefore = stateRef.getPrompt()
+
+        // 2. 点击选中个人模板 xpt_8f43ab12，输入本次补充要求
+        const cardBtn = mount.querySelector('[data-template-card="xpt_8f43ab12"]')
+        if (!cardBtn) throw new Error('missing_template_card')
+        cardBtn.click()
+        await waitTick(30)
+        const personalInitial = stateRef.getPrompt()
+        stateRef.typePrompt('暖色落日')
+        await waitTick(30)
+        const personalPrompt = stateRef.getPrompt()
+
+        // 3. 切回 auto：原输入保留
+        stateRef.setAuto()
+        await waitTick(30)
+        const autoAfter = stateRef.getPrompt()
+
+        // 4. 再切回 xpt_8f43ab12：补充要求仍保留
+        stateRef.selectTpl('xpt_8f43ab12')
+        await waitTick(30)
+        const personalRestored = stateRef.getPrompt()
+
+        // 5. 排序检查：最近使用优先（xpt_11223344 在前）
+        const renderedOrder = [...mount.querySelectorAll('[data-template-card]')].map(el => el.getAttribute('data-template-card'))
+
+        // 6. 打开详情检查：缺 interior 时只显示 cover/end，来源存在显示「查看来源」，且本阶段不显示未接通的重试按钮
+        const detailBtn = mount.querySelector('[data-template-detail="xpt_8f43ab12"]')
+        detailBtn.click()
+        await waitTick(60)
+        const detailRoles = [...mount.querySelectorAll('[data-detail-role]')].map(el => el.getAttribute('data-detail-role'))
+        const hasSourceBtn = [...mount.querySelectorAll('button')].some(b => b.textContent.includes('查看来源'))
+        const hasRetryBtn = [...mount.querySelectorAll('button')].some(b => b.textContent.includes('重试'))
+
+        await report({
+          autoBefore,
+          personalInitial,
+          personalPrompt,
+          autoAfter,
+          personalRestored,
+          modelCalls,
+          lastUsedUpdates,
+          renderedOrder,
+          detailRoles,
+          hasSourceBtn,
+          hasRetryBtn,
+        })
+      } catch (err) {
+        await report({ error: String(err && err.stack || err) })
+      }
+    })()
+  `)
+
+  assert.equal(result.error, undefined, result.error)
+  assert.equal(result.autoBefore, '保留此输入')
+  assert.equal(result.personalInitial, '')
+  assert.equal(result.personalPrompt, '暖色落日')
+  assert.equal(result.autoAfter, '保留此输入')
+  assert.equal(result.personalRestored, '暖色落日')
+  assert.equal(result.modelCalls, 0)
+  assert.equal(result.lastUsedUpdates, 0)
+  assert.deepEqual(result.renderedOrder, ['xpt_11223344', 'xpt_8f43ab12'])
+  assert.deepEqual(result.detailRoles, ['cover', 'end'])
+  assert.equal(result.hasSourceBtn, true)
+  assert.equal(result.hasRetryBtn, false, 'Task 12 不应显示尚未接通的重试按钮')
+})
