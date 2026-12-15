@@ -149,7 +149,7 @@ export function assetPath(hash) {
 - [ ] 4. 复用既有上传限制，按文件签名和解码结果核验实际类型，限制体积和图像尺寸。写临时文件、校验摘要再落盘。
 - [ ] 5. 同字节不同文件名共用原件，角色和说明属于引用。备稿、文章、图库引入时复制本地依赖，不保存 blob URL。
 - [ ] 6. 验证归档、旧版本、品牌和发布快照仍引用时不清理。首期无法证明无引用的文件保留。
-- [ ] 7. 运行 `node --test test/newspic-assets.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-assets.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -193,7 +193,7 @@ git diff --cached --check && git commit -m "feat(newspic): migrate legacy decks 
 ### Task 05 · 路由和共享画布统一寻址
 
 - 新增 `src/newspic-service.js`
-- 修改 `src/host.js`
+- 续写 `src/host.js`
 - 修改 `client/state.js`
 - 修改 `client/derive.jsx`
 - 修改 `client/layout-panel.jsx`
@@ -300,8 +300,8 @@ git diff --cached --check && git commit -m "feat(newspic): add an article-indepe
 - 续写 `client/newspic-home-model.js`
 - 新增 `client/newspic-composer.jsx`
 - 续写 `client/newspic-home.jsx`
-- 修改 `client/state.js`
-- 修改 `client/styles.css`
+- 续写 `client/state.js`
+- 续写 `client/styles.css`
 - 续写 `test/newspic-home.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../client/newspic-home-model.js` 导入对应函数。
@@ -321,7 +321,7 @@ export const hasInput = ({text, refs}) => Boolean(text.trim() || refs.length)
 - [ ] 4. 加入多行输入、主次操作位、智能风格、自动页数及 3:4 提示。焦点、拖入、中文输入法组合中禁止自动收起。
 - [ ] 5. 首次有效输入创建一次作品；合并连续保存并串行更新 rev。离开、新建、切换前 flush，失败保留输入、错误提示及重试。
 - [ ] 6. 用延迟响应测试旧保存不能覆盖新内容；快捷栏展开后恢复引用、选区和光标。减少动效时关闭位移动画。
-- [ ] 7. 运行 `node --test test/newspic-home.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-home.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -334,8 +334,8 @@ git diff --cached --check && git commit -m "feat(newspic): autosave composer dra
 - 续写 `client/newspic-home-model.js`
 - 新增 `client/newspic-gallery.jsx`
 - 续写 `client/newspic-home.jsx`
-- 修改 `client/state.js`
-- 修改 `client/styles.css`
+- 续写 `client/state.js`
+- 续写 `client/styles.css`
 - 续写 `test/newspic-home.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../client/newspic-home-model.js` 导入对应函数。
@@ -355,7 +355,7 @@ export const previewIndex = (x, n) => n ? Math.max(0, Math.min(n - 1, Math.floor
 - [ ] 4. 摘要卡按作品去重，首图叠页、标题、来源、状态、页数、最近修改时间；无首图提供草稿占位。
 - [ ] 5. 接搜索、来源和状态筛选、排序、归档恢复、复制。仅可见卡请求缩略图，切换时回收 URL；键盘、触控也可翻阅。
 - [ ] 6. 只有运行任务时轮询摘要，完成后停止；异步回包按作品 ID 分发。验证离开画布后能看到完成页数。
-- [ ] 7. 运行 `node --test test/newspic-home.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-home.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -371,7 +371,7 @@ git diff --cached --check && git commit -m "feat(newspic): browse and resume wor
 - 新增 `client/newspic-materials.js`
 - 续写 `client/newspic-composer.jsx`
 - 续写 `src/newspic-assets.js`
-- 修改 `src/host.js`
+- 续写 `src/host.js`
 - 新增 `test/newspic-materials.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../client/newspic-materials.js` 导入对应函数。
@@ -404,7 +404,7 @@ git diff --cached --check && git commit -m "feat(newspic): classify material rol
 - 新增 `client/material-mentions.jsx`
 - 续写 `client/newspic-composer.jsx`
 - 修改 `client/prep-page.jsx`
-- 修改 `client/styles.css`
+- 续写 `client/styles.css`
 - 续写 `src/newspic-service.js`
 - 续写 `test/newspic-materials.test.js`
 
@@ -424,7 +424,7 @@ export const refKey = (kind, id) => JSON.stringify([kind, id])
 - [ ] 4. 统一候选接口，按名称和来源检索本次附件、备稿、稿面、图库。模板候选由 P5 注册。保留来源 ID、版本、显示名和快照。
 - [ ] 5. 编辑器保存文本段与引用段，中文组合输入结束再匹配 @；实现上下键、回车、Esc、粘贴和整段退格。
 - [ ] 6. 备稿可主动送入贴图。测试重名、改名、来源删除、替换引用和切换作品；移除素材先列出受影响页面。
-- [ ] 7. 运行 `node --test test/newspic-materials.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-materials.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -435,7 +435,7 @@ git diff --cached --check && git commit -m "feat(newspic): resolve typed mention
 ### Task 12 · 分离内容事实、视觉参考与真实图片
 
 - 新增 `src/newspic-input.js`
-- 修改 `src/derive.js`
+- 续写 `src/derive.js`
 - 修改 `src/derive-shared.js`
 - 新增 `test/newspic-input.test.js`
 
@@ -468,7 +468,7 @@ git diff --cached --check && git commit -m "feat(newspic): separate factual mate
 - 续写 `src/newspic-input.js`
 - 修改 `client/xhs-card-html.js`
 - 修改 `client/xhs-card-render.js`
-- 修改 `client/derive.jsx`
+- 续写 `client/derive.jsx`
 - 修改 `src/xhs-cli-export.js`
 - 续写 `test/newspic-input.test.js`
 
@@ -503,9 +503,9 @@ git diff --cached --check && git commit -m "feat(newspic): render bound original
 ### Task 14 · 一句话策划并持久化大纲
 
 - 新增 `src/newspic-plan.js`
-- 修改 `src/derive.js`
-- 修改 `src/host.js`
-- 修改 `client/state.js`
+- 续写 `src/derive.js`
+- 续写 `src/host.js`
+- 续写 `client/state.js`
 - 续写 `client/newspic-composer.jsx`
 - 新增 `test/newspic-plan.test.js`
 
@@ -541,9 +541,9 @@ git diff --cached --check && git commit -m "feat(newspic): persist planning outp
 
 - 新增 `src/newspic-jobs.js`
 - 修改 `src/job-lease.js`
-- 修改 `src/derive.js`
-- 修改 `src/host.js`
-- 修改 `client/state.js`
+- 续写 `src/derive.js`
+- 续写 `src/host.js`
+- 续写 `client/state.js`
 - 续写 `client/newspic-gallery.jsx`
 - 修改 `antigravity/collab.mjs`
 - 新增 `test/newspic-jobs.test.js`
@@ -582,7 +582,7 @@ git diff --cached --check && git commit -m "feat(newspic): resume partial render
 - 续写 `client/newspic-composer.jsx`
 - 续写 `client/newspic-home.jsx`
 - 续写 `src/newspic-plan.js`
-- 修改 `client/styles.css`
+- 续写 `client/styles.css`
 - 新增 `test/newspic-outline.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../client/newspic-outline-model.js` 导入对应函数。
@@ -601,7 +601,7 @@ export const canRender = (state, confirmed) => state === 'render' || (state === 
 - [ ] 4. 启用先看大纲，页面卡片默认展开完整文字，折叠设计意图。支持改字、页级素材绑定、增删、复制新 ID、拖拽及键盘移动。
 - [ ] 5. 确认前检查素材、封面、文案和页数。服务端按已确认大纲修订启动，重复确认复用任务。重启后仍暂停，不重复策划。
 - [ ] 6. 每版本冻结大纲。直接生成可回看，旧版无大纲需先确认重建候选，不能改写原有卡片。
-- [ ] 7. 运行 `node --test test/newspic-outline.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-outline.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -614,7 +614,7 @@ git diff --cached --check && git commit -m "feat(newspic): edit and approve page
 - 续写 `src/newspic-plan.js`
 - 续写 `client/newspic-outline-model.js`
 - 续写 `client/newspic-outline.jsx`
-- 修改 `src/host.js`
+- 续写 `src/host.js`
 - 续写 `test/newspic-plan.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../src/newspic-plan.js` 导入对应函数。
@@ -637,7 +637,7 @@ export function assertLocks(before, after) {
 - [ ] 4. 服务端先规范化字段顺序，再校验整组候选。按页 ID 验证新增、合并、移动、重写和删除，冲突时整批拒绝并指出锁定页。
 - [ ] 5. 单页重写限定修改范围，整套对话预览差异和受影响页，确认才写入；保存上一次大纲供原子撤销。
 - [ ] 6. 测试锁定页被移动、文案或素材被替换、对话期间发生手改、撤销后版本恢复。
-- [ ] 7. 运行 `node --test test/newspic-plan.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-plan.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -648,7 +648,7 @@ git diff --cached --check && git commit -m "feat(newspic): protect locked pages 
 ### Task 18 · 按依赖确定重绘范围
 
 - 新增 `src/newspic-diff.js`
-- 修改 `client/derive.jsx`
+- 续写 `client/derive.jsx`
 - 续写 `client/newspic-outline.jsx`
 - 续写 `src/newspic-jobs.js`
 - 新增 `test/newspic-diff.test.js`
@@ -669,7 +669,7 @@ export const changedPages = (old, next) => Object.keys(next).filter(id => old[id
 - [ ] 4. 稳定序列化上图文字、设计意图、原图摘要与裁切、模板品牌快照、实际页码和跨页依赖。发布文案单独计算。删除页从输出移除。
 - [ ] 5. 映射手改文本回填；无法映射的自由布局标手改，覆盖前提供保留或另存，锁页保持原样。换整套风格先说明影响。
 - [ ] 6. 先展示影响清单，再按页替换成功结果。验证只改第三页只请求一次，排序时只重绘依赖序号的页，失败保留原画。
-- [ ] 7. 运行 `node --test test/newspic-diff.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-diff.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -689,7 +689,7 @@ git diff --cached --check && git commit -m "feat(newspic): redraw only affected 
 - 续写 `client/newspic-composer.jsx`
 - 续写 `client/material-mentions.jsx`
 - 续写 `src/newspic-plan.js`
-- 修改 `client/styles.css`
+- 续写 `client/styles.css`
 - 新增 `test/newspic-template.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../client/newspic-template-model.js` 导入对应函数。
@@ -708,7 +708,7 @@ export const templateMode = choice => choice.templateId ? 'personal' : choice.ki
 - [ ] 4. 使用真实预览、键盘翻页及全部模板入口。切换时清空互斥选项。风格参考和自由设计通过独立指令传入，@模板只绑定视觉要求。
 - [ ] 5. 显式选择优先于提示词推断；传 templateId、templateRevision，服务端冻结 templateSnapshot。模板删除或修订冲突提示重新选择，不静默换风格。
 - [ ] 6. 验证单页重做、补绘、协作写回和离线导出读取生成时快照，不请求已删除模板。
-- [ ] 7. 运行 `node --test test/newspic-template.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-template.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -720,10 +720,10 @@ git diff --cached --check && git commit -m "feat(newspic): connect the shared te
 
 - 新增 `src/newspic-brand.js`
 - 修改 `src/settings.js`
-- 修改 `src/host.js`
+- 续写 `src/host.js`
 - 新增 `client/newspic-brand.jsx`
 - 续写 `client/newspic-composer.jsx`
-- 修改 `client/styles.css`
+- 续写 `client/styles.css`
 - 新增 `test/newspic-brand.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../src/newspic-brand.js` 导入对应函数。
@@ -746,7 +746,7 @@ export const brandSnapshot = profile => profile == null ? null : structuredClone
 - [ ] 4. 仅将白名单字段传给快照函数。读取原作者和标语作新建默认值，不覆盖 settings.brand。按工作区存储多档案、修订号和资源引用。
 - [ ] 5. 可创建、修改、切换、本次不用和删除。未配置时隐藏选择器，更多设置保留创建入口。品牌不改变公众号账号。
 - [ ] 6. 为头像、Logo、主辅色、署名、引导、二维码和适用页面保存规则。编辑品牌后主动选择应用新版，验证旧版与备份仍可恢复。
-- [ ] 7. 运行 `node --test test/newspic-brand.test.js `，预期新增断言和相关回归均通过。
+- [ ] 7. 运行 `node --test test/newspic-brand.test.js`，预期新增断言和相关回归均通过。
 - [ ] 8. 核对差异后提交。
 
 ```bash
@@ -757,8 +757,8 @@ git diff --cached --check && git commit -m "feat(brand): add reusable profiles w
 ### Task 21 · 固定元素占位与输出验证
 
 - 续写 `src/newspic-brand.js`
-- 修改 `client/xhs-card-html.js`
-- 修改 `client/xhs-card-render.js`
+- 续写 `client/xhs-card-html.js`
+- 续写 `client/xhs-card-render.js`
 - 修改 `client/xhs-quality.js`
 - 续写 `src/newspic-diff.js`
 - 续写 `test/newspic-brand.test.js`
@@ -798,12 +798,12 @@ git diff --cached --check && git commit -m "feat(newspic): reserve and validate 
 ### Task 22 · 按作品、版本和账号保留推送历史
 
 - 新增 `src/newspic-delivery.js`
-- 修改 `src/host.js`
-- 修改 `src/derive.js`
+- 续写 `src/host.js`
+- 续写 `src/derive.js`
 - 修改 `src/wechat.js`
 - 修改 `client/xhs-editor-model.js`
-- 修改 `client/derive.jsx`
-- 修改 `client/state.js`
+- 续写 `client/derive.jsx`
+- 续写 `client/state.js`
 - 新增 `test/newspic-delivery.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../src/newspic-delivery.js` 导入对应函数。
@@ -837,12 +837,12 @@ git diff --cached --check && git commit -m "feat(newspic): retain account-specif
 ### Task 23 · 排期与发布分开保存
 
 - 续写 `src/newspic-delivery.js`
-- 修改 `src/host.js`
+- 续写 `src/host.js`
 - 修改 `client/schedule-week-model.js`
 - 修改 `client/schedule.jsx`
 - 修改 `client/schedule-week.jsx`
 - 修改 `client/schedule-dock.jsx`
-- 修改 `client/derive.jsx`
+- 续写 `client/derive.jsx`
 - 续写 `test/newspic-delivery.test.js`
 
 - [ ] 1. 在测试文件加入下面的断言，用本任务标题命名用例。先从 `../src/newspic-delivery.js` 导入对应函数。
@@ -874,7 +874,7 @@ git diff --cached --check && git commit -m "feat(schedule): track photo plans in
 
 - 新增 `src/newspic-insights.js`
 - 修改 `src/insights.js`
-- 修改 `src/host.js`
+- 续写 `src/host.js`
 - 修改 `client/insights.jsx`
 - 修改 `client/insights-context-model.js`
 - 新增 `test/newspic-insights.test.js`
