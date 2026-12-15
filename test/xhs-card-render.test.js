@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import { test } from 'node:test'
 import { build } from 'esbuild'
+import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
 import { drawCardFallbackToCanvas, freezeOrthogonalWritingModes } from '../client/xhs-card-render.js'
 
 const CHROME_CANDIDATES = [
@@ -251,6 +252,177 @@ test('SVG foreignObject 导出含竖排侧栏（writing-mode: vertical-rl）的 
   }
 })
 
+test('导出 PNG 与画布实时预览一致：measurementHost 不向画布传递 pointer-events:none 导致跳过 balanceXhsArtboard 撑满排版', { skip: !CHROME_BIN }, async () => {
+  const bundled = await build({
+    entryPoints: ['client/xhs-card-render.js'],
+    bundle: true,
+    format: 'iife',
+    globalName: 'XhsCardRender',
+    platform: 'browser',
+    write: false,
+  })
+  const bundleCode = bundled.outputFiles[0].text
+  const card = {
+    kind: 'compare',
+    heading: '我成了人肉翻译',
+    html: `<div class="vn-sleeve">
+      <div class="p2-wrap">
+        <div>
+          <div class="vn-wm">02</div>
+          <div class="p2-intro">
+            <div>
+              <div class="p2-kicker">CROSS-AGENT LAB</div>
+              <h1 class="p2-title">我成了<br />人肉翻译</h1>
+            </div>
+            <p class="p2-lead">写代码之前，先把上一个 Agent 的工作讲给下一个听；再把它的意见，翻译回上一个。</p>
+          </div>
+          <section class="p2-loop">
+            <article class="p2-node left">
+              <div class="p2-no">A / WRITE</div>
+              <h3>Claude Code<br />先写完</h3>
+              <p>功能模块写完，本来只是想让 Codex 再看一遍代码质量。</p>
+            </article>
+            <div class="p2-bridge"><span>搬运</span></div>
+            <article class="p2-node right">
+              <div class="p2-no">B / REVIEW</div>
+              <h3>Codex<br />再 review</h3>
+              <p>导出对话摘要、整理相关文件，还要解释目标、方案与重点。</p>
+            </article>
+            <div class="p2-return"></div>
+          </section>
+        </div>
+        <div class="p2-ribbon">两个 Agent 相遇，最后还是我站在中间</div>
+        <div class="p2-punch"><strong>Codex 给完意见</strong>，我又切回 Claude Code，复制建议，说明这是另一个 Agent 的 review 结果，再让它照着改。</div>
+        <div class="p2-footer"><span>CROSS-AGENT / CONTEXT TRANSFER</span><span>02 — SIDE A</span></div>
+      </div>
+    </div>`,
+    pageCss: `.xhs-artboard .p2-wrap { display:flex; flex-direction:column; flex:1; justify-content:space-between; }
+      .xhs-artboard .p2-intro { display:grid; grid-template-columns:1fr 1.15fr; gap:34px; align-items:end; }
+      .xhs-artboard .p2-kicker { color:var(--xhs-accent); font:700 20px/1 var(--xhs-mono); letter-spacing:3px; }
+      .xhs-artboard .p2-title { margin:14px 0 0; color:#fff; font-size:68px; line-height:1.08; letter-spacing:-3px; }
+      .xhs-artboard .p2-lead { margin:0; color:rgba(255,255,255,.76); font-size:25px; line-height:1.48; }
+      .xhs-artboard .p2-loop { position:relative; display:grid; grid-template-columns:1fr 92px 1fr; gap:18px; align-items:stretch; margin:42px 0 36px; }
+      .xhs-artboard .p2-node { padding:30px 28px; border:2px solid rgba(255,255,255,.26); background:rgba(255,255,255,.035); }
+      .xhs-artboard .p2-node.left { border-color:var(--xhs-accent); }
+      .xhs-artboard .p2-node.right { border-color:var(--xhs-accent-line); }
+      .xhs-artboard .p2-no { font:700 20px/1 var(--xhs-mono); color:var(--xhs-accent); letter-spacing:2px; }
+      .xhs-artboard .p2-node h3 { margin:20px 0 16px; color:#fff; font-size:34px; line-height:1.2; }
+      .xhs-artboard .p2-node p { margin:0; color:rgba(255,255,255,.82); font-size:24px; line-height:1.48; }
+      .xhs-artboard .p2-bridge { position:relative; display:flex; align-items:center; justify-content:center; }
+      .xhs-artboard .p2-bridge::before { content:""; position:absolute; inset:46% 0 auto; border-top:2px dashed var(--xhs-accent); }
+      .xhs-artboard .p2-bridge span { position:relative; padding:12px 9px; background:var(--xhs-dark); color:var(--xhs-accent); font:700 18px/1 var(--xhs-mono); }
+      .xhs-artboard .p2-return { position:absolute; left:14%; right:14%; bottom:-31px; height:52px; border:2px solid var(--xhs-accent); border-top:0; border-radius:0 0 70px 70px; }
+      .xhs-artboard .p2-ribbon { position:relative; transform:rotate(-1.8deg); margin:42px -58px 34px; padding:23px 66px; background:var(--xhs-accent); color:#fff; font-size:30px; font-weight:800; letter-spacing:1px; }
+      .xhs-artboard .p2-punch { font-size:27px; line-height:1.48; color:rgba(255,255,255,.9); max-width:860px; }
+      .xhs-artboard .p2-footer { display:flex; justify-content:space-between; align-items:center; padding-top:28px; border-top:1px solid rgba(255,255,255,.18); color:rgba(255,255,255,.58); font:700 18px/1 var(--xhs-mono); letter-spacing:2px; }`,
+  }
+  const vinylPrompt = XHS_DESIGN_STYLE_OPTIONS.find(s => s.id === 'vinyl')?.designPrompt || ''
+  const opts = {
+    index: 1,
+    total: 7,
+    deckStyle: 'bold',
+    designPrompt: vinylPrompt,
+    tweaks: { preset: 'bold', accent: '#E11D48', surface: '#F6F2EC', cardBg: '#FFFFFF', radius: 6, font: 'noto', decor: 'none' },
+  }
+  const htmlDoc = `<!doctype html><html><head><meta charset="utf-8" /></head><body style="margin:0">
+<script src="/bundle.js" charset="utf-8"></script>
+<script>
+(async () => {
+  const report = payload => fetch('/result', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  try {
+    const { blob } = await window.XhsCardRender.renderCardToBlob(${JSON.stringify(card)}, ${JSON.stringify(opts)});
+    const imgUrl = URL.createObjectURL(blob);
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('PNG decode failed'));
+      el.src = imgUrl;
+    });
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    // 沿 x=80（2x 坐标，位于横幅左侧纯色留白内，避开白色文字与外框线）寻找高度最大的连续洋红色带
+    const col = ctx.getImageData(80, 0, 1, img.naturalHeight).data;
+    let runStart = -1;
+    let bestBand = null;
+    for (let y = 0; y <= img.naturalHeight; y++) {
+      const i = y * 4;
+      const isCrimson = y < img.naturalHeight && col[i] > 190 && col[i + 1] < 60 && col[i + 2] < 100;
+      if (isCrimson) {
+        if (runStart < 0) runStart = y;
+      } else if (runStart >= 0) {
+        const len = y - runStart;
+        if (!bestBand || len > bestBand.len) bestBand = { start: runStart, end: y - 1, len };
+        runStart = -1;
+      }
+    }
+    const ribbonCenterY = bestBand ? Math.round(((bestBand.start + bestBand.end) / 2) / 2) : -1;
+    await report({ ribbonCenterY, bandLen1x: bestBand ? Math.round(bestBand.len / 2) : 0 });
+  } catch (err) {
+    await report({ error: String(err && err.stack || err) });
+  }
+})();
+</script></body></html>`
+
+  let resolveResult
+  const resultPromise = new Promise(resolve => { resolveResult = resolve })
+  const server = http.createServer((req, res) => {
+    if (req.url === '/bundle.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' })
+      res.end(bundleCode)
+      return
+    }
+    if (req.url === '/result' && req.method === 'POST') {
+      const chunks = []
+      req.on('data', c => chunks.push(c))
+      req.on('end', () => {
+        res.writeHead(204)
+        res.end()
+        resolveResult(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      })
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(htmlDoc)
+  })
+
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const chrome = spawn(CHROME_BIN, [
+    '--headless=new', '--disable-gpu', '--no-sandbox',
+    '--window-size=1200,1200',
+    `http://127.0.0.1:${port}/`,
+  ], { stdio: 'ignore' })
+
+  let timeoutId
+  try {
+    const result = await Promise.race([
+      resultPromise,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('等待 Chrome 渲染超时')), 15_000)
+      }),
+    ])
+    assert.equal(result.error, undefined, `导出异常: ${result.error}`)
+    // 画布实时预览经 balanceXhsArtboard 撑满后，洋红横幅中心落在 y ≈ 1010..1120；
+    // 若 pointer-events:none 污染导致跳过 balanceXhsArtboard，横幅会塌缩到 y ≈ 740..820 并在底部留下大块黑洞。
+    assert.ok(
+      result.ribbonCenterY >= 960 && result.ribbonCenterY <= 1160,
+      `期望导出 PNG 与实时画布一致（横幅中心 y 在 960..1160），实际 ribbonCenterY=${result.ribbonCenterY}`,
+    )
+  } finally {
+    clearTimeout(timeoutId)
+    chrome.kill('SIGKILL')
+    server.closeAllConnections?.()
+    server.close()
+  }
+})
+
 test('Task 17: renderCardToBlob 在个人模板模式下保持 is-free 并应用快照双强调色，即使 designPrompt 含内置风格词也不退回 kit', { skip: !CHROME_BIN }, async () => {
   const bundled = await build({
     entryPoints: ['client/xhs-card-render.js'],
@@ -286,7 +458,6 @@ test('Task 17: renderCardToBlob 在个人模板模式下保持 is-free 并应用
     // 故意留空 tweaks，验证渲染前从有效快照解析主题变量
     tweaks: {},
   }
-
   const htmlDoc = `<!doctype html><html><head><meta charset="utf-8" /></head><body style="margin:0">
 <script src="/bundle.js" charset="utf-8"></script>
 <script>

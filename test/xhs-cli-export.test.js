@@ -8,6 +8,7 @@ import { createArticle } from '../src/article.js'
 import { runCli } from '../src/cli.js'
 import { generateDerivative, redesignXhsCard } from '../src/derive.js'
 import { Store } from '../src/store.js'
+import { placeholderPng } from '../src/wechat.js'
 import { buildXhsDeckPreviewHtml, exportXhsDeckToDir, findFfmpeg, findHeadlessBrowser } from '../src/xhs-cli-export.js'
 import { compilePersonalTemplateSnapshot } from '../src/xhs-template-compile.js'
 import { createPersonalTemplate, deletePersonalTemplate } from '../src/xhs-personal-templates.js'
@@ -595,6 +596,133 @@ test('Task 17: 个人模板导出保持 is-free、不泄露快照或模板路径
       assert.equal(pngBuf.readUInt32BE(16), 2160)
       assert.equal(pngBuf.readUInt32BE(20), 2880)
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('CLI derive xhs push 支持 --dry-run、一键直推公众号小绿书 newspic 草稿、SHA-256 缓存复用与原地更新及 --new', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ws-xhs-cli-push-'))
+  try {
+    const store = new Store(dir)
+    const article = createArticle({ markdown: '# 母稿标题\n\n第一段充足正文。\n\n第二段充足正文。\n' })
+    const cardA = placeholderPng(108, 144, [24, 48, 72])
+    const cardB = placeholderPng(108, 144, [72, 48, 24])
+    const ioApply = makeIo()
+    const deckPath = join(dir, 'deck.json')
+    await writeFile(deckPath, JSON.stringify({
+      title: 'CLI 一键推小绿书',
+      body: '在命令行直接复用小红书卡片组，推成微信公众号小绿书图片消息草稿。'.repeat(4),
+      tags: ['小绿书', 'AI工作流', '公众号'],
+      deckStyle: 'editorial',
+      cards: [
+        { kind: 'cover', heading: '封面主标题', lines: ['副标题'] },
+        { kind: 'list', heading: '核心要点', lines: ['一 | 复用卡片', '二 | 自动入匣'] },
+        { kind: 'steps', heading: '三步走', lines: ['一 | 渲染', '二 | 传素材', '三 | 入草稿箱'] },
+        { kind: 'quote', heading: '金句', lines: ['一套卡片两份公域流量。'] },
+        { kind: 'end', heading: '尾页', lines: ['收藏备用'] },
+      ],
+    }), 'utf8')
+    await store.update(s => {
+      s.articles.push(article)
+      s.currentId = article.id
+    })
+    assert.equal(await runCli(['derive', 'xhs', 'apply', article.id, deckPath, '--data-dir', dir, '--style', 'monocle', '--no-png', '--json'], ioApply), 0)
+
+    const fakeExport = async ({ outDir, payload }) => {
+      const files = []
+      for (let i = 0; i < payload.cards.length; i++) {
+        const p = join(outDir, `card-0${i + 1}.png`)
+        await writeFile(p, i % 2 === 0 ? cardA : cardB)
+        files.push(p)
+      }
+      return {
+        outDir,
+        pngFiles: files,
+        gifFiles: [],
+        mediaFiles: files,
+        pngSkippedReason: null,
+      }
+    }
+
+    // 1) --dry-run：不请求微信 API，输出组装好的标题、带 #话题 的正文与卡片统计
+    const dryIo = makeIo({ exportXhsDeckImpl: fakeExport })
+    assert.equal(await runCli(['derive', 'xhs', 'push', article.id, '--data-dir', dir, '--dry-run', '--json'], dryIo), 0)
+    const dryData = JSON.parse(dryIo.read().out)
+    assert.equal(dryData.ok, true)
+    assert.equal(dryData.dryRun, true)
+    assert.equal(dryData.title, 'CLI 一键推小绿书')
+    assert.match(dryData.content, /class="wx_topic_link"[^>]*>#小绿书<\/a>/)
+    assert.match(dryData.content, /class="wx_topic_link"[^>]*>#AI工作流<\/a>/)
+    assert.match(dryData.content, /class="wx_topic_link"[^>]*>#公众号<\/a>$/)
+    assert.doesNotMatch(dryData.content, /^CLI 一键推小绿书/)
+    assert.equal(dryData.cardCount, 5)
+
+    // 2) 首次正式推送：上传永久图片素材并调用 draft/add
+    let uploads = 0
+    let adds = 0
+    let updates = 0
+    const mockWechatFetch = async (url, init) => {
+      const target = String(url)
+      if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'cli_tok' })
+      if (target.includes('/cgi-bin/material/add_material')) {
+        uploads += 1
+        return Response.json({ media_id: `CLI_MAT_${uploads}`, url: `https://mmbiz.qpic.cn/${uploads}.png` })
+      }
+      if (target.includes('/cgi-bin/draft/add')) {
+        adds += 1
+        const body = JSON.parse(init.body)
+        assert.equal(body.articles[0].article_type, 'newspic')
+        assert.equal(body.articles[0].image_info.image_list.length, 5)
+        return Response.json({ media_id: `CLI_NEWSPIC_${adds}` })
+      }
+      if (target.includes('/cgi-bin/draft/update')) {
+        updates += 1
+        return Response.json({ errcode: 0, errmsg: 'ok' })
+      }
+      throw new Error(`unexpected ${target}`)
+    }
+
+    const pushIo1 = makeIo({
+      exportXhsDeckImpl: fakeExport,
+      fetchImpl: mockWechatFetch,
+      env: { WECHAT_APP_ID: 'wx_cli_1', WECHAT_APP_SECRET: 'd'.repeat(32) },
+    })
+    assert.equal(await runCli(['derive', 'xhs', 'push', article.id, '--data-dir', dir, '--json'], pushIo1), 0)
+    const pushed1 = JSON.parse(pushIo1.read().out)
+    assert.equal(pushed1.ok, true)
+    assert.equal(pushed1.mediaId, 'CLI_NEWSPIC_1')
+    assert.equal(pushed1.updated, false)
+    const uploadsAfterFirst = uploads
+    assert.ok(uploadsAfterFirst >= 2)
+    assert.equal(adds, 1)
+
+    // 3) 二次推送同一版本：命中本地 wechat-media-cache.json 0 重传，自动走 draft/update 原地更新
+    const pushIo2 = makeIo({
+      exportXhsDeckImpl: fakeExport,
+      fetchImpl: mockWechatFetch,
+      env: { WECHAT_APP_ID: 'wx_cli_1', WECHAT_APP_SECRET: 'd'.repeat(32) },
+    })
+    assert.equal(await runCli(['derive', 'xhs', 'push', article.id, '--data-dir', dir, '--json'], pushIo2), 0)
+    const pushed2 = JSON.parse(pushIo2.read().out)
+    assert.equal(pushed2.mediaId, 'CLI_NEWSPIC_1')
+    assert.equal(pushed2.updated, true)
+    assert.equal(pushed2.cachedCount, 5)
+    assert.equal(uploads, uploadsAfterFirst)
+    assert.equal(updates, 1)
+
+    // 4) 加 --new：强制新建一条小绿书草稿，图片依然命中 SHA-256 永久素材缓存
+    const pushIo3 = makeIo({
+      exportXhsDeckImpl: fakeExport,
+      fetchImpl: mockWechatFetch,
+      env: { WECHAT_APP_ID: 'wx_cli_1', WECHAT_APP_SECRET: 'd'.repeat(32) },
+    })
+    assert.equal(await runCli(['derive', 'xhs', 'push', article.id, '--data-dir', dir, '--new', '--json'], pushIo3), 0)
+    const pushed3 = JSON.parse(pushIo3.read().out)
+    assert.equal(pushed3.mediaId, 'CLI_NEWSPIC_2')
+    assert.equal(pushed3.updated, false)
+    assert.equal(uploads, uploadsAfterFirst)
+    assert.equal(adds, 2)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

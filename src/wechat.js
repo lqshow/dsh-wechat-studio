@@ -1,6 +1,7 @@
 // 微信公众号 API：凭证校验、IP 白名单识别、草稿箱推送。
 // 只用 Node 自带的 fetch 和 FormData，不给插件加运行时依赖。
 // AppSecret 只存在本机 settings.json（600 权限），接口从不回传明文。
+import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { isIP } from 'node:net'
 import { computeWechatCrop1x1, coverSquareFocusOf, deriveDigest, deriveDraftTitle, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
@@ -16,6 +17,10 @@ const TIMEOUT_MS = 30_000
 const MAX_CONTENT_IMAGE_BYTES = 1_000_000
 // 下载上限：超 1MB 的 JPG/PNG 会先压成 JPEG；GIF 走 add_material，上限 10MB
 const MAX_FETCH_IMAGE_BYTES = 10 * 1024 * 1024
+// 微信永久图片素材（/cgi-bin/material/add_material?type=image）单张上限 10MB
+const MAX_PERMANENT_IMAGE_BYTES = 10_000_000
+export const MAX_NEWSPIC_IMAGES = 20
+const MAX_NEWSPIC_CONTENT_CHARS = 20_000
 const MAX_CONTENT_IMAGES = 50
 const MAX_REDIRECTS = 3
 // 2 路并发既能提速约 2 倍，又避免高并发打满代理/微信图床连接导致瞬断
@@ -94,7 +99,9 @@ export function friendlyWechatError(errcode, errmsg) {
   if (errcode === 40001 || errcode === 40125) return 'AppSecret 不对或者已经重置过，请到微信开发者平台「我的业务 → 公众号/服务号 → 基础信息 → 开发密钥」重新生成并填进来。'
   if (errcode === 40002) return '凭证类型不对，请确认这是公众号（服务号或订阅号）而不是小程序的 AppID。'
   if (errcode === 48001) return '这个公众号没有草稿箱接口权限，未认证的订阅号需要先完成微信认证。'
+  if (errcode === 40007) return '图片或草稿素材 ID 已失效，请重新推送草稿。'
   if (errcode === 45110) return '作者名超过微信草稿接口上限，请将「设置 → 公众号凭证 → 草稿作者」控制在 8 个字以内（英文、数字等半角字符按 0.5 字计算）后重试。'
+  if (errcode === 45166) return '贴图正文内容不符合微信规范，请检查是否包含异常控制字符后重试。'
   return detail ? `微信接口报错（${errcode}）：${detail}` : `微信接口报错（${errcode}）`
 }
 
@@ -168,6 +175,19 @@ export async function uploadThumb(token, buffer, format, fetchImpl = fetch) {
   return data.media_id
 }
 
+/** 把图片传成公众号永久图片素材，拿永久 media_id 与微信图床 URL。 */
+export async function uploadPermanentImage(token, buffer, format, fetchImpl = fetch) {
+  const cleanFormat = format === 'gif' ? 'gif' : (format === 'jpeg' || format === 'jpg' ? 'jpg' : 'png')
+  const mime = cleanFormat === 'gif' ? 'image/gif' : cleanFormat === 'jpg' ? 'image/jpeg' : 'image/png'
+  const data = await uploadImage(token, '/cgi-bin/material/add_material', buffer, `card.${cleanFormat}`, mime, fetchImpl, 'type=image')
+  if (!data.media_id) throw new Error('微信没有返回永久素材 media_id')
+  return { mediaId: String(data.media_id), url: String(data.url ?? '') }
+}
+
+export function computeMaterialCacheKey(buffer) {
+  return `material:sha256:${createHash('sha256').update(buffer).digest('hex')}`
+}
+
 /** 把正文里的图传成公众号图文素材，换回 mmbiz 域名的地址。 */
 export async function uploadContentImage(token, buffer, mime, fetchImpl = fetch) {
   const extension = mime === 'image/jpeg' ? 'jpg' : 'png'
@@ -175,8 +195,8 @@ export async function uploadContentImage(token, buffer, mime, fetchImpl = fetch)
   return data.url
 }
 
-/** 超 1MB 的 JPG/PNG：透明处铺白，宽度逐级缩小、降质量，压到 1MB 内的 JPEG。 */
-async function shrinkToJpeg(buffer) {
+/** 超限的 JPG/PNG：透明处铺白，宽度逐级缩小、降质量，压到目标字节上限内的 JPEG。 */
+async function shrinkToJpeg(buffer, maxBytes = MAX_CONTENT_IMAGE_BYTES, widths = [1280, 1080, 800, 640]) {
   const { decodeImage, resizeBilinear, encodeImage } = await import('../dist/image-ops.mjs')
   const img = decodeImage(buffer)
   const d = img.data
@@ -184,14 +204,54 @@ async function shrinkToJpeg(buffer) {
     const a = d[i + 3] / 255
     if (a < 1) for (let k = 0; k < 3; k++) d[i + k] = Math.round(d[i + k] * a + 255 * (1 - a))
   }
-  for (const width of [1280, 1080, 800, 640]) {
+  for (const width of widths) {
     const scaled = img.width > width ? resizeBilinear(img, width, Math.max(1, Math.round(img.height * width / img.width))) : img
     for (const quality of [85, 70, 55]) {
       const out = encodeImage(scaled, 'jpeg', quality)
-      if (out.length <= MAX_CONTENT_IMAGE_BYTES) return out
+      if (out.length <= maxBytes) return out
     }
   }
-  throw new Error('图片压缩后仍超过 1 MB')
+  const limitMb = (maxBytes / 1_000_000).toFixed(maxBytes % 1_000_000 === 0 ? 0 : 1)
+  throw new Error(`图片压缩后仍超过 ${limitMb} MB`)
+}
+
+async function preparePermanentImage(buffer, maxBytes, onImageProgress) {
+  const format = detectImageFormat(buffer)
+  const originalBytes = buffer.length
+  if (format?.ext === 'gif') {
+    if (originalBytes > maxBytes) {
+      throw new Error('动图卡片超过 10 MB 微信永久素材上限，请压缩动图后重试')
+    }
+    return {
+      payload: buffer,
+      format: 'gif',
+      originalBytes,
+      finalBytes: originalBytes,
+      compressed: false,
+    }
+  }
+  if (format?.ext !== 'png' && format?.ext !== 'jpg') {
+    throw new Error('贴图仅支持 PNG/JPG/GIF 格式')
+  }
+  if (originalBytes > maxBytes) {
+    onImageProgress?.({ status: 'compressing', format: format.ext, originalBytes })
+    await yieldToEventLoop()
+    const compressed = await shrinkToJpeg(buffer, maxBytes, [2160, 1620, 1280, 1080, 800, 640])
+    return {
+      payload: compressed,
+      format: 'jpg',
+      originalBytes,
+      finalBytes: compressed.length,
+      compressed: true,
+    }
+  }
+  return {
+    payload: buffer,
+    format: format.ext,
+    originalBytes,
+    finalBytes: originalBytes,
+    compressed: false,
+  }
 }
 
 /** 按图片实际字节预处理：识别格式、超 1MB 的 JPG/PNG 先压缩，便于上传瞬断时复用压缩结果而不重复下载/压图。 */
@@ -699,4 +759,425 @@ export async function pushWechatDraft({
   )
   safeEmit(onProgress, { type: 'done', mediaId: data.media_id, updated: false, warnings: [...warnings] })
   return { mediaId: data.media_id, updated: false, warnings }
+}
+
+/**
+ * 把光栅化好的小红书 1080×1440 卡片组直推为微信公众号「贴图（图片消息 newspic）」草稿。
+ * 支持：SHA-256 永久素材缓存复用、existingMediaId 原地更新（原草稿已删时降级新建）、40007 永久素材失效自愈。
+ * @param {{
+ *   article?: object | null,
+ *   title?: string,
+ *   content?: string,
+ *   images: Array<{ buffer: Buffer | Uint8Array, label?: string }>,
+ *   settings: object,
+ *   fetchImpl?: Function,
+ *   onProgress?: Function,
+ *   imageConcurrency?: number,
+ *   imageRetries?: number,
+ *   retryDelayMs?: number,
+ *   uploadedMaterialCache?: { get?: Function, set?: Function, delete?: Function } | null,
+ *   existingMediaId?: string | null,
+ *   maxMaterialBytes?: number,
+ * }} input
+ * @returns {Promise<{mediaId: string, updated: boolean, cachedCount: number, compressedCount: number, warnings: string[]}>}
+ */
+export async function pushWechatNewspicDraft({
+  article = null,
+  title = '',
+  content = '',
+  images = [],
+  settings,
+  fetchImpl = fetch,
+  onProgress,
+  imageConcurrency = DEFAULT_IMAGE_CONCURRENCY,
+  imageRetries = DEFAULT_IMAGE_RETRIES,
+  retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+  uploadedMaterialCache = null,
+  existingMediaId = null,
+  maxMaterialBytes = MAX_PERMANENT_IMAGE_BYTES,
+}) {
+  const appId = settings?.mp?.appId
+  const appSecret = settings?.mp?.appSecret
+  if (!appId || !appSecret) {
+    throw Object.assign(new Error('请先在「设置 → 公众号凭证」里填写并保存 AppID 和 AppSecret。'), { status: 400 })
+  }
+  if (!Array.isArray(images) || images.length === 0) {
+    throw Object.assign(new Error('贴图至少需要 1 张卡片图片。'), { status: 400 })
+  }
+  if (images.length > MAX_NEWSPIC_IMAGES) {
+    throw Object.assign(new Error(`公众号贴图最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${images.length} 张，请精简后再推送。`), { status: 400 })
+  }
+
+  const normalizedImages = images.map((item, idx) => {
+    const label = typeof item?.label === 'string' && item.label.trim()
+      ? item.label.trim()
+      : `卡片 ${String(idx + 1).padStart(2, '0')}`
+    const cardKey = typeof item?.cardKey === 'string' ? item.cardKey.trim().slice(0, 96) : ''
+    const reuseMediaId = item?.reused && typeof item?.mediaId === 'string' ? item.mediaId.trim() : ''
+    if (reuseMediaId) {
+      const format = typeof item?.format === 'string' && item.format.trim() ? item.format.trim() : null
+      const finalBytes = Number.isFinite(Number(item?.finalBytes)) && Number(item.finalBytes) > 0
+        ? Math.round(Number(item.finalBytes))
+        : null
+      return {
+        reused: true,
+        mediaId: reuseMediaId,
+        cardKey,
+        label,
+        format,
+        finalBytes,
+        compressed: Boolean(item?.compressed),
+        buffer: null,
+        cacheKey: null,
+      }
+    }
+    const raw = item?.buffer ?? item
+    const buffer = Buffer.isBuffer(raw) ? raw : (raw instanceof Uint8Array ? Buffer.from(raw) : null)
+    if (!buffer || buffer.length === 0) {
+      throw Object.assign(new Error(`第 ${idx + 1} 张卡片图片数据为空。`), { status: 400 })
+    }
+    return {
+      reused: false,
+      mediaId: '',
+      cardKey,
+      buffer,
+      label,
+      format: null,
+      finalBytes: null,
+      compressed: false,
+      cacheKey: computeMaterialCacheKey(buffer),
+    }
+  })
+
+  const textOnly = normalizedImages.every(item => item.reused && item.mediaId)
+
+  const rawTitle = String(title ?? '').trim() || deriveDraftTitle(article, '未命名')
+  const resolvedTitle = sliceUtf16Safe(rawTitle, MAX_TITLE)
+  const resolvedContent = String(content ?? '').trim() || resolvedTitle
+  if (resolvedContent.length > MAX_NEWSPIC_CONTENT_CHARS) {
+    throw Object.assign(new Error('贴图正文超过微信 2 万字上限，请精简后再推送。'), { status: 400 })
+  }
+  const author = sliceWechatAuthor(settings.mp?.author)
+
+  safeEmit(onProgress, { type: 'stage', stage: 'auth' })
+  const token = await withTransientRetry(
+    () => fetchAccessToken(appId, appSecret, fetchImpl),
+    { retries: imageRetries, retryDelayMs },
+  )
+
+  const limit = Math.max(
+    1,
+    Math.min(
+      normalizedImages.length,
+      Number.isFinite(Number(imageConcurrency)) ? Math.floor(Number(imageConcurrency)) : DEFAULT_IMAGE_CONCURRENCY,
+    ),
+  )
+  const maxAttempts = Math.max(1, 1 + Math.max(0, Math.floor(Number(imageRetries) || 0)))
+  const baseDelay = Math.max(0, Number.isFinite(Number(retryDelayMs)) ? Number(retryDelayMs) : DEFAULT_RETRY_DELAY_MS)
+
+  const uploadBatch = async ({ ignoreCache = false } = {}) => {
+    safeEmit(onProgress, {
+      type: 'images:init',
+      total: normalizedImages.length,
+      labels: normalizedImages.map(item => item.label),
+    })
+    if (!textOnly) {
+      safeEmit(onProgress, { type: 'stage', stage: 'images', total: normalizedImages.length })
+    }
+
+    const results = new Array(normalizedImages.length)
+    let cursor = 0
+
+    const worker = async workerIndex => {
+      if (workerIndex > 0 && baseDelay > 0 && !textOnly) {
+        await sleep(Math.min(WORKER_STAGGER_MS * workerIndex, baseDelay))
+      }
+      while (cursor < normalizedImages.length) {
+        const index = cursor++
+        const item = normalizedImages[index]
+
+        if (item.reused && item.mediaId) {
+          results[index] = {
+            ok: true,
+            index,
+            mediaId: item.mediaId,
+            cached: true,
+            reused: true,
+            compressed: Boolean(item.compressed),
+            format: item.format ?? null,
+            finalBytes: item.finalBytes ?? null,
+            cacheKey: null,
+            cardKey: item.cardKey,
+          }
+          safeEmit(onProgress, {
+            type: 'image',
+            index,
+            label: item.label,
+            status: 'done',
+            cached: true,
+            reused: true,
+            attempt: 1,
+            maxAttempts,
+            retried: false,
+            format: item.format ?? null,
+            originalBytes: item.finalBytes ?? null,
+            finalBytes: item.finalBytes ?? null,
+            compressed: Boolean(item.compressed),
+          })
+          continue
+        }
+
+        if (!ignoreCache) {
+          const cached = uploadedMaterialCache?.get?.(item.cacheKey) ?? null
+          if (cached?.mediaId) {
+            results[index] = {
+              ok: true,
+              index,
+              mediaId: String(cached.mediaId),
+              cached: true,
+              reused: false,
+              compressed: Boolean(cached.compressed),
+              format: cached.format ?? null,
+              finalBytes: cached.finalBytes ?? item.buffer.length,
+              cacheKey: item.cacheKey,
+              cardKey: item.cardKey,
+            }
+            safeEmit(onProgress, {
+              type: 'image',
+              index,
+              label: item.label,
+              status: 'done',
+              cached: true,
+              reused: false,
+              attempt: 1,
+              maxAttempts,
+              retried: false,
+              format: cached.format ?? null,
+              originalBytes: item.buffer.length,
+              finalBytes: cached.finalBytes ?? item.buffer.length,
+              compressed: Boolean(cached.compressed),
+            })
+            continue
+          }
+        }
+
+        let prepared = null
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          try {
+            if (!prepared) {
+              prepared = await preparePermanentImage(item.buffer, maxMaterialBytes, patch => {
+                safeEmit(onProgress, { type: 'image', index, label: item.label, attempt, maxAttempts, ...patch })
+              })
+            }
+            safeEmit(onProgress, {
+              type: 'image',
+              index,
+              label: item.label,
+              status: 'uploading',
+              attempt,
+              maxAttempts,
+              format: prepared.format,
+              originalBytes: prepared.originalBytes,
+              finalBytes: prepared.finalBytes,
+              compressed: prepared.compressed,
+            })
+            const uploaded = await uploadPermanentImage(token, prepared.payload, prepared.format, fetchImpl)
+            results[index] = {
+              ok: true,
+              index,
+              mediaId: uploaded.mediaId,
+              cached: false,
+              reused: false,
+              compressed: prepared.compressed,
+              format: prepared.format,
+              finalBytes: prepared.finalBytes,
+              cacheKey: item.cacheKey,
+              cardKey: item.cardKey,
+            }
+            try {
+              uploadedMaterialCache?.set?.(item.cacheKey, {
+                mediaId: uploaded.mediaId,
+                url: uploaded.url,
+                format: prepared.format,
+                originalBytes: prepared.originalBytes,
+                finalBytes: prepared.finalBytes,
+                compressed: prepared.compressed,
+              })
+            } catch {
+              // 缓存写入异常不影响推送结果
+            }
+            safeEmit(onProgress, {
+              type: 'image',
+              index,
+              label: item.label,
+              status: 'done',
+              cached: false,
+              reused: false,
+              attempt,
+              maxAttempts,
+              retried: attempt > 1,
+              format: prepared.format,
+              originalBytes: prepared.originalBytes,
+              finalBytes: prepared.finalBytes,
+              compressed: prepared.compressed,
+            })
+            break
+          } catch (err) {
+            if (attempt < maxAttempts && err?.retryable) {
+              safeEmit(onProgress, {
+                type: 'image',
+                index,
+                label: item.label,
+                status: 'retrying',
+                attempt: attempt + 1,
+                maxAttempts,
+                error: err.message,
+              })
+              const jitter = baseDelay > 0 ? Math.round(Math.random() * Math.min(250, baseDelay * 0.3)) : 0
+              await sleep(baseDelay * attempt + jitter)
+              continue
+            }
+            const retryNote = attempt > 1 ? `，已自动重试 ${attempt - 1} 次` : ''
+            const finalError = `${err.message}${retryNote}`
+            results[index] = { ok: false, index, error: finalError }
+            safeEmit(onProgress, {
+              type: 'image',
+              index,
+              label: item.label,
+              status: 'failed',
+              attempt,
+              maxAttempts,
+              error: finalError,
+            })
+            break
+          }
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: limit }, (_, idx) => worker(idx)))
+
+    const firstFailed = results.find(r => !r?.ok)
+    if (firstFailed) {
+      throw Object.assign(
+        new Error(`第 ${firstFailed.index + 1} 张卡片上传失败（${firstFailed.error}），其余已传素材已缓存，可直接重新推送。`),
+        { status: 502 },
+      )
+    }
+    return results
+  }
+
+  const targetMediaId = typeof existingMediaId === 'string' && existingMediaId.trim() ? existingMediaId.trim() : ''
+
+  const writeDraftWithBatch = async (batch, { allowSelfHeal = true } = {}) => {
+    safeEmit(onProgress, { type: 'stage', stage: 'draft' })
+    const draftArticle = {
+      article_type: 'newspic',
+      title: resolvedTitle,
+      ...(author ? { author } : {}),
+      content: resolvedContent,
+      need_open_comment: 1,
+      only_fans_can_comment: 0,
+      image_info: {
+        image_list: batch.map(item => ({ image_media_id: item.mediaId })),
+      },
+    }
+
+    if (targetMediaId) {
+      try {
+        await withTransientRetry(
+          () => callWechat(`/cgi-bin/draft/update?access_token=${encodeURIComponent(token)}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ media_id: targetMediaId, index: 0, articles: draftArticle }),
+          }, fetchImpl),
+          {
+            retries: imageRetries,
+            retryDelayMs,
+            canRetry: err => err?.errcode === -1 || Boolean(err?.retryable && !err?.errcode),
+          },
+        )
+        return { mediaId: targetMediaId, updated: true, batch, warnings: [] }
+      } catch (updateErr) {
+        // 仅当微信明确返回 40007（invalid media_id：可能是原草稿已在后台被删/发布，或某张复用/缓存素材失效）时
+        // 才继续向下探明；其他错误（如正文校验、权限、网络故障）直接报错，绝不静默新建重复草稿。
+        if (updateErr?.errcode !== 40007) {
+          throw updateErr
+        }
+      }
+    }
+
+    try {
+      const data = await withTransientRetry(
+        () => callWechat(`/cgi-bin/draft/add?access_token=${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ articles: [draftArticle] }),
+        }, fetchImpl),
+        {
+          retries: imageRetries,
+          retryDelayMs,
+          canRetry: err => err?.errcode === -1 || Boolean(err?.preSendConnectError),
+        },
+      )
+      const fallbackWarnings = targetMediaId
+        ? ['原贴图草稿已在公众号后台删除或发布，已为你新建一份贴图草稿。']
+        : []
+      return { mediaId: data.media_id, updated: false, batch, warnings: fallbackWarnings }
+    } catch (err) {
+      if (err?.errcode === 40007 && batch.some(item => item.reused)) {
+        throw Object.assign(
+          new Error('部分已复用的贴图永久素材已在公众号素材库失效，正在自动重新制版上传。'),
+          { status: 409, errcode: 40007, code: 'NEWSPIC_REUSED_MEDIA_EXPIRED' },
+        )
+      }
+      if (allowSelfHeal && err?.errcode === 40007 && batch.some(item => item.cached && item.cacheKey)) {
+        for (const item of batch) {
+          if (item.cached && item.cacheKey) {
+            try { uploadedMaterialCache?.delete?.(item.cacheKey) } catch {}
+          }
+        }
+        const freshBatch = await uploadBatch({ ignoreCache: true })
+        return writeDraftWithBatch(freshBatch, { allowSelfHeal: false })
+      }
+      throw err
+    }
+  }
+
+  const initialBatch = await uploadBatch({ ignoreCache: false })
+  const outcome = await writeDraftWithBatch(initialBatch, { allowSelfHeal: true })
+  const cachedCount = outcome.batch.filter(item => item.cached).length
+  const reusedCount = outcome.batch.filter(item => item.reused).length
+  const compressedCount = outcome.batch.filter(item => item.compressed).length
+  const warnings = Array.isArray(outcome.warnings) ? [...outcome.warnings] : []
+  const cardReceipts = outcome.batch
+    .filter(item => item.cardKey && item.mediaId)
+    .map(item => ({
+      cardKey: item.cardKey,
+      mediaId: item.mediaId,
+      ...(item.format ? { format: item.format } : {}),
+      ...(item.finalBytes ? { finalBytes: item.finalBytes } : {}),
+      ...(item.compressed ? { compressed: true } : {}),
+    }))
+
+  safeEmit(onProgress, {
+    type: 'done',
+    mediaId: outcome.mediaId,
+    updated: outcome.updated,
+    cachedCount,
+    reusedCount,
+    compressedCount,
+    textOnly,
+    warnings: [...warnings],
+  })
+  return {
+    mediaId: outcome.mediaId,
+    updated: outcome.updated,
+    cachedCount,
+    reusedCount,
+    compressedCount,
+    textOnly,
+    cardReceipts,
+    warnings,
+  }
 }

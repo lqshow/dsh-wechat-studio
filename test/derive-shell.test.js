@@ -41,7 +41,8 @@ test('头部与内容列为 880 栏宽、无底色无分隔线', async () => {
 
 test('小红书画布顶部 1px 分隔线', async () => {
   const c = await css()
-  assert.match(rule(c, '.ws-derive-body.is-xhs-studio'), /border-top:\s*1px solid var\(--line\)/)
+  assert.doesNotMatch(rule(c, '.ws-derive-body.is-xhs-studio'), /border-top/)
+  assert.match(rule(c, '.ws-derive-head + .ws-derive-body.is-xhs-studio'), /border-top:\s*1px solid var\(--line\)/)
 })
 
 const mdSlice = s => s.slice(s.indexOf('function MarkdownPanel'), s.indexOf('function ThreadPanel'))
@@ -249,9 +250,26 @@ test('final polish: 串推按钮换行、hover 不盖选中态', async () => {
 test('final polish: 文案与无障碍', async () => {
   const s = await jsx()
   assert.match(s, /result\?\.markdown && !error \? \(\s*<p className="ws-derive-foot"/)
-  assert.ok(s.includes('aria-label="设计想法（可选）"'))
+  assert.match(s, /aria-label=(?:"设计想法（可选）"|\{[^}]*'设计想法（可选）'\})/)
   assert.ok(!s.includes('正在派生…（约 30–90 秒）'))
   assert.ok(s.includes("'正在生成…'"))
   assert.ok(!s.includes('通用 Markdown'))
   assert.ok(!s.includes("{' '}添加参考图"))
+})
+
+test('贴图固定打开图卡，独立于一稿多发的默认页和用户选择', async () => {
+  const s = await jsx()
+  assert.ok(s.includes("const [selectedTab, setTab] = React.useState('markdown')"))
+  assert.ok(s.includes("const tab = newspic ? 'xhs' : selectedTab"))
+  assert.ok(s.includes("newspic ? '贴图标题' : '笔记标题'"))
+  assert.ok(s.includes('推送至公众号贴图（小绿书）草稿箱'))
+  const app = await readFile(new URL('../client/app.jsx', import.meta.url), 'utf8')
+  assert.ok(app.includes("view === 'newspic' ? '贴图' : '派生内容'"))
+})
+
+test('导出菜单按触发按钮右缘定位，并限制在画布内', async () => {
+  const s = await jsx()
+  assert.ok(s.includes('host.getBoundingClientRect().right - trigger.getBoundingClientRect().right'))
+  assert.ok(s.includes("menu.style.setProperty('--xe-export-right'"))
+  assert.match(rule(await css(), '.ws-xe-export-menu'), /right: clamp\(20px, var\(--xe-export-right/)
 })

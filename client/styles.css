@@ -4386,7 +4386,8 @@ body[data-ds-dark-theme] .ws-lp-tip {
 .ws-derive-head { flex: none; width: min(calc(100% - 64px), 880px); box-sizing: border-box; margin: 0 auto; padding: 20px 0 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .ws-derive-body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 0 32px 80px; }
 @media (max-width: 600px) { .ws-derive-head { width: calc(100% - 32px); } .ws-derive-body { padding: 0 16px 80px; } }
-.ws-derive-body.is-xhs-studio { padding: 0; overflow: hidden; scrollbar-gutter: auto; display: flex; border-top: 1px solid var(--line); }
+.ws-derive-body.is-xhs-studio { padding: 0; overflow: hidden; scrollbar-gutter: auto; display: flex; }
+.ws-derive-head + .ws-derive-body.is-xhs-studio { border-top: 1px solid var(--line); }
 .ws-xhs-studio { flex: 1; min-width: 0; height: 100%; display: flex; overflow: hidden; }
 .ws-xhs-studio-main { flex: 1; min-width: 0; height: 100%; overflow: hidden; display: flex; flex-direction: column; position: relative; background: var(--bg); }
 .ws-cd-topbar { flex: none; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--card); z-index: 15; font-size: 13px; white-space: nowrap; overflow-x: auto; scrollbar-width: none; container-type: inline-size; container-name: xe-topbar; }
@@ -4411,7 +4412,7 @@ body[data-ds-dark-theme] .ws-lp-tip {
 
 /* 顶部菜单：版本、导出、换个风格共用外观 */
 .ws-xe-menu { position: absolute; top: 58px; z-index: 32; display: flex; flex-direction: column; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .12); box-sizing: border-box; }
-.ws-xe-export-menu { right: 20px; width: 260px; }
+.ws-xe-export-menu { width: min(260px, calc(100% - 40px)); right: clamp(20px, var(--xe-export-right, 20px), calc(100% - 280px)); }
 .ws-xe-menu-item { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; }
 .ws-xe-menu-item:hover:not(:disabled) { background: var(--hover); }
 .ws-xe-menu-item:disabled { opacity: .5; cursor: default; }
@@ -4521,6 +4522,13 @@ body:has(.ws-xhs-studio) .ws-toast { bottom: 68px; }
 /* 悬浮画布控件（顶部通知栈、右上角缩放胶囊、底部中央工具坞） */
 .ws-cd-canvas-notices { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 24; width: min(640px, calc(100% - 210px)); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .ws-cd-canvas-notices > * { pointer-events: auto; box-shadow: 0 8px 24px rgb(0 0 0 / .1); }
+.ws-cd-canvas-notices > .ws-dp-ledger {
+  width: min(440px, 100%);
+  align-self: center;
+  margin: 0;
+  max-height: min(460px, 68dvh);
+  overflow-y: auto;
+}
 .ws-cd-canvas-notices:has(.ws-cd-warnings-popover) {
   width: min(568px, calc(100% - 24px));
   max-height: calc(100% - 24px);
@@ -23962,6 +23970,15 @@ body[data-ds-dark-theme] .ws-svg-wb-frame-wrap {
   gap: 4px;
 }
 
+.ws-dp-ledger.is-newspic .ws-dp-grid {
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+  gap: 6px;
+}
+
+.ws-dp-ledger.is-newspic .ws-dp-tile {
+  aspect-ratio: 3 / 4;
+}
+
 .ws-dp-tile {
   position: relative;
   display: grid;
@@ -25041,6 +25058,33 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
 .ws-deck-review .ws-proof-links .ws-deck-apply { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 .ws-deck-review .ws-proof-links:empty { display: none; }
 .ws-proof-switch { flex-wrap: wrap; row-gap: 0; }
+
+/* 公众号贴图与小红书共用图文画布 */
+.ws-pic-mark { margin-right: 5px; vertical-align: -3px; }
+.ws-pic-guide { display: flex; width: 100%; align-items: center; gap: 11px; margin: 14px 0 0; padding: 12px; border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line)); border-radius: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--card)); text-align: left; }
+.ws-pic-guide > span { flex: 1; }
+.ws-pic-guide strong, .ws-pic-guide small { display: block; line-height: 1.5; }
+.ws-pic-guide strong { font-size: 13px; font-weight: 600; color: var(--ink); }
+.ws-pic-guide small { margin-top: 2px; font-size: 12px; color: var(--ink2); }
+.ws-pic-guide:is(:hover, :focus-visible) { border-color: var(--accent); }
+.ws-pic-guide g { transform-origin: 22px 26px; transform: rotate(5deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .ws-pic-guide g, .ws-pic-mark path { transition: transform var(--dur-fast) var(--ease-out); }
+  .ws-pic-guide:is(:hover, :focus-visible) g { transform: translate(1px,-2px) rotate(12deg); }
+  button:hover > .ws-pic-mark path:first-child { transform: translateX(-1px); }
+  button:hover > .ws-pic-mark path:last-child { transform: translateX(1px); }
+}
+.ws-cd-topbar .ws-xe-ver { min-width: max-content; }
+.ws-cd-topbar .ws-xe-ver-sub { max-width: 180px; }
+.ws-xe-output { position: sticky; right: 0; z-index: 1; display: flex; flex: none; gap: 8px; background: var(--card); box-shadow: 0 0 0 6px var(--card); }
+@container xe-topbar (max-width: 1080px) {
+  .ws-cd-topbar .ws-xe-ver-sub { display: none; }
+  .ws-cd-topbar .ws-xe-btn { padding-inline: 8px; }
+}
+@media (max-width: 580px) {
+  .ws-top .ws-tabs.is-refined > button { padding-inline: 7px; }
+  .ws-pic-mark { display: none; }
+}
 
 /* 复盘概况：六项指标在中等宽度下排成两行，每行三项。 */
 .ws-root .ws-review-summary .ws-review-nums:has(> :nth-child(6)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }

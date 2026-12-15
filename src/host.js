@@ -13,9 +13,9 @@ import { imageHost, transferFeishuImages, uploadInlineImage, uploadLocalImage } 
 import { feishuImageUrls, replaceFeishuImages } from './markdown-images.js'
 import { applyMarkdownReimport, planMarkdownReimport } from './markdown-reimport.js'
 import { generateInlineImage, inlineDiagramAssetEntries, readInlineAsset, readInlineImage, recordInlineDiagramVersion, removeInlineImageFiles, removeInlineImages, removeOrphanInlineImages, saveInlineImage } from './inline-assets.js'
-import { deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, generateDerivative, redesignXhsCard, selectXhsRun, updateDerivative, xhsRunsView } from './derive.js'
+import { clearXhsNewspicCardReceipts, deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, generateDerivative, recordXhsNewspicPush, redesignXhsCard, selectXhsRun, updateDerivative, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
-import { DERIVE_LIMITS, DERIVE_PLATFORMS, validateXhsPrompt } from './derive-shared.js'
+import { DERIVE_LIMITS, DERIVE_PLATFORMS, validateXhsPrompt, xhsNewspicContent } from './derive-shared.js'
 import { resolveMode } from './xhs-style-kits.js'
 import { bytes as templateJsonBytes, isPersonalXhsTemplateId } from './xhs-template-shared.js'
 import {
@@ -118,7 +118,7 @@ import { disposeDesktopGDriveOAuth, ensureDesktopGDriveAccessToken, resolveDeskt
 import { readSyncConfig } from './cloud-config.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
-import { contentImageUrls, latestCover, pushWechatDraft, verifyCredentials } from './wechat.js'
+import { contentImageUrls, latestCover, MAX_NEWSPIC_IMAGES, pushWechatDraft, pushWechatNewspicDraft, verifyCredentials } from './wechat.js'
 import { coverSquareFocusOf, normalizeCoverSquareFocus } from './wechat-meta.js'
 import { MAX_DIGEST, sliceUtf16Safe } from './wechat-meta.js'
 import { normalizeStyleProfile } from './writing-style-shared.js'
@@ -135,11 +135,13 @@ import {
   restoreDefaultStyle,
   withdrawPrincipleSkill,
 } from './writing-style.js'
+import { readZipEntries } from './zip-reader.js'
 
 const MAX_JSON = 4_000_000
 const MAX_ANALYZE_JSON = 10_000_000
 const MAX_PDF = 30_000_000
 const MAX_IMPORT = 10_000_000
+const MAX_NEWSPIC_ZIP = 40_000_000
 const { version: VERSION } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 function json(res, status, body) {
   res.statusCode = status
@@ -445,6 +447,7 @@ const diagramJobs = new WeakMap()
 const deriveJobs = new WeakMap()
 const xhsJobs = new WeakMap()
 const draftJobs = new WeakMap()
+const newspicJobs = new WeakMap()
 const wechatMediaCaches = new WeakMap()
 const DRAFT_JOB_TTL_MS = 15 * 60 * 1000
 const MAX_WECHAT_MEDIA_CACHE = 600
@@ -682,6 +685,11 @@ function draftJobMap(store) {
   return draftJobs.get(store)
 }
 
+function newspicJobMap(store) {
+  if (!newspicJobs.has(store)) newspicJobs.set(store, new Map())
+  return newspicJobs.get(store)
+}
+
 function shortDraftImageLabel(url, index) {
   const fallback = `素材 ${String(index + 1).padStart(2, '0')}`
   try {
@@ -699,6 +707,13 @@ function publicDraftJob(job) {
   if (!job) return null
   return {
     id: job.id,
+    ...(job.kind ? { kind: job.kind } : {}),
+    ...(job.runId ? { runId: job.runId } : {}),
+    ...(job.kind === 'newspic' ? {
+      textOnly: Boolean(job.textOnly),
+      reusedCount: Number(job.reusedCount) || 0,
+      reusedMediaExpired: Boolean(job.reusedMediaExpired),
+    } : {}),
     status: job.status,
     stage: job.stage,
     failedStage: job.failedStage ?? null,
@@ -723,6 +738,7 @@ function publicDraftJob(job) {
         finalBytes: item.finalBytes ?? null,
         compressed: Boolean(item.compressed),
         cached: Boolean(item.cached),
+        ...(item.reused !== undefined ? { reused: Boolean(item.reused) } : {}),
         attempt: Number(item.attempt) || 1,
         maxAttempts: Number(item.maxAttempts) || 1,
         retried: Boolean(item.retried),
@@ -773,6 +789,325 @@ function activeDraftJob(store, articleId, ownerId = null) {
 
 function isDraftJobRunning(store, articleId, ownerId = null) {
   return activeDraftJob(store, articleId, ownerId)?.status === 'running'
+}
+
+function activeNewspicJob(store, articleId, ownerId = null) {
+  const map = newspicJobMap(store)
+  const local = map.get(articleId)
+  if (local) {
+    if (local.status !== 'running' && local.finishedAt && Date.now() - local.finishedAt > DRAFT_JOB_TTL_MS) {
+      map.delete(articleId)
+    } else {
+      return publicDraftJob(local)
+    }
+  }
+  const remote = readActiveJobLeaseSync(store?.root, articleId, 'newspic', ownerId)
+  if (!remote) return null
+  return {
+    id: remote.jobId,
+    kind: 'newspic',
+    runId: remote.runId ?? null,
+    status: 'running',
+    stage: 'images',
+    failedStage: null,
+    startedAt: Number(remote.startedAt) || Date.now(),
+    finishedAt: null,
+    updatedAt: Date.now(),
+    cover: { status: 'done', usingPlaceholder: false, bytes: null, error: null },
+    totalImages: 0,
+    images: [],
+    mediaId: null,
+    warnings: [],
+    error: null,
+    errcode: null,
+    remote: true,
+    host: remote.host || 'other',
+  }
+}
+
+function isNewspicJobRunning(store, articleId, ownerId = null) {
+  return activeNewspicJob(store, articleId, ownerId)?.status === 'running'
+}
+
+async function parseNewspicZipPayload(zipBuffer) {
+  const entries = await readZipEntries(zipBuffer, {
+    maxEntries: MAX_NEWSPIC_IMAGES + 4,
+    maxFileBytes: 16 * 1024 * 1024,
+    maxTotalBytes: 60 * 1024 * 1024,
+  })
+  const manifestBytes = entries.get('manifest.json')
+  if (!manifestBytes) {
+    throw Object.assign(new Error('贴图上传包缺少 manifest.json。'), { status: 400 })
+  }
+  let manifest
+  try {
+    manifest = JSON.parse(Buffer.from(manifestBytes).toString('utf8'))
+  } catch {
+    throw Object.assign(new Error('贴图上传包的 manifest.json 无效。'), { status: 400 })
+  }
+  const cards = Array.isArray(manifest?.cards) ? manifest.cards : []
+  if (!cards.length) {
+    throw Object.assign(new Error('贴图上传包没有卡片图片。'), { status: 400 })
+  }
+  if (cards.length > MAX_NEWSPIC_IMAGES) {
+    throw Object.assign(new Error(`公众号贴图最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${cards.length} 张。`), { status: 400 })
+  }
+  const images = cards.map((card, idx) => {
+    const label = typeof card?.label === 'string' && card.label.trim()
+      ? card.label.trim().slice(0, 40)
+      : `卡片 ${String(idx + 1).padStart(2, '0')}`
+    const cardKey = typeof card?.cardKey === 'string' ? card.cardKey.trim().slice(0, 96) : ''
+    const reuseMediaId = typeof card?.reuseMediaId === 'string' ? card.reuseMediaId.trim() : ''
+    if (reuseMediaId) {
+      const format = typeof card?.format === 'string' && card.format.trim() ? card.format.trim().slice(0, 12) : null
+      const finalBytes = Number.isFinite(Number(card?.finalBytes)) && Number(card.finalBytes) > 0
+        ? Math.round(Number(card.finalBytes))
+        : null
+      return {
+        reused: true,
+        mediaId: reuseMediaId,
+        cardKey,
+        label,
+        format,
+        finalBytes,
+        compressed: Boolean(card?.compressed),
+      }
+    }
+    const file = typeof card?.file === 'string' ? card.file.trim() : ''
+    const data = file ? entries.get(file) : null
+    if (!data || !data.length) {
+      throw Object.assign(new Error(`贴图上传包缺少第 ${idx + 1} 张卡片图片（${file || '未命名'}）。`), { status: 400 })
+    }
+    return { buffer: Buffer.from(data), label, cardKey }
+  })
+  return {
+    id: typeof manifest.id === 'string' ? manifest.id.trim() : '',
+    runId: typeof manifest.runId === 'string' ? manifest.runId.trim() : '',
+    title: typeof manifest.title === 'string' ? manifest.title.trim() : '',
+    content: typeof manifest.content === 'string' ? manifest.content.trim() : '',
+    forceNew: Boolean(manifest.forceNew),
+    warnings: Array.isArray(manifest.warnings)
+      ? manifest.warnings.filter(w => typeof w === 'string' && w.trim()).map(w => w.trim()).slice(0, 10)
+      : [],
+    images,
+  }
+}
+
+async function startWechatNewspicJob(deps, {
+  article,
+  runId = '',
+  title = '',
+  content = '',
+  images = [],
+  settings,
+  existingMediaId = null,
+  clientWarnings = [],
+}) {
+  const { store, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
+  const map = newspicJobMap(store)
+  const existing = map.get(article.id)
+  if (existing?.status === 'running') return existing
+  const remote = readActiveJobLeaseSync(store?.root, article.id, 'newspic', ownerId)
+  if (remote) {
+    throw Object.assign(new Error(busyLeaseMessage(remote, '推送公众号贴图')), { status: 409 })
+  }
+  const appId = settings.mp?.appId
+  const appSecret = settings.mp?.appSecret
+  if (!appId || !appSecret) {
+    throw Object.assign(new Error('请先在「设置 → 公众号凭证」里填写并保存 AppID 和 AppSecret。'), { status: 400 })
+  }
+  if (!Array.isArray(images) || !images.length) {
+    throw Object.assign(new Error('贴图至少需要 1 张卡片图片。'), { status: 400 })
+  }
+  if (images.length > MAX_NEWSPIC_IMAGES) {
+    throw Object.assign(new Error(`公众号贴图最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${images.length} 张。`), { status: 400 })
+  }
+
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
+  const jobId = randomUUID()
+  const now = Date.now()
+  const leaseHandle = store?.root
+    ? acquireJobLeaseSync(store.root, article.id, 'newspic', {
+      ownerId,
+      host: hostLabel,
+      label: '推送公众号贴图',
+      kind: 'newspic',
+      jobId,
+    })
+    : null
+
+  const cacheStore = store?.root ? wechatMediaCacheStore(store) : null
+  const cachePrefix = `${appId}\u0000`
+  const localCacheMap = new Map()
+  if (cacheStore) {
+    try {
+      const persisted = await cacheStore.read()
+      const entries = persisted?.entries && typeof persisted.entries === 'object' ? persisted.entries : {}
+      for (const [key, value] of Object.entries(entries)) {
+        if (key.startsWith(cachePrefix) && value?.mediaId) {
+          localCacheMap.set(key.slice(cachePrefix.length), value)
+        }
+      }
+    } catch {
+      // 缓存损坏时忽略，照常走实时上传
+    }
+  }
+  const pendingCacheWrites = new Map()
+  const pendingCacheDeletes = new Set()
+  const uploadedMaterialCache = {
+    get: key => localCacheMap.get(key) ?? null,
+    set: (key, entry) => {
+      const record = { ...entry, updatedAt: Date.now() }
+      localCacheMap.set(key, record)
+      pendingCacheDeletes.delete(key)
+      pendingCacheWrites.set(key, record)
+    },
+    delete: key => {
+      localCacheMap.delete(key)
+      pendingCacheWrites.delete(key)
+      pendingCacheDeletes.add(key)
+    },
+  }
+
+  const textOnly = images.every(item => item.reused && item.mediaId)
+  const reusedCount = images.filter(item => item.reused && item.mediaId).length
+
+  const job = {
+    id: jobId,
+    kind: 'newspic',
+    runId: cleanRunId || null,
+    textOnly,
+    reusedCount,
+    reusedMediaExpired: false,
+    status: 'running',
+    stage: 'auth',
+    failedStage: null,
+    startedAt: now,
+    finishedAt: null,
+    updatedAt: now,
+    cover: {
+      status: 'done',
+      usingPlaceholder: false,
+      bytes: images[0]?.buffer?.length ?? images[0]?.finalBytes ?? null,
+      error: null,
+    },
+    images: images.map((item, index) => ({
+      index,
+      url: '',
+      label: item.label || `卡片 ${String(index + 1).padStart(2, '0')}`,
+      status: item.reused && item.mediaId ? 'done' : 'pending',
+      format: item.format ?? null,
+      originalBytes: item.buffer?.length ?? item.finalBytes ?? null,
+      finalBytes: item.finalBytes ?? null,
+      compressed: Boolean(item.compressed),
+      cached: Boolean(item.reused && item.mediaId),
+      reused: Boolean(item.reused && item.mediaId),
+      attempt: 1,
+      maxAttempts: 1,
+      retried: false,
+      error: null,
+    })),
+    mediaId: null,
+    updated: false,
+    warnings: [...clientWarnings],
+    error: null,
+    errcode: null,
+  }
+  map.set(article.id, job)
+
+  const onProgress = event => {
+    if (!event || typeof event !== 'object') return
+    job.updatedAt = Date.now()
+    if (event.type === 'stage' && typeof event.stage === 'string') {
+      job.stage = event.stage
+    } else if (event.type === 'image' && Number.isInteger(event.index) && job.images[event.index]) {
+      const target = job.images[event.index]
+      if (event.status) target.status = event.status
+      if (event.label) target.label = event.label
+      if (event.format !== undefined) target.format = event.format
+      if (event.originalBytes !== undefined) target.originalBytes = event.originalBytes
+      if (event.finalBytes !== undefined) target.finalBytes = event.finalBytes
+      if (event.compressed !== undefined) target.compressed = Boolean(event.compressed)
+      if (event.cached !== undefined) target.cached = Boolean(event.cached)
+      if (event.reused !== undefined) target.reused = Boolean(event.reused)
+      if (event.attempt !== undefined) target.attempt = Number(event.attempt) || 1
+      if (event.maxAttempts !== undefined) target.maxAttempts = Number(event.maxAttempts) || 1
+      if (event.retried !== undefined) target.retried = Boolean(event.retried)
+      if (event.error !== undefined) target.error = event.error
+      else if (event.status === 'done') target.error = null
+    }
+  }
+
+  const flushCache = async () => {
+    if (!cacheStore || (!pendingCacheWrites.size && !pendingCacheDeletes.size)) return
+    const writeSnapshot = new Map(pendingCacheWrites)
+    const deleteSnapshot = new Set(pendingCacheDeletes)
+    pendingCacheWrites.clear()
+    pendingCacheDeletes.clear()
+    await cacheStore.update(state => {
+      const entries = state.entries && typeof state.entries === 'object' ? { ...state.entries } : {}
+      for (const key of deleteSnapshot) {
+        delete entries[`${cachePrefix}${key}`]
+      }
+      for (const [key, record] of writeSnapshot) {
+        entries[`${cachePrefix}${key}`] = record
+      }
+      const pairs = Object.entries(entries)
+      if (pairs.length > MAX_WECHAT_MEDIA_CACHE) {
+        pairs.sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0))
+        state.entries = Object.fromEntries(pairs.slice(0, MAX_WECHAT_MEDIA_CACHE))
+      } else {
+        state.entries = entries
+      }
+    }).catch(() => {})
+  }
+
+  void pushWechatNewspicDraft({
+    article,
+    title,
+    content,
+    images,
+    settings,
+    fetchImpl,
+    uploadedMaterialCache,
+    existingMediaId,
+    onProgress,
+  }).then(async result => {
+    await flushCache()
+    await recordXhsNewspicPush(store, {
+      id: article.id,
+      runId: cleanRunId,
+      mediaId: result.mediaId,
+      appId,
+      pushedAt: new Date().toISOString(),
+      cards: result.cardReceipts,
+    }).catch(() => {})
+    const finishedAt = Date.now()
+    job.status = 'succeeded'
+    job.stage = 'done'
+    job.finishedAt = finishedAt
+    job.updatedAt = finishedAt
+    job.mediaId = result.mediaId
+    job.updated = Boolean(result.updated)
+    job.warnings = [...clientWarnings, ...(Array.isArray(result.warnings) ? result.warnings : [])]
+  }).catch(async err => {
+    await flushCache()
+    if (err?.code === 'NEWSPIC_REUSED_MEDIA_EXPIRED') {
+      job.reusedMediaExpired = true
+      await clearXhsNewspicCardReceipts(store, { id: article.id, runId: cleanRunId }).catch(() => {})
+    }
+    const finishedAt = Date.now()
+    job.status = 'failed'
+    job.failedStage = job.stage
+    job.finishedAt = finishedAt
+    job.updatedAt = finishedAt
+    job.error = err?.message || '推送公众号贴图草稿失败'
+    job.errcode = err?.errcode ?? null
+  }).finally(() => {
+    leaseHandle?.release()
+  })
+
+  return job
 }
 
 async function startWechatDraftJob(deps, { article, html, settings, cover = null, existingMediaId = null }) {
@@ -902,6 +1237,7 @@ async function startWechatDraftJob(deps, { article, html, settings, cover = null
       if (event.finalBytes !== undefined) target.finalBytes = event.finalBytes
       if (event.compressed !== undefined) target.compressed = Boolean(event.compressed)
       if (event.cached !== undefined) target.cached = Boolean(event.cached)
+      if (event.reused !== undefined) target.reused = Boolean(event.reused)
       if (event.attempt !== undefined) target.attempt = Number(event.attempt) || 1
       if (event.maxAttempts !== undefined) target.maxAttempts = Number(event.maxAttempts) || 1
       if (event.retried !== undefined) target.retried = Boolean(event.retried)
@@ -1390,6 +1726,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
   const activeImage = activeImageJob(store, article.id, ownerId)
   const activeXhs = activeXhsJob(store, article.id, ownerId) ?? activeCollabXhsJob(article)
   const activeDraft = activeDraftJob(store, article.id, ownerId)
+  const activeNewspic = activeNewspicJob(store, article.id, ownerId)
   return {
     id: article.id, topic: article.topic, reviewTopic: article.reviewTopic ?? '', title: article.title, titles: article.titles, summary: article.summary,
     publishedAt: article.publishedAt ?? null,
@@ -1405,7 +1742,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     layoutPreferences: article.layoutPreferences ?? null,
     effectiveLayoutPreferences,
     derivatives: derivativesView(article),
-    xhsRuns: xhsRunsView(article),
+    xhsRuns: xhsRunsView(article, { currentAppId: settings.mp?.appId }),
     xhsJob: activeXhs,
     xhsError: article.xhsError ?? null,
     articleImages: extractArticleImages(article),
@@ -1424,6 +1761,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
       ? { ...run, status: 'interrupted' } : run),
     cover: article.cover ?? null, coverSquareFocus: coverSquareFocusOf(article), coverJob: activeCover, coverError: article.coverError ?? null,
     draftJob: activeDraft,
+    newspicJob: activeNewspic,
     imageImport: activeImage ?? article.imageImport ?? null,
     inlineDiagrams: inlineDiagramView(article, store, ownerId),
     inlineDiagramJob: activeDiagram,
@@ -1473,6 +1811,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     uiPalette: settings.uiPalette,
     colophonName: settings.mp.name.trim() || (settings.brandAuthorCustom ? settings.brand.author : ''),
     mp: { name: settings.mp?.name ?? '', headImg: settings.mp?.headImg ?? '' },
+    mpReady: Boolean(settings.mp?.appId && settings.mp?.appSecret),
     fixedLines: settings.fixedLines,
     zhuqueReady: Boolean(settings.zhuqueKey),
     cloudinaryReady: Boolean(imageHost(settings)),
@@ -2110,6 +2449,53 @@ export async function route(deps, req, res) {
     if (['GIF87a', 'GIF89a'].includes(image.toString('ascii', 0, 6))) return json(res, 400, { error: '参考照片请用 PNG、JPEG 或 WebP。' })
     const settings = await readSettings(store.root)
     return json(res, 200, { url: await uploadLocalImage(image, imageHost(settings), deps.fetchImpl) })
+  }
+
+  if (path === 'wechat/newspic/start') {
+    let zipBuffer
+    try {
+      zipBuffer = await readBuffer(req, MAX_NEWSPIC_ZIP)
+    } catch (err) {
+      if (err.status === 413) return json(res, 413, { error: '贴图打包体积超过 40 MB，请精简卡片内嵌图片后重试。' })
+      throw err
+    }
+    const parsed = await parseNewspicZipPayload(zipBuffer)
+    const state = await store.read()
+    const article = mustFind(state, parsed.id || url.searchParams.get('id'), selection)
+    const settings = await readSettings(store.root)
+    const runs = xhsRunsView(article)
+    const matchedRun = (parsed.runId ? runs.find(r => r.id === parsed.runId) : null)
+      || runs.find(r => r.active)
+      || runs.at(-1)
+      || null
+    const resolvedRunId = parsed.runId || matchedRun?.id || ''
+    const resolvedTitle = parsed.title || matchedRun?.payload?.title || article.title || '未命名'
+    const resolvedContent = parsed.content || xhsNewspicContent({
+      body: matchedRun?.payload?.body ?? '',
+      tags: matchedRun?.payload?.tags ?? [],
+      fallbackTitle: resolvedTitle,
+    })
+    const savedNewspic = matchedRun?.wechatNewspic ?? null
+    const sameAccount = Boolean(!savedNewspic?.appId || !settings.mp?.appId || savedNewspic.appId === settings.mp.appId)
+    if (!sameAccount && parsed.images.some(item => item.reused)) {
+      return json(res, 400, { error: '当前公众号账号已切换，请重新推送贴图以重新上传卡片素材。' })
+    }
+    const existingMediaId = !parsed.forceNew
+      && savedNewspic?.mediaId
+      && sameAccount
+      ? savedNewspic.mediaId
+      : null
+    const job = await startWechatNewspicJob(deps, {
+      article,
+      runId: resolvedRunId,
+      title: resolvedTitle,
+      content: resolvedContent,
+      images: parsed.images,
+      settings,
+      existingMediaId,
+      clientWarnings: parsed.warnings,
+    })
+    return json(res, 200, { ...(await snap()), ok: true, jobId: job.id })
   }
 
   if (path === 'insights/import') {
@@ -3514,6 +3900,7 @@ export async function route(deps, req, res) {
           || activeDiagramJob(store, article.id, ownerId)
           || activeXhsJob(store, article.id, ownerId)
           || isDraftJobRunning(store, article.id, ownerId)
+          || isNewspicJobRunning(store, article.id, ownerId)
           || hasDeriveJob(store, article.id)
         ) {
           throw Object.assign(new Error('请等封面生成、图片转存、插图、推送草稿箱或派生任务完成后再归档。'), { status: 409 })
@@ -3549,6 +3936,7 @@ export async function route(deps, req, res) {
           || activeDiagramJob(store, article.id, ownerId)
           || activeXhsJob(store, article.id, ownerId)
           || isDraftJobRunning(store, article.id, ownerId)
+          || isNewspicJobRunning(store, article.id, ownerId)
           || hasDeriveJob(store, article.id)
         ) {
           throw Object.assign(new Error('请等封面生成、图片转存、插图、推送草稿箱或派生任务完成后再删除这篇文章。'), { status: 409 })
@@ -3997,6 +4385,17 @@ export async function route(deps, req, res) {
       }
       return json(res, 200, { ...(await snap()), ok: true })
     }
+    case 'wechat/newspic/dismiss': {
+      const articleId = String(body.id ?? '').trim()
+      if (articleId) {
+        const map = newspicJobMap(store)
+        const existing = map.get(articleId)
+        if (existing && existing.status !== 'running' && (!body.jobId || existing.id === body.jobId)) {
+          map.delete(articleId)
+        }
+      }
+      return json(res, 200, { ...(await snap()), ok: true })
+    }
     case 'wechat/draft': {
       // 页面把排版好的 HTML（横幅 + 正文，和复制到公众号的同一份）发上来，推到草稿箱。
       const article = mustFind(await store.read(), body.id)
@@ -4426,14 +4825,14 @@ export async function route(deps, req, res) {
     case 'derive/update': {
       const state = await store.read()
       const article = mustFind(state, body.id, selection)
-      await updateDerivative(store, { id: article.id, platform: body.platform, payload: body.payload })
+      await updateDerivative(store, { id: article.id, platform: body.platform, payload: body.payload, runId: body.runId })
       return ok()
     }
     case 'derive/delete': {
       const state = await store.read()
       const article = mustFind(state, body.id, selection)
-      if (body.platform === 'xhs' && (deriveJobSet(store).has(`${article.id}:xhs`) || activeXhsJob(store, article.id, ownerId))) {
-        return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
+      if (body.platform === 'xhs' && (deriveJobSet(store).has(`${article.id}:xhs`) || activeXhsJob(store, article.id, ownerId) || isNewspicJobRunning(store, article.id, ownerId))) {
+        return json(res, 409, { error: '图卡正在生成、重设计或推送贴图，请稍候。' })
       }
       await deleteDerivative(store, { id: article.id, platform: body.platform })
       return ok()
@@ -4450,8 +4849,8 @@ export async function route(deps, req, res) {
     case 'derive/xhs/delete-run': {
       const state = await store.read()
       const article = mustFind(state, body.id)
-      if (deriveJobSet(store).has(`${article.id}:xhs`)) {
-        return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
+      if (deriveJobSet(store).has(`${article.id}:xhs`) || isNewspicJobRunning(store, article.id, ownerId)) {
+        return json(res, 409, { error: '图卡正在生成、重设计或推送贴图，请稍候。' })
       }
       await deleteXhsRun(store, { id: article.id, runId: body.runId })
       return ok()

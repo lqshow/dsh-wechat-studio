@@ -157,8 +157,8 @@ function mountOffscreenMeasurementHost(host) {
   measurementHost.inert = true
   measurementHost.setAttribute('inert', '')
   measurementHost.setAttribute('aria-hidden', 'true')
-  // Outer host stays hidden and non-interactive offscreen; inner ShadowRoot host explicitly sets visibility:visible.
-  measurementHost.style.cssText = `position:fixed;left:-9999px;top:0;width:${CARD_SIZE.width}px;height:${CARD_SIZE.height}px;visibility:hidden;opacity:0;pointer-events:none;overflow:hidden;z-index:-1`
+  // Hide the measurement host offscreen without passing inherited visibility:hidden or pointer-events:none to card text.
+  measurementHost.style.cssText = `position:fixed;left:-20000px;top:0;width:${CARD_SIZE.width}px;height:${CARD_SIZE.height}px;opacity:0;overflow:hidden;z-index:-1`
   const shadow = measurementHost.attachShadow({ mode: 'open' })
   shadow.appendChild(host)
   document.body.appendChild(measurementHost)
