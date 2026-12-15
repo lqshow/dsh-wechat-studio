@@ -317,6 +317,14 @@ async function prepareHtmlArtboard(card, opts, animations) {
         const inlined = await inlineImageUrl(src)
         if (inlined) {
           imgEl.setAttribute('src', inlined)
+        } else if (imgEl.hasAttribute('data-trusted-original') || imgEl.hasAttribute('data-fixed-brand')) {
+          const pageId = imgEl.getAttribute('data-page-id') || card?.id || ''
+          const assetId = imgEl.getAttribute('data-asset-id') || src
+          throw Object.assign(new Error(`缺少必需的原图或品牌固定素材（页：${pageId || '当前页'}，素材：${assetId}），已阻止缺图导出`), {
+            code: 'MISSING_BOUND_ASSET',
+            pageId,
+            assetId,
+          })
         } else {
           const placeholder = document.createElement('div')
           placeholder.className = 'cd-slot'

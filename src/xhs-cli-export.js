@@ -22,6 +22,7 @@ import {
 import { renderCardAmbientDecor } from '../client/xhs-card-decor.js'
 import { normalizeVisualMatch } from './xhs-visual-match.js'
 import { xhsClipboardText } from './derive-shared.js'
+import { inlineNewspicAssetsInHtml } from './newspic-input.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -476,6 +477,7 @@ export async function exportXhsDeckToDir({
   palette = {},
   tweaks = {},
   outDir,
+  root = null,
   renderPng = true,
   browserPath = null,
   env = process.env,
@@ -483,27 +485,35 @@ export async function exportXhsDeckToDir({
   if (!payload || !Array.isArray(payload.cards) || !payload.cards.length) {
     throw new Error('没有可导出的小红书卡片。')
   }
+  const resolvedCards = root
+    ? await Promise.all(payload.cards.map(async card => (
+      typeof card?.html === 'string' && card.html.includes('/wechat-studio/newspic/assets')
+        ? { ...card, html: await inlineNewspicAssetsInHtml(card.html, root) }
+        : card
+    )))
+    : payload.cards
+  const resolvedPayload = resolvedCards === payload.cards ? payload : { ...payload, cards: resolvedCards }
   const absDir = resolve(outDir)
   await mkdir(absDir, { recursive: true })
 
   const hasExplicitTweaks = Boolean(
-    (payload?.tweaks && Object.keys(payload.tweaks).length > 0)
+    (resolvedPayload?.tweaks && Object.keys(resolvedPayload.tweaks).length > 0)
     || (tweaks && Object.keys(tweaks).length > 0),
   )
-  const baseRender = buildXhsRenderOptions(payload, {
-    ...(hasExplicitTweaks ? { tweaks: { ...(payload?.tweaks || {}), ...(tweaks || {}) } } : {}),
+  const baseRender = buildXhsRenderOptions(resolvedPayload, {
+    ...(hasExplicitTweaks ? { tweaks: { ...(resolvedPayload?.tweaks || {}), ...(tweaks || {}) } } : {}),
   })
   const deckStyle = baseRender.deckStyle
   const mergedTweaks = baseRender.tweaks
-  const postText = xhsClipboardText(payload)
+  const postText = xhsClipboardText(resolvedPayload)
   const postPath = join(absDir, 'post.txt')
   const jsonPath = join(absDir, 'deck.json')
   const previewPath = join(absDir, 'preview.html')
 
   await Promise.all([
     writeFile(postPath, `${postText}\n`, 'utf8'),
-    writeFile(jsonPath, `${JSON.stringify({ ...payload, tweaks: mergedTweaks }, null, 2)}\n`, 'utf8'),
-    writeFile(previewPath, buildXhsDeckPreviewHtml(payload, { author, palette, tweaks: mergedTweaks }), 'utf8'),
+    writeFile(jsonPath, `${JSON.stringify({ ...resolvedPayload, tweaks: mergedTweaks }, null, 2)}\n`, 'utf8'),
+    writeFile(previewPath, buildXhsDeckPreviewHtml(resolvedPayload, { author, palette, tweaks: mergedTweaks }), 'utf8'),
   ])
 
   const mediaFiles = []
@@ -523,11 +533,11 @@ export async function exportXhsDeckToDir({
       const ffmpegPath = await findFfmpeg(env)
       const workTmp = await mkdtemp(join(tmpdir(), 'wechat-studio-xhs-'))
       try {
-        const tasks = payload.cards.map((card, index) => {
+        const tasks = resolvedPayload.cards.map((card, index) => {
           const num = String(index + 1).padStart(2, '0')
           const htmlDoc = buildCardDocumentHtml(card, {
             index,
-            total: payload.cards.length,
+            total: resolvedPayload.cards.length,
             author,
             palette,
             deckStyle,
