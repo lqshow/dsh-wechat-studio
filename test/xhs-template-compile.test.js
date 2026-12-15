@@ -13,7 +13,7 @@ import {
   resolveTemplateForGeneration,
   touchPersonalTemplateLastUsed,
 } from '../src/xhs-personal-templates.js'
-import { compilePersonalTemplateSnapshot, freezeSnapshot } from '../src/xhs-template-compile.js'
+import { compilePersonalTemplateSnapshot, freezeSnapshot, selectPage } from '../src/xhs-template-compile.js'
 import { renderTemplatePreviews } from '../src/xhs-template-preview.js'
 import { bytes } from '../src/xhs-template-shared.js'
 
@@ -164,4 +164,40 @@ test('Task 13: 启动修订校验（同指纹 basic→ready 自动升级、lastU
   }, { mode: 'kit', allowArchivedSnapshot: true })
   assert.equal(switchedToKit.mode, 'kit')
   assert.equal(switchedToKit.templateSnapshot, undefined)
+})
+
+test('Task 15: selectPage 按角色、图片要求与字符容量筛选兼容构图与样板，不跨角色命中且不修改快照', async () => {
+  const fixture = JSON.parse(await readFile(FIXTURE_URL, 'utf8'))
+  const beforeJson = JSON.stringify(fixture.spec)
+
+  // 定稿 fixture 中尾页无 capacity，内页样板不能跨角色命中
+  const end = selectPage(fixture.spec, 'end', false, 1)
+  assert.equal(end.layouts.length, 1)
+  assert.equal(end.exemplars.length, 0)
+
+  const testSpec = {
+    layouts: [
+      { role: 'end' },
+      { role: 'end', capacity: 0 },
+      { role: 'end', capacity: 20, pattern: 'a' },
+      { role: 'end', requiresImage: true, capacity: 40 },
+    ],
+    exemplars: [
+      { role: 'end', pattern: 'a' },
+      { role: 'cover', pattern: 'a' },
+    ],
+  }
+  const pick = selectPage(testSpec, 'end', false, 20)
+  assert.deepEqual(pick.layouts.map(l => l.capacity), [20, undefined])
+  assert.deepEqual(pick.exemplars, [testSpec.exemplars[0]])
+  assert.ok(pick.exemplars.length <= 2 && pick.exemplars.every(s => !s.requiresImage))
+
+  // 有截图时可选 requiresImage 构图；超容量时过滤掉小容量构图，无兼容构图返回空数组
+  const withImg = selectPage(testSpec, 'end', true, 35)
+  assert.equal(withImg.layouts[0].capacity, 40)
+  const overCap = selectPage({ layouts: [{ role: 'interior', capacity: 15 }], exemplars: [] }, 'interior', false, 80)
+  assert.deepEqual(overCap, { layouts: [], exemplars: [] })
+
+  // 只读派生，绝不改动原快照
+  assert.equal(JSON.stringify(fixture.spec), beforeJson)
 })

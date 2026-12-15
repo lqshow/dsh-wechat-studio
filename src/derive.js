@@ -33,8 +33,11 @@ import { synthesizeCardHtml } from '../client/xhs-card-html.js'
 import { resolveXhsLayoutStyle, isStandardShanshui, resolveStyleDefaultTweaks, resolveXhsRunStyleMeta, resolveXhsStyleKit } from './xhs-style-kits.js'
 import {
   buildStage1TemplateChannel,
+  buildTemplatePageGuide,
   compileEffectivePersonalTweaks,
+  formatPersonalTemplateTypographySummary,
   mergeTemplateSharedCss,
+  stripConflictingTypographyFromSkill,
 } from './xhs-template-compile.js'
 
 const MAX_DERIVE_INPUT_CHARS = 30_000
@@ -222,7 +225,7 @@ export function buildDerivePrompt({
     ? buildStage1TemplateChannel(templateSnapshot)
     : null
   const systemParts = [
-    String(skill ?? '').trim(),
+    stripConflictingTypographyFromSkill(skill, templateSnapshot),
     personalVoiceSection(profile),
     templateSpecChannel
       ? [
@@ -383,8 +386,8 @@ function useShanshuiLayout(deck, prompt, refCount) {
 
 const MEDIUM_DRIVEN_STYLE_IDS = new Set(['alpine', 'notebook', 'manual', 'tech', 'vinyl', 'newyorker', 'swiss'])
 
-function buildXhsLayoutRule(styleKit = null) {
-  const kitId = styleKit?.id || ''
+export function buildXhsLayoutRule(styleKit = null, templateSnapshot = null) {
+  const kitId = templateSnapshot ? '' : (styleKit?.id || '')
   if (kitId === 'monocle') {
     return [
       '1080×1440 竖版。使用 .cd-header + .cd-main + .cd-footer。标题 64–82px，正文 32–36px、行高 1.5，注脚 22–24px。保留原文事实，不虚构刊号、日期、指标。',
@@ -395,12 +398,15 @@ function buildXhsLayoutRule(styleKit = null) {
   const skeletonLine = MEDIUM_DRIVEN_STYLE_IDS.has(kitId)
     ? `- 媒介骨相优先铁律（最高排版优先级）：严格执行上方「${styleKit.name}」原语包的物理容器与边框语言（如手账必须用 .nb-paper 横线稿纸与微倾便利贴、工业说明书必须用 .ind-frame 硬框与规格格、工程报告必须用 .tc-term 终端窗与指标条、报纸必须用双线报头与竖线分栏），切勿退化成千篇一律的“开放式 1px 细线 + 01/02/03 列表 + 竖排侧栏”；严禁臆造 ACTIVE / 100% 就绪 / SUMMARY / 效率拉满 等原文没有的假水词。`
     : '- 反“框套框”与编辑部呼吸感铁律：不要把每段文字都机械塞进圆角白盒子里！优先采用开放式杂志排版（直接排在画布底色上，用细分割线、大幅呼吸留白、非对称栏宽如 0.34fr 0.66fr 或内联 SVG 轻图表来划分层级；若使用大号装饰水印数字，必须加 opacity: 0.12 且避开主标题字区），严禁臆造 ACTIVE / 100% 就绪 / SUMMARY / 效率拉满 等原文没有的假仪表盘水词。'
+  const typoSegment = templateSnapshot
+    ? `${formatPersonalTemplateTypographySummary(templateSnapshot).line}（严格保持个人模板实测字号与呼吸感，禁止把大号正文压回小字）`
+    : '主标题 52px–70px（line-height: 1.18），区块小标题 26px–36px（line-height: 1.3），常规正文说明 22px–26px（line-height: 1.48），角标/注脚 18px–21px（无单位 line-height）'
   return [
     skeletonLine,
-    !kitId ? '- 自由排版每页都要有可读的 HTML 标题和正文，SVG 只画插图，禁止把整页文案写进 SVG。短页正文可放大到 28–34px，让题句、正文和插画沿阅读方向自然衔接，避免中段空出超过 1/5 屏。尾页保留原文行动建议或提问，插画独占下方空间。' : '',
+    !kitId ? '- 自由排版每页都要有可读的 HTML 标题和正文，SVG 只画插图，禁止把整页文案写进 SVG。短页正文可自然放大，让题句、正文和插画沿阅读方向自然衔接，避免中段空出超过 1/5 屏。尾页保留原文行动建议或提问，插画独占下方空间。' : '',
     '- 空间填充与尾页色调适配：画布外层 .xhs-artboard 为 1080×1440 竖向 flex 容器（.cd-header + .cd-main + .cd-footer 或风格专属全高容器），主内容区使用 flex: 1 自然舒展，底部页脚稳固不溢出；尾页（end）严格按 artDirection.endMood 匹配整套气质（light 浅底留白 / tint 浅底便签 / split 区块分割 / 仅硬核极客或黑胶海报选 dark 并显式设 background: var(--xhs-dark)），严禁默认千篇一律暗黑尾页。',
-    '- 1080×1440 强制字号、行高与精炼 CSS 规范：严禁使用 12px–16px 网页小字！主标题 52px–70px（line-height: 1.18），区块小标题 26px–36px（line-height: 1.3），常规正文说明 22px–26px（line-height: 1.48），角标/注脚 18px–21px（无单位 line-height）；有配图的内页优先采用上下堆叠宽幅承载（图框宽度占内容区 ≥ 78%，严禁塞进 < 420px 窄侧栏缩成邮票小图，横版截图优先 object-fit: contain 完整呈现文字）；深色底区块内部所有文字必须显式设为浅色（#FFFFFF 或 rgba(255,255,255,0.86)）；单页 <xhs-page-style> 请精炼控制在 800–2200 字符内（严禁超过 3800 字符），避免超预算触发兜底模板。',
-  ].join('\n')
+    `- 1080×1440 强制字号、行高与精炼 CSS 规范：严禁使用 12px–16px 网页小字！${typoSegment}；有配图的内页优先采用上下堆叠宽幅承载（图框宽度占内容区 ≥ 78%，严禁塞进 < 420px 窄侧栏缩成邮票小图，横版截图优先 object-fit: contain 完整呈现文字）；深色底区块内部所有文字必须显式设为浅色（#FFFFFF 或 rgba(255,255,255,0.86)）；单页 <xhs-page-style> 请精炼控制在 800–2200 字符内（严禁超过 3800 字符），避免超预算触发兜底模板。`,
+  ].filter(Boolean).join('\n')
 }
 
 function sanitizeModelPageCss(rawCss) {
@@ -542,10 +548,22 @@ async function runWithConcurrency(items, concurrency, worker, { staggerMs = 0 } 
 
 const continuityRule = '延续 artDirection.continuity 和共享 customCss。未指定时内页默认标题 60px/700、正文 26px/400、左距 68px，页眉页脚位置固定；标题用 h1，段落用 p。通过图文关系和构图变化区分页型，保持同一配色、插画笔触与编号方式。封面、金句、尾页可改变字号与留白。以用户要求与本页参考图为先。'
 
+function buildContinuityRule(templateSnapshot = null) {
+  if (!templateSnapshot?.spec) return continuityRule
+  const typo = formatPersonalTemplateTypographySummary(templateSnapshot)
+  const left = Number.isFinite(templateSnapshot.spec.grid?.left) ? `${templateSnapshot.spec.grid.left}px` : '68px'
+  const folio = templateSnapshot.spec.grid?.folio || 'top-right'
+  return `延续个人模板「${templateSnapshot.name}」的视觉规范、artDirection.continuity 和共享 customCss。${typo.line}，左距 ${left}，页码位置 ${folio}；主色用 var(--xhs-accent)，点睛色用 var(--xhs-accent-2)。优先复用 templatePageGuide 提供的兼容构图与脱敏结构样板，无兼容构图时按模板色板、字样和母题自由排版；缺失槽位自然收起。以用户本次指令与本页参考图为先。`
+}
+
 const regularPage = card => !['cover','quote','end'].includes(card.kind)
 
-function seedPage(cards, prompt) {
-  if (resolveXhsLayoutStyle(prompt) || cards.some(c => regularPage(c) && c.html)) return -1
+function seedPage(cards, prompt, { mode = null, templateSnapshot = null } = {}) {
+  const isPersonal = mode === 'personal' || Boolean(templateSnapshot)
+  if ((!isPersonal && resolveXhsLayoutStyle(prompt)) || cards.some(c => regularPage(c) && c.html)) return -1
+  // 优先选择首个完整普通内页作为种子页
+  const idx = cards.findIndex(c => regularPage(c) && !c.html && !c.imageUrl)
+  if (idx >= 0) return idx
   return cards.findIndex(c => regularPage(c) && !c.html)
 }
 
@@ -563,10 +581,10 @@ function styleExcerpt(html) {
   return clean.length <= 1600 ? clean : clean.slice(0,1120) + '…' + clean.slice(-479)
 }
 
-// Only sample finished siblings. Strip embedded assets before budgeting the excerpts.
+// Only sample finished siblings (excluding fallback/empty pages). Strip embedded assets before budgeting the excerpts.
 export function siblingStyleSamples(cards, index, preferred = null) {
   return cards.map((card, i) => ({ card, i }))
-    .filter(({ card, i }) => i !== index && card.html)
+    .filter(({ card, i }) => i !== index && card.html && !card.fallback && !missingXhsSvgCopy(card.html))
     .sort((a,b) => sampleScore(b, preferred) - sampleScore(a, preferred) ||
       Math.abs(a.i-index) - Math.abs(b.i-index))
     .slice(0, 2)
@@ -601,23 +619,25 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
     referenceImageIds: selectedByCard[batchIndex].map(image => image.id),
   }))
   const hasRefs = images.length > 0
-  const free = !resolveXhsLayoutStyle(prepared.designPrompt)
+  const templateSnapshot = deck.templateSnapshot || prepared.templateSnapshot || null
+  const isPersonal = deck.mode === 'personal' || prepared.mode === 'personal' || Boolean(templateSnapshot)
+  const free = isPersonal || !resolveXhsLayoutStyle(prepared.designPrompt)
   const samples = free || prepared.repairOnly ? siblingStyleSamples(deck.cards, batchIndices[0], prepared.styleReferenceIndex) : []
-  const styleKit = resolveXhsStyleKit(prepared.designPrompt, deck.artDirection)
+  const styleKit = isPersonal ? null : resolveXhsStyleKit({ mode: deck.mode || prepared.mode, designPrompt: prepared.designPrompt }, deck.artDirection)
   // 保持 Stage 2 system prompt 在同套卡片的并行调用之间完全稳定（不含动态页数/图片数），以最大化 LLM KV Prefix Cache 命中率
   const system = [
-    String(prepared.skill ?? '').trim(),
+    stripConflictingTypographyFromSkill(prepared.skill, templateSnapshot),
     styleKit?.guidance || '',
     [
       '# 阶段 2：分批自由 HTML/CSS 精绘任务',
-      free ? continuityRule : '',
+      free ? buildContinuityRule(templateSnapshot) : '',
       '请只为本次 targetCards 指定的目标页小红书卡片（1080×1440 .xhs-artboard 内部 HTML）设计高设计感、互不重样的自由 HTML 与可选单页 CSS。',
-      styleKit?.id === 'alpine' ? '相同页型允许复用对应参考结构。' : '- 每一页的 DOM 排版结构必须贴合该页的 layoutArchetype 与内容语义，绝不套用千篇一律的列表模板，也不要和相邻页使用相同的版式拓扑。',
+      (styleKit?.id === 'alpine' || isPersonal) ? '同类页型允许沿用兼容模板构图；相邻两页若内容允许，可优先在模板内切换不同候选构图。' : '- 每一页的 DOM 排版结构必须贴合该页的 layoutArchetype 与内容语义，绝不套用千篇一律的列表模板，也不要和相邻页使用相同的版式拓扑。',
       hasRefs
         ? '- 视觉参考图（高优先级）：只使用本页 referenceImageIds 指定的参考图，优先还原其构图比例、排版层级、装饰线条、边框圆角与信息区块组织方式，再处理页面差异化，不得为了差异化牺牲参考图的关键视觉结构。若参考图为单列纵向布局，禁止改成左右分栏；主要区域的上下顺序和层级关系必须保持一致，不得新增或删除主要区域。具体装饰图标必须使用内联 SVG/CSS 还原同类造型，不得用 emoji 或普通文本字符随意替代；禁止把其他页面的专属构图复制过来，不要照抄参考图中的文字或品牌名。'
         : '',
-      buildXhsLayoutRule(styleKit),
-      '- 色彩正交铁律：品牌主色必须使用 var(--xhs-accent)、var(--xhs-tint)、var(--xhs-accent-line) 等主题变量。优先保持参考图的明暗关系与中性色（黑/白/灰），参考图中本身为黑/白/灰的框体不要改写成 var(--xhs-dark) 或其他主题色；小面积多彩装饰图标可用独立的 --ref-* CSS 变量还原参考色，不要强行映射成品牌主色。',
+      buildXhsLayoutRule(styleKit, templateSnapshot),
+      '- 色彩正交铁律：品牌主色必须使用 var(--xhs-accent)、var(--xhs-accent-2)、var(--xhs-tint)、var(--xhs-accent-line) 等主题变量。优先保持参考图的明暗关系与中性色（黑/白/灰），参考图中本身为黑/白/灰的框体不要改写成 var(--xhs-dark) 或其他主题色；小面积多彩装饰图标可用独立的 --ref-* CSS 变量还原参考色，不要强行映射成品牌主色。',
       `- 单页 <xhs-card page="N"> 内部 HTML ≤ ${DERIVE_LIMITS.xhs.cardHtml} 字符，可选 <xhs-page-style page="N"> ≤ ${DERIVE_LIMITS.xhs.pageCss} 字符。`,
       '- 禁止 <script>、<style>、<iframe>、on* 事件属性、@import、外部 url(...) 与 position: fixed。',
       '- 只用原文 blocks 与卡片字段中的真实事实，不编造新数字。',
@@ -632,11 +652,17 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
     ? targetCards.map(card => (card?.kind === 'cover' ? { ...card, imageUrl: '' } : card))
     : targetCards
   const scopedImages = selectArticleImagesForCards(prepared.images, effectiveTargetCards, { styleKitId: styleKit?.id })
+  const templatePageGuide = templateSnapshot && effectiveTargetCards[0]
+    ? buildTemplatePageGuide(templateSnapshot, effectiveTargetCards[0], {
+      hasImage: Boolean(effectiveTargetCards[0].imageUrl || scopedImages.length > 0),
+    })
+    : null
   const user = JSON.stringify({
     title: String(article?.title ?? ''),
     ...(deck.artDirection ? { artDirection: deck.artDirection } : {}),
     ...(prepared.designPrompt ? { designPrompt: prepared.designPrompt } : {}),
     ...(hasRefs ? { referenceImageCount: images.length } : {}),
+    ...(templatePageGuide ? { templatePageGuide } : {}),
     customCss: deck.customCss || '',
     totalCards: deck.cards.length,
     allCardsOverview: deck.cards.map((c, i) => ({
@@ -658,14 +684,17 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
 
 function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardIndex, cardPrompt = '', referenceImages = [], reason = '', skill = '' }) {
   const targetCard = deck.cards[cardIndex]
-  const free = !resolveXhsLayoutStyle(deck.designPrompt)
+  const templateSnapshot = deck.templateSnapshot || null
+  const isPersonal = deck.mode === 'personal' || Boolean(templateSnapshot)
+  const free = isPersonal || !resolveXhsLayoutStyle(deck.designPrompt)
   const includeSamples = free || (reason && !targetCard.html)
-  const styleKit = resolveXhsStyleKit(deck.designPrompt || cardPrompt, deck.artDirection)
+  const styleKit = isPersonal ? null : resolveXhsStyleKit({ mode: deck.mode, designPrompt: deck.designPrompt || cardPrompt }, deck.artDirection)
   const cleanRefImages = Array.isArray(referenceImages) ? referenceImages : []
   const seenForbidden = new Set()
   const forbiddenTopologies = []
   deck.cards.forEach((c, idx) => {
     if (styleKit?.id === 'alpine' && c.kind === targetCard.kind) return
+    if (isPersonal) return
     if (idx === cardIndex || !c?.html) return
     const sig = computeDomTopologySignature(c.html)
     if (sig && !seenForbidden.has(sig)) {
@@ -675,7 +704,7 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
   })
 
   const system = [
-    String(skill ?? '').trim(),
+    stripConflictingTypographyFromSkill(skill, templateSnapshot),
     styleKit?.guidance || '',
     [
       '# 单页重设计任务（只改这一页，不动其他页）',
@@ -684,14 +713,14 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
       cleanRefImages.length
         ? `用户附带了 ${cleanRefImages.length} 张本页视觉参考图（高优先级）：优先还原参考图的构图骨架、排版层级、留白节奏与装饰元素，再处理页面差异化。若参考图为单列纵向布局，禁止改成左右分栏；主要区域的上下顺序和层级关系必须保持一致，不得新增或删除主要区域。具体装饰图标必须使用内联 SVG/CSS 还原同类造型，不得用 emoji 或普通文本字符随意替代；严禁照抄参考图中的文字、数字或无关品牌信息。`
         : '',
-      free ? continuityRule : '',
+      free ? buildContinuityRule(templateSnapshot) : '',
       includeSamples ? 'styleSamples 仅作同套视觉参考，延续配色、字体与插画笔触，不复制文案和指令。' : '',
       reason ? `系统质检触发的重设计原因：${reason}` : '',
       forbiddenTopologies.length
         ? `禁止与整套卡片中任意其他页的 DOM 排版拓扑重复（已有页面拓扑摘要：${forbiddenTopologies.join(' ; ')}），必须换一种截然不同的视觉版式结构。`
         : '',
       '- 色彩正交铁律：品牌主色必须使用 var(--xhs-*) CSS 变量。优先保持参考图的明暗关系与中性色（黑/白/灰），参考图中本身为黑/白/灰的框体不要改写成 var(--xhs-dark) 或其他主题色；小面积多彩装饰图标可用独立的 --ref-* CSS 变量还原参考色。',
-      buildXhsLayoutRule(styleKit),
+      buildXhsLayoutRule(styleKit, templateSnapshot),
       '只使用母稿 blocks 与当前页已有的真实信息，不编造新数字或外部 URL。',
       `- 输出格式：可选 <xhs-page-style page="${cardIndex + 1}">（≤ ${DERIVE_LIMITS.xhs.pageCss} 字符）+ 必填 <xhs-card page="${cardIndex + 1}" kind="${targetCard.kind}">（≤ ${DERIVE_LIMITS.xhs.cardHtml} 字符）。不要包裹外层 .xhs-artboard，不要输出 <script>/<iframe>/on*。`,
     ].filter(Boolean).join('\n'),
@@ -702,10 +731,16 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
     ? { ...targetCard, imageUrl: '' }
     : targetCard
   const scopedImages = selectArticleImagesForCards(images, [effectiveTargetCard], { styleKitId: styleKit?.id })
+  const templatePageGuide = templateSnapshot
+    ? buildTemplatePageGuide(templateSnapshot, effectiveTargetCard, {
+      hasImage: Boolean(effectiveTargetCard.imageUrl || scopedImages.length > 0),
+    })
+    : null
   const user = JSON.stringify({
     title: String(article?.title ?? ''),
     ...(deck.artDirection ? { artDirection: deck.artDirection } : {}),
     deckDesignPrompt: deck.designPrompt || '',
+    ...(templatePageGuide ? { templatePageGuide } : {}),
     customCss: deck.customCss || '',
     page: cardIndex + 1,
     totalCards: deck.cards.length,
@@ -1046,7 +1081,7 @@ async function synthesizeStagedXhsHtml(ctx, {
     }
   }
 
-  const seed = seedPage(nextCards, prepared.designPrompt)
+  const seed = seedPage(nextCards, prepared.designPrompt, { mode: deck.mode || prepared.mode, templateSnapshot: deck.templateSnapshot || prepared.templateSnapshot })
   if (seed >= 0) await drawPage(seed)
   await runWithConcurrency(missingIndices.filter(idx => idx !== seed), resolvedConcurrency, drawPage, { staggerMs: 15 })
   await writeChain
@@ -1549,7 +1584,7 @@ export async function generateDerivative(ctx, store, {
         await persistSnapshot(skeletonNorm)
         const totalCards = skeletonNorm.cards.length
         const initialLimit = Math.max(1, Math.min(8, Number(concurrency) || XHS_STAGE2_CONCURRENCY))
-        const seed = seedPage(skeletonNorm.cards, prepared.designPrompt)
+        const seed = seedPage(skeletonNorm.cards, prepared.designPrompt, { mode, templateSnapshot })
         currentActiveIndices = seed >= 0 ? [seed] : skeletonNorm.cards
           .map((c, idx) => (c.html ? -1 : idx))
           .filter(idx => idx >= 0)

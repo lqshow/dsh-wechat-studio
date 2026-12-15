@@ -41,7 +41,7 @@ description: Claude Design / 资深视觉艺术总监风格的小红书图文设
      - `dark`：仅当文章本身为硬核极客/高反差黑胶海报风格时，显式在页面容器上使用 `background: var(--xhs-dark)` 并配浅色文字。
 3. **画布比例、字号与留白底线（1080×1440）**：
    - 外层 `.xhs-artboard` 为 `1080×1440` 竖向 flex 容器（`.cd-header` + `.cd-main` + `.cd-footer` 或自定义全高布局），主区 `flex: 1` 自然舒展，底部页脚稳固不溢出。
-   - **严禁 12px–16px 网页小字**：主标题 `52px–72px`（`line-height: 1.15–1.25`），区块小标题 `26px–36px`（`line-height: 1.3`），正文 `22px–26px`（`line-height: 1.48`），角标/注脚 `18px–21px`（无单位 `line-height`）。
+   - **严禁 12px–16px 网页小字**：自由模式默认主标题 `52px–72px`（`line-height: 1.15–1.25`），区块小标题 `26px–36px`（`line-height: 1.3`），正文 `22px–26px`（`line-height: 1.48`），角标/注脚 `18px–21px`（无单位 `line-height`）；当激活个人模板（传入 `templateSpec` / `templatePageGuide`）时，严格以模板实测 `type.title` / `type.body` 基准字号与安全范围（标题 `32–96px`、正文 `22–38px`）为准，禁止用默认值压小模板字号。
    - 深色区块（`background: var(--xhs-dark)` 或 `#0F172A`）内部所有文字必须显式设为浅色（`#FFFFFF` 或 `rgba(255,255,255,0.86)`）。
 4. **母稿配图宽幅按风格承载（严禁缩成邮票小图或裁掉文字）**：若输入带有 `images`，挑 1–3 张最契合的 `url` 填入对应卡片 `imageUrl`，并按风格选用宽幅画框（杂志用 `.ed-fig`、报纸用 `.ny-fig`、手账用 `.nb-photo`、黑胶用 `.vn-sleeve-shot`、工程用 `.cd-shot-window`）；有配图的内页优先采用**上下堆叠宽幅构图**（图框宽度占内容区 `≥ 78%`，严禁塞进 `< 420px` 的窄侧栏挂成看不清字的邮票小图），横版图一律 `object-fit: contain` 完整呈现画面文字（严禁编造 URL）。
 

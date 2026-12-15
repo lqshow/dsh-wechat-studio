@@ -1,5 +1,6 @@
 import {
   DERIVE_LIMITS,
+  charCount,
   normalizeXhsTweaks,
   sanitizeXhsCss,
 } from './derive-shared.js'
@@ -303,4 +304,100 @@ export function mergeTemplateSharedCss(templateSnapshot, stage1CustomCss = '') {
   if (!custom) return shared
   if (custom.includes(shared)) return custom
   return sanitizeXhsCss(`${shared}\n${custom}`, { maxChars: DERIVE_LIMITS.xhs.customCss })
+}
+
+export function cardRoleForTemplate(kind) {
+  if (kind === 'cover' || kind === 'quote' || kind === 'end') return kind
+  return 'interior'
+}
+
+export function estimateCardBodyChars(card = {}) {
+  const parts = [
+    ...(Array.isArray(card.lines) ? card.lines : []),
+    card.accent || '',
+    card.callout || '',
+  ].filter(Boolean)
+  return charCount(parts.join(' '))
+}
+
+export function selectPage(spec, role, hasImage, needed = 0) {
+  const safeNeeded = Number.isFinite(needed) && needed >= 0 ? needed : 0
+  const fits = x => (
+    x
+    && x.role === role
+    && (!x.requiresImage || Boolean(hasImage))
+    && (x.capacity == null || x.capacity >= safeNeeded)
+  )
+  const layouts = (Array.isArray(spec?.layouts) ? spec.layouts : [])
+    .filter(fits)
+    .sort((a, b) => Number(a.capacity == null) - Number(b.capacity == null))
+    .slice(0, 2)
+
+  function score(l, e) {
+    if (l.pattern && e.pattern) return l.pattern === e.pattern ? 3 : 0
+    if (l.topology && e.topology) return l.topology === e.topology ? 2 : 0
+    return 1
+  }
+
+  const exemplars = (Array.isArray(spec?.exemplars) ? spec.exemplars : [])
+    .filter(fits)
+    .map(e => ({ e, rank: layouts.length ? Math.max(0, ...layouts.map(l => score(l, e))) : 0 }))
+    .filter(x => x.rank > 0)
+    .sort((a, b) => b.rank - a.rank)
+    .slice(0, 2)
+    .map(x => x.e)
+
+  return { layouts, exemplars }
+}
+
+export function buildTemplatePageGuide(templateSnapshot, card, { hasImage = false } = {}) {
+  if (!templateSnapshot?.spec || !card) return null
+  const spec = templateSnapshot.spec
+  const role = cardRoleForTemplate(card.kind)
+  const cardHasImage = Boolean(hasImage || card.imageUrl)
+  const needed = estimateCardBodyChars(card)
+  const { layouts, exemplars } = selectPage(spec, role, cardHasImage, needed)
+  return {
+    templateId: templateSnapshot.id,
+    templateName: templateSnapshot.name,
+    role,
+    hasImage: cardHasImage,
+    neededChars: needed,
+    layouts,
+    exemplars,
+    ...(spec.type ? { type: spec.type } : {}),
+    ...(spec.grid ? { grid: spec.grid } : {}),
+    ...(spec.palette ? { palette: spec.palette } : {}),
+    ...(Array.isArray(spec.motifs) && spec.motifs.length ? { motifs: spec.motifs } : {}),
+    ...(spec.rhythm ? { rhythm: spec.rhythm } : {}),
+  }
+}
+
+export function formatPersonalTemplateTypographySummary(templateSnapshot) {
+  const type = templateSnapshot?.spec?.type || {}
+  const titleSize = Number.isFinite(type.title?.size) ? type.title.size : 60
+  const titleWeight = Number.isFinite(type.title?.weight) ? type.title.weight : 700
+  const titleFamily = type.title?.family ? `（${type.title.family}）` : ''
+  const bodySize = Number.isFinite(type.body?.size) ? type.body.size : 28
+  const bodyWeight = Number.isFinite(type.body?.weight) ? type.body.weight : 400
+  const bodyRange = Array.isArray(type.body?.range) && type.body.range.length === 2
+    ? `，实测区间 ${type.body.range[0]}–${type.body.range[1]}px`
+    : ''
+  return {
+    titleSize,
+    titleWeight,
+    titleFamily,
+    bodySize,
+    bodyWeight,
+    line: `主标题基准 ${titleSize}px/${titleWeight}${titleFamily}（安全范围 32–96px，line-height: 1.18），正文基准 ${bodySize}px/${bodyWeight}${bodyRange}（安全范围 22–38px，line-height: 1.48），角标/注脚 18px–22px`,
+  }
+}
+
+export function stripConflictingTypographyFromSkill(skillText, templateSnapshot) {
+  const text = String(skillText ?? '').trim()
+  if (!text || !templateSnapshot?.spec) return text
+  const { line } = formatPersonalTemplateTypographySummary(templateSnapshot)
+  return text
+    .replace(/主标题\s*`?52px[–-]72px`?[^\n]*/g, `${line}（激活个人模板时以此实测基准为准，禁止压小模板字号）。`)
+    .replace(/标题\s*60px\/700，正文\s*26px\/400/g, `${line}`)
 }

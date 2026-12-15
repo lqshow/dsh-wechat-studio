@@ -1629,3 +1629,108 @@ test('Task 14: 个人模板阶段 1 独立通道不占用 6000 字用户输入�
   // 快照本身不可变，仍保留原始青绿规范
   assert.equal(warmRun.payload.templateSnapshot.spec.tweaks.accent, '#127C64')
 })
+
+test('Task 15: 个人模板激活时动态替换默认 22-26px 字号规则为 30px、按页注入兼容构图/样板、种子页失败仍可铺开', async () => {
+  const { store, article } = setupStore()
+  await store.update(state => { state.articles.push(article); state.currentId = article.id })
+  const [b1, b2] = article.blocks
+
+  const templateSnapshot = {
+    id: 'xpt_8f43ab12',
+    name: '青绿山水 · 横卷',
+    revision: 2,
+    spec: {
+      deckStyle: 'editorial',
+      tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif' },
+      palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+      type: { title: { family: 'Songti SC, serif', size: 68, weight: 700 }, body: { size: 30, weight: 400 } },
+      grid: { left: 68, width: 944, header: true, folio: 'top-right' },
+      layouts: [
+        { role: 'cover', pattern: 'cover-hero', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.2] }] },
+        { role: 'interior', pattern: 'text-only', requiresImage: false, capacity: 200, regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.16] }, { slot: 'body', box: [0.06, 0.3, 0.88, 0.5] }] },
+        { role: 'interior', pattern: 'with-shot', requiresImage: true, capacity: 200, regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.16] }, { slot: 'image', box: [0.06, 0.28, 0.88, 0.34] }] },
+        { role: 'end', pattern: 'end-boat', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.22] }] },
+      ],
+      exemplars: [
+        { role: 'interior', pattern: 'text-only', requiresImage: false, capacity: 200, skeletonHtml: '<main class="cd-main"><h1>{{heading}}</h1><p>{{item}}</p></main>' },
+        { role: 'interior', pattern: 'with-shot', requiresImage: true, capacity: 200, skeletonHtml: '<main class="cd-main"><h1>{{heading}}</h1><div class="cd-slot" data-xhs-slot="image"></div></main>' },
+      ],
+      motifs: [{ name: '远山与归舟', variation: '近浓远淡', evidence: [1, 8], confidence: 'high' }],
+      rhythm: '开篇见山，末页归舟',
+    },
+  }
+
+  const stage1 = `<xhs-meta>
+{
+  "deckStyle": "editorial",
+  "title": "读书笔记整理",
+  "body": "${'这是一段超过一百个字符的正常小红书测试正文内容，验证个人模板 30px 正文字号规则与兼容构图按页注入以及种子页失败后其余页继续铺开。'.repeat(2)}",
+  "tags": ["读书笔记", "效率", "整理"],
+  "cards": [
+    { "kind": "cover", "layoutArchetype": "cover-hero", "heading": "读书笔记", "lines": ["一周整理"], "source": ["${b1.id}"] },
+    { "kind": "list", "layoutArchetype": "text-only", "heading": "无图页一", "lines": ["摘录原话", "归类主题"], "source": ["${b1.id}"] },
+    { "kind": "steps", "layoutArchetype": "with-shot", "heading": "截图步骤", "lines": ["一步截图", "二步归类", "三步复读"], "imageUrl": "https://img.example.com/shot.png", "source": ["${b2.id}"] },
+    { "kind": "grid", "layoutArchetype": "text-only", "heading": "无图页二", "lines": ["要点一", "要点二"], "source": ["${b2.id}"] },
+    { "kind": "end", "layoutArchetype": "end-boat", "heading": "周末重读", "lines": ["哪一条值得再读"], "source": [] }
+  ]
+}
+</xhs-meta>`
+
+  const stage2Calls = []
+  const llm = {
+    async listModels() { return [{ id: 'm', inputModalities: ['text'] }] },
+    prepareCall() {
+      return {
+        config: {},
+        async *stream({ system, messages }) {
+          const task = messages[0].source?.task
+          const text = messages[0].content[0].text
+          if (task === 'derive-xhs') {
+            yield { type: 'text-delta', text: stage1 }
+          } else {
+            const parsed = JSON.parse(text)
+            const page = parsed.targetCards?.[0]?.page ?? parsed.page
+            stage2Calls.push({ task, page, system, user: parsed })
+            // 故意让种子页（第 2 页）在阶段 2 与重试都失败，验证其余页仍可依据模板 spec 铺开且不把失败页当样本
+            if (page === 2) {
+              yield { type: 'text-delta', text: 'invalid output without html' }
+            } else {
+              yield { type: 'text-delta', text: `<xhs-card page="${page}"><main class="cd-main"><h1>第${page}页</h1><p>内容${page}</p></main></xhs-card>` }
+            }
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }
+  const ctx = { get: name => ({ llm, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } }[name] ?? null) }
+
+  const run = await generateDerivative(ctx, store, {
+    id: article.id,
+    platform: 'xhs',
+    mode: 'personal',
+    templateSnapshot,
+    stagedHtml: true,
+    concurrency: 2,
+  })
+
+  // 1. 种子页先执行（第 2 页为首个普通内页）
+  assert.equal(stage2Calls[0].page, 2)
+  // 2. 动态字号规则生效：包含 30px，且不再出现冲突的“正文 22–26px”
+  for (const call of stage2Calls) {
+    assert.match(call.system, /30px/)
+    assert.doesNotMatch(call.system, /正文\s*22(?:px)?[–-]26px/)
+  }
+  // 3. 无图内页（第 4 页）绝不选中 requiresImage=true 的构图/样板；带图内页（第 3 页）可选中
+  const page4Call = stage2Calls.find(c => c.page === 4 && c.task === 'derive-xhs-cards')
+  assert.ok(page4Call?.user?.templatePageGuide)
+  assert.ok(page4Call.user.templatePageGuide.layouts.every(l => !l.requiresImage))
+  assert.ok(page4Call.user.templatePageGuide.exemplars.every(e => !e.requiresImage))
+  assert.ok(!(page4Call.user.styleSamples || []).some(s => s.page === 2), '失败种子页不应进入 siblingStyleSamples')
+
+  const page3Call = stage2Calls.find(c => c.page === 3 && c.task === 'derive-xhs-cards')
+  assert.ok(page3Call?.user?.templatePageGuide?.layouts.some(l => l.pattern === 'with-shot'))
+
+  // 4. 种子页失败后其余 4 页仍成功生成
+  assert.equal(run.payload.cards.filter(c => Boolean(c.html)).length, 4)
+})
