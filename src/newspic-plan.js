@@ -157,19 +157,7 @@ export async function planWorkOutline({
     }
   }
 
-  // 素材正文（@ 引用的文章、来源文章）在策划时由服务端补齐，客户端只存引用
-  const hydrated = typeof hydrateInput === 'function'
-    ? await hydrateInput(current, sourceText)
-    : { refs: current.input?.refs ?? [], sourceText }
-  const refs = hydrated.refs
-  const channels = buildNewspicPromptChannels({
-    prompt: current.input?.prompt ?? '',
-    refs,
-    sourceText: hydrated.sourceText,
-  })
-  if (!channels.userRequest && !channels.facts.length && !channels.originals.length && !channels.sourceText) {
-    throw bad('请先输入创作想法或添加有效素材后再生成', 400)
-  }
+  const { refs, channels } = await prepareOutlineChannels({ work: current, hydrateInput, sourceText })
   if (typeof callPlanner !== 'function') {
     throw bad('当前环境未配置策划模型执行器', 503)
   }
@@ -206,6 +194,22 @@ export async function planWorkOutline({
     reused: false,
     warnings: channels.warnings,
   }
+}
+
+// 素材正文（@ 引用的文章、来源文章）在策划时由服务端补齐，客户端只存引用
+export async function prepareOutlineChannels({ work, hydrateInput = null, sourceText = '' } = {}) {
+  const hydrated = typeof hydrateInput === 'function'
+    ? await hydrateInput(work, sourceText)
+    : { refs: work.input?.refs ?? [], sourceText }
+  const channels = buildNewspicPromptChannels({
+    prompt: work.input?.prompt ?? '',
+    refs: hydrated.refs,
+    sourceText: hydrated.sourceText,
+  })
+  if (!channels.userRequest && !channels.facts.length && !channels.originals.length && !channels.sourceText) {
+    throw bad('请先输入创作想法或添加有效素材后再生成', 400)
+  }
+  return { refs: hydrated.refs, channels }
 }
 
 function outlinePageRule(pageCount) {

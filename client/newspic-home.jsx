@@ -242,6 +242,10 @@ export function NewspicHomeView({ data }) {
         mode,
         requestId: `${workId}:${draftRevRef.current}:${mode}`,
       })
+      if (planned?.collab) {
+        await openNewspicWork(workId, { includeRuns: true })
+        return
+      }
       draftRevRef.current = planned.work.rev
       await openNewspicWork(workId, { includeRuns: true })
       if (mode === 'direct') {

@@ -104,7 +104,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         task: { type: 'string', enum: COLLAB_TASKS },
         articleId: { type: 'string', description: '目标稿件 ID（draft 外建议传入，省略时默认当前稿件）' },
-        workId: { type: 'string', description: '可选：独立贴图作品 ID' },
+        workId: { type: 'string', description: '可选：独立贴图作品 ID（newspic_plan / newspic_card 也可放在 params.workId）' },
         params: {
           type: 'object',
           description: '任务参数：如 designPrompt、variant(jike/x)、cardIndex、cardPrompt、blockId、message、style、brief 等',
@@ -123,7 +123,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         task: { type: 'string', enum: COLLAB_TASKS },
         articleId: { type: 'string', description: '目标稿件 ID（draft 外建议传入）' },
-        workId: { type: 'string', description: '可选：独立贴图作品 ID' },
+        workId: { type: 'string', description: '可选：独立贴图作品 ID（newspic_plan / newspic_card 也可放在 params.workId）' },
         result: { description: '模型生成的结构化 JSON 对象、Markdown 正文或标记字符串' },
         params: {
           type: 'object',

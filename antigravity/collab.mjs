@@ -62,6 +62,7 @@ import { captureDiagramAnalysis, MAX_DIAGRAM_SUGGESTIONS, mergeDiagramSuggestion
 import { inlineAnalysisSkill } from '../src/inline-skill.js'
 import { busyLeaseMessage, readActiveJobLeaseSync } from '../src/job-lease.js'
 import { resolveMigratedWorkForArticle, saveNewspicRun } from '../src/newspic-service.js'
+import { applyNewspicCollabResult, getNewspicCollabPrompt, NEWSPIC_COLLAB_TASKS } from '../src/newspic-collab.js'
 import { checkBanner } from '../src/layout.js'
 import { buildSvgCardPrompt, normalizeSvgCard, serializeSvgCard, SVG_CARD_KINDS, resolveSvgSource } from '../src/svg-cards.js'
 import {
@@ -119,6 +120,7 @@ export const COLLAB_TASKS = [
   'xhs_plan',
   'xhs_card',
   'xhs_redesign_card',
+  ...NEWSPIC_COLLAB_TASKS,
 ]
 
 const DRAFT_RULES = `# 本次输出要求
@@ -648,6 +650,7 @@ export async function getCollabPrompt({ store, prepStore = null, root, skillsDir
   }
   const resolvedRoot = root || store.root
   const resolvedSkillsDir = skillsDir || join(resolvedRoot, 'skills')
+  if (NEWSPIC_COLLAB_TASKS.includes(task)) return getNewspicCollabPrompt({ store, root: resolvedRoot, task, params })
 
   if (task === 'cover_style' || task === 'inline_style') {
     const requestId = typeof params.requestId === 'string' ? params.requestId.trim() : ''
@@ -1343,6 +1346,7 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
     throw fail(`不支持的协作任务：${task}（可选：${COLLAB_TASKS.join('、')}）。`, 400)
   }
   const resolvedRoot = root || store.root
+  if (NEWSPIC_COLLAB_TASKS.includes(task)) return applyNewspicCollabResult({ store, root: resolvedRoot, task, params, result })
 
   if (task === 'cover_style' || task === 'inline_style') {
     const requestId = typeof params.requestId === 'string' ? params.requestId.trim() : ''

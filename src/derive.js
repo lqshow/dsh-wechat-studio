@@ -952,7 +952,18 @@ function newspicBrandPrompt(brand, isLast) {
   ].filter(Boolean).join('，') + '。品牌 Logo、头像与二维码由系统固定注入，不要自绘或编造。'
 }
 
-export async function renderNewspicCardWithModel(ctx, { work, outline, index, root = null, callModelFn = callModel, cardPrompt: userCardPrompt = '' } = {}) {
+export async function renderNewspicCardWithModel(ctx, { work, outline, index, root = null, callModelFn = callModel, cardPrompt = '' } = {}) {
+  const prompt = await buildNewspicCardPrompt({ work, outline, index, root, cardPrompt })
+  const diagnostics = {}
+  const parsed = await runSingleCardModelCall(ctx, prompt, { callModelFn, diagnostics })
+  if (!parsed?.html) {
+    throw fail(`第 ${index + 1} 页设计失败：${diagnostics.failure?.label || '模型未给出合法卡片'}。${diagnostics.failure?.hint || ''}`, 502)
+  }
+  return { html: parsed.html, pageCss: parsed.pageCss || '' }
+}
+
+// 独立作品单页提示词：模型调用与 Antigravity 协作共用同一份
+export async function buildNewspicCardPrompt({ work, outline, index, root = null, cardPrompt: userCardPrompt = '' } = {}) {
   const pages = Array.isArray(outline?.pages) ? outline.pages : []
   const page = pages[index]
   if (!page) throw fail('大纲中不存在该页', 400)
@@ -978,7 +989,7 @@ export async function renderNewspicCardWithModel(ctx, { work, outline, index, ro
     newspicBrandPrompt(outline?.brandSnapshot, index === pages.length - 1),
   ].filter(Boolean).join('\n')
   const skill = await loadSkill('repurpose-xhs', root ? join(root, 'skills') : undefined).catch(() => '')
-  const prompt = buildSingleCardRedesignPrompt({
+  return buildSingleCardRedesignPrompt({
     article: { title: outline?.title || work?.title || '' },
     blocks,
     images: [],
@@ -987,12 +998,6 @@ export async function renderNewspicCardWithModel(ctx, { work, outline, index, ro
     cardPrompt,
     skill,
   })
-  const diagnostics = {}
-  const parsed = await runSingleCardModelCall(ctx, prompt, { callModelFn, diagnostics })
-  if (!parsed?.html) {
-    throw fail(`第 ${index + 1} 页设计失败：${diagnostics.failure?.label || '模型未给出合法卡片'}。${diagnostics.failure?.hint || ''}`, 502)
-  }
-  return { html: parsed.html, pageCss: parsed.pageCss || '' }
 }
 
 function isRateLimitError(err) {

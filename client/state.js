@@ -83,6 +83,7 @@ export function startCollabWatch(label, { task = null, articleId = '', jobId = '
         clearTimeout(collabTimer)
         collabTimer = null
         await refresh()
+        refreshCollabNewspicWork(watch.task)
         if (snap.collabWatch?.startedAt === watch.startedAt) {
           setState({ collabWatch: null })
           // 进程正常退出不等于写回成功：具体任务必须真的调用过写回工具
@@ -132,6 +133,7 @@ export function startCollabWatch(label, { task = null, articleId = '', jobId = '
         },
       })
       if (watch.task === 'xhs' || nextTicks % 2 === 0) void refresh()
+      refreshCollabNewspicWork(watch.task)
       collabTimer = setTimeout(() => { void tickHeadless() }, 1200)
     }
     collabTimer = setTimeout(() => { void tickHeadless() }, 1200)
@@ -147,12 +149,31 @@ export function startCollabWatch(label, { task = null, articleId = '', jobId = '
     }
     setState({ collabWatch: { ...active, ticks: active.ticks + 1 } })
     void refresh()
+    refreshCollabNewspicWork(watch.task)
     collabTimer = setTimeout(tick, 2500)
   }
   collabTimer = setTimeout(tick, 2500)
 }
 
+// 贴图协作写回只改作品文件，不进稿面 state：等待期间顺带刷新打开中的作品，画布逐页亮起
+function refreshCollabNewspicWork(task) {
+  if (!String(task || '').startsWith('newspic_') || !snap.activeWorkId) return
+  void openNewspicWork(snap.activeWorkId, { includeRuns: true }).catch(() => {})
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+}
+
+const isNewspicCollabTask = task => task === 'newspic_plan' || task === 'newspic_card'
+
 export function buildAntigravityCollabPrompt({ task, label, articleId, articleTitle, params = {} }) {
+  if (isNewspicCollabTask(task)) {
+    return [
+      `请用当前 Antigravity 账户模型帮我完成贴图「${label}」，并直接写回贴图作品（零额外 API Key 模式）：`,
+      `1. 先调用 MCP 工具 \`studio_get_prompt\`，参数：\`${JSON.stringify({ task, params })}\``,
+      '2. 严格按返回的 system / user 规则生成结果，再按写回指引调用 `studio_apply_result`（params 照抄提示词给的那一份）。',
+      '3. 写回结果若带下一页提示词（nextCardPrompt），就接着按它出下一页并写回，直到返回 done: true。',
+      '全部写回后用两三句话简要汇报即可，贴图画布会逐页刷新。',
+    ].join('\n')
+  }
   const cleanParams = Object.fromEntries(
     Object.entries(params || {}).filter(([, value]) => value !== undefined && value !== null && value !== ''),
   )
@@ -259,13 +280,14 @@ async function dispatchCollabOnce({ task, label, articleId, reviewInput, params 
     || '未命名'
   const isStagedCollabTask = STAGED_COLLAB_TASKS.has(task)
   const explicitDraftTarget = task === 'draft' && typeof articleId === 'string' && articleId.trim() ? articleId.trim() : ''
-  const isArticlelessTask = isStagedCollabTask || (task === 'draft' && !explicitDraftTarget)
-  const effectiveArticleId = isStagedCollabTask
+  const isNewspicTask = isNewspicCollabTask(task)
+  const isArticlelessTask = isStagedCollabTask || isNewspicTask || (task === 'draft' && !explicitDraftTarget)
+  const effectiveArticleId = isStagedCollabTask || isNewspicTask
     ? ''
     : (task === 'draft' ? explicitDraftTarget : targetId)
   const watchArticleId = isStagedCollabTask
     ? String(params?.requestId || '')
-    : effectiveArticleId
+    : (isNewspicTask ? String(params?.workId || '') : effectiveArticleId)
   const prompt = buildAntigravityCollabPrompt({
     task,
     label,
@@ -2830,7 +2852,18 @@ export async function uploadNewspicAssetAction(file) {
   })
 }
 
+const isZeroKeyAntigravity = () => getHostKind() === 'antigravity' && !snap.data?.model
+
+// Antigravity 未配模型：交给对话里的账户模型按 newspic_* 协作任务完成，结果由写回工具落盘
+async function dispatchNewspicCollab(task, label, params) {
+  await dispatchAntigravityCollab({ task, label, articleId: '', params })
+  return { collab: true }
+}
+
 export async function planNewspicWorkAction({ workId, expectedRev, mode = 'direct', requestId = null } = {}) {
+  if (isZeroKeyAntigravity()) {
+    return dispatchNewspicCollab('newspic_plan', mode === 'direct' ? '策划并生成贴图' : '策划贴图大纲', { workId, mode })
+  }
   const res = await request('newspic/plan', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -2862,6 +2895,14 @@ export async function undoNewspicOutlineAction({ workId, expectedRev } = {}) {
 }
 
 export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '' } = {}) {
+  if (isZeroKeyAntigravity()) {
+    return dispatchNewspicCollab('newspic_card', targetPageIds ? '重画贴图页' : '生成贴图', {
+      workId,
+      ...(runId ? { runId } : {}),
+      ...(targetPageIds ? { pageIds: targetPageIds } : {}),
+      ...(cardPrompt ? { cardPrompt } : {}),
+    })
+  }
   const res = await request('newspic/render', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -2873,6 +2914,10 @@ export async function renderNewspicWorkAction({ workId, runId = null, targetPage
 }
 
 export async function retryNewspicWorkAction({ workId } = {}) {
+  if (isZeroKeyAntigravity()) {
+    const runId = snap.activeWorkId === workId ? snap.activeWork?.activeRunId : null
+    return dispatchNewspicCollab('newspic_card', '补绘贴图缺页', { workId, ...(runId ? { runId } : {}) })
+  }
   const res = await request('newspic/retry', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
