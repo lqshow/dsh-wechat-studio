@@ -1,4 +1,9 @@
 import {
+  DERIVE_LIMITS,
+  normalizeXhsTweaks,
+  sanitizeXhsCss,
+} from './derive-shared.js'
+import {
   XHS_PERSONAL_TEMPLATE_LIMITS,
   bytes,
   normalizePersonalTemplateSnapshot,
@@ -193,4 +198,109 @@ export function compilePersonalTemplateSnapshot(templateRecord, {
   }
 
   return freezeSnapshot(templateRecord, working, { maxBytes })
+}
+
+const ALLOWED_OVERRIDE_TWEAK_KEYS = [
+  'preset', 'surface', 'cardBg', 'ink', 'accent', 'accent2',
+  'radius', 'font', 'decor', 'decorScope', 'endMood',
+]
+
+export function buildStage1TemplateChannel(templateSnapshot, { maxBudgetChars = 14000 } = {}) {
+  if (!templateSnapshot?.spec) return null
+  const spec = templateSnapshot.spec
+  const channel = {
+    id: templateSnapshot.id,
+    name: templateSnapshot.name,
+    deckStyle: spec.deckStyle || 'tech',
+    ...(spec.tweaks ? { tweaks: structuredClone(spec.tweaks) } : {}),
+    ...(spec.palette ? { palette: structuredClone(spec.palette) } : {}),
+    ...(spec.type ? { type: structuredClone(spec.type) } : {}),
+    ...(spec.grid ? { grid: structuredClone(spec.grid) } : {}),
+    ...(spec.sharedCss ? { sharedCss: spec.sharedCss } : {}),
+    layouts: Array.isArray(spec.layouts) ? structuredClone(spec.layouts) : [],
+    ...(Array.isArray(spec.motifs) && spec.motifs.length ? { motifs: structuredClone(spec.motifs) } : {}),
+    ...(spec.rhythm ? { rhythm: spec.rhythm } : {}),
+    ...(spec.designLanguage ? { designLanguage: spec.designLanguage } : {}),
+    ...(Array.isArray(spec.tags) && spec.tags.length ? { tags: [...spec.tags] } : {}),
+    ...(Array.isArray(spec.avoid) && spec.avoid.length ? { avoid: [...spec.avoid] } : {}),
+  }
+
+  while (JSON.stringify(channel).length > maxBudgetChars) {
+    if (Array.isArray(channel.layouts) && channel.layouts.length > 1) {
+      const idx = chooseRedundantLayoutIndex(channel.layouts)
+      if (idx >= 0) {
+        channel.layouts.splice(idx, 1)
+        continue
+      }
+    }
+    if (Array.isArray(channel.motifs) && channel.motifs.length > 1) {
+      dropLowestPriorityMotif(channel.motifs)
+      continue
+    }
+    if (channel.sharedCss) {
+      delete channel.sharedCss
+      continue
+    }
+    break
+  }
+
+  if (JSON.stringify(channel).length > maxBudgetChars) {
+    throw Object.assign(new Error('模板规范超出当前模型上下文预算，请精简模板后重试。'), {
+      status: 400,
+      code: 'template_context_too_large',
+    })
+  }
+  return channel
+}
+
+export function compileEffectivePersonalTweaks(templateSnapshot, rawModelTweaks = null, { designPrompt = '' } = {}) {
+  if (!templateSnapshot?.spec) {
+    return {
+      effectiveTweaks: normalizeXhsTweaks(rawModelTweaks) || null,
+      overriddenFields: [],
+    }
+  }
+  const spec = templateSnapshot.spec
+  const palette = spec.palette || {}
+  const base = {
+    ...(spec.tweaks || {}),
+    ...(palette.paper && !spec.tweaks?.surface ? { surface: palette.paper } : {}),
+    ...(palette.ink && !spec.tweaks?.ink ? { ink: palette.ink } : {}),
+    ...(palette.primary && !spec.tweaks?.accent ? { accent: palette.primary } : {}),
+    ...(palette.accent && !spec.tweaks?.accent2 ? { accent2: palette.accent } : {}),
+  }
+  const baseNormalized = normalizeXhsTweaks(base) || {}
+
+  const allowOverrides = typeof designPrompt === 'string' && designPrompt.trim().length > 0
+  const candidateOverrides = allowOverrides ? (normalizeXhsTweaks(rawModelTweaks) || {}) : {}
+  const allowedOverrides = {}
+  const overriddenFields = []
+
+  if (allowOverrides) {
+    for (const key of ALLOWED_OVERRIDE_TWEAK_KEYS) {
+      if (candidateOverrides[key] !== undefined && candidateOverrides[key] !== '' && candidateOverrides[key] !== baseNormalized[key]) {
+        allowedOverrides[key] = candidateOverrides[key]
+        overriddenFields.push(key)
+      }
+    }
+  }
+
+  const effectiveTweaks = normalizeXhsTweaks({
+    ...baseNormalized,
+    ...allowedOverrides,
+  })
+  return { effectiveTweaks, overriddenFields }
+}
+
+export function mergeTemplateSharedCss(templateSnapshot, stage1CustomCss = '') {
+  const shared = templateSnapshot?.spec?.sharedCss
+    ? sanitizeXhsCss(templateSnapshot.spec.sharedCss, { maxChars: XHS_PERSONAL_TEMPLATE_LIMITS.maxSharedCssChars })
+    : ''
+  const custom = stage1CustomCss
+    ? sanitizeXhsCss(stage1CustomCss, { maxChars: DERIVE_LIMITS.xhs.customCss })
+    : ''
+  if (!shared) return custom
+  if (!custom) return shared
+  if (custom.includes(shared)) return custom
+  return sanitizeXhsCss(`${shared}\n${custom}`, { maxChars: DERIVE_LIMITS.xhs.customCss })
 }

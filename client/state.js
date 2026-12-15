@@ -902,6 +902,9 @@ export async function generateDerivative({
   id,
   platform,
   variant,
+  mode = null,
+  templateId = '',
+  templateRevision = null,
   designPrompt = '',
   referenceImages = [],
   confirmOverwrite = false,
@@ -934,6 +937,9 @@ export async function generateDerivative({
       params: isXhs
         ? {
           designPrompt: cleanDesignPrompt,
+          ...(mode ? { mode } : {}),
+          ...(templateId ? { templateId } : {}),
+          ...(templateRevision != null ? { templateRevision } : {}),
           ...(stagedRefs.refToken ? { refToken: stagedRefs.refToken } : {}),
           ...(stagedRefs.count ? { referenceImageCount: stagedRefs.count } : {}),
         }
@@ -961,6 +967,9 @@ export async function generateDerivative({
       ...(platform === 'xhs'
         ? {
           designPrompt: cleanDesignPrompt,
+          ...(mode ? { mode } : {}),
+          ...(templateId ? { templateId } : {}),
+          ...(templateRevision != null ? { templateRevision } : {}),
           ...(cleanRefs.length ? { referenceImages: cleanRefs } : {}),
           async: true,
         }
@@ -974,8 +983,11 @@ export async function generateDerivative({
     if (err.status === 409 && err.code === 'edited') {
       return { ok: false, needsConfirm: true }
     }
+    if (err.status === 409 && err.code === 'template_revision_conflict') {
+      void loadXhsTemplates()
+    }
     toast(err.message, true)
-    return { ok: false }
+    return { ok: false, code: err.code || null, currentRevision: err.currentRevision ?? null }
   } finally {
     setState({ pending: null })
   }

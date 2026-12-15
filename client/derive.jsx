@@ -3220,7 +3220,17 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 disabled={busy || archived || designPromptOver}
                 onClick={() => {
                   setPromptPopoverOpen(false)
-                  onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })
+                  onGenerate('xhs', undefined, {
+                    dirty,
+                    record,
+                    draft,
+                    runId: activeRunId,
+                    mode: activeGenerationMode,
+                    templateId: selectedPersonalTemplate?.id || '',
+                    templateRevision: selectedPersonalTemplate?.revision ?? null,
+                    designPrompt: activePromptValue,
+                    referenceImages: deckRefImages,
+                  })
                 }}
               >
                 按这个风格再做一套
@@ -3533,7 +3543,15 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       type="button"
                       className="ws-btn is-primary"
                       disabled={busy || archived || designPromptOver}
-                      onClick={() => onGenerate('xhs', undefined, { dirty: false, record: null, designPrompt, referenceImages: deckRefImages })}
+                      onClick={() => onGenerate('xhs', undefined, {
+                        dirty: false,
+                        record: null,
+                        mode: activeGenerationMode,
+                        templateId: selectedPersonalTemplate?.id || '',
+                        templateRevision: selectedPersonalTemplate?.revision ?? null,
+                        designPrompt: activePromptValue,
+                        referenceImages: deckRefImages,
+                      })}
                     >
                       {pending === 'derive/xhs' ? '正在启动…' : '生成小红书图文'}
                     </button>
@@ -5501,14 +5519,53 @@ export function DeriveView({ article, brand }) {
   const [confirmState, setConfirmState] = React.useState(null)
   const { mounted: confirmMounted, closing: confirmClosing, value: activeConfirm } = usePresenceValue(confirmState)
 
-  const runGenerate = async (platform, variant, confirmOverwrite, designPrompt = '', referenceImages = [], runId = '') => {
-    const res = await generateDerivative({ id: article.id, platform, variant, designPrompt, referenceImages, confirmOverwrite, runId })
+  const runGenerate = async (platform, variant, confirmOverwrite, {
+    designPrompt = '',
+    referenceImages = [],
+    runId = '',
+    mode = null,
+    templateId = '',
+    templateRevision = null,
+  } = {}) => {
+    const res = await generateDerivative({
+      id: article.id,
+      platform,
+      variant,
+      mode,
+      templateId,
+      templateRevision,
+      designPrompt,
+      referenceImages,
+      confirmOverwrite,
+      runId,
+    })
     if (res.needsConfirm) {
-      setConfirmState({ type: 'generate', platform, variant, designPrompt, referenceImages, runId, reason: 'edited' })
+      setConfirmState({
+        type: 'generate',
+        platform,
+        variant,
+        mode,
+        templateId,
+        templateRevision,
+        designPrompt,
+        referenceImages,
+        runId,
+        reason: 'edited',
+      })
     }
   }
 
-  const handleGenerate = async (platform, variant, { dirty = false, record = null, draft = null, runId = '', designPrompt = '', referenceImages = [] } = {}) => {
+  const handleGenerate = async (platform, variant, {
+    dirty = false,
+    record = null,
+    draft = null,
+    runId = '',
+    mode = null,
+    templateId = '',
+    templateRevision = null,
+    designPrompt = '',
+    referenceImages = [],
+  } = {}) => {
     if (platform === 'xhs') {
       const promptLen = charCount(designPrompt)
       if (promptLen > DERIVE_LIMITS.xhs.designPrompt) {
@@ -5522,6 +5579,9 @@ export function DeriveView({ article, brand }) {
         type: 'generate',
         platform,
         variant,
+        mode,
+        templateId,
+        templateRevision,
         designPrompt,
         referenceImages,
         draft,
@@ -5531,7 +5591,7 @@ export function DeriveView({ article, brand }) {
       })
       return
     }
-    await runGenerate(platform, variant, false, designPrompt, referenceImages, runId)
+    await runGenerate(platform, variant, false, { designPrompt, referenceImages, runId, mode, templateId, templateRevision })
   }
 
   const handleDelete = async (platform, { dirty = false, record = null } = {}) => {
@@ -5560,7 +5620,14 @@ export function DeriveView({ article, brand }) {
       })
       if (!saved) return
     }
-    await runGenerate(current.platform, current.variant, true, current.designPrompt || '', current.referenceImages || [], current.runId || '')
+    await runGenerate(current.platform, current.variant, true, {
+      designPrompt: current.designPrompt || '',
+      referenceImages: current.referenceImages || [],
+      runId: current.runId || '',
+      mode: current.mode ?? null,
+      templateId: current.templateId || '',
+      templateRevision: current.templateRevision ?? null,
+    })
   }
 
   return (

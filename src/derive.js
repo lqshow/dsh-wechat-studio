@@ -31,6 +31,11 @@ import { readStyleState } from './writing-style.js'
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
 import { synthesizeCardHtml } from '../client/xhs-card-html.js'
 import { resolveXhsLayoutStyle, isStandardShanshui, resolveStyleDefaultTweaks, resolveXhsRunStyleMeta, resolveXhsStyleKit } from './xhs-style-kits.js'
+import {
+  buildStage1TemplateChannel,
+  compileEffectivePersonalTweaks,
+  mergeTemplateSharedCss,
+} from './xhs-template-compile.js'
 
 const MAX_DERIVE_INPUT_CHARS = 30_000
 const XHS_BLUEPRINT_MAX_TOKENS = 6144
@@ -139,7 +144,7 @@ function personalVoiceSection(profile) {
   return lines.join('\n')
 }
 
-function platformContractSection(platform, variant, designPrompt) {
+function platformContractSection(platform, variant, designPrompt, { mode = null, templateSnapshot = null } = {}) {
   if (platform === 'thread') {
     const { minPosts, maxPosts, x, jike } = DERIVE_LIMITS.thread
     const limitRule = variant === 'x'
@@ -156,7 +161,8 @@ function platformContractSection(platform, variant, designPrompt) {
   }
 
   const xhs = DERIVE_LIMITS.xhs
-  const kitId = resolveXhsStyleKit(designPrompt)?.id
+  const isPersonal = mode === 'personal' || Boolean(templateSnapshot)
+  const kitId = isPersonal ? null : resolveXhsStyleKit({ mode, designPrompt })?.id
   return [
     '# 输出格式与约束（阶段 1：一文一格艺术方向 + 整套策划 + 笔记文案）',
     `风格（deckStyle）：可选 ${XHS_DECK_STYLES.join(' | ')}（按文章气质选择：杂志随笔/深度复盘优先 editorial，技术工程优先 tech，强观点海报优先 bold）；配色主题（tweaks.preset）仅决定色彩变量，可选 ${XHS_STYLE_PRESETS.join(' | ')}（按文章情绪匹配，不必总是 claude）。`,
@@ -186,7 +192,18 @@ function platformContractSection(platform, variant, designPrompt) {
   ].join('\n')
 }
 
-export function buildDerivePrompt({ article, platform, variant = 'jike', blocks = [], profile = null, skill = '', designPrompt = '', referenceImages = [] }) {
+export function buildDerivePrompt({
+  article,
+  platform,
+  variant = 'jike',
+  blocks = [],
+  profile = null,
+  skill = '',
+  mode = null,
+  templateSnapshot = null,
+  designPrompt = '',
+  referenceImages = [],
+}) {
   if (!DERIVE_PLATFORMS.includes(platform)) {
     throw fail(`不支持的派生平台：${platform}（可选：${DERIVE_PLATFORMS.join('、')}）。`, 400)
   }
@@ -201,9 +218,20 @@ export function buildDerivePrompt({ article, platform, variant = 'jike', blocks 
   const cleanRefImages = platform === 'xhs'
     ? sanitizeReferenceImages(referenceImages, { maxCount: DERIVE_LIMITS.xhs.referenceImages })
     : []
+  const templateSpecChannel = platform === 'xhs' && templateSnapshot
+    ? buildStage1TemplateChannel(templateSnapshot)
+    : null
   const systemParts = [
     String(skill ?? '').trim(),
     personalVoiceSection(profile),
+    templateSpecChannel
+      ? [
+        '# 个人模板视觉规范（独立通道）',
+        `用户选中了个人模板「${templateSnapshot.name}」，其结构化设计规范已通过 user JSON 的 templateSpec 字段单独传入。`,
+        '- 请沿用 templateSpec 中的 deckStyle、色板（含主色与第二强调色 var(--xhs-accent-2)）、字样（title / body 字号与字重）、网格、母题、节奏与共享样式 sharedCss，按新母稿内容决定页数与构图组合。',
+        '- 严禁携带原模板之外的旧文章事实、标题、数字或图片；只有当用户本次补充要求（designPrompt）明确提出局部改动（如改用暖色、调整字体或留白）时，才可在 tweaks 中仅覆写对应样式字段，未要求修改的字段必须保持模板规范。',
+      ].join('\n')
+      : '',
     cleanDesignPrompt
       ? ['# 用户视觉设计想法（高优先级）', `用户希望本次小红书卡片体现以下设计思路：\n${cleanDesignPrompt}`].join('\n')
       : '',
@@ -224,7 +252,7 @@ export function buildDerivePrompt({ article, platform, variant = 'jike', blocks 
         ? '- 只返回严格合法的 JSON，不要包裹在多余的解释文字中。'
         : '- 严格按 <xhs-meta> 与可选 <xhs-style> 原生标签格式返回，不要输出多余说明文字。',
     ].join('\n'),
-    platformContractSection(platform, variant, cleanDesignPrompt),
+    platformContractSection(platform, variant, cleanDesignPrompt, { mode, templateSnapshot }),
   ].filter(Boolean)
 
   const images = platform === 'xhs' ? extractArticleImages(article) : []
@@ -232,6 +260,7 @@ export function buildDerivePrompt({ article, platform, variant = 'jike', blocks 
     title: String(article?.title ?? ''),
     platform,
     ...(platform === 'thread' ? { variant } : {}),
+    ...(templateSpecChannel ? { templateSpec: templateSpecChannel } : {}),
     ...(cleanDesignPrompt ? { designPrompt: cleanDesignPrompt } : {}),
     ...(cleanRefImages.length ? {
       referenceImageCount: cleanRefImages.length,
@@ -245,12 +274,22 @@ export function buildDerivePrompt({ article, platform, variant = 'jike', blocks 
     user: JSON.stringify(payload),
     blocks: trimmedBlocks,
     images,
+    mode,
+    templateSnapshot,
     designPrompt: cleanDesignPrompt,
     referenceImages: cleanRefImages,
   }
 }
 
-export async function prepareDerivePrompt(article, { platform, variant, designPrompt = '', referenceImages = [], root } = {}) {
+export async function prepareDerivePrompt(article, {
+  platform,
+  variant,
+  mode = null,
+  templateSnapshot = null,
+  designPrompt = '',
+  referenceImages = [],
+  root,
+} = {}) {
   if (!article) throw fail('文章不存在。', 404)
   if (article.archivedAt) throw fail('归档稿件不能派生，请先恢复。', 409)
   if (!DERIVE_PLATFORMS.includes(platform)) {
@@ -278,6 +317,8 @@ export async function prepareDerivePrompt(article, { platform, variant, designPr
     blocks,
     profile,
     skill,
+    mode,
+    templateSnapshot,
     designPrompt,
     referenceImages,
   })
@@ -287,6 +328,8 @@ export async function prepareDerivePrompt(article, { platform, variant, designPr
     user,
     blocks: promptBlocks,
     images,
+    mode,
+    templateSnapshot,
     designPrompt: cleanDesignPrompt,
     referenceImages: cleanRefImages,
     skill,
@@ -1252,7 +1295,15 @@ export async function generateDerivative(ctx, store, {
 
   const planningProgress = { stage: 'planning', totalCards: 0, completedCards: [], activeCardIndex: 0 }
   onProgress?.({ ...planningProgress, message: '正在策划整套小红书笔记文案与每页版式蓝图…' })
-  const prepared = await prepareDerivePrompt(article, { platform, variant, designPrompt, referenceImages, root: dataDir })
+  const prepared = await prepareDerivePrompt(article, {
+    platform,
+    variant,
+    mode,
+    templateSnapshot,
+    designPrompt,
+    referenceImages,
+    root: dataDir,
+  })
   const stage1ReferenceImages = prepared.referenceImages.map((dataUrl, index) => ({
     id: `ref-${index + 1}`,
     dataUrl,
@@ -1393,29 +1444,48 @@ export async function generateDerivative(ctx, store, {
   const xhsRunId = platform === 'xhs' ? newId('xr') : null
   const xhsRunCreatedAt = platform === 'xhs' ? new Date().toISOString() : null
   if (platform === 'xhs') {
-    const activeStyleKit = resolveXhsStyleKit(prepared.designPrompt, normalized.artDirection)
-    const styleDefaultTweaks = prepared.designPrompt
-      ? resolveStyleDefaultTweaks(prepared.designPrompt, normalized.artDirection)
-      : null
-    const mergedStyleTweaks = styleDefaultTweaks
-      ? { ...(normalized.tweaks || {}), ...styleDefaultTweaks }
-      : normalized.tweaks
+    const isPersonalMode = mode === 'personal' || Boolean(templateSnapshot)
+    const activeStyleKit = isPersonalMode
+      ? null
+      : resolveXhsStyleKit({ mode, designPrompt: prepared.designPrompt }, normalized.artDirection)
+    let mergedStyleTweaks = normalized.tweaks
+    let overriddenFields = []
+    let mergedCustomCss = normalized.customCss || ''
+    if (isPersonalMode && templateSnapshot) {
+      const compiledTweaks = compileEffectivePersonalTweaks(templateSnapshot, normalized.tweaks, {
+        designPrompt: prepared.designPrompt,
+      })
+      mergedStyleTweaks = compiledTweaks.effectiveTweaks
+      overriddenFields = compiledTweaks.overriddenFields
+      mergedCustomCss = mergeTemplateSharedCss(templateSnapshot, normalized.customCss || '')
+    } else if (prepared.designPrompt) {
+      const styleDefaultTweaks = resolveStyleDefaultTweaks({ mode, designPrompt: prepared.designPrompt }, normalized.artDirection)
+      if (styleDefaultTweaks) {
+        mergedStyleTweaks = { ...(normalized.tweaks || {}), ...styleDefaultTweaks }
+      }
+    }
     const normalizedCards = activeStyleKit?.id === 'alpine'
       ? normalized.cards.map(c => (c?.kind === 'cover' ? { ...c, imageUrl: '' } : c))
       : normalized.cards
     const withPrompt = {
       ...normalized,
+      ...(isPersonalMode && templateSnapshot?.spec?.deckStyle ? { deckStyle: templateSnapshot.spec.deckStyle } : {}),
       ...(mergedStyleTweaks ? { tweaks: mergedStyleTweaks } : {}),
+      ...(mergedCustomCss ? { customCss: mergedCustomCss } : {}),
+      ...(overriddenFields.length ? { templateOverrides: overriddenFields } : {}),
+      ...(mode ? { mode } : {}),
+      ...(templateSnapshot ? { templateSnapshot } : {}),
       cards: normalizedCards,
       ...(prepared.designPrompt ? { designPrompt: prepared.designPrompt } : {}),
     }
-    const nativeScroll = useShanshuiLayout(withPrompt, prepared.designPrompt, prepared.referenceImages?.length)
+    const nativeScroll = !isPersonalMode && useShanshuiLayout(withPrompt, prepared.designPrompt, prepared.referenceImages?.length)
     const alreadyHasCustomHtml = withPrompt.cards.some(c => Boolean(c.html))
     const shouldRunStage2 = stagedHtml !== false && !alreadyHasCustomHtml && (
       stagedHtml === true
       || stage1UsedMarkup
       || stage1HasBlueprint
       || Boolean(prepared.designPrompt)
+      || Boolean(templateSnapshot)
       || Boolean(prepared.referenceImages?.length)
     )
 

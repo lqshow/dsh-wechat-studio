@@ -1511,3 +1511,121 @@ test('单页重设计：支持 11000+ 字符的复杂 SVG 网点卡片且失败�
   assert.equal(truncFake.calls.length, 2)
   assert.match(truncFake.calls[1].messages[0].content[0].text, /pattern/)
 })
+
+test('Task 14: 个人模板阶段 1 独立通道不占用 6000 字用户输入、继承 sharedCss 与双强调色、且本次覆盖不篡改快照', async () => {
+  const { store, article } = setupStore()
+  await store.update(state => { state.articles.push(article); state.currentId = article.id })
+  const [b1, b2] = article.blocks
+  const chosen = {
+    id: 'xpt_8f43ab12',
+    name: '青绿山水 · 横卷',
+    revision: 2,
+    spec: {
+      deckStyle: 'editorial',
+      tweaks: {
+        preset: 'emerald',
+        surface: '#F6FAF8',
+        cardBg: '#FFFFFF',
+        ink: '#10231F',
+        accent: '#127C64',
+        accent2: '#C84B36',
+        radius: 4,
+        font: 'serif',
+        decor: 'none',
+        endMood: 'light',
+      },
+      palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+      type: { title: { family: 'Songti SC, serif', size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+      grid: { left: 68, width: 944, header: true, folio: 'top-right' },
+      sharedCss: '.xhs-artboard .scroll-rule { border-top: 1px solid var(--xhs-accent-line); }',
+      layouts: [
+        { role: 'cover', pattern: 'cover-hero', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.2] }] },
+        { role: 'interior', pattern: 'steps-river', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.16] }, { slot: 'body', box: [0.06, 0.3, 0.88, 0.5] }] },
+        { role: 'end', pattern: 'end-boat', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.22] }] },
+      ],
+      motifs: [{ name: '远山与归舟', variation: '近浓远淡', evidence: [1, 8], confidence: 'high' }],
+      rhythm: '开篇见山，末页归舟',
+    },
+  }
+
+  // 1. 满 6000 字补充要求完整透传，模板规范走独立 templateSpec 通道而不拼入 designPrompt
+  const maxPrompt = '暖'.repeat(6000)
+  const built = buildDerivePrompt({
+    article,
+    platform: 'xhs',
+    blocks: article.blocks,
+    mode: 'personal',
+    templateSnapshot: chosen,
+    designPrompt: maxPrompt,
+  })
+  const parsedUser = JSON.parse(built.user)
+  assert.equal(parsedUser.designPrompt, maxPrompt)
+  assert.ok(parsedUser.templateSpec, '模板规范应通过独立 templateSpec 通道传入')
+  assert.equal(parsedUser.templateSpec.palette.accent, '#C84B36')
+  assert.match(built.system, /个人模板/)
+
+  // 2. 6001 字明确拒绝，不静默截断
+  assert.throws(
+    () => buildDerivePrompt({
+      article,
+      platform: 'xhs',
+      blocks: article.blocks,
+      mode: 'personal',
+      templateSnapshot: chosen,
+      designPrompt: '暖'.repeat(6001),
+    }),
+    err => err.status === 400 && err.code === 'prompt_too_long',
+  )
+
+  // 3. 无覆盖指令时保留模板双强调色 accent2=#C84B36、继承 sharedCss 且防止模型篡改快照
+  const stage1NoOverride = {
+    deckStyle: 'editorial',
+    title: '读书笔记整理',
+    body: '这是一段超过一百个字符的正常小红书测试正文，用于验证个人模板默认主题双强调色与共享样式继承以及快照防篡改保护机制。'.repeat(2),
+    tags: ['读书笔记', '效率', '复盘'],
+    tweaks: { preset: 'bold', accent: '#E11D48' }, // 无用户覆盖指令时，模型不得擅自改写模板默认色
+    templateSnapshot: { id: 'xpt_deadbeef', name: '伪造模板', revision: 99, spec: { layouts: [] } },
+    cards: [
+      { kind: 'cover', heading: '封面', lines: ['看点'], source: [b1.id] },
+      { kind: 'list', heading: '要点', lines: ['一', '二'], source: [b1.id] },
+      { kind: 'steps', heading: '步骤', lines: ['第一步', '第二步', '第三步'], source: [b2.id] },
+      { kind: 'grid', heading: '矩阵', lines: ['项一', '项二'], source: [b2.id] },
+      { kind: 'end', heading: '收尾', lines: ['评论交流'], source: [] },
+    ],
+  }
+  const run = await generateDerivative(makeFakeCtx(stage1NoOverride).ctx, store, {
+    id: article.id,
+    platform: 'xhs',
+    mode: 'personal',
+    templateSnapshot: chosen,
+    designPrompt: '',
+    stagedHtml: false,
+  })
+  assert.equal(run.payload.tweaks.accent, '#127C64')
+  assert.equal(run.payload.tweaks.accent2, '#C84B36')
+  assert.equal(run.payload.tweaks.ink, '#10231F')
+  assert.equal(run.payload.templateSnapshot.id, chosen.id)
+  assert.match(run.payload.customCss || '', /\.scroll-rule/)
+
+  // 4. 有本次覆盖指令（如“这次用暖色落日”）时允许模型局部覆盖色板并记录 templateOverrides，仅作用于本次
+  const stage1WarmOverride = {
+    ...stage1NoOverride,
+    title: '暖色落日版',
+    tweaks: { surface: '#FBF4EC', accent: '#C85A32', accent2: '#D97706' },
+  }
+  const warmRun = await generateDerivative(makeFakeCtx(stage1WarmOverride).ctx, store, {
+    id: article.id,
+    platform: 'xhs',
+    mode: 'personal',
+    templateSnapshot: chosen,
+    designPrompt: '这次改用暖色落日配色',
+    stagedHtml: false,
+  })
+  assert.equal(warmRun.payload.tweaks.surface, '#FBF4EC')
+  assert.equal(warmRun.payload.tweaks.accent, '#C85A32')
+  assert.equal(warmRun.payload.tweaks.accent2, '#D97706')
+  assert.equal(warmRun.payload.tweaks.font, 'serif', '未覆盖字段继续继承模板')
+  assert.ok(warmRun.payload.templateOverrides?.includes('accent'))
+  // 快照本身不可变，仍保留原始青绿规范
+  assert.equal(warmRun.payload.templateSnapshot.spec.tweaks.accent, '#127C64')
+})

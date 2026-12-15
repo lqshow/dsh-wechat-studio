@@ -1594,6 +1594,10 @@ export function normalizeXhs(raw, {
   const resolvedMode = explicitMode || (verifiedSnapshot ? 'personal' : null)
   if (resolvedMode) out.mode = resolvedMode
   if (verifiedSnapshot) out.templateSnapshot = verifiedSnapshot
+  if (Array.isArray(raw.templateOverrides)) {
+    const cleanOverrides = [...new Set(raw.templateOverrides.filter(k => typeof k === 'string' && /^[a-z0-9_]{1,24}$/i.test(k)))]
+    if (cleanOverrides.length) out.templateOverrides = cleanOverrides
+  }
   if (tweaks) out.tweaks = tweaks
   if (customCss) out.customCss = customCss
   if (designPrompt) out.designPrompt = designPrompt
