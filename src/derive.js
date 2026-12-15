@@ -1119,6 +1119,8 @@ function buildXhsRunRecord({
   styleLabel = '',
 }) {
   const inferred = resolveXhsRunStyleMeta({
+    mode: payload?.mode,
+    templateSnapshot: payload?.templateSnapshot || null,
     designPrompt: payload?.designPrompt || '',
     artDirection: payload?.artDirection || null,
   })
@@ -1225,6 +1227,8 @@ export async function generateDerivative(ctx, store, {
   id,
   platform,
   variant,
+  mode = null,
+  templateSnapshot = null,
   designPrompt = '',
   referenceImages = [],
   stagedHtml,
@@ -1285,6 +1289,8 @@ export async function generateDerivative(ctx, store, {
         status: 502,
         strictCardLength,
         referenceImageIds: stage1ReferenceImages.map(image => image.id),
+        mode,
+        trustedTemplateSnapshot: templateSnapshot,
       })
   )
 
@@ -1425,6 +1431,8 @@ export async function generateDerivative(ctx, store, {
       await store.update(state => {
         const current = findArticle(state, article.id)
         const styleMeta = resolveXhsRunStyleMeta({
+          mode: snapPayload.mode ?? mode,
+          templateSnapshot: snapPayload.templateSnapshot ?? templateSnapshot,
           designPrompt: snapPayload.designPrompt || prepared.designPrompt,
           artDirection: snapPayload.artDirection || null,
         })
@@ -1465,6 +1473,8 @@ export async function generateDerivative(ctx, store, {
           sourceText: prepared.sourceText,
           status: 502,
           strictCardLength: false,
+          mode,
+          trustedTemplateSnapshot: templateSnapshot,
         })
         await persistSnapshot(skeletonNorm)
         const totalCards = skeletonNorm.cards.length
@@ -1530,6 +1540,8 @@ export async function generateDerivative(ctx, store, {
                 sourceText: prepared.sourceText,
                 status: 502,
                 strictCardLength: false,
+                mode,
+                trustedTemplateSnapshot: templateSnapshot,
               },
             )
             await persistSnapshot(partialNorm)
@@ -1558,6 +1570,8 @@ export async function generateDerivative(ctx, store, {
           sourceText: prepared.sourceText,
           status: 502,
           strictCardLength: false,
+          mode,
+          trustedTemplateSnapshot: templateSnapshot,
         },
       )
       if (fallbackPages.length) {
@@ -1571,12 +1585,14 @@ export async function generateDerivative(ctx, store, {
           `${detail} AI 精绘未完成，已暂用打底版式，可点击「一键补绘」或逐页重做。`,
         )
       }
-    } else if (prepared.designPrompt) {
+    } else if (prepared.designPrompt || templateSnapshot || mode) {
       normalized = normalizeXhs(withPrompt, {
         blockIds: prepared.blockIds,
         sourceText: prepared.sourceText,
         status: 502,
         strictCardLength: false,
+        mode,
+        trustedTemplateSnapshot: templateSnapshot,
       })
     }
   }
@@ -1735,7 +1751,14 @@ export async function redesignXhsCard(ctx, store, { id, cardIndex, runId = '', s
     const nextCards = latest.payload.cards.map((card, idx) => (idx === cardIndex ? mergedCard : card))
     const normalized = normalizeXhs(
       { ...latest.payload, cards: nextCards },
-      { blockIds, sourceText, status: 502, strictCardLength: false },
+      {
+        blockIds,
+        sourceText,
+        status: 502,
+        strictCardLength: false,
+        mode: latest.payload.mode ?? null,
+        trustedTemplateSnapshot: latest.payload.templateSnapshot ?? null,
+      },
     )
     const { payload: cleanPayload, warnings } = splitPayloadAndWarnings(normalized)
     const missing = cleanPayload.cards.flatMap((c, i) => c.html ? [] : [i + 1])
@@ -2169,7 +2192,14 @@ export async function updateDerivative(store, { id, platform, payload, root } = 
 
     const normalized = platform === 'thread'
       ? normalizeThread(payload, { variant: existing.variant ?? 'jike', blockIds, sourceText, status: 400 })
-      : normalizeXhs(payload, { blockIds, sourceText, status: 400, strictCardLength: false })
+      : normalizeXhs(payload, {
+        blockIds,
+        sourceText,
+        status: 400,
+        strictCardLength: false,
+        mode: existing.payload?.mode ?? null,
+        trustedTemplateSnapshot: existing.payload?.templateSnapshot ?? null,
+      })
 
     const { payload: cleanPayload, warnings } = splitPayloadAndWarnings(normalized)
     existing.payload = cleanPayload

@@ -606,12 +606,16 @@ export async function renamePersonalTemplate(root, { id, name, expectedRevision 
         template: toTemplateSummary(current),
       })
     }
+    const nextExtraction = { ...current.extraction }
+    delete nextExtraction.enhancedFromRevision
+    delete nextExtraction.enhancedFingerprint
     const updated = normalizePersonalTemplateRecord({
       ...current,
       name,
       nameCustomized: true,
       revision: current.revision + 1,
       updatedAt: now(),
+      extraction: nextExtraction,
     })
     const dirReal = await assertDirNoSymlink(fs, templatesRoot(root), null)
     const pkgReal = await assertDirNoSymlink(fs, join(dirReal, id), dirReal)
@@ -664,6 +668,89 @@ export async function touchPersonalTemplateLastUsed(root, id, { fs: fsOpt = null
     await writeRecordAtomic(fs, pkgReal, updated)
     return updated
   }, { fs })
+}
+
+export async function applyPersonalTemplateEnhancement(root, {
+  id,
+  fingerprint,
+  patchSpec = {},
+  suggestedName = '',
+  visionLimited = false,
+} = {}, { fs: fsOpt = null, now = () => new Date().toISOString() } = {}) {
+  if (!isPersonalXhsTemplateId(id)) throw httpError(400, '个人模板 ID 格式无效。')
+  const fs = getFs(fsOpt)
+  return withFileLock(lockPath(root), async () => {
+    const current = await getPersonalTemplate(root, id, { fs })
+    if (!current) return null
+    if (fingerprint && current.source.fingerprint !== fingerprint) return null
+    const nextName = current.nameCustomized
+      ? current.name
+      : (typeof suggestedName === 'string' && suggestedName.trim() ? suggestedName.trim() : current.name)
+    const nextSpec = {
+      ...current.spec,
+      ...(patchSpec.motifs ? { motifs: patchSpec.motifs } : {}),
+      ...(patchSpec.rhythm ? { rhythm: patchSpec.rhythm } : {}),
+      ...(patchSpec.designLanguage ? { designLanguage: patchSpec.designLanguage } : {}),
+      ...(patchSpec.tags ? { tags: patchSpec.tags } : {}),
+      ...(patchSpec.avoid ? { avoid: patchSpec.avoid } : {}),
+    }
+    const updated = normalizePersonalTemplateRecord({
+      ...current,
+      name: nextName,
+      revision: current.revision + 1,
+      updatedAt: now(),
+      extraction: {
+        ...current.extraction,
+        status: 'ready',
+        error: undefined,
+        ...(visionLimited ? { visionLimited: true } : {}),
+        enhancedFromRevision: current.revision,
+        enhancedFingerprint: current.source.fingerprint,
+      },
+      spec: nextSpec,
+    })
+    const dirReal = await assertDirNoSymlink(fs, templatesRoot(root), null)
+    const pkgReal = await assertDirNoSymlink(fs, join(dirReal, id), dirReal)
+    await writeRecordAtomic(fs, pkgReal, updated)
+    return updated
+  }, { fs })
+}
+
+export async function resolveTemplateForGeneration(root, {
+  templateId,
+  templateRevision = null,
+} = {}, { fs: fsOpt = null } = {}) {
+  if (!isPersonalXhsTemplateId(templateId)) {
+    throw httpError(400, '无效的个人模板 ID。', { code: 'invalid_template_id' })
+  }
+  const fs = getFs(fsOpt)
+  const record = await getPersonalTemplate(root, templateId, { fs })
+  if (!record) {
+    throw httpError(404, '所选个人模板已被删除或不存在，请重新选择模板。', { code: 'template_not_found' })
+  }
+  if (templateRevision != null && templateRevision !== '') {
+    const expected = Number(templateRevision)
+    if (!Number.isInteger(expected) || expected < 1) {
+      throw httpError(400, '无效的模板修订号。', { code: 'invalid_template_revision' })
+    }
+    if (record.revision !== expected) {
+      const pureSameFingerprintUpgrade = (
+        record.extraction.status === 'ready'
+        && record.revision === expected + 1
+        && record.extraction.enhancedFromRevision === expected
+        && record.extraction.enhancedFingerprint === record.source.fingerprint
+      )
+      if (!pureSameFingerprintUpgrade) {
+        throw httpError(409, '所选个人模板已更新，请确认最新版本后再生成。', {
+          code: 'template_revision_conflict',
+          currentRevision: record.revision,
+          template: toTemplateSummary(record),
+        })
+      }
+      return { ...record, autoUpgraded: true }
+    }
+  }
+  return { ...record, autoUpgraded: false }
 }
 
 export async function refreshPersonalTemplatePreviews(root, id, { fs: fsOpt = null } = {}) {

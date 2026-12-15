@@ -1,4 +1,5 @@
 import { contentFingerprint } from './content-fingerprint.js'
+import { normalizePersonalTemplateSnapshot } from './xhs-template-shared.js'
 import { normalizeVisualMatch } from './xhs-visual-match.js'
 export const DERIVE_PLATFORMS = ['thread', 'xhs']
 export const THREAD_VARIANTS = ['jike', 'x']
@@ -1230,11 +1231,38 @@ export function enforceXhsDarkSurfaceContrast(html, css) {
   return [source, ...additions].filter(Boolean).join('\n')
 }
 
-export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502, strictCardLength = true, referenceImageIds = [] } = {}) {
+export function normalizeXhs(raw, {
+  blockIds = [],
+  sourceText = '',
+  status = 502,
+  strictCardLength = true,
+  referenceImageIds = [],
+  mode = null,
+  trustedTemplateSnapshot = null,
+  allowArchivedSnapshot = false,
+} = {}) {
   if (!raw || typeof raw !== 'object') {
     throw fail('小红书格式无效，必须是 JSON 对象。', status)
   }
   const limits = DERIVE_LIMITS.xhs
+
+  const explicitMode = ['auto', 'kit', 'personal'].includes(mode)
+    ? mode
+    : (['auto', 'kit', 'personal'].includes(raw.mode) ? raw.mode : null)
+
+  let verifiedSnapshot = null
+  if (explicitMode !== 'kit') {
+    const candidateSnap = trustedTemplateSnapshot ?? (allowArchivedSnapshot ? raw.templateSnapshot : null)
+    if (candidateSnap) {
+      verifiedSnapshot = normalizePersonalTemplateSnapshot(candidateSnap)
+    }
+  }
+  const allowedPaletteColors = verifiedSnapshot
+    ? Object.values({
+      ...(verifiedSnapshot.spec?.palette || {}),
+      ...(verifiedSnapshot.spec?.tweaks || {}),
+    }).filter(v => typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v))
+    : []
 
   if (typeof raw.title !== 'string') throw fail('小红书缺少标题（title）。', status)
   if (typeof raw.body !== 'string') throw fail('小红书缺少正文（body）。', status)
@@ -1475,7 +1503,7 @@ export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502
     cards.push(card)
 
     if (html || pageCss) {
-      const hardcoded = findHardcodedBrandColors(`${html}\n${pageCss}`)
+      const hardcoded = findHardcodedBrandColors(`${html}\n${pageCss}`, { allowedColors: allowedPaletteColors })
       if (hardcoded.length) {
         warnings.push(`第 ${page} 页包含硬编码主色（${hardcoded.slice(0, 3).join('、')}），切换配色主题时可能不联动`)
       }
@@ -1563,6 +1591,9 @@ export function normalizeXhs(raw, { blockIds = [], sourceText = '', status = 502
   const deckStyle = XHS_DECK_STYLES.includes(raw.deckStyle) ? raw.deckStyle : 'tech'
   const tweaks = normalizeXhsTweaks(raw.tweaks)
   const out = { deckStyle, title, body, tags, cards, warnings }
+  const resolvedMode = explicitMode || (verifiedSnapshot ? 'personal' : null)
+  if (resolvedMode) out.mode = resolvedMode
+  if (verifiedSnapshot) out.templateSnapshot = verifiedSnapshot
   if (tweaks) out.tweaks = tweaks
   if (customCss) out.customCss = customCss
   if (designPrompt) out.designPrompt = designPrompt

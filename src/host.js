@@ -26,8 +26,11 @@ import {
   PREVIEW_SVG_CSP,
   readPersonalTemplatePreview,
   renamePersonalTemplate,
+  resolveTemplateForGeneration,
   toTemplateSummary,
+  touchPersonalTemplateLastUsed,
 } from './xhs-personal-templates.js'
+import { compilePersonalTemplateSnapshot } from './xhs-template-compile.js'
 import { coverRuns, duplicateArticle } from './duplicate-article.js'
 import { analyzeInlineDiagrams, DIAGRAM_KINDS, inlineAnchorOccupied, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
 import { loadInlineStyle, readInlineStyleCatalog } from './inline-skill.js'
@@ -4244,6 +4247,8 @@ export async function route(deps, req, res) {
         return json(res, 409, { error: '这份派生稿你手动改过，重新生成会覆盖。', code: 'edited' })
       }
       let designPrompt = ''
+      let requestedMode = null
+      let frozenTemplateSnapshot = null
       if (body.platform === 'xhs') {
         try {
           designPrompt = validateXhsPrompt(typeof body.designPrompt === 'string' ? body.designPrompt : '', {
@@ -4253,6 +4258,31 @@ export async function route(deps, req, res) {
           })
         } catch (err) {
           return json(res, err.status || 400, { error: err.message, ...(err.code ? { code: err.code } : {}) })
+        }
+        const rawMode = typeof body.mode === 'string' ? body.mode.trim() : ''
+        const templateId = typeof body.templateId === 'string' ? body.templateId.trim() : ''
+        if (rawMode === 'personal' || templateId) {
+          if (!templateId) {
+            return json(res, 400, { error: '个人模板模式需要提供有效的 templateId。', code: 'invalid_template_id' })
+          }
+          requestedMode = 'personal'
+          try {
+            const resolvedTemplate = await resolveTemplateForGeneration(store.root, {
+              templateId,
+              templateRevision: body.templateRevision ?? null,
+            })
+            frozenTemplateSnapshot = compilePersonalTemplateSnapshot(resolvedTemplate)
+            await touchPersonalTemplateLastUsed(store.root, resolvedTemplate.id).catch(() => {})
+          } catch (err) {
+            return json(res, err.status || 400, {
+              error: err.message,
+              ...(err.code ? { code: err.code } : {}),
+              ...(err.currentRevision != null ? { currentRevision: err.currentRevision } : {}),
+              ...(err.template ? { template: err.template } : {}),
+            })
+          }
+        } else if (rawMode === 'auto' || rawMode === 'kit') {
+          requestedMode = rawMode
         }
       }
       const jobs = deriveJobSet(store)
@@ -4298,6 +4328,8 @@ export async function route(deps, req, res) {
               id: article.id,
               platform: 'xhs',
               variant: body.variant,
+              mode: requestedMode,
+              templateSnapshot: frozenTemplateSnapshot,
               designPrompt,
               referenceImages: Array.isArray(body.referenceImages) ? body.referenceImages : [],
               confirmOverwrite: body.confirmOverwrite === true,
@@ -4332,6 +4364,8 @@ export async function route(deps, req, res) {
           id: article.id,
           platform: body.platform,
           variant: body.variant,
+          mode: requestedMode,
+          templateSnapshot: frozenTemplateSnapshot,
           designPrompt,
           referenceImages: Array.isArray(body.referenceImages) ? body.referenceImages : [],
           confirmOverwrite: body.confirmOverwrite === true,

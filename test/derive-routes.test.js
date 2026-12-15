@@ -8,6 +8,12 @@ import { setModelSlotOverrides } from '../src/ai.js'
 import { route } from '../src/host.js'
 import { updateSettings } from '../src/settings.js'
 import { Store } from '../src/store.js'
+import {
+  createPersonalTemplate,
+  deletePersonalTemplate,
+  resetPersonalTemplateCaches,
+} from '../src/xhs-personal-templates.js'
+import { renderTemplatePreviews } from '../src/xhs-template-preview.js'
 
 async function setup() {
   const store = new Store(mkdtempSync(join(tmpdir(), 'ws-derive-routes-')))
@@ -546,4 +552,77 @@ test('小红书提示词全链路：整套 6000 / 单页 3000 完整透传并保
   assert.equal(redesignOk.status, 200)
   assert.ok(seenSystems[beforeCount].includes('3. 底部加细线收口。'))
   assert.ok(seenSystems[beforeCount].includes('\n1. 顶部保留大字标题与深紫半调背景\n'))
+})
+
+test('Task 13: derive/generate 在接受请求时只读模板库一次并冻结快照，等待蓝图期间删除模板不影响整套完成', async t => {
+  const { store, article, request, setOutput, setBeforeStream } = await setup()
+  t.after(() => resetPersonalTemplateCaches(store.root))
+
+  const baseSpec = {
+    deckStyle: 'editorial',
+    tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif' },
+    palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+    type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+    layouts: [
+      { role: 'cover', pattern: 'cover-hero', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.2] }] },
+      { role: 'interior', pattern: 'interior-text', requiresImage: false, capacity: 160, regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.16] }, { slot: 'body', box: [0.06, 0.3, 0.88, 0.5] }] },
+      { role: 'interior', pattern: 'interior-shot', requiresImage: true, capacity: 120, regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.16] }, { slot: 'image', box: [0.06, 0.28, 0.88, 0.32] }, { slot: 'body', box: [0.06, 0.64, 0.88, 0.24] }] },
+      { role: 'end', pattern: 'end-boat', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.22] }] },
+    ],
+  }
+  const created = await createPersonalTemplate(store.root, {
+    operationId: 'op_gen_pin_1',
+    onSourceConflict: 'check',
+    source: { articleId: article.id, runId: 'r_seed' },
+    extraction: { eligiblePages: 3, totalPages: 4 },
+    spec: baseSpec,
+    previews: renderTemplatePreviews(baseSpec),
+  })
+
+  setOutput({
+    deckStyle: 'editorial',
+    title: '青绿测试笔记',
+    body: '这是一段超过一百个字符的正常小红书测试正文，用来验证启动生成时冻结的十六千字节个人模板快照在等待蓝图返回期间即使模板库被删除，整套作品仍能按原快照完整生成并持久保存下来，不回读模板库。',
+    tags: ['读书笔记', '效率', '整理'],
+    cards: [
+      { kind: 'cover', heading: '测试封面', lines: ['核心看点'], html: '<main class="cd-main"><h1>测试封面</h1><p>核心看点</p></main>' },
+      { kind: 'list', heading: '无图内页', lines: ['第一条', '第二条'], html: '<main class="cd-main"><h1>无图内页</h1><p>第一条</p><p>第二条</p></main>' },
+      { kind: 'steps', heading: '截图内页', lines: ['步骤一', '步骤二'], html: '<main class="cd-main"><h1>截图内页</h1><p>步骤一</p><p>步骤二</p></main>' },
+      { kind: 'grid', heading: '总结矩阵', lines: ['要点一', '要点二'], html: '<main class="cd-main"><h1>总结矩阵</h1><p>要点一</p><p>要点二</p></main>' },
+      { kind: 'end', heading: '收尾互动', lines: ['欢迎留言'], html: '<main class="cd-main"><h1>收尾互动</h1><p>欢迎留言</p></main>' },
+    ],
+  })
+
+  let deletedDuringStream = false
+  setBeforeStream(async () => {
+    if (!deletedDuringStream) {
+      deletedDuringStream = true
+      await deletePersonalTemplate(store.root, { id: created.id, expectedRevision: 1 })
+    }
+  })
+
+  const gen = await request('derive/generate', {
+    id: article.id,
+    platform: 'xhs',
+    mode: 'personal',
+    templateId: created.id,
+    templateRevision: 1,
+    designPrompt: '这次保留清淡留白',
+  })
+  assert.equal(gen.status, 200)
+  const xhs = gen.body.current.derivatives.find(d => d.platform === 'xhs')
+  assert.equal(xhs.payload.mode, 'personal')
+  assert.equal(xhs.payload.templateSnapshot?.id, created.id)
+  assert.equal(xhs.payload.templateSnapshot?.revision, 1)
+  assert.equal(xhs.payload.templateSnapshot?.spec.layouts.filter(l => l.role === 'interior').length, 2)
+
+  // 模板已删除后再发起新生成返回 404 且不产生空 run
+  const afterDel = await request('derive/generate', {
+    id: article.id,
+    platform: 'xhs',
+    mode: 'personal',
+    templateId: created.id,
+    templateRevision: 1,
+  })
+  assert.equal(afterDel.status, 404)
 })

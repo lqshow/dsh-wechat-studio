@@ -686,6 +686,18 @@ export function normalizePersonalTemplateRecord(raw, { maxSpecBytes = XHS_PERSON
   if (rawExtraction.error != null && rawExtraction.error !== '') {
     extraction.error = cleanBoundedText(rawExtraction.error, 200, '提炼错误信息')
   }
+  if (rawExtraction.enhancedFromRevision != null) {
+    if (!Number.isInteger(rawExtraction.enhancedFromRevision) || rawExtraction.enhancedFromRevision < 1 || rawExtraction.enhancedFromRevision >= src.revision) {
+      throw templateError('模板 enhancedFromRevision 无效。')
+    }
+    extraction.enhancedFromRevision = rawExtraction.enhancedFromRevision
+  }
+  if (rawExtraction.enhancedFingerprint != null) {
+    if (typeof rawExtraction.enhancedFingerprint !== 'string' || !FINGERPRINT_RE.test(rawExtraction.enhancedFingerprint)) {
+      throw templateError('模板 enhancedFingerprint 格式无效。')
+    }
+    extraction.enhancedFingerprint = rawExtraction.enhancedFingerprint
+  }
 
   const spec = normalizePersonalTemplateSpec(src.spec, { maxSpecBytes })
 
