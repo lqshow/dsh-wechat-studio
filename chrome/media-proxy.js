@@ -9,13 +9,14 @@ import { readCustomStylePreview, readDraftPreview, resolveCoverStyle } from '../
 import { readCustomInlineStylePreview, readCustomInlineStyleReference, readInlineDraftPreview } from '../src/custom-inline-styles.js'
 import { assertAssetId, findAsset, LIBRARY_MIME, libraryStoreFor, readLibraryFile } from '../src/image-library.js'
 import { PREVIEW_SVG_CSP, readPersonalTemplatePreview } from '../src/xhs-personal-templates.js'
+import { readNewspicAsset } from '../src/newspic-assets.js'
 
 export const MEDIA_ROUTE_PATHS = Object.freeze([
   'prep/assets', 'cover/image', 'inline-diagrams/image',
   'cover-styles/preview', 'cover-styles/draft-preview',
   'inline-styles/preview', 'inline-styles/style-ref', 'inline-styles/draft-preview',
   'library/file',
-  'xhs-templates/preview',
+  'xhs-templates/preview', 'newspic/assets',
 ])
 
 const PREP_ASSET_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -116,6 +117,14 @@ export async function handleMediaRequest(urlString, { storeRoot = '/workspace' }
         })
       } catch (err) {
         return failure(err.status || 404, err.message || '个人模板样张读取失败。')
+      }
+    case 'newspic/assets':
+      try {
+        const hash = String(q.get('hash') ?? '').trim().toLowerCase()
+        const asset = await readNewspicAsset(root, hash)
+        return ok(asset.buffer, { 'content-type': asset.mimeType, 'cache-control': IMMUTABLE, ...NOSNIFF })
+      } catch (err) {
+        return failure(err.status || 404, err.message || '素材文件不存在')
       }
   }
 

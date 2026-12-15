@@ -73,7 +73,7 @@ test('media-proxy: covers all 10 binary GET routes and ignores JSON routes', () 
     'cover-styles/preview', 'cover-styles/draft-preview',
     'inline-styles/preview', 'inline-styles/style-ref', 'inline-styles/draft-preview',
     'library/file',
-    'xhs-templates/preview',
+    'xhs-templates/preview', 'newspic/assets',
   ]
   assert.deepEqual([...MEDIA_ROUTE_PATHS].sort(), [...expected].sort())
   for (const route of expected) assert.equal(isMediaRoutePath(route), true)
@@ -165,4 +165,21 @@ test('handleMediaRequest: xhs-templates/preview serves safe SVG bytes, MIME, nos
   } finally {
     resetPersonalTemplateCaches('/workspace')
   }
+})
+
+test('handleMediaRequest: newspic/assets serves content-addressed bytes and validates sha256', async () => {
+  const { storeNewspicAsset } = await import('../src/newspic-assets.js')
+  const png = Buffer.from(
+    '89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc000000301010018dd8db00000000049454e44ae426082',
+    'hex',
+  )
+  const stored = await storeNewspicAsset('/workspace', png, { filename: 'shot.png' })
+  const res = await handleMediaRequest(`${BASE}newspic/assets?hash=${stored.hash}`, opts)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers['content-type'], 'image/png')
+  assert.equal(res.headers['x-content-type-options'], 'nosniff')
+  assert.deepEqual([...res.body], [...png])
+
+  assert.equal((await handleMediaRequest(`${BASE}newspic/assets?hash=../bad`, opts)).status, 400)
+  assert.equal((await handleMediaRequest(`${BASE}newspic/assets?hash=${'b'.repeat(64)}`, opts)).status, 404)
 })
