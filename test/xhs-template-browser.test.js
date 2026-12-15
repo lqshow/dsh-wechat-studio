@@ -852,3 +852,82 @@ test('Task 17: 浏览器画布与渲染选项在个人模板下统一输出 is-f
   assert.equal(result.titleSize, 64)
   assert.equal(forbiddenRequests.length, 0)
 })
+
+test('Task 11 UI 回归: 顶栏 overflow 容器内点击收藏说明「?」按钮时弹层通过 Portal 完整悬浮显示、不被 52px 顶栏裁切且支持 Esc 关闭', async () => {
+  const result = await runInHeadlessChrome(`
+    import React from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { XhsTemplateCollectButton } from './client/xhs-template-actions.jsx'
+
+    const report = payload => fetch('/result', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+
+    const waitTick = (ms = 40) => new Promise(r => setTimeout(r, ms))
+
+    ;(async () => {
+      try {
+        const style = document.createElement('style')
+        style.textContent = \`
+          .ws-root { --card:#fff; --ink:#111; --ink2:#555; --line:#ddd; --panel:#f5f5f5; }
+          .ws-cd-topbar { height:52px; overflow-x:auto; white-space:nowrap; display:flex; align-items:center; padding:0 20px; }
+          .ws-xpt-scope-pop { position:fixed; z-index:60; width:288px; padding:12px 14px; white-space:normal; line-height:1.55; font-size:12px; }
+        \`
+        document.head.appendChild(style)
+        const mount = document.createElement('div')
+        mount.className = 'ws-root'
+        document.body.appendChild(mount)
+        const run = {
+          id: 'r1',
+          styleLabel: '自定义',
+          payload: { mode: 'auto', deckStyle: 'editorial', cards: [{ kind: 'list', heading: '标题', lines: ['内容'], html: '<main><h1>标题</h1></main>' }] },
+        }
+        createRoot(mount).render(
+          React.createElement('div', { className: 'ws-cd-topbar' },
+            React.createElement(XhsTemplateCollectButton, {
+              articleId: 'a1',
+              run,
+              runOrder: 1,
+              xhsRuns: [run],
+              modelLabel: 'Gemini 2.5',
+              collectFn: async () => ({}),
+            }),
+          ),
+        )
+        await waitTick(40)
+        const trigger = mount.querySelector('.ws-xpt-scope-trigger')
+        trigger.click()
+        await waitTick(40)
+        const pop = document.querySelector('.ws-xpt-scope-pop')
+        const insideTopbar = Boolean(mount.querySelector('.ws-cd-topbar .ws-xpt-scope-pop'))
+        const rect = pop ? pop.getBoundingClientRect() : null
+        const cs = pop ? getComputedStyle(pop) : null
+        const position = cs?.position || ''
+        const whiteSpace = cs?.whiteSpace || ''
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        await waitTick(30)
+        const closedAfterEsc = !document.querySelector('.ws-xpt-scope-pop')
+        await report({
+          hasPop: Boolean(pop),
+          insideTopbar,
+          position,
+          whiteSpace,
+          height: rect ? Math.round(rect.height) : 0,
+          closedAfterEsc,
+        })
+      } catch (err) {
+        await report({ error: String(err && err.stack || err) })
+      }
+    })()
+  `)
+
+  assert.equal(result.error, undefined, result.error)
+  assert.equal(result.hasPop, true)
+  assert.equal(result.insideTopbar, false, '弹层不应挂载在 overflow-x:auto 的 52px 顶栏内部')
+  assert.equal(result.position, 'fixed')
+  assert.equal(result.whiteSpace, 'normal')
+  assert.ok(result.height > 80, `弹层高度应完整展示（>80px），实际 ${result.height}px`)
+  assert.equal(result.closedAfterEsc, true)
+})

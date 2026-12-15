@@ -25919,30 +25919,41 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
   font-size: 12px;
 }
 .ws-xpt-scope-trigger {
-  width: 20px;
-  height: 20px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border-radius: 50%;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink2);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1;
   cursor: pointer;
 }
+.ws-xpt-scope-trigger:hover {
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
+  color: var(--ink);
+  background: var(--panel);
+}
 .ws-xpt-scope-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  width: 280px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  position: fixed;
+  z-index: 60;
+  width: min(288px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--card);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ink2);
+  white-space: normal;
+  word-break: break-word;
 }
 .ws-xpt-scope-pop strong {
   display: block;

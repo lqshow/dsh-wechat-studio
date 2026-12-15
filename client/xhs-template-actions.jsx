@@ -1,4 +1,5 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { resolveMode } from '../src/xhs-style-kits.js'
 import {
   buildCapturedTemplatePreviews,
@@ -103,8 +104,48 @@ export function XhsTemplateCollectButton({
   disabled = false,
 }) {
   const [scopeOpen, setScopeOpen] = React.useState(false)
+  const [scopePos, setScopePos] = React.useState(null)
+  const scopeTriggerRef = React.useRef(null)
+  const scopePopRef = React.useRef(null)
   const payload = deriveDrafts?.[`${articleId}:xhs:${run?.id}`]?.payload ?? run?.payload ?? null
-  if (!run?.id || !isCollectibleXhsRun(payload)) return null
+  const collectible = Boolean(run?.id && isCollectibleXhsRun(payload))
+
+  const updateScopePos = React.useCallback(() => {
+    const trigger = scopeTriggerRef.current
+    if (!trigger || typeof window === 'undefined') return
+    const rect = trigger.getBoundingClientRect()
+    const popWidth = 288
+    const margin = 12
+    const left = Math.max(margin, Math.min(rect.right - popWidth, window.innerWidth - popWidth - margin))
+    const top = Math.min(rect.bottom + 8, window.innerHeight - 160)
+    setScopePos({ top: Math.max(margin, Math.round(top)), left: Math.round(left) })
+  }, [])
+
+  React.useEffect(() => {
+    if (!scopeOpen) return undefined
+    updateScopePos()
+    const onPointerDown = event => {
+      const target = event.target
+      if (scopeTriggerRef.current?.contains(target) || scopePopRef.current?.contains(target)) return
+      setScopeOpen(false)
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setScopeOpen(false)
+    }
+    const onReposition = () => updateScopePos()
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', onReposition)
+    window.addEventListener('scroll', onReposition, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', onReposition)
+      window.removeEventListener('scroll', onReposition, true)
+    }
+  }, [scopeOpen, updateScopePos])
+
+  if (!collectible) return null
 
   const slotKey = `${articleId}:${run.id}`
   const inFlight = Boolean(captureState?.inFlight)
@@ -242,6 +283,7 @@ export function XhsTemplateCollectButton({
       </button>
       {!compact ? (
         <button
+          ref={scopeTriggerRef}
           type="button"
           className="ws-xpt-scope-trigger"
           aria-expanded={scopeOpen}
@@ -255,13 +297,19 @@ export function XhsTemplateCollectButton({
           ?
         </button>
       ) : null}
-      {scopeOpen ? (
-        <div className="ws-xpt-scope-pop" role="note">
+      {scopeOpen && typeof document !== 'undefined' ? createPortal(
+        <div
+          ref={scopePopRef}
+          className="ws-xpt-scope-pop"
+          role="note"
+          style={scopePos ? { top: `${scopePos.top}px`, left: `${scopePos.left}px` } : { visibility: 'hidden' }}
+        >
           <strong>先存到本地，再用当前 AI 提炼风格</strong>
           <p>当前模型：{modelLabel || '本地基础版（未配置直连模型）'}</p>
           <p>发送范围：仅脱敏后的配色、构图、样张与装饰轮廓，不含文章原文、提示词与真实截图。</p>
           <p>后台增强会触发一次额外模型调用；离线或跳过时本地基础版仍可直接复用。</p>
-        </div>
+        </div>,
+        scopeTriggerRef.current?.closest?.('.ws-root') || document.body,
       ) : null}
     </span>
   )
