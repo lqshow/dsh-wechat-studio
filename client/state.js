@@ -2919,7 +2919,8 @@ export async function planNewspicWorkAction({ workId, expectedRev, mode = 'direc
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ workId, expectedRev, mode, requestId }),
   })
-  if (snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
+  // 直接生成由调用方接着切到进度页；这里先写回会闪一下大纲页
+  if (mode !== 'direct' && snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
   void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }

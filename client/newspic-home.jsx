@@ -275,6 +275,21 @@ export function NewspicHomeView({ data }) {
     }
   }
 
+  // 必须在下方按 activeTarget 提前 return 之前声明，否则切到进度/大纲/画布时 Hook 数量对不上整页白屏
+  React.useEffect(() => {
+    const root = homeRef.current
+    const target = composerSlotRef.current
+    if (!root || !target || typeof IntersectionObserver === 'undefined') return undefined
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        setComposerOutOfView(!entry?.isIntersecting)
+      },
+      { root, threshold: 0 },
+    )
+    io.observe(target)
+    return () => io.disconnect()
+  }, [activeWorkId])
+
   const activeTarget = activeWorkId && activeWork ? workResumeTarget(activeWork) : null
 
   if (activeWorkId && activeWork && activeTarget === 'outline') {
@@ -407,20 +422,6 @@ export function NewspicHomeView({ data }) {
       articles: (data?.articles ?? []).filter(a => !a.archivedAt),
     }).slice(0, 8)
     : []
-
-  React.useEffect(() => {
-    const root = homeRef.current
-    const target = composerSlotRef.current
-    if (!root || !target || typeof IntersectionObserver === 'undefined') return undefined
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        setComposerOutOfView(!entry?.isIntersecting)
-      },
-      { root, threshold: 0 },
-    )
-    io.observe(target)
-    return () => io.disconnect()
-  }, [activeWorkId])
 
   const showFloatingBar = composerOutOfView && shouldCollapseComposer({
     scrollTop,
