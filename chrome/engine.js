@@ -1,5 +1,6 @@
 // In-page engine: runs src/host.js createHandler in memory over the VFS, behind client/state.js's transport.
 import { createHandler } from '../src/host.js'
+import { reconcileInterruptedWorkJobs } from '../src/newspic-jobs.js'
 import { NewspicStore } from '../src/newspic-store.js'
 import { PREP_EMPTY } from '../src/prep.js'
 import { JsonStore, Store } from '../src/store.js'
@@ -91,7 +92,10 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
   const prepStore = new JsonStore(ROOT, { file: 'prep.json', empty: PREP_EMPTY })
   const newspicStore = new NewspicStore(ROOT)
   const handler = createHandler(ctx, { store, prepStore, newspicStore, fetchImpl: chromeFetch, hostLabel: 'chrome' })
-  const started = markInterruptedJobs(store).catch(() => {})
+  const started = Promise.all([
+    markInterruptedJobs(store),
+    reconcileInterruptedWorkJobs({ root: ROOT, newspicStore }),
+  ]).catch(() => {})
 
   const invalidateCaches = detail => {
     const fullReset = Boolean(detail?.restored || detail?.synced || detail?.reset)

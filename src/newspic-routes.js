@@ -1,6 +1,7 @@
 // src/newspic-routes.js
 // /wechat-studio/newspic/* 独立贴图路由模块，从 host.js 分流挂载，避免继续膨胀 host.js。
 import { NEWSPIC_ASSET_LIMITS } from './newspic-assets.js'
+import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
   archiveNewspicWork,
@@ -208,6 +209,36 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       })
       return helpers.json(res, 200, { work, outline: work.outline })
     }
+
+    case 'newspic/render':
+      return helpers.json(res, 200, await startRenderJob({
+        root: store.root,
+        newspicStore,
+        workId: body.workId || body.id,
+        runId: body.runId ?? null,
+        targetPageIds: body.targetPageIds ?? null,
+        renderPage: deps.renderNewspicPage ?? body.renderPage,
+        concurrency: body.concurrency ?? 2,
+        host: deps.hostLabel || 'dsh',
+        ownerId: deps.ownerId ?? null,
+      }))
+
+    case 'newspic/retry':
+      return helpers.json(res, 200, await retryFailedPages({
+        root: store.root,
+        newspicStore,
+        workId: body.workId || body.id,
+        renderPage: deps.renderNewspicPage ?? body.renderPage,
+        concurrency: body.concurrency ?? 2,
+        host: deps.hostLabel || 'dsh',
+        ownerId: deps.ownerId ?? null,
+      }))
+
+    case 'newspic/cancel':
+      return helpers.json(res, 200, await cancelRenderJob({
+        newspicStore,
+        workId: body.workId || body.id,
+      }))
 
     default:
       return helpers.json(res, 404, { error: '未知的贴图接口' })

@@ -67,6 +67,10 @@ const TOOL_DEFINITIONS = [
           type: 'string',
           description: '可选：直接打开指定 ID 的稿件',
         },
+        workId: {
+          type: 'string',
+          description: '可选：直接打开指定 ID 的独立贴图作品',
+        },
       },
     },
     _meta: {
@@ -100,6 +104,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         task: { type: 'string', enum: COLLAB_TASKS },
         articleId: { type: 'string', description: '目标稿件 ID（draft 外建议传入，省略时默认当前稿件）' },
+        workId: { type: 'string', description: '可选：独立贴图作品 ID' },
         params: {
           type: 'object',
           description: '任务参数：如 designPrompt、variant(jike/x)、cardIndex、cardPrompt、blockId、message、style、brief 等',
@@ -118,6 +123,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         task: { type: 'string', enum: COLLAB_TASKS },
         articleId: { type: 'string', description: '目标稿件 ID（draft 外建议传入）' },
+        workId: { type: 'string', description: '可选：独立贴图作品 ID' },
         result: { description: '模型生成的结构化 JSON 对象、Markdown 正文或标记字符串' },
         params: {
           type: 'object',
@@ -652,6 +658,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
     if (name === 'open_studio') {
       const module = VALID_MODULES.has(args.module) ? args.module : undefined
       const articleId = typeof args.articleId === 'string' && args.articleId.trim() ? args.articleId.trim() : undefined
+      const workId = typeof args.workId === 'string' && args.workId.trim() ? args.workId.trim() : undefined
       const [state, prep] = await Promise.all([store.read(), prepStore.read()])
       const articles = Array.isArray(state?.articles) ? state.articles : []
       const bags = Array.isArray(prep?.bags) ? prep.bags.filter(b => b.status === 'active') : []
@@ -664,6 +671,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
       const structuredContent = {
         ...(module ? { module } : {}),
         ...(articleId ? { articleId } : {}),
+        ...(workId ? { workId } : {}),
       }
       return {
         content: [{ type: 'text', text: summary }],
@@ -697,7 +705,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
         skillsDir: join(store.root, 'skills'),
         task: args.task,
         articleId: args.articleId,
-        params: args.params || {},
+        params: { ...(args.params || {}), ...(args.workId ? { workId: args.workId } : {}) },
         resolveArticleId: state => resolveSelectedArticleId(state, selectionFile),
       })
       const header = [
@@ -726,7 +734,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
         task: args.task,
         articleId: args.articleId,
         result: args.result,
-        params: args.params || {},
+        params: { ...(args.params || {}), ...(args.workId ? { workId: args.workId } : {}) },
         resolveArticleId: state => resolveSelectedArticleId(state, selectionFile),
         fetchImpl,
       })
