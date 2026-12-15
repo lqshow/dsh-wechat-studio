@@ -316,9 +316,11 @@ export function ScheduleView({ data }) {
   const dock = active.filter(a => !a.scheduledFor && !a.publishedAt)
   const scheduled = active.filter(a => a.scheduledFor && !a.publishedAt)
   const placeholders = Array.isArray(data.prepPlaceholders) ? data.prepPlaceholders : []
-  const week = buildWeek({ articles: data.articles, placeholders, weekKey, now })
+  const newspicSchedules = Array.isArray(data.newspicSchedules) ? data.newspicSchedules : []
+  const calendarItems = [...data.articles, ...newspicSchedules]
+  const week = buildWeek({ articles: calendarItems, placeholders, weekKey, now })
   // 提示文案说的是「之前的周」：看过去的周时别处的过点稿可能在之后，就不提示。
-  const elsewhere = week.isPast ? null : overdueElsewhere({ articles: data.articles, placeholders, weekKey, now })
+  const elsewhere = week.isPast ? null : overdueElsewhere({ articles: calendarItems, placeholders, weekKey, now })
   const relation = week.isCurrent ? '本周' : weekKey === dayKey(addDays(parseDay(currentWeekKey), 7)) ? '下周' : weekKey === dayKey(addDays(parseDay(currentWeekKey), -7)) ? '上周' : null
   const weekWord = week.isCurrent ? '这周' : relation === '下周' ? '下周' : '那周'
   const { counts } = week

@@ -77,11 +77,13 @@ export function planIncrementalRedraw({
   prevOutline,
   nextOutline,
   prevFingerprints = null,
+  prevAssetCrops = {},
+  nextAssetCrops = {},
   manualEditedPageIds = new Set(),
   lockedPageIds = new Set(),
 } = {}) {
-  const oldFp = prevFingerprints ?? computePageFingerprints(prevOutline)
-  const nextFp = computePageFingerprints(nextOutline)
+  const oldFp = prevFingerprints ?? computePageFingerprints(prevOutline, { assetCrops: prevAssetCrops })
+  const nextFp = computePageFingerprints(nextOutline, { assetCrops: nextAssetCrops })
 
   const prevStyleKey = canonicalStringify({
     templateSnapshot: prevOutline?.templateSnapshot ?? null,

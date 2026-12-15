@@ -14,7 +14,8 @@ import { NewspicStore } from './newspic-store.js'
 import { readPrepAsset } from './prep.js'
 import { Store, withFileLock } from './store.js'
 
-const LOCAL_MEDIA_URL_RE = /\/wechat-studio\/(prep\/assets|inline-diagrams\/image|library\/file|cover\/image)\?([^"'\s)<>]+)/g
+const LOCAL_MEDIA_URL_RE = /\/?wechat-studio\/(prep\/assets|inline-diagrams\/image|library\/file|cover\/image)\?([^"'\s)<>]+)/g
+const LOCAL_MEDIA_URL_TEST_RE = /\/?wechat-studio\/(prep\/assets|inline-diagrams\/image|library\/file|cover\/image)\?([^"'\s)<>]+)/
 
 function bad(message, status = 409) {
   return Object.assign(new Error(message), { status })
@@ -60,7 +61,7 @@ async function readLocalUrlBytes({ root, route, queryString, article }) {
 }
 
 async function detachTextMediaUrls({ root, text, article, cache }) {
-  if (typeof text !== 'string' || !text.includes('/wechat-studio/')) return { text, hashes: [] }
+  if (typeof text !== 'string' || !text.includes('wechat-studio/')) return { text, hashes: [] }
   const matches = [...text.matchAll(LOCAL_MEDIA_URL_RE)]
   if (!matches.length) return { text, hashes: [] }
   let out = text
@@ -271,18 +272,16 @@ export async function ensureArticleNewspicDetached({ root, newspicStore, article
   if (xhsRunsOf(article).length > 0) {
     await migrateArticleLegacyXhs({ root, newspicStore: ns, article })
   }
-  const linked = await ns.listBySource(article.id)
+  const { items: linked } = await ns.list({ sourceId: article.id, includeArchived: true, limit: 500 })
   for (const summary of linked) {
     const detail = await ns.get(summary.id, { includeRuns: true })
     for (const run of detail.runs ?? []) {
       for (const card of run?.payload?.cards ?? []) {
         const html = String(card?.html ?? '')
         const imageSrc = String(card?.imageSrc ?? '')
-        if (LOCAL_MEDIA_URL_RE.test(html) || LOCAL_MEDIA_URL_RE.test(imageSrc)) {
-          LOCAL_MEDIA_URL_RE.lastIndex = 0
+        if (LOCAL_MEDIA_URL_TEST_RE.test(html) || LOCAL_MEDIA_URL_TEST_RE.test(imageSrc)) {
           throw bad(`作品「${summary.title}」仍依赖原文章本地素材，请先完成素材独立化后再删除文章`, 409)
         }
-        LOCAL_MEDIA_URL_RE.lastIndex = 0
       }
     }
     // 核对引用的独立素材均可读

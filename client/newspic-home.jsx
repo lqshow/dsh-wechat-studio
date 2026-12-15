@@ -1,16 +1,28 @@
 import React from 'react'
 import { WorkCanvasView } from './derive.jsx'
+import { MaterialMentionsMenu } from './material-mentions.jsx'
+import { NewspicBrandSelector } from './newspic-brand.jsx'
 import { NewspicComposer } from './newspic-composer.jsx'
 import { NewspicGallery } from './newspic-gallery.jsx'
+import { NewspicOutlineEditor } from './newspic-outline.jsx'
+import { NewspicTemplatesStrip } from './newspic-templates.jsx'
 import {
   archiveNewspicWorkAction,
+  cancelNewspicWorkAction,
   copyNewspicWorkAction,
   createNewspicWorkAction,
+  loadNewspicBrandsAction,
   loadNewspicWorks,
   openNewspicWork,
+  planNewspicWorkAction,
+  renderNewspicWorkAction,
   restoreNewspicWorkAction,
+  retryNewspicWorkAction,
+  reviseNewspicOutlineAction,
   saveNewspicWorkAction,
   setState,
+  toast,
+  undoNewspicOutlineAction,
   useStudio,
 } from './state.js'
 import {
@@ -21,6 +33,12 @@ import {
   shouldCollapseComposer,
   workResumeTarget,
 } from './newspic-home-model.js'
+import { insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
+
+const BUILTIN_TEMPLATE_KITS = [
+  { id: 'ink', label: '青绿山水' },
+  { id: 'magazine', label: '独立杂志' },
+]
 
 export function NewspicHomeView({ data }) {
   const works = useStudio(s => s.newspicWorks)
@@ -33,6 +51,11 @@ export function NewspicHomeView({ data }) {
   const [refs, setRefs] = React.useState([])
   const [style, setStyle] = React.useState('auto')
   const [pageCount, setPageCount] = React.useState('auto')
+  const [templateSelection, setTemplateSelection] = React.useState({ kit: 'auto', templateId: null, templateRevision: null })
+  const [brands, setBrands] = React.useState([])
+  const [selectedBrandId, setSelectedBrandId] = React.useState(null)
+  const [useBrand, setUseBrand] = React.useState(true)
+  const [submitting, setSubmitting] = React.useState(false)
   const [draftWorkId, setDraftWorkId] = React.useState(null)
   const [saveState, setSaveState] = React.useState('idle')
   const [saveError, setSaveError] = React.useState('')
@@ -44,6 +67,7 @@ export function NewspicHomeView({ data }) {
   const [sourceFilter, setSourceFilter] = React.useState('all')
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [sortBy, setSortBy] = React.useState('updatedAt')
+  const [mentionDismissed, setMentionDismissed] = React.useState(false)
 
   const textareaRef = React.useRef(null)
   const selectionRef = React.useRef({ start: 0, end: 0 })
@@ -54,6 +78,10 @@ export function NewspicHomeView({ data }) {
 
   React.useEffect(() => {
     void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+    void loadNewspicBrandsAction().then(res => {
+      setBrands(res?.profiles ?? [])
+      setSelectedBrandId(res?.defaultBrandId ?? res?.profiles?.[0]?.id ?? null)
+    }).catch(() => {})
   }, [])
 
   React.useEffect(() => {
@@ -154,7 +182,130 @@ export function NewspicHomeView({ data }) {
     })
   }
 
-  if (activeWorkId && activeWork && workResumeTarget(activeWork) === 'canvas') {
+  const handleStartGenerate = async mode => {
+    if (!hasInput({ text: prompt, refs }) || submitting) return
+    setSubmitting(true)
+    try {
+      const ok = await flushSave(prompt, refs, style, pageCount)
+      if (!ok || !draftIdRef.current) return
+      const workId = draftIdRef.current
+      const planned = await planNewspicWorkAction({
+        workId,
+        expectedRev: draftRevRef.current,
+        mode,
+        requestId: `${workId}:${draftRevRef.current}:${mode}`,
+      })
+      draftRevRef.current = planned.work.rev
+      await openNewspicWork(workId, { includeRuns: true })
+      if (mode === 'direct') {
+        await renderNewspicWorkAction({ workId })
+      }
+    } catch (err) {
+      toast(err?.message || '启动生成失败，请重试', true)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const activeTarget = activeWorkId && activeWork ? workResumeTarget(activeWork) : null
+
+  if (activeWorkId && activeWork && activeTarget === 'outline') {
+    return (
+      <div className="ws-newspic-home">
+        <div className="ws-newspic-canvas-bar">
+          <button
+            type="button"
+            className="ws-btn is-ghost"
+            onClick={() => {
+              setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+              void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+            }}
+          >
+            ← 返回贴图作品库
+          </button>
+          <span className="ws-newspic-canvas-title">{activeWork.title || '大纲确认'}</span>
+        </div>
+        <NewspicOutlineEditor
+          outline={activeWork.outline}
+          canUndo={Boolean(activeWork.outlineUndo)}
+          onChange={nextOutline => {
+            setState({ activeWork: { ...activeWork, outline: nextOutline } })
+          }}
+          onUndo={async () => {
+            try {
+              await undoNewspicOutlineAction({ workId: activeWork.id, expectedRev: activeWork.rev })
+              toast('已撤销上次大纲修改')
+            } catch (err) {
+              toast(err?.message || '撤销失败', true)
+            }
+          }}
+          onConfirm={async confirmedOutline => {
+            try {
+              await reviseNewspicOutlineAction({
+                workId: activeWork.id,
+                expectedRev: activeWork.rev,
+                outline: confirmedOutline,
+              })
+              await renderNewspicWorkAction({ workId: activeWork.id })
+            } catch (err) {
+              toast(err?.message || '开始设计失败', true)
+            }
+          }}
+        />
+      </div>
+    )
+  }
+
+  if (activeWorkId && activeWork && (activeTarget === 'progress' || activeWork.status === 'error')) {
+    const activeJob = activeWork.jobs?.active ?? null
+    const pageEntries = Object.entries(activeJob?.pages ?? {})
+    const failedCount = pageEntries.filter(([, meta]) => meta?.state === 'failed').length
+    return (
+      <div className="ws-newspic-home">
+        <div className="ws-newspic-canvas-bar">
+          <button
+            type="button"
+            className="ws-btn is-ghost"
+            onClick={() => {
+              setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+              void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+            }}
+          >
+            ← 返回贴图作品库
+          </button>
+          <span className="ws-newspic-canvas-title">{activeWork.title || '生成进度'}</span>
+        </div>
+        <section className="ws-newspic-progress" aria-label="生成进度">
+          <h2>{activeWork.status === 'generating' ? '正在逐页生成贴图…' : '部分页面未完成'}</h2>
+          <p className="ws-muted">
+            已完成 {activeJob?.completedPages ?? 0} / {activeJob?.totalPages ?? pageEntries.length} 页
+            {failedCount ? `（失败 ${failedCount} 页）` : ''}
+          </p>
+          <div className="ws-newspic-actions">
+            {activeWork.status === 'generating' ? (
+              <button
+                type="button"
+                className="ws-btn"
+                onClick={() => void cancelNewspicWorkAction({ workId: activeWork.id })}
+              >
+                取消生成
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ws-btn is-primary"
+                onClick={() => void retryNewspicWorkAction({ workId: activeWork.id })}
+              >
+                仅补绘失败页
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
+    )
+  }
+
+  if (activeWorkId && activeWork && activeTarget === 'canvas') {
     return (
       <WorkCanvasView
         work={activeWork}
@@ -168,6 +319,17 @@ export function NewspicHomeView({ data }) {
     )
   }
 
+  const mentionTrigger = !mentionDismissed
+    ? matchMentionQuery(prompt, selectionRef.current?.start ?? prompt.length, { composing })
+    : null
+  const mentionCandidates = mentionTrigger
+    ? searchMentionCandidates({
+      query: mentionTrigger.query,
+      attachments: refs,
+      articles: (data?.articles ?? []).filter(a => !a.archivedAt),
+    }).slice(0, 8)
+    : []
+
   const collapsed = shouldCollapseComposer({
     scrollTop,
     focused,
@@ -176,6 +338,7 @@ export function NewspicHomeView({ data }) {
     hasError: saveState === 'error',
   })
   const visibleWorks = filterAndSortWorks(works, { query, sourceKind: sourceFilter, status: statusFilter, sortBy })
+  const readyToGenerate = hasInput({ text: prompt, refs }) && !submitting
 
   return (
     <div
@@ -198,7 +361,7 @@ export function NewspicHomeView({ data }) {
       <div className={`ws-newspic-composer-slot${collapsed ? ' is-collapsed' : ''}`}>
         <NewspicComposer
           prompt={prompt}
-          onPromptChange={setPrompt}
+          onPromptChange={val => { setMentionDismissed(false); setPrompt(val) }}
           refs={refs}
           style={style}
           onStyleChange={setStyle}
@@ -214,6 +377,56 @@ export function NewspicHomeView({ data }) {
           onFocusChange={setFocused}
           onComposingChange={setComposing}
           showSample={works.length === 0}
+          extraSlot={(
+            <>
+              <MaterialMentionsMenu
+                open={Boolean(mentionTrigger && mentionCandidates.length)}
+                candidates={mentionCandidates}
+                onClose={() => setMentionDismissed(true)}
+                onSelect={item => {
+                  const inserted = insertMentionToken(prompt, mentionTrigger, item)
+                  setPrompt(inserted.text)
+                  setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, roles: ['content'] }]))
+                  setMentionDismissed(true)
+                }}
+              />
+              <NewspicTemplatesStrip
+                builtInKits={BUILTIN_TEMPLATE_KITS}
+                selection={templateSelection}
+                onSelect={next => {
+                  setTemplateSelection(next)
+                  setStyle(next.kit || 'auto')
+                }}
+              />
+              <NewspicBrandSelector
+                profiles={brands}
+                selectedBrandId={selectedBrandId}
+                useBrand={useBrand}
+                onSelectBrand={setSelectedBrandId}
+                onToggleUseBrand={setUseBrand}
+              />
+            </>
+          )}
+          actionsSlot={(
+            <>
+              <button
+                type="button"
+                className="ws-btn"
+                disabled={!readyToGenerate}
+                onClick={() => void handleStartGenerate('review')}
+              >
+                先看大纲
+              </button>
+              <button
+                type="button"
+                className="ws-btn is-primary"
+                disabled={!readyToGenerate}
+                onClick={() => void handleStartGenerate('direct')}
+              >
+                {submitting ? '正在启动…' : '直接生成'}
+              </button>
+            </>
+          )}
         />
       </div>
 

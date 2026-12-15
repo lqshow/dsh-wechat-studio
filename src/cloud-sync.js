@@ -669,6 +669,56 @@ async function stageConflictsAndMerged({
         pushSet.add(fileEntry.relPath)
         if (remoteManifest?.tombstones?.[fileEntry.relPath]) revivedSet.add(fileEntry.relPath)
       }
+      if (item.conflictWork?.id) {
+        const idxRel = 'newspic/index.json'
+        let mergedNsIndex = plan.mergedJson.get(idxRel)
+        if (!mergedNsIndex) {
+          const baseIdx = (remoteFiles[idxRel] ? await readRemoteJson(idxRel) : null)
+            ?? (scanSnapshot[idxRel] ? await readLocalJson(idxRel) : null)
+            ?? { schemaVersion: 1, items: {}, sourceIndex: {}, legacyMap: {} }
+          mergedNsIndex = structuredClone(baseIdx)
+        }
+        mergedNsIndex.items ||= {}
+        mergedNsIndex.sourceIndex ||= {}
+        mergedNsIndex.legacyMap ||= {}
+        const w = item.conflictWork
+        const runs = Array.isArray(w.runSummaries) ? w.runSummaries : []
+        const activeSummary = runs.find(r => r.id === w.activeRunId) ?? runs.at(-1) ?? null
+        mergedNsIndex.items[w.id] = {
+          id: w.id,
+          rev: w.rev ?? 1,
+          title: w.title || activeSummary?.title || '未命名贴图',
+          status: w.status || 'draft',
+          sourceKind: w.source?.kind ?? null,
+          sourceId: w.source?.id ?? null,
+          sourceTitle: w.source?.title ?? null,
+          activeRunId: w.activeRunId ?? null,
+          runCount: runs.length,
+          cardCount: activeSummary?.cardCount ?? w.outline?.pages?.length ?? 0,
+          styleId: activeSummary?.styleId ?? w.input?.style ?? 'auto',
+          styleLabel: activeSummary?.styleLabel ?? '',
+          coverPreview: w.coverPreview ?? null,
+          jobStatus: null,
+          completedPages: 0,
+          totalPages: 0,
+          deliveryCount: 0,
+          scheduleCount: 0,
+          publicationCount: 0,
+          archivedAt: w.archivedAt ?? null,
+          createdAt: w.createdAt ?? null,
+          updatedAt: w.updatedAt ?? null,
+        }
+        if (w.source?.id) {
+          mergedNsIndex.sourceIndex[w.source.id] ||= []
+          if (!mergedNsIndex.sourceIndex[w.source.id].includes(w.id)) {
+            mergedNsIndex.sourceIndex[w.source.id].push(w.id)
+          }
+        }
+        plan.mergedJson.set(idxRel, mergedNsIndex)
+        pushSet.add(idxRel)
+        pullMap.delete(idxRel)
+        if (remoteManifest?.tombstones?.[idxRel]) revivedSet.add(idxRel)
+      }
     } else if (item.kind === 'library-asset') {
       const raw = await readOptionalFile(vfs, `${WS}/${item.sourceRelPath}`)
       if (raw !== null) {

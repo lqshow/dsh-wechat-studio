@@ -83,6 +83,7 @@ export async function recordWorkDelivery({
   newspicStore,
   workId,
   expectedRev,
+  allowUnchecked = false,
   runId,
   appId,
   mediaId = null,
@@ -96,6 +97,7 @@ export async function recordWorkDelivery({
   const key = targetKey(workId, runId, appId)
   return newspicStore.save(workId, {
     expectedRev,
+    allowUnchecked,
     mutate(draft) {
       draft.deliveries ||= {}
       const prev = draft.deliveries[key] ?? null

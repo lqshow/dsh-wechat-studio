@@ -196,6 +196,7 @@ const TOOL_DEFINITIONS = [
         label: { type: 'string' },
         task: { type: 'string' },
         articleId: { type: 'string' },
+        workId: { type: 'string' },
         model: { type: 'string' },
       },
     },
@@ -856,6 +857,7 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
           label: args.label,
           task: args.task,
           articleId: args.articleId,
+          workId: args.workId,
           model: args.model,
         })
       } else if (action === 'status') {

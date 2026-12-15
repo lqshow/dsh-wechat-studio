@@ -224,7 +224,18 @@ export function enrichRows(state, drafts, { workPublications = [] } = {}) {
       : parseTargetRef(uniqueTarget(candidates.map(c => c.ref)))
 
     const draft = resolvedRef?.kind === 'article' ? drafts.find(d => d.id === resolvedRef.id) ?? null : null
-    const workPub = resolvedRef?.kind === 'work' ? workPublications.find(p => p.workId === resolvedRef.id) ?? null : null
+    const workPub = resolvedRef?.kind === 'work'
+      ? (
+        workPublications.find(p => (
+          p.workId === resolvedRef.id
+          && String(p.publishedAt || '').slice(0, 10) === row.publishedAt
+          && (!row.appId || !p.appId || p.appId === row.appId)
+        ))
+        ?? workPublications.find(p => p.workId === resolvedRef.id && String(p.publishedAt || '').slice(0, 10) === row.publishedAt)
+        ?? workPublications.find(p => p.workId === resolvedRef.id)
+        ?? null
+      )
+      : null
     const targetType = workPub ? 'work' : (draft ? 'article' : null)
     const articleId = draft ? draft.id : null
     const workId = workPub ? workPub.workId : null
@@ -513,8 +524,8 @@ function ruleSection(rule, window) {
 
 export { extractInsightsSection, replaceInsightsSection }
 
-function resolveInsightRule(state, drafts, ruleId, range = 'all') {
-  const scope = buildInsights(state, drafts, range)
+function resolveInsightRule(state, drafts, ruleId, range = 'all', { workPublications = [] } = {}) {
+  const scope = buildInsights(state, drafts, range, { workPublications })
   const rule = scope.rules.find(r => r.id === ruleId)
   if (!rule) throw Object.assign(new Error('这条规则已经不成立了，数据可能变了'), { status: 409 })
   if (!rule.target) throw Object.assign(new Error('皮肤对比只作参考，不写进 skill'), { status: 400 })
@@ -524,8 +535,8 @@ function resolveInsightRule(state, drafts, ruleId, range = 'all') {
 }
 
 /** 生成要写入的预览。不写文件，走统一托管通道并返回目标文件哈希。 */
-export async function previewRule(state, drafts, ruleId, skillsDir, range = 'all') {
-  const { rule, section } = resolveInsightRule(state, drafts, ruleId, range)
+export async function previewRule(state, drafts, ruleId, skillsDir, range = 'all', { workPublications = [] } = {}) {
+  const { rule, section } = resolveInsightRule(state, drafts, ruleId, range, { workPublications })
   const preview = await previewManagedSkillEdit(skillsDir, rule.target, text => ({
     ruleId,
     section,
@@ -542,9 +553,9 @@ export async function applyRule(
   ruleId,
   skillsDir,
   range = 'all',
-  { expectedHash, confirmed } = {},
+  { expectedHash, confirmed, workPublications = [] } = {},
 ) {
-  const { rule, section } = resolveInsightRule(state, drafts, ruleId, range)
+  const { rule, section } = resolveInsightRule(state, drafts, ruleId, range, { workPublications })
   const result = await applyManagedSkillEdit(skillsDir, rule.target, {
     expectedHash,
     confirmed,

@@ -1,6 +1,10 @@
 // 独立贴图后台渐进渲染任务引擎：按作品加租约、并发页按页合并、晚到结果拒绝、取消与仅补绘失败页。
 import { createHash } from 'node:crypto'
+import { synthesizeCardHtml } from '../client/xhs-card-html.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
+import { newspicAssetUrl } from './newspic-assets.js'
+import { resolveBrandElementsForPage } from './newspic-brand.js'
+import { resolveTrustedOriginalSlot } from './newspic-input.js'
 import { canDeliver } from './newspic-service.js'
 
 const NEWSPIC_JOB_SCOPE = 'newspic-work'
@@ -161,21 +165,34 @@ async function executeRenderPages({
         pageError = err?.message || '单页生成失败'
       }
 
-      // 逐页原子合并写回，严格校验 jobId、cancelled 与 pageInputHash
+      // 逐页原子合并写回，严格校验 jobId、cancelled 与 pageInputHash（单次锁内同时更新 run 与 work）
       await serializeWrite(async () => {
-        const latestWork = await newspicStore.get(workId)
-        const activeJob = latestWork.jobs?.active
-        const expected = activeJob ? {
-          id: activeJob.id,
-          cancelled: Boolean(activeJob.cancelled),
-          hash: activeJob.pages?.[page.id]?.hash,
-        } : null
-        if (!canApply(expected, { id: jobId, hash })) return
+        if (pageError) {
+          failedPageIds.push(page.id)
+          await newspicStore.save(workId, {
+            allowUnchecked: true,
+            mutate(draft) {
+              const activeJob = draft.jobs?.active
+              const expected = activeJob ? {
+                id: activeJob.id,
+                cancelled: Boolean(activeJob.cancelled),
+                hash: activeJob.pages?.[page.id]?.hash,
+              } : null
+              if (!canApply(expected, { id: jobId, hash })) return
+              activeJob.pages ||= {}
+              activeJob.pages[page.id] = { state: 'failed', hash, error: pageError }
+              activeJob.completedPages = countReady(activeJob.pages)
+            },
+            now: now(),
+          })
+          return
+        }
 
-        const currentRun = (await newspicStore.getRun(workId, resolvedRunId)) ?? {
+        const existingRunNow = await newspicStore.getRun(workId, resolvedRunId)
+        const baseRun = existingRunNow ?? {
           id: resolvedRunId,
           workId,
-          styleId: latestWork.input?.style || 'auto',
+          styleId: initialWork.input?.style || 'auto',
           createdAt: now(),
           outlineSnapshot: structuredClone(outline),
           templateSnapshot: outline.templateSnapshot ? structuredClone(outline.templateSnapshot) : null,
@@ -187,99 +204,68 @@ async function executeRenderPages({
             cards: [],
           },
         }
-
-        const nextPages = structuredClone(activeJob.pages ?? {})
-        if (pageError) {
-          failedPageIds.push(page.id)
-          nextPages[page.id] = { state: 'failed', hash, error: pageError }
-          await newspicStore.save(workId, {
-            expectedRev: latestWork.rev,
-            patch: {
-              jobs: {
-                active: {
-                  ...activeJob,
-                  pages: nextPages,
-                  completedPages: countReady(nextPages),
-                },
-              },
-            },
-            now: now(),
-          })
-          return
-        }
-
-        // 按大纲页序合并当前成功页，保留兄弟页已写入结果
-        const cardsById = new Map((currentRun.payload?.cards ?? []).map(c => [c.id, c]))
+        const cardsById = new Map((baseRun.payload?.cards ?? []).map(c => [c.id, c]))
         cardsById.set(page.id, { ...renderedCard, id: page.id })
-        currentRun.payload.cards = outline.pages
+        baseRun.payload.cards = outline.pages
           .map(p => cardsById.get(p.id))
           .filter(Boolean)
-        currentRun.outlineSnapshot = structuredClone(outline)
-        currentRun.editedAt = now()
+        baseRun.outlineSnapshot = structuredClone(outline)
+        baseRun.editedAt = now()
 
-        nextPages[page.id] = { state: 'ready', hash, error: null }
-        const savedRun = await newspicStore.saveRun(workId, {
-          expectedRev: latestWork.rev,
-          run: currentRun,
+        await newspicStore.saveRunAndMutateWork(workId, {
+          allowUnchecked: true,
+          run: baseRun,
           setActive: true,
-          now: now(),
-        })
-        await newspicStore.save(workId, {
-          expectedRev: savedRun.work.rev,
-          patch: {
-            jobs: {
-              active: {
-                ...activeJob,
-                pages: nextPages,
-                completedPages: countReady(nextPages),
-              },
-            },
+          mutateWork(draft) {
+            const activeJob = draft.jobs?.active
+            const expected = activeJob ? {
+              id: activeJob.id,
+              cancelled: Boolean(activeJob.cancelled),
+              hash: activeJob.pages?.[page.id]?.hash,
+            } : null
+            if (!canApply(expected, { id: jobId, hash })) return false
+            activeJob.pages ||= {}
+            activeJob.pages[page.id] = { state: 'ready', hash, error: null }
+            activeJob.completedPages = countReady(activeJob.pages)
+            return true
           },
           now: now(),
         })
       })
     })
 
-    // 收尾状态
-    const finalWork = await newspicStore.get(workId)
-    const activeJob = finalWork.jobs?.active
-    if (!activeJob || activeJob.id !== jobId) {
-      return { jobId, runId: resolvedRunId, status: 'superseded', failedPageIds }
-    }
-    if (activeJob.cancelled) {
-      await newspicStore.save(workId, {
-        expectedRev: finalWork.rev,
-        patch: {
-          status: finalWork.runSummaries?.length ? 'editing' : 'awaiting-review',
-          jobs: { active: { ...activeJob, status: 'cancelled', finishedAt: now() } },
-        },
-        now: now(),
-      })
-      return { jobId, runId: resolvedRunId, status: 'cancelled', failedPageIds }
-    }
-
-    const states = Object.entries(activeJob.pages ?? {})
-    const remainingFailed = states.filter(([, s]) => s.state !== 'ready').map(([id]) => id)
-    const finalStatus = remainingFailed.length === 0 ? 'completed' : 'partial'
-    const nextWorkStatus = finalStatus === 'completed' ? 'editing' : 'error'
-
+    // 锁内原子收尾状态
+    let finalOutcome = { jobId, runId: resolvedRunId, status: 'superseded', failedPageIds }
     await newspicStore.save(workId, {
-      expectedRev: finalWork.rev,
-      patch: {
-        status: nextWorkStatus,
-        jobs: {
-          active: {
-            ...activeJob,
-            status: finalStatus,
-            completedPages: countReady(activeJob.pages ?? {}),
-            finishedAt: now(),
-          },
-        },
+      allowUnchecked: true,
+      mutate(draft) {
+        const activeJob = draft.jobs?.active
+        if (!activeJob || activeJob.id !== jobId) {
+          finalOutcome = { jobId, runId: resolvedRunId, status: 'superseded', failedPageIds }
+          return
+        }
+        if (activeJob.cancelled) {
+          draft.status = draft.runSummaries?.length ? 'editing' : 'awaiting-review'
+          draft.jobs.active = { ...activeJob, status: 'cancelled', finishedAt: now() }
+          finalOutcome = { jobId, runId: resolvedRunId, status: 'cancelled', failedPageIds }
+          return
+        }
+        const states = Object.entries(activeJob.pages ?? {})
+        const remainingFailed = states.filter(([, s]) => s.state !== 'ready').map(([id]) => id)
+        const finalStatus = remainingFailed.length === 0 ? 'completed' : 'partial'
+        draft.status = finalStatus === 'completed' ? 'editing' : 'error'
+        draft.jobs.active = {
+          ...activeJob,
+          status: finalStatus,
+          completedPages: countReady(activeJob.pages ?? {}),
+          finishedAt: now(),
+        }
+        finalOutcome = { jobId, runId: resolvedRunId, status: finalStatus, failedPageIds: remainingFailed }
       },
       now: now(),
     })
 
-    return { jobId, runId: resolvedRunId, status: finalStatus, failedPageIds: remainingFailed }
+    return finalOutcome
   } finally {
     lease.release()
   }
@@ -312,19 +298,76 @@ export async function retryFailedPages({ root, newspicStore, workId, renderPage,
 }
 
 export async function cancelRenderJob({ newspicStore, workId, now = new Date().toISOString() } = {}) {
-  const work = await newspicStore.get(workId)
-  const activeJob = work.jobs?.active
-  if (!activeJob) return { cancelled: false, work }
+  let cancelled = false
   const updated = await newspicStore.save(workId, {
-    expectedRev: work.rev,
-    patch: {
-      jobs: {
-        active: { ...activeJob, cancelled: true, status: 'cancelled', cancelledAt: now },
-      },
+    allowUnchecked: true,
+    mutate(draft) {
+      const activeJob = draft.jobs?.active
+      if (!activeJob) return
+      cancelled = true
+      draft.jobs.active = { ...activeJob, cancelled: true, status: 'cancelled', cancelledAt: now }
     },
     now,
   })
-  return { cancelled: true, work: updated }
+  return { cancelled, work: updated }
+}
+
+function escapeAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/**
+ * 默认单页渲染执行器：将大纲页合成为标准 1080×1440 卡片 HTML，
+ * 并将本页绑定的受控原图与品牌固定元素以受保护标记（data-trusted-original / data-fixed-brand）注入，供前端与 CLI 缺图校验。
+ */
+export function createDefaultPageRenderer() {
+  return async function defaultPageRenderer({ work, outline, page, index, total }) {
+    const lines = String(page.body || '').split(/\n+/).map(s => s.trim()).filter(Boolean)
+    const cardModel = {
+      id: page.id,
+      kind: page.kind || (index === 0 ? 'cover' : 'list'),
+      heading: page.heading || outline?.title || `第 ${index + 1} 页`,
+      points: lines.length ? lines.map(text => ({ title: text.slice(0, 24), detail: text })) : [],
+      body: page.body || '',
+    }
+    const baseHtml = synthesizeCardHtml(cardModel, {
+      index,
+      total,
+      author: outline?.brandSnapshot?.signature || outline?.brandSnapshot?.name || '',
+      deckStyle: work?.input?.style && ['tech', 'editorial', 'bold'].includes(work.input.style) ? work.input.style : 'tech',
+    })
+
+    const boundRefs = Array.isArray(work?.input?.refs) ? work.input.refs : []
+    const originalTags = (Array.isArray(page.assetIds) ? page.assetIds : [])
+      .filter(assetId => boundRefs.some(r => (r?.id === assetId || r?.hash === assetId) && r?.hash))
+      .map(assetId => {
+        const slot = resolveTrustedOriginalSlot({ pageId: page.id, assetId, boundRefs })
+        return `<figure class="ws-trusted-original"><img data-trusted-original="1" data-page-id="${escapeAttr(page.id)}" data-asset-id="${escapeAttr(slot.assetId)}" src="${escapeAttr(slot.src)}" alt="${escapeAttr(slot.alt)}" style="object-fit:${escapeAttr(slot.fit)};max-width:100%;" /></figure>`
+      })
+
+    const pageIds = (outline?.pages ?? []).map(p => p.id)
+    const brandEls = resolveBrandElementsForPage(outline?.brandSnapshot, page.id, pageIds)
+    const brandTags = brandEls
+      .filter(el => el?.hash)
+      .map(el => {
+        const src = newspicAssetUrl(el.hash)
+        return `<figure class="ws-fixed-brand" data-kind="${escapeAttr(el.kind || 'logo')}"><img data-fixed-brand="1" data-page-id="${escapeAttr(page.id)}" data-asset-id="${escapeAttr(el.id || el.hash)}" src="${escapeAttr(src)}" alt="${escapeAttr(el.label || el.kind || '品牌元素')}" /></figure>`
+      })
+
+    const injected = [...originalTags, ...brandTags].join('')
+    const html = injected
+      ? (baseHtml.includes('</div>') ? baseHtml.replace(/<\/div>\s*$/, `${injected}</div>`) : `${baseHtml}${injected}`)
+      : baseHtml
+
+    return {
+      ...cardModel,
+      html,
+    }
+  }
 }
 
 /** 宿主重启后扫描所有处于 running 但无活跃租约的独立贴图任务，标记为可恢复的 interrupted。 */

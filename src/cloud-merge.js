@@ -1566,13 +1566,16 @@ async function resolveNewspicEntities({
   localFiles,
   remoteFiles,
   remoteTombstones,
+  readBaseJson,
   readLocalJson,
+  readRemoteJson,
   displayDevice,
   humanStamp,
   newId,
   newUuid,
   nowIso,
   handledPaths,
+  mergedJson,
   pushSet,
   pullMap,
   pushDeleteSet,
@@ -1581,6 +1584,163 @@ async function resolveNewspicEntities({
   pendingConflicts,
   summaryConflicts,
 }) {
+  // 0. 独立贴图共享索引/清单/多品牌档案的实体级 3-way 合并
+  const mergeBrandsFile = async () => {
+    const rel = 'newspic/brands.json'
+    const bSha = baseFiles.get(rel)?.sha256 ?? null
+    const lSha = localFiles.get(rel)?.sha256 ?? null
+    const rSha = remoteFiles.get(rel)?.sha256 ?? null
+    if (!bSha && !lSha && !rSha) return
+    handledPaths.add(rel)
+    if (lSha === rSha) {
+      if (lSha && remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    if (lSha === bSha && rSha) {
+      const meta = remoteFiles.get(rel)
+      pullMap.set(rel, { path: rel, sha256: meta.sha256, size: meta.size })
+      return
+    }
+    if (rSha === bSha && lSha) {
+      pushSet.add(rel)
+      if (remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    const baseDoc = bSha ? await readBaseJson(rel) : null
+    const localDoc = lSha ? await readLocalJson(rel) : null
+    const remoteDoc = rSha ? await readRemoteJson(rel) : null
+    const toMap = doc => new Map((Array.isArray(doc?.profiles) ? doc.profiles : []).filter(p => p?.id).map(p => [p.id, p]))
+    const bMap = toMap(baseDoc)
+    const lMap = toMap(localDoc)
+    const rMap = toMap(remoteDoc)
+    const allIds = new Set([...bMap.keys(), ...lMap.keys(), ...rMap.keys()])
+    const profiles = []
+    for (const id of [...allIds].sort()) {
+      const bItem = bMap.get(id)
+      const lItem = lMap.get(id)
+      const rItem = rMap.get(id)
+      if (lItem && !rItem) {
+        if (!bItem || !deepEqual(lItem, bItem)) profiles.push(cloneValue(lItem))
+      } else if (!lItem && rItem) {
+        if (!bItem || !deepEqual(rItem, bItem)) profiles.push(cloneValue(rItem))
+      } else if (lItem && rItem) {
+        if (deepEqual(lItem, rItem)) {
+          profiles.push(cloneValue(rItem))
+        } else if (bItem && deepEqual(lItem, bItem)) {
+          profiles.push(cloneValue(rItem))
+        } else if (bItem && deepEqual(rItem, bItem)) {
+          profiles.push(cloneValue(lItem))
+        } else {
+          profiles.push(cloneValue(rItem))
+          const conflictId = `brand_${String(newUuid()).replace(/-/g, '').slice(0, 10)}`
+          const copy = {
+            ...cloneValue(lItem),
+            id: conflictId,
+            name: withConflictSuffix(lItem.name || id, `（冲突副本 · ${displayDevice}）`, 80),
+          }
+          profiles.push(copy)
+          summaryConflicts.push({
+            kind: 'newspic-brand',
+            sourcePath: rel,
+            brandId: id,
+            conflictBrandId: conflictId,
+            detail: `品牌档案「${lItem.name || id}」双端修改，已保留远端版本并将本机版本另存为冲突副本`,
+          })
+        }
+      }
+    }
+    const defRes = threeWayValue(baseDoc?.defaultBrandId ?? null, localDoc?.defaultBrandId ?? null, remoteDoc?.defaultBrandId ?? null)
+    const merged = {
+      v: 1,
+      defaultBrandId: defRes.value ?? profiles[0]?.id ?? null,
+      profiles,
+    }
+    mergedJson.set(rel, merged)
+    pushSet.add(rel)
+    if (remoteTombstones.has(rel)) revivedSet.add(rel)
+  }
+
+  const mergeAssetManifestFile = async () => {
+    const rel = 'newspic/assets/manifest.json'
+    const bSha = baseFiles.get(rel)?.sha256 ?? null
+    const lSha = localFiles.get(rel)?.sha256 ?? null
+    const rSha = remoteFiles.get(rel)?.sha256 ?? null
+    if (!bSha && !lSha && !rSha) return
+    handledPaths.add(rel)
+    if (lSha === rSha) {
+      if (lSha && remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    if (lSha === bSha && rSha) {
+      const meta = remoteFiles.get(rel)
+      pullMap.set(rel, { path: rel, sha256: meta.sha256, size: meta.size })
+      return
+    }
+    if (rSha === bSha && lSha) {
+      pushSet.add(rel)
+      if (remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    const baseDoc = bSha ? await readBaseJson(rel) : null
+    const localDoc = lSha ? await readLocalJson(rel) : null
+    const remoteDoc = rSha ? await readRemoteJson(rel) : null
+    const mergedAssets = {
+      ...(isPlainObject(baseDoc?.assets) ? cloneValue(baseDoc.assets) : {}),
+      ...(isPlainObject(localDoc?.assets) ? cloneValue(localDoc.assets) : {}),
+      ...(isPlainObject(remoteDoc?.assets) ? cloneValue(remoteDoc.assets) : {}),
+    }
+    mergedJson.set(rel, { v: 1, assets: mergedAssets })
+    pushSet.add(rel)
+    if (remoteTombstones.has(rel)) revivedSet.add(rel)
+  }
+
+  const mergeNewspicIndexFile = async () => {
+    const rel = 'newspic/index.json'
+    const bSha = baseFiles.get(rel)?.sha256 ?? null
+    const lSha = localFiles.get(rel)?.sha256 ?? null
+    const rSha = remoteFiles.get(rel)?.sha256 ?? null
+    if (!bSha && !lSha && !rSha) return
+    handledPaths.add(rel)
+    if (lSha === rSha) {
+      if (lSha && remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    if (lSha === bSha && rSha) {
+      const meta = remoteFiles.get(rel)
+      pullMap.set(rel, { path: rel, sha256: meta.sha256, size: meta.size })
+      return
+    }
+    if (rSha === bSha && lSha) {
+      pushSet.add(rel)
+      if (remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    const baseDoc = bSha ? await readBaseJson(rel) : null
+    const localDoc = lSha ? await readLocalJson(rel) : null
+    const remoteDoc = rSha ? await readRemoteJson(rel) : null
+    const itemsRes = mergeKeyedDict(baseDoc?.items, localDoc?.items, remoteDoc?.items)
+    const legacyRes = mergeKeyedDict(baseDoc?.legacyMap, localDoc?.legacyMap, remoteDoc?.legacyMap)
+    const sourceIndex = {}
+    for (const [id, summary] of Object.entries(itemsRes.merged)) {
+      if (summary?.sourceId) {
+        sourceIndex[summary.sourceId] ||= []
+        if (!sourceIndex[summary.sourceId].includes(id)) sourceIndex[summary.sourceId].push(id)
+      }
+    }
+    mergedJson.set(rel, {
+      schemaVersion: remoteDoc?.schemaVersion ?? localDoc?.schemaVersion ?? 1,
+      items: itemsRes.merged,
+      sourceIndex,
+      legacyMap: legacyRes.merged,
+    })
+    pushSet.add(rel)
+    if (remoteTombstones.has(rel)) revivedSet.add(rel)
+  }
+
+  await mergeBrandsFile()
+  await mergeAssetManifestFile()
+  await mergeNewspicIndexFile()
+
   // 1. 内容寻址不可变素材 newspic/assets/<sha256>：永不冲突改名
   const assetPaths = new Set()
   const workMap = new Map()
@@ -1955,6 +2115,7 @@ export async function planThreeWayMerge({
     localFiles,
     remoteFiles,
     remoteTombstones,
+    readBaseJson,
     readLocalJson,
     readRemoteJson,
     displayDevice,
@@ -1963,6 +2124,7 @@ export async function planThreeWayMerge({
     newUuid,
     nowIso: nowDate.toISOString(),
     handledPaths,
+    mergedJson,
     pushSet,
     pullMap,
     pushDeleteSet,

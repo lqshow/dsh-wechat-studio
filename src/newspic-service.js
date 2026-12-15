@@ -117,32 +117,38 @@ export async function saveNewspicWork({ newspicStore, store, workId, expectedRev
   return { work }
 }
 
-export async function saveNewspicRun({ newspicStore, store, workId, expectedRev, run, setActive = true } = {}) {
+export async function saveNewspicRun({ newspicStore, store, workId, expectedRev, allowUnchecked = false, run, setActive = true } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
-  const res = await ns.saveRun(workId, { expectedRev, run, setActive })
+  const res = await ns.saveRun(workId, { expectedRev, allowUnchecked, run, setActive })
   if (res.work.source?.migratedFromLegacy) {
-    await syncRunToArticleProjection({ store, work: res.work, run: res.run }).catch(() => {})
+    await syncRunToArticleProjection({ store, work: res.work, run: res.run }).catch(err => {
+      console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
+    })
   }
   return res
 }
 
-export async function selectNewspicRun({ newspicStore, store, workId, expectedRev, runId } = {}) {
+export async function selectNewspicRun({ newspicStore, store, workId, expectedRev, allowUnchecked = false, runId } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
   const loadedRun = await ns.getRun(workId, runId)
   if (!loadedRun) throw Object.assign(new Error(`版本不存在：${runId}`), { status: 404 })
-  const work = await ns.save(workId, { expectedRev, patch: { activeRunId: runId } })
+  const work = await ns.save(workId, { expectedRev, allowUnchecked, patch: { activeRunId: runId } })
   if (work.source?.migratedFromLegacy) {
-    await syncRunToArticleProjection({ store, work, run: loadedRun }).catch(() => {})
+    await syncRunToArticleProjection({ store, work, run: loadedRun }).catch(err => {
+      console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
+    })
   }
   return { work, run: loadedRun }
 }
 
-export async function deleteNewspicRun({ newspicStore, store, workId, expectedRev, runId } = {}) {
+export async function deleteNewspicRun({ newspicStore, store, workId, expectedRev, allowUnchecked = false, runId } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
-  const work = await ns.deleteRun(workId, { expectedRev, runId })
+  const work = await ns.deleteRun(workId, { expectedRev, allowUnchecked, runId })
   if (work.source?.migratedFromLegacy) {
     const detail = await ns.get(workId, { includeRuns: true })
-    await syncRunToArticleProjection({ store, work, runs: detail.runs }).catch(() => {})
+    await syncRunToArticleProjection({ store, work, runs: detail.runs }).catch(err => {
+      console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
+    })
   }
   return { work }
 }

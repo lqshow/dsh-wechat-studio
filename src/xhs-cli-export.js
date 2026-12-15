@@ -22,7 +22,7 @@ import {
 import { renderCardAmbientDecor } from '../client/xhs-card-decor.js'
 import { normalizeVisualMatch } from './xhs-visual-match.js'
 import { xhsClipboardText } from './derive-shared.js'
-import { inlineNewspicAssetsInHtml } from './newspic-input.js'
+import { assertNoBrokenTrustedMediaInHtml, inlineNewspicAssetsInHtml } from './newspic-input.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -485,13 +485,15 @@ export async function exportXhsDeckToDir({
   if (!payload || !Array.isArray(payload.cards) || !payload.cards.length) {
     throw new Error('没有可导出的小红书卡片。')
   }
-  const resolvedCards = root
-    ? await Promise.all(payload.cards.map(async card => (
-      typeof card?.html === 'string' && card.html.includes('/wechat-studio/newspic/assets')
-        ? { ...card, html: await inlineNewspicAssetsInHtml(card.html, root) }
-        : card
-    )))
-    : payload.cards
+  const resolvedCards = await Promise.all(payload.cards.map(async (card, idx) => {
+    if (typeof card?.html !== 'string') return card
+    const pageId = card?.id || `page_${idx + 1}`
+    assertNoBrokenTrustedMediaInHtml(card.html, pageId)
+    if (root && card.html.includes('wechat-studio/newspic/assets')) {
+      return { ...card, html: await inlineNewspicAssetsInHtml(card.html, root, { pageId }) }
+    }
+    return card
+  }))
   const resolvedPayload = resolvedCards === payload.cards ? payload : { ...payload, cards: resolvedCards }
   const absDir = resolve(outDir)
   await mkdir(absDir, { recursive: true })

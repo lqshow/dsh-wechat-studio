@@ -32,9 +32,21 @@ export function isNewspicPath(path) {
   return path === 'newspic' || path.startsWith('newspic/')
 }
 
+const CLIENT_EDITABLE_PATCH_KEYS = ['title', 'input', 'outline', 'coverPreview']
+
+function pickClientWorkPatch(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out = {}
+  for (const key of CLIENT_EDITABLE_PATCH_KEYS) {
+    if (Object.hasOwn(raw, key) && raw[key] !== undefined) out[key] = raw[key]
+  }
+  return out
+}
+
 async function handleNewspic(deps, req, res, path, url, helpers) {
   const { store } = deps
   const newspicStore = getNewspicStore(deps)
+  const dataRoot = newspicStore.root ?? store.root
 
   if (req.method === 'GET') {
     if (path === 'newspic/list') {
@@ -66,7 +78,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
 
     if (path === 'newspic/assets') {
       const hash = String(url.searchParams.get('hash') ?? '').trim().toLowerCase()
-      const asset = await loadNewspicAsset({ store, hash })
+      const asset = await loadNewspicAsset({ root: dataRoot, hash })
       res.setHeader('content-type', asset.mimeType)
       res.setHeader('cache-control', 'private, max-age=31536000, immutable')
       res.setHeader('x-content-type-options', 'nosniff')
@@ -75,7 +87,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
     }
 
     if (path === 'newspic/brands') {
-      const brandStore = new BrandStore(store.root)
+      const brandStore = new BrandStore(dataRoot)
       return helpers.json(res, 200, await brandStore.list())
     }
 
@@ -94,7 +106,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
     const buffer = await helpers.readBuffer(req, NEWSPIC_ASSET_LIMITS.maxBytes)
     const filename = url.searchParams.get('name') || req.headers?.['x-file-name'] || 'upload'
     const declaredMime = req.headers?.['content-type'] || ''
-    const saved = await uploadNewspicAsset({ store, buffer, filename, declaredMime })
+    const saved = await uploadNewspicAsset({ root: dataRoot, buffer, filename, declaredMime })
     return helpers.json(res, 200, { ok: true, asset: saved })
   }
 
@@ -117,7 +129,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         store,
         workId: body.workId || body.id,
         expectedRev: body.expectedRev,
-        patch: body.patch ?? body,
+        patch: pickClientWorkPatch(body.patch && typeof body.patch === 'object' ? body.patch : body),
       }))
 
     case 'newspic/archive':
@@ -200,35 +212,39 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
 
     case 'newspic/outline/revise': {
       const workId = body.workId || body.id
-      const current = await newspicStore.get(workId)
-      const revised = applyOutlineRevision({
-        currentOutline: current.outline,
-        nextOutline: body.outline,
-      })
       const work = await newspicStore.save(workId, {
         expectedRev: body.expectedRev,
-        patch: { outline: revised.outline, outlineUndo: revised.undoSnapshot },
+        mutate(draft) {
+          const revised = applyOutlineRevision({
+            currentOutline: draft.outline,
+            nextOutline: body.outline,
+          })
+          draft.outline = revised.outline
+          draft.outlineUndo = revised.undoSnapshot
+        },
       })
       return helpers.json(res, 200, { work, outline: work.outline })
     }
 
     case 'newspic/outline/undo': {
       const workId = body.workId || body.id
-      const current = await newspicStore.get(workId)
-      const undone = undoOutlineRevision({
-        currentOutline: current.outline,
-        undoSnapshot: current.outlineUndo,
-      })
       const work = await newspicStore.save(workId, {
         expectedRev: body.expectedRev,
-        patch: { outline: undone.outline, outlineUndo: null },
+        mutate(draft) {
+          const undone = undoOutlineRevision({
+            currentOutline: draft.outline,
+            undoSnapshot: draft.outlineUndo,
+          })
+          draft.outline = undone.outline
+          draft.outlineUndo = null
+        },
       })
       return helpers.json(res, 200, { work, outline: work.outline })
     }
 
     case 'newspic/render':
       return helpers.json(res, 200, await startRenderJob({
-        root: store.root,
+        root: dataRoot,
         newspicStore,
         workId: body.workId || body.id,
         runId: body.runId ?? null,
@@ -241,7 +257,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
 
     case 'newspic/retry':
       return helpers.json(res, 200, await retryFailedPages({
-        root: store.root,
+        root: dataRoot,
         newspicStore,
         workId: body.workId || body.id,
         renderPage: deps.renderNewspicPage ?? body.renderPage,
@@ -257,13 +273,13 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       }))
 
     case 'newspic/brands/save': {
-      const brandStore = new BrandStore(store.root)
+      const brandStore = new BrandStore(dataRoot)
       const profile = await brandStore.saveProfile(body)
       return helpers.json(res, 200, { profile, ...(await brandStore.list()) })
     }
 
     case 'newspic/brands/delete': {
-      const brandStore = new BrandStore(store.root)
+      const brandStore = new BrandStore(dataRoot)
       await brandStore.deleteProfile(body.id)
       return helpers.json(res, 200, { ok: true, ...(await brandStore.list()) })
     }
@@ -304,16 +320,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       })
 
     default:
-      if (path === 'newspic/brands') {
-      const brandStore = new BrandStore(store.root)
-      return helpers.json(res, 200, await brandStore.list())
-    }
-
-    if (path === 'newspic/schedules') {
-      return helpers.json(res, 200, { items: await listAllWorkSchedules(newspicStore) })
-    }
-
-    return helpers.json(res, 404, { error: '未知的贴图接口' })
+      return helpers.json(res, 404, { error: '未知的贴图接口' })
   }
 }
 

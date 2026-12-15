@@ -1097,9 +1097,12 @@ export async function saveDerivative({ id, platform, payload, runId = '' }) {
   return ok
 }
 
-export async function startWechatNewspicDraft(zipBlob, { id } = {}) {
+export async function startWechatNewspicDraft(zipBlob, { id, workId } = {}) {
   const targetId = id ?? snap.data?.current?.id
-  const query = targetId ? `?${new URLSearchParams({ id: targetId })}` : ''
+  const params = new URLSearchParams()
+  if (workId) params.set('workId', workId)
+  else if (targetId) params.set('id', targetId)
+  const query = params.toString() ? `?${params.toString()}` : ''
   setState({ pending: 'wechat/newspic/start' })
   try {
     const data = await request(`wechat/newspic/start${query}`, {
@@ -2825,4 +2828,72 @@ export async function uploadNewspicAssetAction(file) {
     headers: { 'content-type': file.type || 'application/octet-stream' },
     body: file,
   })
+}
+
+export async function planNewspicWorkAction({ workId, expectedRev, mode = 'direct', requestId = null } = {}) {
+  const res = await request('newspic/plan', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, mode, requestId }),
+  })
+  if (snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return res
+}
+
+export async function reviseNewspicOutlineAction({ workId, expectedRev, outline } = {}) {
+  const res = await request('newspic/outline/revise', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, outline }),
+  })
+  if (snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
+  return res
+}
+
+export async function undoNewspicOutlineAction({ workId, expectedRev } = {}) {
+  const res = await request('newspic/outline/undo', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev }),
+  })
+  if (snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
+  return res
+}
+
+export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null } = {}) {
+  const res = await request('newspic/render', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, runId, targetPageIds }),
+  })
+  await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return res
+}
+
+export async function retryNewspicWorkAction({ workId } = {}) {
+  const res = await request('newspic/retry', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId }),
+  })
+  await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return res
+}
+
+export async function cancelNewspicWorkAction({ workId } = {}) {
+  const res = await request('newspic/cancel', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId }),
+  })
+  if (snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return res
+}
+
+export async function loadNewspicBrandsAction() {
+  return request('newspic/brands')
 }

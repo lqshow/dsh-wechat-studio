@@ -211,7 +211,8 @@ async function boot() {
   }, true)
 
   await waitForServiceWorkerReady(navigator.serviceWorker, { timeoutMs: 1500 })
-  await engine.seedOnboarding(chrome.storage.local).catch(err => console.warn('示例稿初始化失败', err))
+  const targetModule = new URLSearchParams(location.search).get('module') || ''
+  await engine.seedOnboarding(chrome.storage.local, { skipIfTargetModule: targetModule }).catch(err => console.warn('示例稿初始化失败', err))
 }
 
 function Shell() {

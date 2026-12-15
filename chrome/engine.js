@@ -161,12 +161,12 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
     testConnection: idOrDraft => providerStore.testConnection(idOrDraft, chromeFetch),
   }
   // Seeds through the real handler, so the sample article also becomes the current one.
-  const seedOnboarding = storageArea => seedOnboardingArticleOnce({
+  const seedOnboarding = (storageArea, opts = {}) => seedOnboardingArticleOnce({
     read: () => transport('state'),
     create: input => transport('articles/new', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     }),
-  }, storageArea)
+  }, storageArea, opts)
   return { transport, handler, ctx, store, prepStore, newspicStore, invalidateCaches, seedOnboarding, hostBridge: { providers } }
 }
 

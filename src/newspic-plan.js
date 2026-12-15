@@ -29,6 +29,9 @@ export function canonicalizePage(page, index = 0) {
     assetIds: Array.isArray(page?.assetIds) ? [...page.assetIds] : [],
     designIntent: String(page?.designIntent ?? '').trim(),
     locked: Boolean(page?.locked),
+    showPageNumber: Boolean(page?.showPageNumber),
+    dependsOnPosition: Boolean(page?.dependsOnPosition),
+    crossPageDeps: Array.isArray(page?.crossPageDeps) ? page.crossPageDeps.map(String) : [],
   }
 }
 
@@ -172,12 +175,12 @@ export async function planWorkOutline({
 
   const nextWorkStatus = nextState === 'render' ? 'generating' : 'awaiting-review'
   const saved = await newspicStore.save(workId, {
-    expectedRev,
-    patch: {
-      title: current.title || outline.title,
-      outline,
-      outlineUndo: current.outline ? structuredClone(current.outline) : null,
-      status: nextWorkStatus,
+    expectedRev: expectedRev ?? current.rev,
+    mutate(draft) {
+      draft.title = draft.title || outline.title
+      draft.outlineUndo = draft.outline ? structuredClone(draft.outline) : null
+      draft.outline = outline
+      draft.status = nextWorkStatus
     },
     now,
   })
@@ -188,5 +191,87 @@ export async function planWorkOutline({
     nextState,
     reused: false,
     warnings: channels.warnings,
+  }
+}
+
+/**
+ * 默认大纲策划执行器：当宿主配置了 LLM 时优先走模型策划，无模型时退回基于输入通道的结构化本地策划，确保路由可用且不 503。
+ */
+export function createDefaultOutlinePlanner({ ctx = null, askFn = null } = {}) {
+  return async function defaultOutlinePlanner({ work, channels }) {
+    const prompt = String(channels?.userRequest || '').trim()
+    const rawFacts = [
+      ...(channels?.facts ?? []).map(f => `${f.name ? `${f.name}：` : ''}${f.text}`),
+      ...(channels?.sourceText ? [channels.sourceText] : []),
+    ].filter(Boolean)
+
+    if (typeof askFn === 'function') {
+      const llmRes = await askFn({ work, channels, ctx })
+      if (llmRes && Array.isArray(llmRes.pages) && llmRes.pages.length) return llmRes
+    }
+
+    const title = (work?.title || prompt.split(/[。\n！？]/)[0] || '未命名贴图').trim().slice(0, 28) || '未命名贴图'
+    const requestedCount = Number(work?.input?.pageCount)
+    const targetCount = Number.isInteger(requestedCount) && requestedCount >= OUTLINE_LIMITS.minPages && requestedCount <= OUTLINE_LIMITS.maxPages
+      ? requestedCount
+      : Math.max(3, Math.min(OUTLINE_LIMITS.maxAutoPages, rawFacts.length + 2))
+
+    const originals = Array.isArray(channels?.originals) ? channels.originals : []
+    const pages = []
+    pages.push({
+      id: 'p1',
+      kind: 'cover',
+      heading: title,
+      body: prompt || rawFacts[0]?.slice(0, 120) || title,
+      emphasis: title.slice(0, 16),
+      assetIds: originals[0]?.id ? [originals[0].id] : [],
+      designIntent: '封面清晰呈现主题标题与视觉主焦点',
+      locked: false,
+      showPageNumber: false,
+      dependsOnPosition: true,
+    })
+
+    const middleCount = Math.max(1, targetCount - 2)
+    for (let i = 0; i < middleCount; i++) {
+      const factText = rawFacts[i] || prompt || `核心要点 ${i + 1}`
+      const orig = originals[i + 1]
+      pages.push({
+        id: `p${i + 2}`,
+        kind: 'list',
+        heading: `要点 ${i + 1}`,
+        body: factText.slice(0, 260),
+        emphasis: '',
+        assetIds: orig?.id ? [orig.id] : [],
+        designIntent: '信息层级分明，保留留白呼吸感',
+        locked: false,
+        showPageNumber: true,
+        dependsOnPosition: false,
+      })
+    }
+
+    if (targetCount >= 2) {
+      pages.push({
+        id: `p${pages.length + 1}`,
+        kind: 'end',
+        heading: '总结与行动建议',
+        body: prompt ? `围绕「${title}」整理的可直接复盘清单。` : '收藏备用，欢迎交流你的实践反馈。',
+        emphasis: '',
+        assetIds: [],
+        designIntent: '收尾留白简洁，预留品牌或行动引导位',
+        locked: false,
+        showPageNumber: true,
+        dependsOnPosition: true,
+      })
+    }
+
+    return {
+      title,
+      audience: '',
+      goal: '',
+      tone: '',
+      publishCopy: prompt || rawFacts[0]?.slice(0, 200) || title,
+      tags: ['公众号贴图', '图文笔记'],
+      pages,
+    }
   }
 }

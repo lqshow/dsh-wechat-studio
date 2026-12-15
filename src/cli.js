@@ -15,6 +15,7 @@ import { listCoverStyles, resolveCoverReferenceImage, resolveCoverStyle } from '
 import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
 import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, recordXhsNewspicPush, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
 import { resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
+import { NewspicStore } from './newspic-store.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, computeNewspicCardKey, normalizeXhsTweaks, threadClipboardText, xhsClipboardText, xhsNewspicContent } from './derive-shared.js'
 import { XHS_DESIGN_STYLE_OPTIONS, isStandardShanshui, resolveXhsDesignPromptOption, resolveXhsStyleKit } from './xhs-style-kits.js'
@@ -1707,15 +1708,23 @@ async function handleDeriveXhs(rest, io, secrets) {
     }, human)
   }
 
-  // 子动作：查看小红书多版本历史记录
+  // 子动作：查看小红书多版本历史记录（兼容文章 ID 与独立贴图作品 ID）
   if (positionals[0] === 'history') {
-    const usage = '用法：wechat-studio derive xhs history <articleId>'
+    const usage = '用法：wechat-studio derive xhs history <articleId|workId>'
     const id = positionals[1]
     if (!id) throw new UsageError(usage)
     const state = await store.read()
     const article = state.articles.find(a => a.id === id)
-    if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
-    const migrated = await resolveMigratedWorkForArticle({ store, articleId: id })
+    let migrated = article ? await resolveMigratedWorkForArticle({ store, articleId: id }) : null
+    if (!article) {
+      const ns = new NewspicStore(dataDir)
+      try {
+        migrated = await ns.get(id, { includeRuns: true })
+      } catch (err) {
+        if (err?.status === 404) throw Object.assign(new Error(`找不到稿件或贴图作品：${id}`), { status: 404 })
+        throw err
+      }
+    }
     const runs = migrated?.runs?.length
       ? migrated.runs.map(run => ({ ...run, active: run.id === migrated.activeRunId, cardCount: run.payload?.cards?.length ?? 0 }))
       : xhsRunsView(article)
@@ -1742,16 +1751,33 @@ async function handleDeriveXhs(rest, io, secrets) {
     return emitSuccess(io, values.json, { id, count: summaryRuns.length, runs: summaryRuns }, human)
   }
 
-  // 子动作：切换当前激活的小红书历史版本
+  // 子动作：切换当前激活的小红书历史版本（兼容文章 ID 与独立贴图作品 ID）
   if (positionals[0] === 'use') {
-    const usage = '用法：wechat-studio derive xhs use <articleId> <runId>'
+    const usage = '用法：wechat-studio derive xhs use <articleId|workId> <runId>'
     const id = positionals[1]
     const runId = positionals[2]
     if (!id || !runId) throw new UsageError(usage)
+    const state = await store.read()
+    const hasArticle = state.articles.some(a => a.id === id)
+    if (!hasArticle) {
+      const ns = new NewspicStore(dataDir)
+      const res = await selectNewspicRun({ newspicStore: ns, store, workId: id, allowUnchecked: true, runId })
+      const selected = res.run
+      const human = `已将贴图作品 ${id} 的当前版本切换为 ${selected.id}（${selected.styleLabel || '默认风格'} · 《${selected.payload?.title || '未命名'}》）。`
+      return emitSuccess(io, values.json, {
+        id,
+        runId: selected.id,
+        styleId: selected.styleId,
+        styleLabel: selected.styleLabel,
+        title: selected.payload?.title || '',
+      }, human)
+    }
     const selected = await selectXhsRun(store, { id, runId })
     const migrated = await resolveMigratedWorkForArticle({ store, articleId: id })
     if (migrated) {
-      await selectNewspicRun({ store, workId: migrated.id, expectedRev: migrated.rev, runId }).catch(() => {})
+      await selectNewspicRun({ store, workId: migrated.id, allowUnchecked: true, runId }).catch(err => {
+        console.warn('[wechat-studio] cli selectNewspicRun sync failed:', err?.message)
+      })
     }
     const human = `已将稿件 ${id} 的当前小红书版本切换为 ${selected.id}（${selected.styleLabel} · 《${selected.payload?.title || '未命名'}》）。`
     return emitSuccess(io, values.json, {
@@ -1763,27 +1789,35 @@ async function handleDeriveXhs(rest, io, secrets) {
     }, human)
   }
 
-  // 子动作：零模型成本重新渲染已有小红书卡片（支持 --run <runId> 与换配色/换背景氛围装饰）
+  // 子动作：零模型成本重新渲染已有小红书卡片（支持文章 ID 与独立贴图作品 ID）
   if (positionals[0] === 'render') {
-    const usage = '用法：wechat-studio derive xhs render <articleId> --out-dir <dir> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--no-png]'
+    const usage = '用法：wechat-studio derive xhs render <articleId|workId> --out-dir <dir> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--no-png]'
     const id = positionals[1]
     if (!id || !values['out-dir']) throw new UsageError(usage)
     const state = await store.read()
     const article = state.articles.find(a => a.id === id)
-    if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
     const requestedRunId = typeof values.run === 'string' ? values.run.trim() : ''
-    const migrated = await resolveMigratedWorkForArticle({ store, articleId: id })
+    let migrated = article ? await resolveMigratedWorkForArticle({ store, articleId: id }) : null
+    if (!article) {
+      const ns = new NewspicStore(dataDir)
+      try {
+        migrated = await ns.get(id, { includeRuns: true })
+      } catch (err) {
+        if (err?.status === 404) throw Object.assign(new Error(`找不到稿件或贴图作品：${id}`), { status: 404 })
+        throw err
+      }
+    }
     const runs = migrated?.runs?.length
       ? migrated.runs.map(run => ({ ...run, active: run.id === migrated.activeRunId, cardCount: run.payload?.cards?.length ?? 0 }))
       : xhsRunsView(article)
     const existing = requestedRunId
       ? runs.find(run => run.id === requestedRunId)
-      : (migrated ? (runs.find(r => r.active) ?? runs.at(-1)) : article.derivatives?.xhs)
+      : (migrated ? (runs.find(r => r.active) ?? runs.at(-1)) : article?.derivatives?.xhs)
     if (!existing?.payload?.cards?.length) {
       throw Object.assign(
         new Error(requestedRunId
-          ? `稿件 ${id} 中找不到小红书版本 ${requestedRunId}。`
-          : `稿件 ${id} 还没有已生成的小红书图文，请先运行 derive xhs 生成。`),
+          ? `${id} 中找不到小红书版本 ${requestedRunId}。`
+          : `${id} 还没有已生成的小红书图文，请先生成。`),
         { status: 404 },
       )
     }
@@ -1791,28 +1825,30 @@ async function handleDeriveXhs(rest, io, secrets) {
     if (tweakOverrides) {
       const mergedTweaks = normalizeXhsTweaks({ ...(existing.payload.tweaks || {}), ...tweakOverrides })
       nextPayload = { ...existing.payload, tweaks: mergedTweaks }
-      await store.update(s => {
-        const target = s.articles.find(a => a.id === id)
-        if (!target) return
-        if (requestedRunId && Array.isArray(target.xhsRuns)) {
-          const runItem = target.xhsRuns.find(r => r.id === requestedRunId)
-          if (runItem?.payload) runItem.payload.tweaks = mergedTweaks
-          if (target.derivatives?.xhs?.id === requestedRunId && target.derivatives.xhs.payload) {
+      if (article) {
+        await store.update(s => {
+          const target = s.articles.find(a => a.id === id)
+          if (!target) return
+          if (requestedRunId && Array.isArray(target.xhsRuns)) {
+            const runItem = target.xhsRuns.find(r => r.id === requestedRunId)
+            if (runItem?.payload) runItem.payload.tweaks = mergedTweaks
+            if (target.derivatives?.xhs?.id === requestedRunId && target.derivatives.xhs.payload) {
+              target.derivatives.xhs.payload.tweaks = mergedTweaks
+            }
+          } else if (target.derivatives?.xhs?.payload) {
             target.derivatives.xhs.payload.tweaks = mergedTweaks
+            syncActiveXhsRun(target)
           }
-        } else if (target.derivatives?.xhs?.payload) {
-          target.derivatives.xhs.payload.tweaks = mergedTweaks
-          syncActiveXhsRun(target)
-        }
-      })
+        })
+      }
       if (migrated && existing?.id) {
         await saveNewspicRun({
           store,
           workId: migrated.id,
-          expectedRev: migrated.rev,
+          allowUnchecked: true,
           run: { ...existing, payload: nextPayload },
           setActive: false,
-        }).catch(() => {})
+        }).catch(err => console.warn('[wechat-studio] cli render saveNewspicRun failed:', err?.message))
       }
     }
     const settings = await readSettings(dataDir)
@@ -1821,6 +1857,7 @@ async function handleDeriveXhs(rest, io, secrets) {
       author: settings.author || '',
       tweaks: nextPayload.tweaks || {},
       outDir: values['out-dir'],
+      root: dataDir,
       renderPng: !values['no-png'],
       env: io.env,
     })

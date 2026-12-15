@@ -143,9 +143,29 @@ export function resolveTrustedOriginalSlot({ pageId, assetId, boundRefs = [] } =
   }
 }
 
-/** 离线导出（file:// Headless Chrome）前把 HTML 中引用的 newspic/assets 无损内联为 DataURL，缺图即阻断。 */
-export async function inlineNewspicAssetsInHtml(html, root) {
-  if (typeof html !== 'string' || !html.includes('/wechat-studio/newspic/assets')) return html
+/** 离线导出（file:// Headless Chrome）前校验受控原图与固定品牌素材未缺失/损坏，并把 HTML 中引用的 newspic/assets 无损内联为 DataURL。 */
+export function assertNoBrokenTrustedMediaInHtml(html, pageId = '') {
+  if (typeof html !== 'string' || !html) return
+  const imgTagRe = /<img\b[^>]*>/gi
+  let match
+  while ((match = imgTagRe.exec(html)) !== null) {
+    const tag = match[0]
+    if (!/\bdata-(?:trusted-original|fixed-brand)\b/i.test(tag)) continue
+    const srcMatch = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
+    const src = String(srcMatch?.[1] ?? srcMatch?.[2] ?? '').trim()
+    if (!src || /^(?:about:blank|javascript:)/i.test(src)) {
+      throw Object.assign(
+        new Error(`缺少必需的原图或品牌固定素材（页：${pageId || '当前页'}），已阻止缺图导出`),
+        { status: 400, code: 'MISSING_BOUND_ASSET', pageId },
+      )
+    }
+  }
+}
+
+export async function inlineNewspicAssetsInHtml(html, root, { pageId = '' } = {}) {
+  if (typeof html !== 'string') return html
+  assertNoBrokenTrustedMediaInHtml(html, pageId)
+  if (!html.includes('wechat-studio/newspic/assets')) return html
   if (!root) throw bad('离线导出缺少工作区路径，无法解析本地素材', 400)
   const matches = [...html.matchAll(NEWSPIC_ASSET_SRC_RE)]
   if (!matches.length) return html
@@ -162,5 +182,6 @@ export async function inlineNewspicAssetsInHtml(html, root) {
     }
     out = out.split(rawUrl).join(cache.get(rawUrl))
   }
+  assertNoBrokenTrustedMediaInHtml(out, pageId)
   return out
 }

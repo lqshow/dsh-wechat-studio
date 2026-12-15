@@ -16,6 +16,18 @@ import { JsonStore, withFileLock } from './store.js'
 
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
 const INDEX_EMPTY = { schemaVersion: NEWSPIC_SCHEMA_VERSION, items: {}, sourceIndex: {}, legacyMap: {} }
+const WORK_PATCH_ALLOWLIST = new Set([
+  'title',
+  'status',
+  'input',
+  'outline',
+  'outlineUndo',
+  'coverPreview',
+  'activeRunId',
+  'archivedAt',
+  'jobs',
+  'source',
+])
 
 function bad(message, status = 400, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra })
@@ -46,11 +58,15 @@ export function assertSupportedSchema(work, workId = '') {
   return work
 }
 
-export function nextRev(work, expectedRev) {
+export function nextRev(work, expectedRev, { allowUnchecked = false } = {}) {
   if (!work || typeof work.rev !== 'number') {
     throw bad('作品缺少修订号', 500)
   }
-  if (expectedRev !== undefined && expectedRev !== null && work.rev !== expectedRev) {
+  if (expectedRev === undefined || expectedRev === null) {
+    if (!allowUnchecked) throw bad('缺少修订号（expectedRev），请刷新后重试', 400, { code: 'NEWSPIC_REV_REQUIRED' })
+    return work.rev + 1
+  }
+  if (work.rev !== expectedRev) {
     throw bad('作品已被其他窗口更新，请刷新后重试', 409, {
       code: 'NEWSPIC_REV_CONFLICT',
       latest: summarizeWork(work),
@@ -117,7 +133,8 @@ export class NewspicStore {
   }
 
   workLockFile(workId) {
-    return `${this.workFile(workId)}.lock`
+    assertValidWorkId(workId)
+    return join(this.baseDir, '.locks', `${workId}.lock`)
   }
 
   runFile(workId, runId) {
@@ -317,32 +334,33 @@ export class NewspicStore {
     const workId = id !== undefined ? assertValidWorkId(id) : generateId('nw')
     const file = this.workFile(workId)
     const dir = this.workDir(workId)
-    await mkdir(dir, { recursive: true })
     const work = await withFileLock(this.workLockFile(workId), async () => {
       const existing = await readJsonSafe(file)
       if (existing.status === 'ok' || existing.status === 'backup') {
         throw bad(`作品已存在：${workId}`, 409)
       }
+      await mkdir(dir, { recursive: true })
       const created = createWork({ id: workId, now, title, source, input, outline })
       await writeJsonAtomic(file, created)
+      await this.syncIndexForWork(created)
       return created
     })
     this.workStores.delete(workId)
-    await this.syncIndexForWork(work)
     return work
   }
 
-  async save(workId, { expectedRev, patch = null, mutate = null, now = new Date().toISOString() } = {}) {
+  async save(workId, { expectedRev, allowUnchecked = false, patch = null, mutate = null, now = new Date().toISOString() } = {}) {
     assertValidWorkId(workId)
     const file = this.workFile(workId)
     const updated = await withFileLock(this.workLockFile(workId), async () => {
       const current = await this.readWorkFileStrict(workId)
-      const rev = nextRev(current, expectedRev)
+      const rev = nextRev(current, expectedRev, { allowUnchecked })
       const draft = structuredClone(current)
-      if (patch && typeof patch === 'object') {
-        const forbidden = new Set(['id', 'rev', 'schemaVersion', 'createdAt'])
+      if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
         for (const [key, value] of Object.entries(patch)) {
-          if (!forbidden.has(key)) draft[key] = structuredClone(value)
+          if (WORK_PATCH_ALLOWLIST.has(key) && Object.hasOwn(patch, key)) {
+            draft[key] = structuredClone(value)
+          }
         }
       }
       if (typeof mutate === 'function') {
@@ -351,14 +369,21 @@ export class NewspicStore {
       draft.rev = rev
       draft.updatedAt = now
       await writeJsonAtomic(file, draft)
+      await this.syncIndexForWork(draft)
       return draft
     })
     this.workStores.delete(workId)
-    await this.syncIndexForWork(updated)
     return updated
   }
 
-  async saveRun(workId, { expectedRev, run, setActive = true, now = new Date().toISOString() } = {}) {
+  async saveRunAndMutateWork(workId, {
+    expectedRev,
+    allowUnchecked = false,
+    run,
+    setActive = true,
+    mutateWork = null,
+    now = new Date().toISOString(),
+  } = {}) {
     assertValidWorkId(workId)
     if (!run || typeof run !== 'object') throw bad('缺少版本数据', 400)
     const runId = assertValidRunId(run.id || generateId('run'))
@@ -367,12 +392,16 @@ export class NewspicStore {
     const runPath = this.runFile(workId, runId)
     const result = await withFileLock(this.workLockFile(workId), async () => {
       const current = await this.readWorkFileStrict(workId)
-      const rev = nextRev(current, expectedRev)
+      const rev = nextRev(current, expectedRev, { allowUnchecked })
+      const draft = structuredClone(current)
       const nextRun = { ...structuredClone(run), id: runId, workId }
+      if (typeof mutateWork === 'function') {
+        const decision = await mutateWork(draft, nextRun)
+        if (decision === false) return { work: current, run: null, skipped: true }
+      }
       await mkdir(runsDir, { recursive: true })
       await writeJsonAtomic(runPath, nextRun)
 
-      const draft = structuredClone(current)
       const summary = summarizeRun(nextRun)
       const list = Array.isArray(draft.runSummaries) ? draft.runSummaries : []
       const idx = list.findIndex(item => item.id === runId)
@@ -385,21 +414,26 @@ export class NewspicStore {
       draft.rev = rev
       draft.updatedAt = now
       await writeJsonAtomic(file, draft)
-      return { work: draft, run: nextRun }
+      await this.syncIndexForWork(draft)
+      return { work: draft, run: nextRun, skipped: false }
     })
     this.workStores.delete(workId)
-    await this.syncIndexForWork(result.work)
     return result
   }
 
-  async deleteRun(workId, { expectedRev, runId, now = new Date().toISOString() } = {}) {
+  async saveRun(workId, { expectedRev, allowUnchecked = false, run, setActive = true, now = new Date().toISOString() } = {}) {
+    const res = await this.saveRunAndMutateWork(workId, { expectedRev, allowUnchecked, run, setActive, now })
+    return { work: res.work, run: res.run }
+  }
+
+  async deleteRun(workId, { expectedRev, allowUnchecked = false, runId, now = new Date().toISOString() } = {}) {
     assertValidWorkId(workId)
     assertValidRunId(runId)
     const file = this.workFile(workId)
     const runPath = this.runFile(workId, runId)
     const updated = await withFileLock(this.workLockFile(workId), async () => {
       const current = await this.readWorkFileStrict(workId)
-      const rev = nextRev(current, expectedRev)
+      const rev = nextRev(current, expectedRev, { allowUnchecked })
       const draft = structuredClone(current)
       draft.runSummaries = (draft.runSummaries ?? []).filter(item => item.id !== runId)
       if (draft.activeRunId === runId) {
@@ -410,30 +444,28 @@ export class NewspicStore {
       await writeJsonAtomic(file, draft)
       await rm(runPath, { force: true })
       await rm(`${runPath}.bak`, { force: true })
+      await this.syncIndexForWork(draft)
       return draft
     })
     this.workStores.delete(workId)
-    await this.syncIndexForWork(updated)
     return updated
   }
 
-  async archive(workId, { expectedRev, now = new Date().toISOString() } = {}) {
-    return this.save(workId, { expectedRev, patch: { archivedAt: now }, now })
+  async archive(workId, { expectedRev, allowUnchecked = false, now = new Date().toISOString() } = {}) {
+    return this.save(workId, { expectedRev, allowUnchecked, patch: { archivedAt: now }, now })
   }
 
-  async restore(workId, { expectedRev, now = new Date().toISOString() } = {}) {
-    return this.save(workId, { expectedRev, patch: { archivedAt: null }, now })
+  async restore(workId, { expectedRev, allowUnchecked = false, now = new Date().toISOString() } = {}) {
+    return this.save(workId, { expectedRev, allowUnchecked, patch: { archivedAt: null }, now })
   }
 
   async remove(workId) {
     assertValidWorkId(workId)
     await withFileLock(this.workLockFile(workId), async () => {
       await rm(this.workDir(workId), { recursive: true, force: true })
-    }).catch(async err => {
-      if (err?.code !== 'ENOENT') throw err
+      await this.removeFromIndex(workId)
     })
     this.workStores.delete(workId)
-    await this.removeFromIndex(workId)
   }
 
   async copy(workId, { title, now = new Date().toISOString() } = {}) {
@@ -449,14 +481,14 @@ export class NewspicStore {
     })
     const dir = this.workDir(newWorkId)
     const runsDir = join(dir, 'runs')
-    await mkdir(runsDir, { recursive: true })
     await withFileLock(this.workLockFile(newWorkId), async () => {
+      await mkdir(runsDir, { recursive: true })
       for (const run of copiedRuns) {
         await writeJsonAtomic(this.runFile(newWorkId, run.id), run)
       }
       await writeJsonAtomic(this.workFile(newWorkId), copied)
+      await this.syncIndexForWork(copied)
     })
-    await this.syncIndexForWork(copied)
     return { work: copied, runs: copiedRuns }
   }
 }

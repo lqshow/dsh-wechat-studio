@@ -44,6 +44,7 @@ import {
   copyText,
   deleteDerivative,
   deleteXhsPersonalTemplate,
+  deleteNewspicRunAction,
   deleteXhsRun,
   dismissWechatNewspicDraft,
   dismissXhsError,
@@ -55,7 +56,10 @@ import {
   loadXhsTemplates,
   redesignXhsCard,
   renameXhsPersonalTemplate,
+  renderNewspicWorkAction,
   saveDerivative,
+  saveNewspicRunAction,
+  selectNewspicRunAction,
   selectXhsRun,
   setDeriveDraft,
   setState,
@@ -2247,9 +2251,29 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     }
   }
 
+  const saveCurrentXhsRun = async (payloadToSave, targetRunId = activeRunId) => {
+    if (article.isStandaloneWork) {
+      try {
+        const currentRun = xhsRuns.find(r => r.id === targetRunId) || activeRun || { id: targetRunId || undefined }
+        await saveNewspicRunAction({
+          workId: article.workId || article.id,
+          expectedRev: article.rev,
+          run: { ...currentRun, payload: payloadToSave, editedAt: new Date().toISOString() },
+          setActive: true,
+        })
+        clearDeriveDraft(article.id, 'xhs', targetRunId)
+        return true
+      } catch (err) {
+        toast(err?.message || '保存独立贴图失败', true)
+        return false
+      }
+    }
+    return saveDerivative({ id: article.id, platform: 'xhs', payload: payloadToSave, runId: targetRunId })
+  }
+
   const handleSave = async () => {
     if (!draft) return
-    const ok = await saveDerivative({ id: article.id, platform: 'xhs', payload: draft, runId: activeRunId })
+    const ok = await saveCurrentXhsRun(draft, activeRunId)
     if (ok) toast('已保存图卡修改')
   }
 
@@ -2257,7 +2281,17 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     if (!runId || busy || archived) return
     const target = xhsRuns.find(r => r.id === runId)
     if (runId !== activeRunId) {
-      const ok = await selectXhsRun({ id: article.id, runId })
+      let ok = false
+      if (article.isStandaloneWork) {
+        try {
+          await selectNewspicRunAction({ workId: article.workId || article.id, expectedRev: article.rev, runId })
+          ok = true
+        } catch (err) {
+          toast(err?.message || '切换版本失败', true)
+        }
+      } else {
+        ok = await selectXhsRun({ id: article.id, runId })
+      }
       if (!ok) return
       toast(`已切换至「${target?.styleLabel || '历史版本'}」`)
     }
@@ -2389,12 +2423,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     lastNewspicRunIdRef.current = targetRunId
     const hasUnsaved = Boolean(deriveDrafts[deriveDraftKey(article.id, 'xhs', targetRunId)])
     if (hasUnsaved) {
-      const saved = await saveDerivative({
-        id: article.id,
-        platform: 'xhs',
-        payload: targetPayload,
-        runId: targetRunId,
-      })
+      const saved = await saveCurrentXhsRun(targetPayload, targetRunId)
       if (!saved) return
     }
     if (newspicJob?.id && newspicJob.status !== 'running') {
@@ -2432,7 +2461,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
       setNewspicRender(null)
       setNewspicTextOnlySubmit(true)
       const manifestBytes = new TextEncoder().encode(JSON.stringify({
-        id: article.id,
+        ...(article.isStandaloneWork ? { workId: article.workId || article.id } : { id: article.id }),
         runId: targetRunId,
         title: resolvedTitle,
         content,
@@ -2448,7 +2477,10 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
       }))
       const zipBytes = createZip([{ name: 'manifest.json', data: manifestBytes }])
       if (newspicSessionRef.current !== session) return
-      const res = await startWechatNewspicDraft(new Blob([zipBytes], { type: 'application/zip' }), { id: article.id })
+      const res = await startWechatNewspicDraft(
+        new Blob([zipBytes], { type: 'application/zip' }),
+        article.isStandaloneWork ? { workId: article.workId || article.id } : { id: article.id },
+      )
       if (!res?.ok) setNewspicTextOnlySubmit(false)
       return
     }
@@ -2555,7 +2587,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
         }
       })
       const manifestBytes = new TextEncoder().encode(JSON.stringify({
-        id: article.id,
+        ...(article.isStandaloneWork ? { workId: article.workId || article.id } : { id: article.id }),
         runId: targetRunId,
         title: resolvedTitle,
         content,
@@ -2571,7 +2603,10 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
       ])
       if (newspicSessionRef.current !== session) return
       setNewspicRender(null)
-      await startWechatNewspicDraft(new Blob([zipBytes], { type: 'application/zip' }), { id: article.id })
+      await startWechatNewspicDraft(
+        new Blob([zipBytes], { type: 'application/zip' }),
+        article.isStandaloneWork ? { workId: article.workId || article.id } : { id: article.id },
+      )
     } catch (err) {
       if (newspicSessionRef.current !== session) return
       setNewspicRender({
@@ -5651,7 +5686,18 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                     onClick={async () => {
                       const targetId = activeRunDelete.run?.id
                       setRunDeleteConfirm(null)
-                      if (targetId && await deleteXhsRun({ id: article.id, runId: targetId })) {
+                      if (!targetId) return
+                      if (article.isStandaloneWork) {
+                        try {
+                          await deleteNewspicRunAction({ workId: article.workId || article.id, expectedRev: article.rev, runId: targetId })
+                          clearDeriveDraft(article.id, 'xhs', targetId)
+                          toast('已删除当前版本，已自动切换到其他版本')
+                        } catch (err) {
+                          toast(err?.message || '删除版本失败', true)
+                        }
+                        return
+                      }
+                      if (await deleteXhsRun({ id: article.id, runId: targetId })) {
                         toast('已删除当前版本，已自动切换到其他版本')
                       }
                     }}
@@ -5667,7 +5713,18 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                   onClick={async () => {
                     const targetRun = activeRunDelete.run
                     setRunDeleteConfirm(null)
-                    if (targetRun?.id && await deleteXhsRun({ id: article.id, runId: targetRun.id })) {
+                    if (!targetRun?.id) return
+                    if (article.isStandaloneWork) {
+                      try {
+                        await deleteNewspicRunAction({ workId: article.workId || article.id, expectedRev: article.rev, runId: targetRun.id })
+                        clearDeriveDraft(article.id, 'xhs', targetRun.id)
+                        toast(`已删除版本「${targetRun.styleLabel || '历史版本'}」`)
+                      } catch (err) {
+                        toast(err?.message || '删除版本失败', true)
+                      }
+                      return
+                    }
+                    if (await deleteXhsRun({ id: article.id, runId: targetRun.id })) {
                       toast(`已删除版本「${targetRun.styleLabel || '历史版本'}」`)
                     }
                   }}
@@ -6098,6 +6155,24 @@ export function workToCanvasArticle(work, runs = []) {
 
 export function WorkCanvasView({ work, runs = [], brand, pending = null, onGenerate, onDelete, onBack }) {
   const canvasArticle = React.useMemo(() => workToCanvasArticle(work, runs), [work, runs])
+  const defaultGenerate = React.useCallback(async () => {
+    if (!work?.id) return
+    try {
+      await renderNewspicWorkAction({ workId: work.id })
+      toast('已重新生成贴图卡片')
+    } catch (err) {
+      toast(err?.message || '重新生成失败', true)
+    }
+  }, [work?.id])
+  const defaultDelete = React.useCallback(async () => {
+    if (!work?.id || !work?.activeRunId) return
+    try {
+      await deleteNewspicRunAction({ workId: work.id, expectedRev: work.rev, runId: work.activeRunId })
+      toast('已删除当前版本')
+    } catch (err) {
+      toast(err?.message || '删除版本失败', true)
+    }
+  }, [work?.id, work?.rev, work?.activeRunId])
   return (
     <div className="ws-derive is-newspic is-standalone-work">
       {onBack ? (
@@ -6112,8 +6187,8 @@ export function WorkCanvasView({ work, runs = [], brand, pending = null, onGener
           article={canvasArticle}
           brand={brand}
           pending={pending}
-          onGenerate={onGenerate ?? (() => {})}
-          onDelete={onDelete ?? (() => {})}
+          onGenerate={onGenerate ?? defaultGenerate}
+          onDelete={onDelete ?? defaultDelete}
         />
       </div>
     </div>

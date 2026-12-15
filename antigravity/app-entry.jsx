@@ -5,13 +5,13 @@ import { createRoot } from 'react-dom/client'
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 import { Studio } from '../client/app.jsx'
 import { apiUrl, setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
-import { act, copyText, refresh, setState, syncArticleChanges, toast, useStudio } from '../client/state.js'
+import { act, copyText, openNewspicWork, refresh, setState, syncArticleChanges, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { createAntigravityDownloader } from './download.mjs'
 import { buildTransportError, rewritePreviewFields } from './rewrite.mjs'
 
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
-const VALID_MODULES = new Set(['paper', 'prep', 'schedule', 'insights', 'skills'])
+const VALID_MODULES = new Set(['paper', 'prep', 'newspic', 'images', 'schedule', 'insights', 'skills'])
 
 function applyHostTheme(hostContext) {
   if (!hostContext) return
@@ -143,6 +143,13 @@ function AntigravityShell({ app }) {
       if (!target || typeof target !== 'object') return
       if (VALID_MODULES.has(target.module)) {
         setState({ module: target.module })
+      }
+      if (typeof target.workId === 'string' && target.workId.trim()) {
+        try {
+          await openNewspicWork(target.workId.trim(), { includeRuns: true })
+          setState({ module: 'newspic' })
+          return
+        } catch {}
       }
       if (typeof target.articleId === 'string' && target.articleId.trim()) {
         const ok = await act('articles/select', { id: target.articleId.trim() })

@@ -2456,6 +2456,33 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
       parsed = parseJsonPayload(result)
     }
     if (!parsed) throw fail('task="xhs" 需要合法的小红书卡片 JSON 或 <xhs-meta> 标记。', 400)
+    const standaloneWorkId = !articleId && typeof params.workId === 'string' && params.workId.trim() ? params.workId.trim() : ''
+    if (standaloneWorkId) {
+      const normalized = normalizeXhs(parsed, { blockIds: [], sourceText: '', status: 400, strictCardLength: false })
+      const { payload: cleanPayload, warnings } = splitPayloadAndWarnings(normalized)
+      const saved = await saveNewspicRun({
+        store,
+        workId: standaloneWorkId,
+        allowUnchecked: true,
+        run: {
+          id: `run_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+          payload: cleanPayload,
+          warnings,
+          createdAt: new Date().toISOString(),
+        },
+        setActive: true,
+      })
+      const cardCount = saved.run?.payload?.cards?.length || 0
+      return {
+        ok: true,
+        task,
+        workId: standaloneWorkId,
+        runId: saved.run?.id || '',
+        cardCount,
+        warnings,
+        summary: `已将 ${cardCount} 页贴图卡片及发布文案写回独立作品画布。`,
+      }
+    }
     const initial = await store.read()
     const resolvedTarget = findArticle(initial, articleId, resolveArticleId)
     const key = snapshotKey(resolvedTarget.id, 'xhs')
@@ -2486,7 +2513,9 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
     clearPromptSnapshot(store, key)
     const migrated = await resolveMigratedWorkForArticle({ store, articleId: resolvedTarget.id, workId: params.workId || null })
     if (migrated && record) {
-      await saveNewspicRun({ store, workId: migrated.id, expectedRev: migrated.rev, run: record, setActive: true }).catch(() => {})
+      await saveNewspicRun({ store, workId: migrated.id, allowUnchecked: true, run: record, setActive: true }).catch(err => {
+        console.warn('[wechat-studio] collab xhs sync to work failed:', err?.message)
+      })
     }
     const cardCount = record?.payload?.cards?.length || 0
     return {
@@ -2568,7 +2597,9 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
     })
     const migrated = await resolveMigratedWorkForArticle({ store, articleId: out.articleId, workId: params.workId || null })
     if (migrated && out.updatedRun) {
-      await saveNewspicRun({ store, workId: migrated.id, expectedRev: migrated.rev, run: out.updatedRun, setActive: false }).catch(() => {})
+      await saveNewspicRun({ store, workId: migrated.id, allowUnchecked: true, run: out.updatedRun, setActive: false }).catch(err => {
+        console.warn('[wechat-studio] collab xhs_redesign_card sync to work failed:', err?.message)
+      })
     }
     const { updatedRun: _omitUpdatedRun, ...publicOut } = out
     return {
