@@ -1,5 +1,6 @@
 // 排版预览右栏：全部排版设置。iframe 里的页面只负责画文章，风格 / 配色走 studioLayout，其余走 act。
 import React from 'react'
+import { newspicGuide } from './xhs-editor-model.js'
 import { END_MARK_STYLES } from '../src/end-mark.js'
 import { IMAGE_FRAME_STYLES } from '../src/image-frame.js'
 import { hasEverPushedDraft, markDraftPushed } from './colophon-model.js'
@@ -591,6 +592,25 @@ function SendSection({ info, ready, legacy, summary, open, queued, flash, draftV
   )
 }
 
+function NewspicGuide({ article }) {
+  const mpAppId = useStudio(s => s.settings?.mp?.appId)
+  const drafts = useStudio(s => s.deriveDrafts)
+  const [title, detail] = newspicGuide(article, mpAppId, drafts)
+  return (
+    <button type="button" className="ws-pic-guide" onClick={() => setState({ view: 'newspic', editing: null })}>
+      <svg width="38" height="40" viewBox="0 0 38 40" fill="var(--card)" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+        <rect x="6" y="7" width="21" height="28" rx="2.5" transform="rotate(-12 16 21)" />
+        <g><rect x="12" y="5" width="21" height="28" rx="2.5" />
+          <circle cx="26" cy="12" r="2" fill="currentColor" stroke="none" />
+          <path d="m12 23 7-8 5 6 4-4 5 6M16 27h11" />
+        </g>
+      </svg>
+      <span><strong>{title}</strong><small>{detail}</small></span>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" /></svg>
+    </button>
+  )
+}
+
 export function LayoutPanel({ article, frameRef, info, ready, legacy = false, onSelect, onApplyColor, onLook }) {
   const pending = useStudio(s => s.pending)
   const banner = article.banner
@@ -776,6 +796,7 @@ export function LayoutPanel({ article, frameRef, info, ready, legacy = false, on
         onRetryFailed={() => perform({ kind: 'draft', fallback: false, existingMediaId: draftJob?.mediaId || null })}
         onConfirm={confirm} onLook={onLook}
         onToggle={() => (open ? collapse() : setReviewOpen(true))} />
+      <NewspicGuide article={article} />
       {legacy ? null : (
         <>
           {info ? (

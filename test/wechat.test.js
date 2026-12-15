@@ -593,12 +593,12 @@ test('pushWechatNewspicDraft 参数校验：缺凭证、空卡片、超 20 张�
   )
   await assert.rejects(
     () => pushWechatNewspicDraft({ title: '标题', content: '正文', images: [], settings: { mp: { appId: 'a', appSecret: 'b' } } }),
-    err => err.status === 400 && /至少需要 1 张/.test(err.message),
+    err => err.status === 400 && /贴图至少需要 1 张/.test(err.message),
   )
   const tooMany = Array.from({ length: 21 }, (_, i) => ({ buffer: placeholderPng(40, 40), label: `卡 ${i + 1}` }))
   await assert.rejects(
     () => pushWechatNewspicDraft({ title: '标题', content: '正文', images: tooMany, settings: { mp: { appId: 'a', appSecret: 'b' } } }),
-    err => err.status === 400 && /20 张/.test(err.message),
+    err => err.status === 400 && /公众号贴图最多支持 20 张/.test(err.message),
   )
 })
 

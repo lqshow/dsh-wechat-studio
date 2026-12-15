@@ -737,26 +737,26 @@ async function parseNewspicZipPayload(zipBuffer) {
   })
   const manifestBytes = entries.get('manifest.json')
   if (!manifestBytes) {
-    throw Object.assign(new Error('小绿书上传包缺少 manifest.json。'), { status: 400 })
+    throw Object.assign(new Error('贴图上传包缺少 manifest.json。'), { status: 400 })
   }
   let manifest
   try {
     manifest = JSON.parse(Buffer.from(manifestBytes).toString('utf8'))
   } catch {
-    throw Object.assign(new Error('小绿书上传包的 manifest.json 无效。'), { status: 400 })
+    throw Object.assign(new Error('贴图上传包的 manifest.json 无效。'), { status: 400 })
   }
   const cards = Array.isArray(manifest?.cards) ? manifest.cards : []
   if (!cards.length) {
-    throw Object.assign(new Error('小绿书上传包没有卡片图片。'), { status: 400 })
+    throw Object.assign(new Error('贴图上传包没有卡片图片。'), { status: 400 })
   }
   if (cards.length > MAX_NEWSPIC_IMAGES) {
-    throw Object.assign(new Error(`微信小绿书最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${cards.length} 张。`), { status: 400 })
+    throw Object.assign(new Error(`公众号贴图最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${cards.length} 张。`), { status: 400 })
   }
   const images = cards.map((card, idx) => {
     const file = typeof card?.file === 'string' ? card.file.trim() : ''
     const data = file ? entries.get(file) : null
     if (!data || !data.length) {
-      throw Object.assign(new Error(`小绿书上传包缺少第 ${idx + 1} 张卡片图片（${file || '未命名'}）。`), { status: 400 })
+      throw Object.assign(new Error(`贴图上传包缺少第 ${idx + 1} 张卡片图片（${file || '未命名'}）。`), { status: 400 })
     }
     const label = typeof card?.label === 'string' && card.label.trim()
       ? card.label.trim().slice(0, 40)
@@ -792,7 +792,7 @@ async function startWechatNewspicJob(deps, {
   if (existing?.status === 'running') return existing
   const remote = readActiveJobLeaseSync(store?.root, article.id, 'newspic', ownerId)
   if (remote) {
-    throw Object.assign(new Error(busyLeaseMessage(remote, '推送公众号小绿书')), { status: 409 })
+    throw Object.assign(new Error(busyLeaseMessage(remote, '推送公众号贴图')), { status: 409 })
   }
   const appId = settings.mp?.appId
   const appSecret = settings.mp?.appSecret
@@ -800,10 +800,10 @@ async function startWechatNewspicJob(deps, {
     throw Object.assign(new Error('请先在「设置 → 公众号凭证」里填写并保存 AppID 和 AppSecret。'), { status: 400 })
   }
   if (!Array.isArray(images) || !images.length) {
-    throw Object.assign(new Error('小绿书至少需要 1 张卡片图片。'), { status: 400 })
+    throw Object.assign(new Error('贴图至少需要 1 张卡片图片。'), { status: 400 })
   }
   if (images.length > MAX_NEWSPIC_IMAGES) {
-    throw Object.assign(new Error(`微信小绿书最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${images.length} 张。`), { status: 400 })
+    throw Object.assign(new Error(`公众号贴图最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${images.length} 张。`), { status: 400 })
   }
 
   const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
@@ -813,7 +813,7 @@ async function startWechatNewspicJob(deps, {
     ? acquireJobLeaseSync(store.root, article.id, 'newspic', {
       ownerId,
       host: hostLabel,
-      label: '推送公众号小绿书',
+      label: '推送公众号贴图',
       kind: 'newspic',
       jobId,
     })
@@ -971,7 +971,7 @@ async function startWechatNewspicJob(deps, {
     job.failedStage = job.stage
     job.finishedAt = finishedAt
     job.updatedAt = finishedAt
-    job.error = err?.message || '推送公众号小绿书草稿失败'
+    job.error = err?.message || '推送公众号贴图草稿失败'
     job.errcode = err?.errcode ?? null
   }).finally(() => {
     leaseHandle?.release()
@@ -2098,7 +2098,7 @@ export async function route(deps, req, res) {
     try {
       zipBuffer = await readBuffer(req, MAX_NEWSPIC_ZIP)
     } catch (err) {
-      if (err.status === 413) return json(res, 413, { error: '小绿书卡片打包体积超过 40 MB，请精简卡片内嵌图片后重试。' })
+      if (err.status === 413) return json(res, 413, { error: '贴图打包体积超过 40 MB，请精简卡片内嵌图片后重试。' })
       throw err
     }
     const parsed = await parseNewspicZipPayload(zipBuffer)
@@ -3513,7 +3513,7 @@ export async function route(deps, req, res) {
       const state = await store.read()
       const article = mustFind(state, body.id, selection)
       if (body.platform === 'xhs' && (deriveJobSet(store).has(`${article.id}:xhs`) || activeXhsJob(store, article.id, ownerId) || isNewspicJobRunning(store, article.id, ownerId))) {
-        return json(res, 409, { error: '小红书卡片正在生成、重设计或推送小绿书，请稍候。' })
+        return json(res, 409, { error: '图卡正在生成、重设计或推送贴图，请稍候。' })
       }
       await deleteDerivative(store, { id: article.id, platform: body.platform })
       return ok()
@@ -3531,7 +3531,7 @@ export async function route(deps, req, res) {
       const state = await store.read()
       const article = mustFind(state, body.id)
       if (deriveJobSet(store).has(`${article.id}:xhs`) || isNewspicJobRunning(store, article.id, ownerId)) {
-        return json(res, 409, { error: '小红书卡片正在生成、重设计或推送小绿书，请稍候。' })
+        return json(res, 409, { error: '图卡正在生成、重设计或推送贴图，请稍候。' })
       }
       await deleteXhsRun(store, { id: article.id, runId: body.runId })
       return ok()

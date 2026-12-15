@@ -824,6 +824,6 @@ test('resolveDraftPushView 支持 newspic 四道工序（前端制版 -> 验印 
     ],
   }, { kind: 'newspic', previewUrls: previews })
   assert.equal(doneView.percent, 100)
-  assert.equal(doneView.headline, '已更新公众号小绿书草稿')
-  assert.deepEqual(doneView.receiptTags, ['小绿书 · 3 张', '首图封面', '复用 1 张', '压图 1 张'])
+  assert.equal(doneView.headline, '已更新公众号贴图草稿')
+  assert.deepEqual(doneView.receiptTags, ['贴图 · 3 张', '首图封面', '复用 1 张', '压图 1 张'])
 })

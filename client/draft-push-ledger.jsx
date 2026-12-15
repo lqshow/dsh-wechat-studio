@@ -160,7 +160,7 @@ export function DraftPushLedger({
   }
 
   const isNewspic = view.kind === 'newspic'
-  const sheetTitle = isNewspic ? '小绿书卡片' : '正文图片'
+  const sheetTitle = isNewspic ? '贴图' : '正文图片'
   const sheetProgressText = isNewspic && job.stage === 'render'
     ? `${view.renderedCount ?? 0} / ${imageStats.total}`
     : `${imageStats.settled} / ${imageStats.total}`

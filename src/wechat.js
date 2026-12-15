@@ -101,7 +101,7 @@ export function friendlyWechatError(errcode, errmsg) {
   if (errcode === 48001) return '这个公众号没有草稿箱接口权限，未认证的订阅号需要先完成微信认证。'
   if (errcode === 40007) return '图片或草稿素材 ID 已失效，请重新推送草稿。'
   if (errcode === 45110) return '作者名超过微信草稿接口上限，请将「设置 → 公众号凭证 → 草稿作者」控制在 8 个字以内（英文、数字等半角字符按 0.5 字计算）后重试。'
-  if (errcode === 45166) return '小绿书正文内容不符合微信规范，请检查是否包含异常控制字符后重试。'
+  if (errcode === 45166) return '贴图正文内容不符合微信规范，请检查是否包含异常控制字符后重试。'
   return detail ? `微信接口报错（${errcode}）：${detail}` : `微信接口报错（${errcode}）`
 }
 
@@ -231,7 +231,7 @@ async function preparePermanentImage(buffer, maxBytes, onImageProgress) {
     }
   }
   if (format?.ext !== 'png' && format?.ext !== 'jpg') {
-    throw new Error('小绿书卡片图片只支持 PNG/JPG/GIF 格式')
+    throw new Error('贴图仅支持 PNG/JPG/GIF 格式')
   }
   if (originalBytes > maxBytes) {
     onImageProgress?.({ status: 'compressing', format: format.ext, originalBytes })
@@ -762,7 +762,7 @@ export async function pushWechatDraft({
 }
 
 /**
- * 把光栅化好的小红书 1080×1440 卡片组直推为微信公众号「小绿书（图片消息 newspic）」草稿。
+ * 把光栅化好的小红书 1080×1440 卡片组直推为微信公众号「贴图（图片消息 newspic）」草稿。
  * 支持：SHA-256 永久素材缓存复用、existingMediaId 原地更新（原草稿已删时降级新建）、40007 永久素材失效自愈。
  * @param {{
  *   article?: object | null,
@@ -802,10 +802,10 @@ export async function pushWechatNewspicDraft({
     throw Object.assign(new Error('请先在「设置 → 公众号凭证」里填写并保存 AppID 和 AppSecret。'), { status: 400 })
   }
   if (!Array.isArray(images) || images.length === 0) {
-    throw Object.assign(new Error('小绿书至少需要 1 张卡片图片。'), { status: 400 })
+    throw Object.assign(new Error('贴图至少需要 1 张卡片图片。'), { status: 400 })
   }
   if (images.length > MAX_NEWSPIC_IMAGES) {
-    throw Object.assign(new Error(`微信小绿书最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${images.length} 张，请精简后再推送。`), { status: 400 })
+    throw Object.assign(new Error(`公众号贴图最多支持 ${MAX_NEWSPIC_IMAGES} 张图片，当前有 ${images.length} 张，请精简后再推送。`), { status: 400 })
   }
 
   const normalizedImages = images.map((item, idx) => {
@@ -827,7 +827,7 @@ export async function pushWechatNewspicDraft({
   const resolvedTitle = sliceUtf16Safe(rawTitle, MAX_TITLE)
   const resolvedContent = String(content ?? '').trim() || resolvedTitle
   if (resolvedContent.length > MAX_NEWSPIC_CONTENT_CHARS) {
-    throw Object.assign(new Error('小绿书正文超过微信 2 万字上限，请精简后再推送。'), { status: 400 })
+    throw Object.assign(new Error('贴图正文超过微信 2 万字上限，请精简后再推送。'), { status: 400 })
   }
   const author = sliceWechatAuthor(settings.mp?.author)
 

@@ -78,9 +78,9 @@ const DECORATIVE_TEXT_SEL = [
   '[class*="giant-num"]',
 ].join(', ')
 
-function isDecorativeWatermark(el, cs, text) {
+function isDecorativeWatermark(el, cs, text, rootPointerEvents = 'auto') {
   if (!el) return false
-  if (cs.pointerEvents === 'none') return true
+  if (cs.pointerEvents === 'none' && rootPointerEvents !== 'none') return true
   if (el.closest(DECORATIVE_TEXT_SEL)) return true
   const fs = parseFloat(cs.fontSize)
   if (fs >= 64 && text.length <= 6 && !el.closest('h1, h2, h3, .cd-title, .cd-title-xl, .p1-title, .p4-big, .p7-title, .cd-metric-num')) {
@@ -108,6 +108,7 @@ function buildContrastGuardCss(root, elements, paths) {
   const board = root.getBoundingClientRect()
   const scale = board.height / 1440
   if (!scale) return ''
+  const rootPointerEvents = getComputedStyle(root).pointerEvents
   const p1Scene = root.querySelector('.p1-scene')
   const bottomMountain = root.querySelector('[class*="-mountain"], .p5-slope')
   const mtnRect = bottomMountain ? bottomMountain.getBoundingClientRect() : null
@@ -124,7 +125,7 @@ function buildContrastGuardCss(root, elements, paths) {
     const path = paths.get(el)
     if (!path) continue
     const cs = getComputedStyle(el)
-    if (isDecorativeWatermark(el, cs, text)) continue
+    if (isDecorativeWatermark(el, cs, text, rootPointerEvents)) continue
     const fg = parseRgba(cs.color)
     if (!fg || fg[3] < 0.2) continue
     if (cs.webkitTextStrokeWidth && parseFloat(cs.webkitTextStrokeWidth) > 0 && fg[3] < 0.1) continue
@@ -265,6 +266,7 @@ function validateXhsArtboard(root, main) {
   // Check minimum readable body font size & residual contrast failure
   let minFontSize = 999
   let lowContrast = false
+  const rootPointerEvents = getComputedStyle(root).pointerEvents
   const p1Scene = root.querySelector('.p1-scene')
   const seen = new Set()
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -276,7 +278,7 @@ function validateXhsArtboard(root, main) {
     if (!el || seen.has(el) || el.closest('svg,style,script')) continue
     seen.add(el)
     const cs = getComputedStyle(el)
-    if (isDecorativeWatermark(el, cs, text)) continue
+    if (isDecorativeWatermark(el, cs, text, rootPointerEvents)) continue
     const fs = parseFloat(cs.fontSize)
     if (fs > 0 && !el.closest('header,.cd-header,footer,.cd-footer,[class*="-tag"],[class*="-badge"],[class*="-no"],[class*="-pageno"]')) {
       minFontSize = Math.min(minFontSize, fs)
@@ -530,6 +532,7 @@ export function balanceXhsArtboard(root, sheet, visualMatch) {
   if (journal || airyEditorial) {
     return applyFinal(fitRules)
   }
+  const rootPointerEvents = getComputedStyle(root).pointerEvents
   const nodes = [...root.querySelectorAll('img,svg:not([data-xhs-decor])')]
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const sizes = new Map()
@@ -540,7 +543,7 @@ export function balanceXhsArtboard(root, sheet, visualMatch) {
     nodes.push(node)
     const el = node.parentElement
     const cs = getComputedStyle(el)
-    if (isDecorativeWatermark(el, cs, text)) continue
+    if (isDecorativeWatermark(el, cs, text, rootPointerEvents)) continue
     const size = parseFloat(cs.fontSize)
     if (size >= 12 && size < 42 && text.length >= 5 &&
         !el.closest('header,.cd-header,footer,.cd-footer') && !el.style.fontSize) sizes.set(el, size)

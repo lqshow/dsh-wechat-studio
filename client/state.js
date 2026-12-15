@@ -501,7 +501,7 @@ function accept(data) {
   if (prevCurrent && current && prevCurrent.id === current.id && prevCurrent.xhsJob && !current.xhsJob) {
     if (current.xhsError) resetXhsErrorDismissal(current.id)
     if (current.xhsError) toast(current.xhsError, true)
-    else if (current.derivatives?.some(d => d.platform === 'xhs')) toast('小红书卡片已全部精绘完成')
+    else if (current.derivatives?.some(d => d.platform === 'xhs')) toast('图卡已全部精绘完成')
   }
   clearTimeout(timer)
   const draftRunning = current?.draftJob?.status === 'running' || current?.newspicJob?.status === 'running'
@@ -1086,8 +1086,8 @@ export async function startWechatNewspicDraft(zipBlob, { id } = {}) {
     accept(data)
     return { ok: true, jobId: data?.jobId ?? null }
   } catch (err) {
-    toast(err.message || '推送公众号小绿书草稿失败', true)
-    return { ok: false, error: err.message || '推送公众号小绿书草稿失败' }
+    toast(err.message || '推送公众号贴图草稿失败', true)
+    return { ok: false, error: err.message || '推送公众号贴图草稿失败' }
   } finally {
     setState({ pending: null })
   }

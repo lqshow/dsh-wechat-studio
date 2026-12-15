@@ -1,3 +1,5 @@
+import { deriveDraftKey } from './derive-draft-model.js'
+
 const GRID_GAP = 28
 const GRID_MAX_COLS = 3
 
@@ -24,6 +26,22 @@ export function hasSameAccountNewspic(run, mpAppId = '') {
   return !saved.appId
 }
 
-export function newspicMenuActionLabel(run, mpAppId = '') {
-  return hasSameAccountNewspic(run, mpAppId) ? '更新公众号小绿书草稿' : '推送公众号小绿书草稿'
+export function newspicActionLabel(run, mpAppId = '') {
+  return hasSameAccountNewspic(run, mpAppId) ? '更新贴图' : '推送贴图'
+}
+
+export function newspicGuide(article, mpAppId, drafts = {}) {
+  if (article.newspicJob?.status === 'running') return ['正在推送贴图', '查看推送进度']
+  if (article.xhsJob) return ['正在制作贴图', '查看图卡生成进度']
+  const record = article.derivatives?.find(item => item.platform === 'xhs')
+  const runs = article.xhsRuns ?? []
+  const run = runs.find(item => item.id === record?.id) ?? runs.find(item => item.active) ?? record ?? runs.at(-1)
+  if (!run) return ['把这篇文章做成贴图', 'AI 提炼正文，生成公众号图卡']
+  const local = drafts[deriveDraftKey(article.id, 'xhs', run.id)]
+  const count = local?.payload?.cards?.length ?? run.cardCount ?? run.payload?.cards?.length ?? 0
+  const stats = `${count} 张图卡 · ${runs.length || 1} 套版本`
+  if (record?.stale || run.stale) return ['母稿已更新', '查看贴图，按最新正文生成新版']
+  if (local) return ['继续编辑贴图', `${count} 张图卡 · 有未保存修改`]
+  if (hasSameAccountNewspic(run, mpAppId)) return ['查看贴图', '曾推送至公众号草稿箱，可更新']
+  return ['继续编辑贴图', stats]
 }

@@ -25,7 +25,7 @@ import { COVER_SQUARE_PRESETS, coverSquareFocusLabel, coverSquareFocusOf, coverS
 import { diffInline } from './text-diff.js'
 import { CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-style.jsx'
 import { CustomInlineStyleWizard } from './custom-inline-style.jsx'
-import { hasUnsavedDeriveDrafts } from './derive-draft-model.js'
+import { hasUnsavedDeriveDrafts, hasUnsavedPlatformDraft } from './derive-draft-model.js'
 import { DeriveView } from './derive.jsx'
 import { buildDraftHome, canDeleteDraft, HOME_TABS, readMinutes, resolveHeroPlan, shelfSections, shelfStep } from './draft-home-model.js'
 import { FeedCardPreview } from './feed-preview.jsx'
@@ -4985,6 +4985,12 @@ function PaperModule({ data }) {
         <SlidingTabs activeKey={view} className="ws-tabs is-refined" role="tablist" aria-label="视图">
           <button type="button" role="tab" aria-selected={view === 'paper'} className={view === 'paper' ? 'is-on' : ''} onClick={() => openArticleView(article, 'paper')}>稿面</button>
           <button type="button" role="tab" id={sideTabId + '-layout'} aria-selected={view === 'layout'} className={view === 'layout' ? 'is-on' : ''} onClick={() => openArticleView(article, 'layout')}>排版预览</button>
+          <button type="button" role="tab" aria-selected={view === 'newspic'} className={view === 'newspic' ? 'is-on' : ''}
+            title="制作公众号贴图（小绿书）" onClick={() => setState({ view: 'newspic', editing: null })}>
+            <svg className="ws-pic-mark" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+              <path d="M1 10 6.5 2 12 10 6.5 18Z" /><path d="M8 10 13.5 2 19 10 13.5 18Z" />
+            </svg>贴图{hasUnsavedPlatformDraft(article.id, 'xhs', deriveDrafts) ? <i className="ws-derive-tab-dot" aria-label="有未保存修改" /> : null}
+          </button>
           <button type="button" role="tab" aria-selected={view === 'derive'} className={view === 'derive' ? 'is-on' : ''} onClick={() => setState({ view: 'derive', editing: null })}>一稿多发{hasUnsavedDeriveDrafts(article.id, deriveDrafts) ? <i className="ws-derive-tab-dot" aria-label="有未保存修改" /> : null}</button>
         </SlidingTabs>
         {view === 'paper' && article.blocks.length ? <PaperOutline key={`outline:${article.id}`} article={article} onJump={jumpToReview} /> : null}
@@ -5000,7 +5006,7 @@ function PaperModule({ data }) {
       {storageFailed && unsaved.length ? <div className="ws-banner is-error" role="alert">本地暂存失败，离开工作区前请保存修改。</div> : null}
       {view !== 'paper' && unsaved.length ? (
         <div className="ws-banner" role="status">
-          <span>{unsaved.join('、')}尚未保存。{view === 'layout' ? '预览、复制和推送' : '派生内容'}使用已保存的版本。</span>
+          <span>{unsaved.join('、')}尚未保存。{view === 'layout' ? '预览、复制和推送' : view === 'newspic' ? '贴图' : '派生内容'}使用已保存的版本。</span>
           <button type="button" className="ws-btn" onClick={() => {
             if (stored.has(SUMMARY)) selectSideTab('article')
             openArticleView(article, 'paper')
@@ -5060,7 +5066,7 @@ function PaperModule({ data }) {
             />
           ) : null}
           {view === 'layout' ? <LayoutView article={article} brand={data.brand} mp={data.mp} />
-            : view === 'derive' ? <DeriveView article={article} brand={data.brand} />
+            : (view === 'derive' || view === 'newspic') ? <DeriveView newspic={view === 'newspic'} article={article} brand={data.brand} />
               : <Paper article={article} chars={draft?.chars} reviewTarget={reviewTarget} reviewPulse={reviewPulse} searchMatchedIds={searchMatchedIds} />}
         </main>
         {view === 'paper' ? <SidePane key={article.id} article={article} tab={sideTab} onTab={selectSideTab} tabId={sideTabId} steps={resolveHeroPlan(draft).steps} onStep={selectStep} flagged={flagged} retest={retest} ready={data.zhuqueReady} reviewTarget={reviewTarget} onReviewJump={jumpToReview} cloudinaryReady={data.cloudinaryReady} unsavedCount={unsavedParagraphCount(article)} /> : null}

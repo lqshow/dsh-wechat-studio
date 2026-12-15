@@ -14,7 +14,7 @@ const NEWSPIC_STAGES = Object.freeze([
   { id: 'render', shortLabel: '制版', title: '光栅化高清卡片' },
   { id: 'auth', shortLabel: '验印', title: '校验公众号凭证' },
   { id: 'images', shortLabel: '传图', title: '上传永久卡片素材' },
-  { id: 'draft', shortLabel: '入匣', title: '写入小绿书草稿箱' },
+  { id: 'draft', shortLabel: '入匣', title: '写入公众号草稿箱' },
 ])
 
 export const IMAGE_STATUS_META = Object.freeze({
@@ -426,9 +426,9 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
 
   if (job.status === 'succeeded') {
     if (isNewspic) {
-      headline = job.updated ? '已更新公众号小绿书草稿' : '已入公众号小绿书草稿箱'
+      headline = job.updated ? '已更新公众号贴图草稿' : '贴图已入公众号草稿箱'
       detail = '3:4 高清卡片组（首图即封面）与 #话题 文案已同步，可前往公众号后台校对发出。'
-      buttonLabel = '推送小绿书草稿'
+      buttonLabel = '推送贴图草稿'
       counterText = durationMs != null ? formatDurationCompact(durationMs) : '已完成'
     } else {
       headline = job.updated ? '已更新公众号草稿' : '已入公众号草稿箱'
@@ -441,7 +441,7 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
     }
   } else if (job.status === 'failed') {
     headline = `${currentStep.shortLabel}受阻`
-    detail = job.error || (isNewspic ? '推送公众号小绿书草稿失败，请稍后重试。' : '推送到公众号草稿箱失败，请稍后重试。')
+    detail = job.error || (isNewspic ? '推送公众号贴图草稿失败，请稍后重试。' : '推送到公众号草稿箱失败，请稍后重试。')
     buttonLabel = '重新推送'
     counterText = `${currentStep.num}/${String(steps.length).padStart(2, '0')}`
   } else if (job.remote) {
@@ -473,7 +473,7 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
       counterText = `${imageStats.settled} / ${imageStats.total}`
     } else if (activeStageId === 'draft') {
       detail = isNewspic
-        ? `全部 ${imageStats.total} 张永久卡片素材就绪，正封缄写入小绿书草稿箱…`
+        ? `全部 ${imageStats.total} 张永久卡片素材就绪，正封缄写入公众号草稿箱…`
         : (hasImages
           ? (imageStats.failed > 0
             ? `素材处理完成（${imageStats.failed} 张保留原链），正封缄写入草稿箱…`
@@ -486,7 +486,7 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
   const receiptTags = []
   if (job.status === 'succeeded') {
     if (isNewspic) {
-      receiptTags.push(`小绿书 · ${imageStats.total} 张`)
+      receiptTags.push(`贴图 · ${imageStats.total} 张`)
       receiptTags.push('首图封面')
     } else {
       receiptTags.push(job.cover.usingPlaceholder ? '占位封面' : '头条封面')

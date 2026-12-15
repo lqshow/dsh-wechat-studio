@@ -2228,7 +2228,7 @@ export async function recordXhsNewspicPush(store, {
   pushedAt = new Date().toISOString(),
 } = {}) {
   const meta = normalizeWechatNewspicMeta({ mediaId, appId, pushedAt })
-  if (!meta) throw fail('无效的公众号小绿书草稿 mediaId。', 400)
+  if (!meta) throw fail('无效的公众号贴图草稿 mediaId。', 400)
   const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
   return store.update(state => {
     const article = findArticle(state, id)

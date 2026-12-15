@@ -6,7 +6,7 @@ import { auditXhsDeck, qualityPrompt, groupXhsWarnings } from './xhs-quality.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
 import { DraftPushLedger, useDraftElapsedClock } from './draft-push-ledger.jsx'
 import { resolveDraftPushView } from './draft-push-model.js'
-import { fitGrid, fitPreview, hasSameAccountNewspic, newspicMenuActionLabel } from './xhs-editor-model.js'
+import { fitGrid, fitPreview, newspicActionLabel } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
 import { apiUrl, getHostKind, resolveHtmlAssetUrls } from './runtime.js'
@@ -1054,7 +1054,7 @@ function XhsArtboardShadow({ visualMatch, html, fallbackHtml = '', decorSvg = ''
         rootEl.dataset.balanceOk = finalReport.ok ? '1' : '0'
         rootEl.dataset.balanceViolations = finalReport.violations.join(',')
         if (!finalReport.ok) {
-          console.warn('[wechat-studio] 小红书卡片仍存在版式告警:', finalReport.violations, finalReport.metrics)
+          console.warn('[wechat-studio] 图卡仍存在版式告警:', finalReport.violations, finalReport.metrics)
         }
       }
     }
@@ -1245,13 +1245,14 @@ function usePageQuality(draft, refs, stageMode, zoom, palette, comparedRuns, ref
   }, [snapshot, draft, reference])
 }
 
-function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
+function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const deriveDrafts = useStudio(s => s.deriveDrafts)
   const dismissedXhsErrors = useStudio(s => s.dismissedXhsErrors)
   const collabWatch = useStudio(s => s.collabWatch)
   const modelSupportsImages = useStudio(s => s.data?.modelSupportsImages ?? null)
   const dataMpReady = useStudio(s => s.data?.mpReady)
   const mpSettings = useStudio(s => s.settings?.mp)
+  const notesLabel = newspic ? '贴图文案' : '笔记文案'
   const mpAppId = mpSettings?.appId ?? ''
   const mpReady = Boolean(mpSettings ? (mpSettings.appId && mpSettings.appSecretSet) : dataMpReady)
   const record = article.derivatives?.find(item => item.platform === 'xhs') ?? null
@@ -1434,6 +1435,24 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     if (!pop || !trigger || !host) return
     pop.style.setProperty('--xe-anchor', `${trigger.getBoundingClientRect().left - host.getBoundingClientRect().left}px`)
   }, [paletteMounted])
+
+  // 导出与推送共用吸附工具组，菜单跟随导出按钮右缘。
+  React.useLayoutEffect(() => {
+    if (!exportMenuMounted) return
+    const menu = exportMenuRef.current
+    const trigger = exportTriggerRef.current
+    const host = menu?.offsetParent
+    if (!menu || !trigger || !host) return
+    const align = () => {
+      const right = host.getBoundingClientRect().right - trigger.getBoundingClientRect().right
+      menu.style.setProperty('--xe-export-right', `${right}px`)
+    }
+    align()
+    const observer = new ResizeObserver(align)
+    observer.observe(host)
+    observer.observe(trigger.parentElement)
+    return () => observer.disconnect()
+  }, [exportMenuMounted])
 
   React.useEffect(() => {
     if (!exportMenuOpen) return undefined
@@ -1751,7 +1770,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     totalCards: 0,
     completedCards: [],
     activeCardIndex: 0,
-    message: collabWatch.phase || '正在策划整套小红书笔记文案与每页版式蓝图…',
+    message: collabWatch.phase || '正在策划整套图卡文案与每页版式蓝图…',
     collab: true,
   } : null)
   const xhsError = visibleXhsError(article, dismissedXhsErrors)
@@ -1802,7 +1821,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     if (!newspicJob?.id || newspicJob.status !== 'succeeded') return
     if (handledNewspicJobRef.current === newspicJob.id) return
     handledNewspicJobRef.current = newspicJob.id
-    toast(newspicJob.updated ? '已更新公众号小绿书草稿，去后台「草稿箱」查看' : '已推送到公众号小绿书草稿箱，去后台「草稿箱」查看')
+    toast(newspicJob.updated ? '已更新公众号贴图草稿，去后台「草稿箱」查看' : '贴图已推送至公众号草稿箱，去后台「草稿箱」查看')
   }, [newspicJob?.id, newspicJob?.status, newspicJob?.updated])
 
   const busy = Boolean(repair) || pending === 'derive/xhs'
@@ -2178,7 +2197,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const handleSave = async () => {
     if (!draft) return
     const ok = await saveDerivative({ id: article.id, platform: 'xhs', payload: draft, runId: activeRunId })
-    if (ok) toast('已保存小红书修改')
+    if (ok) toast('已保存图卡修改')
   }
 
   const handleSelectRun = async (runId, { exitCompare = false } = {}) => {
@@ -2282,7 +2301,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         }
       }))
       const zipBytes = createZip(files)
-      const saved = await downloadBlob(new Blob([zipBytes], { type: 'application/zip' }), `${base}${styleSuffix}-小红书卡片.zip`)
+      const saved = await downloadBlob(new Blob([zipBytes], { type: 'application/zip' }), `${base}${styleSuffix}-${newspic ? '公众号贴图' : '小红书卡片'}.zip`)
       if (saved?.displayPath) toast(`已打包 ${files.length} 张卡片并保存到 ${saved.displayPath}`)
       else if (saved?.cancelled) toast('已取消保存')
       else toast(`已打包 ${files.length} 张卡片`)
@@ -2314,7 +2333,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       return
     }
     if (targetCards.length > 20) {
-      toast('微信小绿书最多支持 20 张图片，请精简卡片页数后再推送', true)
+      toast('公众号贴图最多支持 20 张图片，请精简卡片页数后再推送', true)
       return
     }
     const targetRunId = targetRun?.id || activeRunId || ''
@@ -2776,7 +2795,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const renderPromptBar = () => (
     <div className="ws-cd-prompt-bar" aria-label="视觉设计想法">
       <span className="ws-cd-prompt-label">版式</span>
-      <div className="ws-style-gallery" role="radiogroup" aria-label="小红书视觉风格模板">
+      <div className="ws-style-gallery" role="radiogroup" aria-label="图卡视觉风格模板">
         {DESIGN_PROMPT_CHIPS.map(chip => {
           const active = selectedStyle === chip.id
           return (
@@ -2939,7 +2958,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   )
 
   return (
-    <section className="ws-xhs-studio" aria-label="小红书图文派生">
+    <section className="ws-xhs-studio" aria-label="图文画布">
       <div className="ws-xhs-studio-main">
         {record && draft ? (
           <div className="ws-cd-topbar ws-derive-bar">
@@ -3020,19 +3039,30 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               </>
             ) : null}
             <button type="button" className="ws-xe-btn is-outline" onClick={openNotes}>
-              笔记文案
+              {notesLabel}
             </button>
-            <button
-              ref={exportTriggerRef}
-              type="button"
-              className={`ws-xe-btn ${dirty ? 'is-outline' : 'is-primary'}`}
-              aria-haspopup="menu"
-              aria-expanded={exportMenuOpen}
-              onClick={() => setExportMenuOpen(v => !v)}
-            >
-              {packing && exportingRunId === (activeRun?.id ?? 'active') ? '打包中…' : '导出'}
-              <XeIcon d={XE_ICON.chevron} size={14} />
-            </button>
+            <div className="ws-xe-output">
+              <button
+                ref={exportTriggerRef}
+                type="button"
+                className={`ws-xe-btn ${dirty || newspic ? 'is-outline' : 'is-primary'}`}
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                onClick={() => setExportMenuOpen(v => !v)}
+              >
+                {packing && exportingRunId === (activeRun?.id ?? 'active') ? '打包中…' : '导出'}
+                <XeIcon d={XE_ICON.chevron} size={14} />
+              </button>
+              <button
+                type="button"
+                className={`ws-xe-btn ws-pic-push ${newspic && !dirty ? 'is-primary' : 'is-outline'}`}
+                disabled={busy || archived || exportingCards || !cards.length}
+                title={`推送至公众号贴图（小绿书）草稿箱 · 第 ${activeRunOrder} 套 · ${cards.length} 张${dirty ? ' · 将先保存修改' : ''}`}
+                onClick={() => void pushRunToNewspic(activeRun, draft)}
+              >
+                {pushingNewspic ? '推送中…' : newspicActionLabel(activeRun, mpAppId)}
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -3227,21 +3257,6 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               type="button"
               role="menuitem"
               className="ws-xe-menu-item"
-              disabled={busy || archived || exportingCards}
-              onClick={() => {
-                setExportMenuOpen(false)
-                void pushRunToNewspic(activeRun, draft)
-              }}
-            >
-              <span>
-                <strong>{newspicMenuActionLabel(activeRun, mpAppId)}</strong>
-                <span className="ws-xe-menu-sub">{cards.length} 张 3:4 卡片 · 标题与话题文案</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="ws-xe-menu-item"
               disabled={busy || exportingCards}
               onClick={() => {
                 setExportMenuOpen(false)
@@ -3260,11 +3275,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               disabled={busy}
               onClick={() => {
                 setExportMenuOpen(false)
-                copyText(xhsClipboardText(draft), '已复制小红书标题、正文与标签')
+                copyText(xhsClipboardText(draft), '已复制标题、正文与标签')
               }}
             >
               <span>
-                复制笔记文案
+                {newspic ? '复制贴图文案' : '复制笔记文案'}
                 <span className="ws-xe-menu-sub">标题、正文和话题标签</span>
               </span>
             </button>
@@ -3438,7 +3453,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         <div
           ref={canvasRef}
           className={`ws-cd-canvas ${(canvasTool === 'hand' || spacePressed) ? 'is-hand' : ''} ${isPanning ? 'is-panning' : ''}`}
-          aria-label="小红书自由设计画布"
+          aria-label="图文自由设计画布"
           onMouseDown={handleCanvasMouseDown}
         >
           {/* 悬浮通知栈（进度条、冲突提示、排版建议弹层等，不挤压画布空间） */}
@@ -3458,7 +3473,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
               {record && !xhsHistorySupported ? (
                 <div className="ws-banner ws-derive-stale" role="status">
-                  <span>检测到 DSH 后台服务仍是旧版本，小红书多版本历史尚未生效。请完全退出 DSH（⌘Q）后重新打开，避免新生成覆盖当前版本。</span>
+                  <span>检测到 DSH 后台服务仍是旧版本，图卡多版本历史尚未生效。请完全退出 DSH（⌘Q）后重新打开，避免新生成覆盖当前版本。</span>
                 </div>
               ) : null}
 
@@ -3495,7 +3510,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
               {dirty && baseChanged && !pendingRedesignOffer ? (
                 <div className="ws-banner ws-derive-stale" role="status">
-                  <span>后台小红书内容已更新，当前保留着你的未保存草稿。</span>
+                  <span>后台图卡内容已更新，当前保留着你的未保存草稿。</span>
                   <button type="button" className="ws-btn" disabled={busy} onClick={() => clearDeriveDraft(article.id, 'xhs', activeRunId)}>
                     放弃本地修改
                   </button>
@@ -3504,7 +3519,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
               {record?.stale ? (
                 <div className="ws-banner ws-derive-stale" role="status">
-                  <span>母稿已修改，这份小红书笔记可能已过期。</span>
+                  <span>母稿已修改，这套图卡可能已过期。</span>
                   <button type="button" className="ws-btn" disabled={busy || archived || designPromptOver} onClick={() => onGenerate('xhs', undefined, { dirty, record, draft, runId: activeRunId, designPrompt, referenceImages: deckRefImages })}>
                     按最新母稿生成新版
                   </button>
@@ -3521,7 +3536,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               {xhsJob ? (
                 <div className="ws-cd-progress-banner" role="status" aria-live="polite">
                   <div className="ws-cd-progress-head">
-                    <strong>{xhsJob.message || '正在设计小红书卡片…'}</strong>
+                    <strong>{(newspic ? xhsJob.message?.replaceAll('小红书笔记', '贴图').replaceAll('小红书', '贴图') : xhsJob.message) || '正在设计图卡…'}</strong>
                     <span className="ws-muted">
                       {xhsJob.totalCards > 0
                         ? `${xhsJob.completedCards?.length || 0} / ${xhsJob.totalCards} 页已完成`
@@ -3571,9 +3586,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0)` }}
               >
                 <div className="ws-cd-deck-label">
-                  <strong>正在规划整套小红书视觉画布…</strong>
+                  <strong>正在规划整套图文画布…</strong>
                 </div>
-                <div className="ws-cd-artboard-stage is-row" aria-label="小红书卡片规划中">
+                <div className="ws-cd-artboard-stage is-row" aria-label="图卡规划中">
                   {[0, 1, 2].map(idx => {
                     const scaledW = Math.round(1080 * zoom)
                     const scaledH = Math.round(1440 * zoom)
@@ -3597,21 +3612,21 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
               <div className="ws-cd-empty-canvas">
                 <div className="ws-cd-empty-card">
                   <div className="ws-cd-empty-card-head">
-                    <h3>做一套小红书图文</h3>
+                    <h3>{newspic ? '做一套公众号贴图' : '做一套小红书图文'}</h3>
                     <p className="ws-muted ws-small">
-                      按文章内容排成 1080 × 1440 的竖版卡片，先选一种版式。
+                      {newspic ? 'AI 提炼文章，排成一组竖版图卡，可直接推送到公众号草稿箱。' : '按文章内容排成 1080 × 1440 的竖版卡片，先选一种版式。'}
                     </p>
                   </div>
                   {renderPromptBar()}
                   <div className="ws-cd-empty-card-foot">
-                    <span className="ws-muted ws-small">生成后可以逐页调整，也能换风格再出一套</span>
+                    <span className="ws-muted ws-small">{newspic ? '与小红书共用画布和版本，可逐页编辑' : '生成后可以逐页调整，也能换风格再出一套'}</span>
                     <button
                       type="button"
                       className="ws-btn is-primary"
                       disabled={busy || archived || designPromptOver}
                       onClick={() => onGenerate('xhs', undefined, { dirty: false, record: null, designPrompt, referenceImages: deckRefImages })}
                     >
-                      {pending === 'derive/xhs' ? '正在启动…' : '生成小红书图文'}
+                      {pending === 'derive/xhs' ? '正在启动…' : newspic ? '生成贴图' : '生成小红书图文'}
                     </button>
                   </div>
                 </div>
@@ -3683,7 +3698,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                 style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0)` }}
               >
                 {stageMode === 'compare' ? (
-                  <div className="ws-cd-compare-stack" aria-label="小红书多风格同屏对比画布">
+                  <div className="ws-cd-compare-stack" aria-label="图卡多风格同屏对比画布">
                     <div className="ws-cd-compare-toolbar">
                       {xhsRuns.length > 2 ? (
                         <>
@@ -3777,7 +3792,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 type="button"
                                 className="ws-btn"
                                 disabled={busy}
-                                onClick={() => copyText(xhsClipboardText(runPayload), `已复制「${run.styleLabel || `#${runOrder}`}」笔记文案`)}
+                                onClick={() => copyText(xhsClipboardText(runPayload), `已复制「${run.styleLabel || `#${runOrder}`}」${notesLabel}`)}
                               >
                                 复制文案
                               </button>
@@ -3787,7 +3802,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 disabled={busy || archived || exportingCards}
                                 onClick={() => void pushRunToNewspic(run, runPayload)}
                               >
-                                {hasSameAccountNewspic(run, mpAppId) ? '更新小绿书' : '推小绿书'}
+                                {newspicActionLabel(run, mpAppId)}
                               </button>
                               <button
                                 type="button"
@@ -4016,7 +4031,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         ...(stageMode === 'grid' ? { '--cd-cols': gridCols } : { gap: `${stageGap}px` }),
                       }}
                       role="list"
-                      aria-label="小红书卡片画布"
+                      aria-label="图文画布"
                     >
                       {visibleIndexes.map(index => {
                         const card = cards[index]
@@ -5117,11 +5132,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           )
 
           const notesBody = (
-            <section className="ws-xe-panel-sec" aria-label="笔记文案">
+            <section className="ws-xe-panel-sec" aria-label={notesLabel}>
               <div className="ws-derive-xhs-editor">
                 <label className="ws-field">
                   <span>
-                    笔记标题
+                    {newspic ? '贴图标题' : '笔记标题'}
                     <em className={`ws-derive-count ${titleCount === 0 || titleCount > DERIVE_LIMITS.xhs.title ? 'is-over' : ''}`}>
                       {titleCount} / {DERIVE_LIMITS.xhs.title}
                     </em>
@@ -5183,9 +5198,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                   type="button"
                   className="ws-xe-btn is-outline ws-xe-self-start"
                   disabled={busy}
-                  onClick={() => copyText(xhsClipboardText(draft), '已复制小红书标题、正文与标签')}
+                  onClick={() => copyText(xhsClipboardText(draft), '已复制标题、正文与标签')}
                 >
-                  复制笔记文案
+                  {newspic ? '复制贴图文案' : '复制笔记文案'}
                 </button>
               </div>
             </section>
@@ -5194,10 +5209,10 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
           const isNotes = panelMode === 'notes'
           const kindLabel = CARD_KIND_LABELS[selectedCard?.kind] ?? selectedCard?.kind ?? ''
           return (
-            <aside className="ws-cd-inspector is-docked" aria-label={isNotes ? '笔记文案' : `第 ${safeSelected + 1} 页`}>
+            <aside className="ws-cd-inspector is-docked" aria-label={isNotes ? notesLabel : `第 ${safeSelected + 1} 页`}>
               <div className="ws-xe-panel-head">
                 <div className="ws-xe-panel-titles">
-                  <strong>{isNotes ? '笔记文案' : `第 ${safeSelected + 1} 页 · ${kindLabel}`}</strong>
+                  <strong>{isNotes ? notesLabel : `第 ${safeSelected + 1} 页 · ${kindLabel}`}</strong>
                   <span>{isNotes ? '发布时用的标题、正文和标签' : subLine}</span>
                 </div>
                 <button
@@ -5292,18 +5307,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
       {runDeleteMounted && activeRunDelete ? (
         <div className={`ws-scrim${runDeleteClosing ? ' is-closing' : ''}`} role="presentation" onClick={event => { if (event.target === event.currentTarget) setRunDeleteConfirm(null) }}>
-          <div className="ws-dialog" role="dialog" aria-modal="true" aria-label="删除小红书版本">
+          <div className="ws-dialog" role="dialog" aria-modal="true" aria-label="删除图卡版本">
             <div className="ws-dialog-head">
               <h2 className="ws-dialog-title">
-                {activeRunDelete.mode === 'topbar' ? '删除小红书图文' : `删除版本「${activeRunDelete.run?.styleLabel || '未命名风格'}」`}
+                {activeRunDelete.mode === 'topbar' ? '删除图卡' : `删除版本「${activeRunDelete.run?.styleLabel || '未命名风格'}」`}
               </h2>
             </div>
             <p>
+              贴图和小红书共用版本，删除后两处都会移除。
               {activeRunDelete.mode === 'topbar'
                 ? `当前共有 ${xhsRuns.length} 套历史风格。你可以仅删除当前版本「${activeRunDelete.run?.styleLabel || '当前风格'}」（自动保留其余 ${xhsRuns.length - 1} 套），或一次性清空全部记录。`
                 : xhsRuns.length > 1
                   ? `确定删除版本 #${runOrderMap.get(activeRunDelete.run?.id) ?? ''}「${activeRunDelete.run?.styleLabel || '未命名风格'}」？其余 ${xhsRuns.length - 1} 套历史版本不受影响。`
-                  : '确定删除这份小红书图文？删除后可随时重新生成。'}
+                  : '确定删除这套图卡？'}
             </p>
             <div className="ws-dialog-foot">
               <button type="button" className="ws-btn" onClick={() => setRunDeleteConfirm(null)}>取消</button>
@@ -5317,7 +5333,7 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     onClick={async () => {
                       setRunDeleteConfirm(null)
                       const ok = await deleteDerivative({ id: article.id, platform: 'xhs' })
-                      if (ok) toast('已清空全部小红书版本')
+                      if (ok) toast('已清空全部图卡版本')
                     }}
                   >
                     清空全部 {xhsRuns.length} 套
@@ -5561,10 +5577,11 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   )
 }
 
-export function DeriveView({ article, brand }) {
+export function DeriveView({ article, brand, newspic }) {
   const pending = useStudio(s => s.pending)
   const deriveDrafts = useStudio(s => s.deriveDrafts)
-  const [tab, setTab] = React.useState('markdown')
+  const [selectedTab, setTab] = React.useState('markdown')
+  const tab = newspic ? 'xhs' : selectedTab
   const [confirmState, setConfirmState] = React.useState(null)
   const { mounted: confirmMounted, closing: confirmClosing, value: activeConfirm } = usePresenceValue(confirmState)
 
@@ -5632,7 +5649,7 @@ export function DeriveView({ article, brand }) {
 
   return (
     <div className="ws-derive">
-      <div className="ws-derive-head">
+      {!newspic && <div className="ws-derive-head">
         <SlidingTabs activeKey={tab} className="ws-tabs" role="tablist" aria-label="派生形态">
           {SUB_TABS.map(item => {
             const hasDraft = item.id !== 'markdown' && hasUnsavedPlatformDraft(article.id, item.id, deriveDrafts)
@@ -5651,13 +5668,13 @@ export function DeriveView({ article, brand }) {
             )
           })}
         </SlidingTabs>
-        <span className="ws-lp-hint">复制或下载后直接发，不进排期</span>
-      </div>
+        <span className="ws-lp-hint">{tab === 'xhs' ? '与公众号贴图共用画布和版本' : '复制或下载后直接发，不进排期'}</span>
+      </div>}
 
       <div key={tab} className={`ws-derive-body ws-view-enter ${tab === 'xhs' ? 'is-xhs-studio' : ''}`}>
         {tab === 'markdown' ? <MarkdownPanel article={article} /> : null}
         {tab === 'thread' ? <ThreadPanel article={article} pending={pending} onGenerate={handleGenerate} onDelete={handleDelete} /> : null}
-        {tab === 'xhs' ? <XhsPanel article={article} brand={brand} pending={pending} onGenerate={handleGenerate} onDelete={handleDelete} /> : null}
+        {tab === 'xhs' ? <XhsPanel newspic={newspic} article={article} brand={brand} pending={pending} onGenerate={handleGenerate} onDelete={handleDelete} /> : null}
       </div>
 
       {confirmMounted && activeConfirm ? (
