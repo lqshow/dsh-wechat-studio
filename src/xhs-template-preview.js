@@ -11,6 +11,7 @@ export const PREVIEW_ROLES = Object.freeze(['cover', 'interior', 'end'])
 export const PREVIEW_WIDTH = 1080
 export const PREVIEW_HEIGHT = 1440
 export const MAX_PREVIEW_SVG_BYTES = 65536
+export const PREVIEW_SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'"
 
 const PRESET_THEMES = Object.freeze({
   claude: {

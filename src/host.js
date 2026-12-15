@@ -16,6 +16,18 @@ import { generateInlineImage, inlineDiagramAssetEntries, readInlineAsset, readIn
 import { deleteDerivative, deleteXhsRun, derivativesView, extractArticleImages, generateDerivative, redesignXhsCard, selectXhsRun, updateDerivative, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_LIMITS, DERIVE_PLATFORMS, validateXhsPrompt } from './derive-shared.js'
+import { resolveMode } from './xhs-style-kits.js'
+import { bytes as templateJsonBytes, isPersonalXhsTemplateId } from './xhs-template-shared.js'
+import {
+  createPersonalTemplate,
+  deletePersonalTemplate,
+  getPersonalTemplate,
+  listPersonalTemplates,
+  PREVIEW_SVG_CSP,
+  readPersonalTemplatePreview,
+  renamePersonalTemplate,
+  toTemplateSummary,
+} from './xhs-personal-templates.js'
 import { coverRuns, duplicateArticle } from './duplicate-article.js'
 import { analyzeInlineDiagrams, DIAGRAM_KINDS, inlineAnchorOccupied, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
 import { loadInlineStyle, readInlineStyleCatalog } from './inline-skill.js'
@@ -1942,6 +1954,37 @@ export async function route(deps, req, res) {
       const job = running ?? (reg.latestId ? reg.jobs.get(reg.latestId) : null)
       return json(res, 200, publicTestJob(job))
     }
+    if (path === 'xhs-templates') {
+      const { templates, warnings } = await listPersonalTemplates(store.root)
+      return json(res, 200, {
+        templates: templates.map(r => toTemplateSummary(r)),
+        warnings,
+      })
+    }
+    if (path === 'xhs-templates/item') {
+      const id = url.searchParams.get('id') ?? ''
+      if (!isPersonalXhsTemplateId(id)) return json(res, 400, { error: '无效的个人模板 ID。' })
+      const record = await getPersonalTemplate(store.root, id)
+      if (!record) return json(res, 404, { error: '个人模板不存在。', code: 'template_not_found' })
+      return json(res, 200, {
+        template: {
+          ...toTemplateSummary(record),
+          spec: record.spec,
+        },
+      })
+    }
+    if (path === 'xhs-templates/preview') {
+      const id = url.searchParams.get('id') ?? ''
+      const role = url.searchParams.get('role') ?? ''
+      const preview = await readPersonalTemplatePreview(store.root, id, role)
+      if (!preview) return json(res, 404, { error: '个人模板样张不存在。' })
+      res.statusCode = 200
+      res.setHeader('content-type', preview.contentType || 'image/svg+xml; charset=utf-8')
+      res.setHeader('cache-control', 'private, no-store')
+      res.setHeader('x-content-type-options', 'nosniff')
+      res.setHeader('content-security-policy', PREVIEW_SVG_CSP)
+      return res.end(Buffer.from(preview.svg, 'utf8'))
+    }
     const article = mustFind(await store.read(), url.searchParams.get('id'))
     if (path === 'inline-diagrams/image') {
       if (article.archivedAt) return json(res, 409, { error: '归档稿件不能读取插图。' })
@@ -3339,6 +3382,50 @@ export async function route(deps, req, res) {
         styles: catalog.styles.map(withInlineStylePreviewUrl),
         warnings: catalog.warnings,
       })
+    }
+    case 'xhs-templates': {
+      if (templateJsonBytes(body) > 512 * 1024) {
+        return json(res, 413, { error: '模板收藏请求体积超出预算上限。' })
+      }
+      const articleId = typeof body?.source?.articleId === 'string' ? body.source.articleId.trim() : ''
+      const runId = typeof body?.source?.runId === 'string' ? body.source.runId.trim() : ''
+      if (!articleId || !runId) {
+        return json(res, 400, { error: '缺少来源文章或版本标识。' })
+      }
+      const state = await store.read()
+      const article = state.articles.find(a => a.id === articleId)
+      if (!article) {
+        return json(res, 404, { error: '未找到来源文章，无法收藏为个人模板。', code: 'source_not_found' })
+      }
+      const run = (Array.isArray(article.xhsRuns) ? article.xhsRuns.find(r => r && r.id === runId) : null)
+        || (article.derivatives?.xhs && (article.derivatives.xhs.id === runId || runId === 'current') ? article.derivatives.xhs : null)
+      if (!run) {
+        return json(res, 404, { error: '未找到来源小红书版本，请刷新后重试。', code: 'source_not_found' })
+      }
+      const sourceMode = resolveMode(run.payload || {})
+      if (sourceMode !== 'auto' && sourceMode !== 'personal') {
+        return json(res, 400, { error: '首版仅支持收藏自由发挥或个人模板生成的作品。', code: 'unsupported_source_mode' })
+      }
+      const created = await createPersonalTemplate(store.root, body)
+      return json(res, created.status, {
+        ...created,
+        ...(created.template ? { template: toTemplateSummary(created.template) } : {}),
+      })
+    }
+    case 'xhs-templates/rename': {
+      const updated = await renamePersonalTemplate(store.root, {
+        id: body?.id,
+        name: body?.name,
+        expectedRevision: body?.expectedRevision,
+      })
+      return json(res, 200, { template: toTemplateSummary(updated) })
+    }
+    case 'xhs-templates/delete': {
+      const deleted = await deletePersonalTemplate(store.root, {
+        id: body?.id,
+        expectedRevision: body?.expectedRevision ?? null,
+      })
+      return json(res, 200, deleted)
     }
     case 'images/retry': {
       const article = mustFind(await store.read(), body.id)

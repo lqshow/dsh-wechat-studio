@@ -13,10 +13,12 @@ const vfs = createVfs({
 await vfs.init()
 setDefaultVfs(vfs)
 const { buildChromeManifest, IMAGE_RESULT_ORIGINS } = await import('../chrome/manifest.js')
-const { handleMediaRequest, isMediaRoutePath, MEDIA_ROUTE_PATHS } = await import('../chrome/media-proxy.js')
+const { handleMediaRequest, isMediaRoutePath, MEDIA_ROUTE_PATHS, prepareMediaDownload } = await import('../chrome/media-proxy.js')
 const { openStudioTab } = await import('../chrome/studio-tab.js')
 const { Store } = await import('../src/store.js')
 const { libraryStoreFor } = await import('../src/image-library.js')
+const { createPersonalTemplate, resetPersonalTemplateCaches } = await import('../src/xhs-personal-templates.js')
+const { renderTemplatePreviews } = await import('../src/xhs-template-preview.js')
 
 const BASE = 'chrome-extension://test/wechat-studio/'
 const opts = { storeRoot: '/workspace' }
@@ -65,12 +67,13 @@ test('openStudioTab: focuses the existing studio tab via runtime.getContexts, el
   assert.deepEqual(calls.at(-1), ['create', { url: 'chrome-extension://id/studio.html' }])
 })
 
-test('media-proxy: covers all 9 binary GET routes and ignores JSON routes', () => {
+test('media-proxy: covers all 10 binary GET routes and ignores JSON routes', () => {
   const expected = [
     'prep/assets', 'cover/image', 'inline-diagrams/image',
     'cover-styles/preview', 'cover-styles/draft-preview',
     'inline-styles/preview', 'inline-styles/style-ref', 'inline-styles/draft-preview',
     'library/file',
+    'xhs-templates/preview',
   ]
   assert.deepEqual([...MEDIA_ROUTE_PATHS].sort(), [...expected].sort())
   for (const route of expected) assert.equal(isMediaRoutePath(route), true)
@@ -118,4 +121,48 @@ test('handleMediaRequest: library/file serves bytes, ?download=1 Content-Disposi
 
   assert.equal((await handleMediaRequest(`${BASE}library/file?id=not-an-id`, opts)).status, 400)
   assert.equal((await handleMediaRequest(`${BASE}library/file?id=44444444-4444-4444-8444-444444444444`, opts)).status, 404)
+})
+
+test('handleMediaRequest: xhs-templates/preview serves safe SVG bytes, MIME, nosniff, CSP and .svg download ext without heavy imports', async () => {
+  const proxySrc = readFileSync(new URL('../chrome/media-proxy.js', import.meta.url), 'utf8')
+  const tplSrc = readFileSync(new URL('../src/xhs-personal-templates.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(proxySrc, /src\/ai\.js|unpdf/)
+  assert.doesNotMatch(tplSrc, /\.\/ai\.js|unpdf/)
+
+  const spec = {
+    deckStyle: 'editorial',
+    tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif' },
+    palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+    layouts: [{
+      role: 'cover',
+      pattern: 'cover-hero',
+      regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.22] }],
+    }],
+  }
+  const saved = await createPersonalTemplate('/workspace', {
+    operationId: 'op_media_proxy_1',
+    onSourceConflict: 'check',
+    source: { articleId: 'a1', runId: 'r1' },
+    extraction: { eligiblePages: 2, totalPages: 3 },
+    spec,
+    previews: renderTemplatePreviews(spec),
+  })
+  try {
+    const res = await handleMediaRequest(`${BASE}xhs-templates/preview?id=${saved.id}&role=cover&v=r1`, opts)
+    assert.equal(res.status, 200)
+    assert.match(res.headers['content-type'], /^image\/svg\+xml/)
+    assert.equal(res.headers['x-content-type-options'], 'nosniff')
+    assert.equal(res.headers['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'")
+    const svg = new TextDecoder().decode(res.body)
+    assert.match(svg, /viewBox="0 0 1080 1440"/)
+
+    const dl = await prepareMediaDownload(`${BASE}xhs-templates/preview?id=${saved.id}&role=cover&v=r1`, opts)
+    assert.equal(dl.filename, 'download.svg')
+
+    assert.equal((await handleMediaRequest(`${BASE}xhs-templates/preview?id=${saved.id}&role=bad`, opts)).status, 400)
+    assert.equal((await handleMediaRequest(`${BASE}xhs-templates/preview?id=${saved.id}&role=end`, opts)).status, 404)
+    assert.equal((await handleMediaRequest(`${BASE}xhs-templates/preview?id=xpt_00000000&role=cover`, opts)).status, 404)
+  } finally {
+    resetPersonalTemplateCaches('/workspace')
+  }
 })

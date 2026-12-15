@@ -8,12 +8,14 @@ import { readInlineAsset } from '../src/inline-assets.js'
 import { readCustomStylePreview, readDraftPreview, resolveCoverStyle } from '../src/custom-cover-styles.js'
 import { readCustomInlineStylePreview, readCustomInlineStyleReference, readInlineDraftPreview } from '../src/custom-inline-styles.js'
 import { assertAssetId, findAsset, LIBRARY_MIME, libraryStoreFor, readLibraryFile } from '../src/image-library.js'
+import { PREVIEW_SVG_CSP, readPersonalTemplatePreview } from '../src/xhs-personal-templates.js'
 
 export const MEDIA_ROUTE_PATHS = Object.freeze([
   'prep/assets', 'cover/image', 'inline-diagrams/image',
   'cover-styles/preview', 'cover-styles/draft-preview',
   'inline-styles/preview', 'inline-styles/style-ref', 'inline-styles/draft-preview',
   'library/file',
+  'xhs-templates/preview',
 ])
 
 const PREP_ASSET_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -102,6 +104,19 @@ export async function handleMediaRequest(urlString, { storeRoot = '/workspace' }
       } catch (err) {
         return failure(err.status || 500, err.message)
       }
+    case 'xhs-templates/preview':
+      try {
+        const result = await readPersonalTemplatePreview(root, q.get('id') ?? '', q.get('role') ?? '')
+        if (!result) return failure(404, '个人模板样张不存在。')
+        return ok(enc.encode(result.svg), {
+          'content-type': result.contentType || 'image/svg+xml; charset=utf-8',
+          'cache-control': NO_STORE,
+          ...NOSNIFF,
+          'content-security-policy': PREVIEW_SVG_CSP,
+        })
+      } catch (err) {
+        return failure(err.status || 404, err.message || '个人模板样张读取失败。')
+      }
   }
 
   // inline-diagrams/image and cover/image resolve the article first (host.js mustFind -> 404 on miss).
@@ -171,7 +186,13 @@ export function resolveMediaDownloadUrl(href, pageOrigin) {
   return isMediaRoutePath(routePath(url)) ? url.href : null
 }
 
-const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
+const MIME_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+}
 
 export async function prepareMediaDownload(urlString, { storeRoot = '/workspace', explicitFilename = '' } = {}) {
   const res = await handleMediaRequest(urlString, { storeRoot })

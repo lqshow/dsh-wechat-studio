@@ -15,7 +15,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, xhsTemplates: null, xhsTemplateCaptures: {}, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null }
 const listeners = new Set()
 snap.uiSkin = readCachedUiSkin()
 snap.uiPalette = readCachedUiPalette()
@@ -429,6 +429,7 @@ async function request(path, options) {
     error.status = res.status
     if (body?.code) error.code = body.code
     if (body?.activeJobId) error.activeJobId = body.activeJobId
+    if (body?.currentRevision != null) error.currentRevision = body.currentRevision
     if (body?.preview) error.preview = body.preview
     throw error
   }
@@ -2243,6 +2244,94 @@ export async function loadInlineStyles() {
 export async function loadCustomInlineStyle(id) {
   const res = await request(`inline-styles/item?${new URLSearchParams({ id })}`)
   return res.style
+}
+
+export async function loadXhsTemplates() {
+  setState(s => ({
+    xhsTemplates: {
+      templates: s.xhsTemplates?.templates ?? [],
+      warnings: s.xhsTemplates?.warnings ?? [],
+      loading: true,
+      error: null,
+    },
+  }))
+  try {
+    const res = await request('xhs-templates')
+    const templates = Array.isArray(res?.templates) ? res.templates : []
+    const warnings = Array.isArray(res?.warnings) ? res.warnings : []
+    setState({
+      xhsTemplates: {
+        templates,
+        warnings,
+        loading: false,
+        error: null,
+      },
+    })
+    return { templates, warnings }
+  } catch (err) {
+    setState(s => ({
+      xhsTemplates: {
+        templates: s.xhsTemplates?.templates ?? [],
+        warnings: s.xhsTemplates?.warnings ?? [],
+        loading: false,
+        error: err.message,
+      },
+    }))
+    return null
+  }
+}
+
+export async function loadXhsTemplateDetail(id) {
+  const res = await request(`xhs-templates/item?${new URLSearchParams({ id })}`)
+  return res?.template ?? null
+}
+
+export async function collectXhsPersonalTemplate(payload) {
+  const res = await postJson('xhs-templates', payload)
+  if (res?.conflict === 'source_modified') {
+    return { outcome: 'source_modified', ...res }
+  }
+  if (res?.created === true) {
+    await loadXhsTemplates()
+    return { outcome: 'created', ...res }
+  }
+  return { outcome: 'deduplicated', ...res }
+}
+
+export async function renameXhsPersonalTemplate({ id, name, expectedRevision }) {
+  try {
+    const res = await postJson('xhs-templates/rename', { id, name, expectedRevision })
+    await loadXhsTemplates()
+    return { outcome: 'renamed', template: res?.template ?? null }
+  } catch (err) {
+    if (err.status === 409) {
+      await loadXhsTemplates()
+      return { outcome: 'conflict', error: err.message, currentRevision: err.currentRevision }
+    }
+    if (err.status === 404) {
+      await loadXhsTemplates()
+      return { outcome: 'not_found', error: err.message }
+    }
+    throw err
+  }
+}
+
+export async function deleteXhsPersonalTemplate({ id, expectedRevision = null }) {
+  try {
+    const res = await postJson('xhs-templates/delete', { id, expectedRevision })
+    await loadXhsTemplates()
+    return { outcome: 'deleted', ...res }
+  } catch (err) {
+    if (err.status === 409) {
+      await loadXhsTemplates()
+      return { outcome: 'conflict', error: err.message, currentRevision: err.currentRevision }
+    }
+    if (err.status === 404) {
+      await loadXhsTemplates()
+      return { outcome: 'not_found', error: err.message }
+    }
+    throw err
+  }
 }
 
 export async function analyzeCustomInlineStyle(payload) {

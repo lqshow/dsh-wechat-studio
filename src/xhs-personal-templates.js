@@ -6,11 +6,13 @@ import { join, sep } from 'node:path'
 import { withFileLock } from './store.js'
 import {
   PREVIEW_ROLES,
+  PREVIEW_SVG_CSP,
   renderSafeSvg,
   renderTemplatePreviews,
   resolveOrRebuildPreviewSvg,
   validateSafePreviewSvg,
 } from './xhs-template-preview.js'
+export { PREVIEW_SVG_CSP }
 import {
   createClassRenumberer,
   rebuildSafeExemplar,
@@ -188,7 +190,7 @@ export function toTemplateSummary(record, { transientStatus = null } = {}) {
   const v = `r${record.revision}`
   const previews = Object.fromEntries(roles.map(role => [
     role,
-    `xhs-templates/preview?id=${encodeURIComponent(record.id)}&role=${role}&v=${v}`,
+    `wechat-studio/xhs-templates/preview?id=${encodeURIComponent(record.id)}&role=${role}&v=${v}`,
   ]))
   return {
     id: record.id,
