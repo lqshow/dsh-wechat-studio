@@ -1,6 +1,7 @@
 // src/newspic-routes.js
 // /wechat-studio/newspic/* 独立贴图路由模块，从 host.js 分流挂载，避免继续膨胀 host.js。
 import { NEWSPIC_ASSET_LIMITS } from './newspic-assets.js'
+import { BrandStore } from './newspic-brand.js'
 import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
@@ -65,6 +66,11 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       res.setHeader('x-content-type-options', 'nosniff')
       res.writeHead(200)
       return res.end(asset.buffer)
+    }
+
+    if (path === 'newspic/brands') {
+      const brandStore = new BrandStore(store.root)
+      return helpers.json(res, 200, await brandStore.list())
     }
 
     return helpers.json(res, 404, { error: '未知的贴图接口' })
@@ -240,8 +246,25 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         workId: body.workId || body.id,
       }))
 
+    case 'newspic/brands/save': {
+      const brandStore = new BrandStore(store.root)
+      const profile = await brandStore.saveProfile(body)
+      return helpers.json(res, 200, { profile, ...(await brandStore.list()) })
+    }
+
+    case 'newspic/brands/delete': {
+      const brandStore = new BrandStore(store.root)
+      await brandStore.deleteProfile(body.id)
+      return helpers.json(res, 200, { ok: true, ...(await brandStore.list()) })
+    }
+
     default:
-      return helpers.json(res, 404, { error: '未知的贴图接口' })
+      if (path === 'newspic/brands') {
+      const brandStore = new BrandStore(store.root)
+      return helpers.json(res, 200, await brandStore.list())
+    }
+
+    return helpers.json(res, 404, { error: '未知的贴图接口' })
   }
 }
 
