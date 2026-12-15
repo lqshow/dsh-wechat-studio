@@ -376,17 +376,24 @@ export class NewspicStore {
     return updated
   }
 
+  /**
+   * 单锁原子写回版本与作品。run 可以是完整对象，也可以是 (currentRun) => run 的构建函数：
+   * 构建函数在作品锁内读取磁盘上的最新版本再合并，供后台逐页写回使用，避免锁外读、锁内整体覆盖丢失并发修改。
+   */
   async saveRunAndMutateWork(workId, {
     expectedRev,
     allowUnchecked = false,
     run,
+    runId: explicitRunId = null,
     setActive = true,
     mutateWork = null,
     now = new Date().toISOString(),
   } = {}) {
     assertValidWorkId(workId)
-    if (!run || typeof run !== 'object') throw bad('缺少版本数据', 400)
-    const runId = assertValidRunId(run.id || generateId('run'))
+    const buildRun = typeof run === 'function' ? run : null
+    if (!buildRun && (!run || typeof run !== 'object')) throw bad('缺少版本数据', 400)
+    if (buildRun && !explicitRunId) throw bad('按最新版本合并写回时必须指定版本 ID', 400)
+    const runId = assertValidRunId(explicitRunId || run.id || generateId('run'))
     const file = this.workFile(workId)
     const runsDir = join(this.workDir(workId), 'runs')
     const runPath = this.runFile(workId, runId)
@@ -394,7 +401,9 @@ export class NewspicStore {
       const current = await this.readWorkFileStrict(workId)
       const rev = nextRev(current, expectedRev, { allowUnchecked })
       const draft = structuredClone(current)
-      const nextRun = { ...structuredClone(run), id: runId, workId }
+      const built = buildRun ? await buildRun(await this.getRun(workId, runId)) : run
+      if (!built || typeof built !== 'object') throw bad('缺少版本数据', 400)
+      const nextRun = { ...structuredClone(built), id: runId, workId }
       if (typeof mutateWork === 'function') {
         const decision = await mutateWork(draft, nextRun)
         if (decision === false) return { work: current, run: null, skipped: true }

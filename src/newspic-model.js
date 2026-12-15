@@ -127,7 +127,10 @@ export function copyWork(sourceWork, {
     id: newWorkId,
     now: timestamp,
     title: copiedTitle,
-    source: sourceWork.source,
+    // 副本不是文章的迁移映射源，去掉迁移标记，避免副本改写原文章的旧图卡投影
+    source: sourceWork.source && typeof sourceWork.source === 'object'
+      ? Object.fromEntries(Object.entries(sourceWork.source).filter(([key]) => key !== 'migratedFromLegacy'))
+      : sourceWork.source,
     input: sourceWork.input,
     outline: sourceWork.outline,
   })

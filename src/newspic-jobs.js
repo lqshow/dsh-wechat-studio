@@ -97,7 +97,11 @@ async function executeRenderPages({
     const outline = initialWork.outline
     if (!outline?.pages?.length) throw bad('请先完成大纲策划后再开始设计', 400)
 
-    const resolvedRunId = runId || initialWork.activeRunId || `run_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
+    // 整套生成永远产出新版本，旧版本（含用户手改）原样保留；只有按页补绘/重绘才在既有版本上逐页合并
+    const isFullRender = !targetPageIds
+    const resolvedRunId = runId
+      || (!isFullRender && initialWork.activeRunId)
+      || `run_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
     const existingRun = await newspicStore.getRun(workId, resolvedRunId)
     const existingCardsById = new Map(
       (existingRun?.payload?.cards ?? []).map(card => [card.id, card]),
@@ -188,33 +192,37 @@ async function executeRenderPages({
           return
         }
 
-        const existingRunNow = await newspicStore.getRun(workId, resolvedRunId)
-        const baseRun = existingRunNow ?? {
-          id: resolvedRunId,
-          workId,
-          styleId: initialWork.input?.style || 'auto',
-          createdAt: now(),
-          outlineSnapshot: structuredClone(outline),
-          templateSnapshot: outline.templateSnapshot ? structuredClone(outline.templateSnapshot) : null,
-          brandSnapshot: outline.brandSnapshot ? structuredClone(outline.brandSnapshot) : null,
-          payload: {
-            title: outline.title,
-            body: outline.publishCopy || '',
-            tags: outline.tags ?? [],
-            cards: [],
-          },
+        const mergeIntoRun = existingRunNow => {
+          const baseRun = existingRunNow ?? {
+            id: resolvedRunId,
+            workId,
+            styleId: initialWork.input?.style || 'auto',
+            createdAt: now(),
+            outlineSnapshot: structuredClone(outline),
+            templateSnapshot: outline.templateSnapshot ? structuredClone(outline.templateSnapshot) : null,
+            brandSnapshot: outline.brandSnapshot ? structuredClone(outline.brandSnapshot) : null,
+            payload: {
+              title: outline.title,
+              body: outline.publishCopy || '',
+              tags: outline.tags ?? [],
+              cards: [],
+            },
+          }
+          baseRun.payload ||= { cards: [] }
+          const cardsById = new Map((baseRun.payload.cards ?? []).map(c => [c.id, c]))
+          cardsById.set(page.id, { ...renderedCard, id: page.id })
+          baseRun.payload.cards = outline.pages
+            .map(p => cardsById.get(p.id))
+            .filter(Boolean)
+          baseRun.outlineSnapshot = structuredClone(outline)
+          baseRun.editedAt = now()
+          return baseRun
         }
-        const cardsById = new Map((baseRun.payload?.cards ?? []).map(c => [c.id, c]))
-        cardsById.set(page.id, { ...renderedCard, id: page.id })
-        baseRun.payload.cards = outline.pages
-          .map(p => cardsById.get(p.id))
-          .filter(Boolean)
-        baseRun.outlineSnapshot = structuredClone(outline)
-        baseRun.editedAt = now()
 
         await newspicStore.saveRunAndMutateWork(workId, {
           allowUnchecked: true,
-          run: baseRun,
+          runId: resolvedRunId,
+          run: mergeIntoRun,
           setActive: true,
           mutateWork(draft) {
             const activeJob = draft.jobs?.active

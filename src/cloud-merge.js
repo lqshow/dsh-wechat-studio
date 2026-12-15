@@ -1821,9 +1821,11 @@ async function resolveNewspicEntities({
       }
       const titleSuffix = `（冲突副本 · ${displayDevice} ${humanStamp}）`
       const allocatedWorkId = typeof newId === 'function' ? newId('nw') : `nw_${String(newUuid()).replace(/-/g, '').slice(0, 12)}`
+      const remoteWork = remoteFiles.has(workJsonPath) ? await readRemoteJson(workJsonPath).catch(() => null) : null
       const { work: conflictWork, files } = buildConflictWorkCopy({
         localWork,
         localRuns,
+        remoteWork,
         newWorkId: allocatedWorkId,
         newRunId: () => `run_${String(newUuid()).replace(/-/g, '').slice(0, 12)}`,
         titleSuffix,
@@ -1842,7 +1844,7 @@ async function resolveNewspicEntities({
         workId,
         conflictWorkId: conflictWork.id,
         conflictTitle: conflictWork.title,
-        detail: `贴图作品「${localWork.title || workId}」双端均有修改，保留远端版本并将本机版本另存为独立冲突副本`,
+        detail: `贴图作品「${localWork.title || workId}」双端均有修改，保留远端版本并将本机版本另存为独立冲突副本（本机独有的推送、排期与发布记录随副本保留）`,
       })
     }
 

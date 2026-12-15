@@ -58,26 +58,28 @@ export async function getWork({ newspicStore, store, workId, includeRuns = false
 export async function resolveMigratedWorkForArticle({ store, newspicStore, articleId, workId = null } = {}) {
   if (!store || !articleId) return null
   const ns = newspicStore ?? new NewspicStore(store.root)
-  if (workId) {
-    try {
-      return await ns.get(workId, { includeRuns: true })
-    } catch {
-      return null
-    }
-  }
-  const idx = await ns.readIndex()
-  const mapped = idx?.legacyMap?.[legacyKey(articleId)]
-  if (!mapped?.workId) return null
+  // 旧文章接口只能镜像到该文章 legacyMap 登记的迁移作品；客户端传入的 workId 仅作一致性校验，绝不放大到任意作品
+  const ownerId = await legacyOwnerWorkId(ns, articleId)
+  if (!ownerId) return null
+  if (workId && workId !== ownerId) return null
   try {
-    return await ns.get(mapped.workId, { includeRuns: true })
+    return await ns.get(ownerId, { includeRuns: true })
   } catch {
     return null
   }
 }
 
-export async function syncRunToArticleProjection({ store, work, run, runs = null } = {}) {
+async function legacyOwnerWorkId(ns, articleId) {
+  const idx = await ns.readIndex()
+  return idx?.legacyMap?.[legacyKey(articleId)]?.workId ?? null
+}
+
+export async function syncRunToArticleProjection({ store, newspicStore = null, work, run, runs = null } = {}) {
   if (!store || work?.source?.kind !== 'article' || !work?.source?.id) return
   const articleId = work.source.id
+  // 仅当该作品是文章 legacyMap 登记的原始迁移作品时才回写兼容投影，副本/冲突副本/伪造 source 一律不得改写文章
+  const ns = newspicStore ?? new NewspicStore(store.root)
+  if (await legacyOwnerWorkId(ns, articleId) !== work.id) return
   const state = await store.read()
   if (!state.articles.some(a => a.id === articleId)) return
   // 仅当文章仍是该迁移作品的原始映射源时更新兼容投影，避免多作品互盖
@@ -107,7 +109,11 @@ export async function syncRunToArticleProjection({ store, work, run, runs = null
 
 export async function createNewspicWork({ newspicStore, store, title = '', source = null, input = null, outline = null } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
-  const work = await ns.create({ title, source, input, outline })
+  // 迁移标记只能由迁移流程写入；外部创建的作品即便声明了文章来源也不得获得文章投影权
+  const cleanSource = source && typeof source === 'object' && !Array.isArray(source)
+    ? Object.fromEntries(Object.entries(source).filter(([key]) => key !== 'migratedFromLegacy'))
+    : null
+  const work = await ns.create({ title, source: cleanSource, input, outline })
   return { work }
 }
 
@@ -121,7 +127,7 @@ export async function saveNewspicRun({ newspicStore, store, workId, expectedRev,
   const ns = newspicStore ?? new NewspicStore(store.root)
   const res = await ns.saveRun(workId, { expectedRev, allowUnchecked, run, setActive })
   if (res.work.source?.migratedFromLegacy) {
-    await syncRunToArticleProjection({ store, work: res.work, run: res.run }).catch(err => {
+    await syncRunToArticleProjection({ store, newspicStore: ns, work: res.work, run: res.run }).catch(err => {
       console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
     })
   }
@@ -134,7 +140,7 @@ export async function selectNewspicRun({ newspicStore, store, workId, expectedRe
   if (!loadedRun) throw Object.assign(new Error(`版本不存在：${runId}`), { status: 404 })
   const work = await ns.save(workId, { expectedRev, allowUnchecked, patch: { activeRunId: runId } })
   if (work.source?.migratedFromLegacy) {
-    await syncRunToArticleProjection({ store, work, run: loadedRun }).catch(err => {
+    await syncRunToArticleProjection({ store, newspicStore: ns, work, run: loadedRun }).catch(err => {
       console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
     })
   }
@@ -146,7 +152,7 @@ export async function deleteNewspicRun({ newspicStore, store, workId, expectedRe
   const work = await ns.deleteRun(workId, { expectedRev, allowUnchecked, runId })
   if (work.source?.migratedFromLegacy) {
     const detail = await ns.get(workId, { includeRuns: true })
-    await syncRunToArticleProjection({ store, work, runs: detail.runs }).catch(err => {
+    await syncRunToArticleProjection({ store, newspicStore: ns, work, runs: detail.runs }).catch(err => {
       console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
     })
   }

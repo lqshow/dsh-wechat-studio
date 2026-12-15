@@ -22,10 +22,15 @@ export function extractWorkIdFromPath(path) {
   return null
 }
 
-/** 为双端冲突的本机独立作品构建全新副本（新 workId/runId，清空远端推送回执、排期与已发布状态）。 */
+/**
+ * 为双端冲突的本机独立作品构建全新副本（新 workId/runId）。
+ * 远端保留下来的回执归远端作品；只在本机存在的推送回执、排期与发布记录属于本机这份内容，
+ * 按新 runId 重映射后随副本保留，避免冲突解决静默丢失 mediaId 导致重复推送与复盘漏记。
+ */
 export function buildConflictWorkCopy({
   localWork,
   localRuns = [],
+  remoteWork = null,
   newWorkId,
   newRunId,
   titleSuffix = '（冲突副本）',
@@ -40,6 +45,39 @@ export function buildConflictWorkCopy({
     now,
     title,
   })
+  const runIdMap = new Map(localRuns.map((run, i) => [run?.id, runs[i]?.id]))
+  const remoteMediaIds = new Set(
+    Object.values(remoteWork?.deliveries ?? {}).map(d => d?.mediaId).filter(Boolean),
+  )
+  const remotePublicationIds = new Set((remoteWork?.publications ?? []).map(p => p?.id).filter(Boolean))
+  const remoteScheduleKeys = new Set(Object.keys(remoteWork?.schedules ?? {}))
+
+  const keptRunIds = new Set()
+  for (const delivery of Object.values(localWork?.deliveries ?? {})) {
+    const runId = runIdMap.get(delivery?.runId)
+    if (!delivery?.mediaId || !runId || !delivery.appId || remoteMediaIds.has(delivery.mediaId)) continue
+    work.deliveries[JSON.stringify([work.id, runId, String(delivery.appId).trim()])] = {
+      ...structuredClone(delivery),
+      workId: work.id,
+      runId,
+    }
+    keptRunIds.add(runId)
+  }
+  for (const pub of localWork?.publications ?? []) {
+    const runId = runIdMap.get(pub?.runId)
+    if (!pub?.id || !runId || remotePublicationIds.has(pub.id)) continue
+    work.publications.push({ ...structuredClone(pub), workId: work.id, runId })
+  }
+  for (const [key, row] of Object.entries(localWork?.schedules ?? {})) {
+    const runId = runIdMap.get(row?.runId)
+    if (!runId || !row?.appId || remoteScheduleKeys.has(key)) continue
+    work.schedules[`work:${work.id}:${runId}:${String(row.appId).trim()}`] = { ...structuredClone(row), workId: work.id, runId }
+  }
+  // 增量复用依赖版本上的单卡回执：仅为保留了推送回执的版本恢复
+  runs.forEach((run, i) => {
+    if (keptRunIds.has(run.id) && localRuns[i]?.wechatNewspic) run.wechatNewspic = structuredClone(localRuns[i].wechatNewspic)
+  })
+
   const files = [
     { relPath: `newspic/works/${work.id}/work.json`, value: work },
     ...runs.map(run => ({ relPath: `newspic/works/${work.id}/runs/${run.id}.json`, value: run })),
