@@ -93,3 +93,41 @@ test('planWorkOutline 原子持久化大纲，双击同 requestId 不重复调�
   assert.equal(duplicate.reused, true)
   assert.equal(duplicate.work.outline.title, 'n8n 新手 5 步入门')
 })
+
+import { applyOutlineRevision, assertLocks, undoOutlineRevision } from '../src/newspic-plan.js'
+
+test('对话修改、锁页保护（含绝对页位与前置增删位移拒绝）与原子撤销', () => {
+  assert.throws(() => assertLocks([{ id: 'a', locked: true, heading: '锁页', body: '内容' }], []), /锁定/)
+
+  const base = {
+    rev: 1,
+    title: '原大纲',
+    pages: [
+      { id: 'p1', kind: 'cover', heading: '第1页', body: '内容1', locked: false, assetIds: [] },
+      { id: 'p2', kind: 'steps', heading: '第2页', body: '内容2', locked: true, assetIds: ['shot_1'] },
+      { id: 'p3', kind: 'summary', heading: '第3页', body: '内容3', locked: false, assetIds: [] },
+    ],
+  }
+
+  // 前置插入新页导致锁定页 p2 位移 -> 整批拒绝
+  const shifted = structuredClone(base)
+  shifted.pages.unshift({ id: 'p0', kind: 'cover', heading: '新封面', body: '插队', locked: false, assetIds: [] })
+  assert.throws(() => applyOutlineRevision({ currentOutline: base, nextOutline: shifted }), /锁定/)
+
+  // 篡改锁定页素材 -> 整批拒绝
+  const swappedAsset = structuredClone(base)
+  swappedAsset.pages[1].assetIds = ['other_asset']
+  assert.throws(() => applyOutlineRevision({ currentOutline: base, nextOutline: swappedAsset }), /锁定/)
+
+  // 仅修改未锁定的 p3 -> 通过并保留撤销点，支持原子撤销恢复
+  const validEdit = structuredClone(base)
+  validEdit.pages[2].body = '压缩后的结尾正文'
+  const revised = applyOutlineRevision({ currentOutline: base, nextOutline: validEdit })
+  assert.equal(revised.outline.rev, 2)
+  assert.equal(revised.outline.pages[2].body, '压缩后的结尾正文')
+  assert.equal(revised.undoSnapshot.pages[2].body, '内容3')
+
+  const undone = undoOutlineRevision({ currentOutline: revised.outline, undoSnapshot: revised.undoSnapshot })
+  assert.equal(undone.outline.rev, 1)
+  assert.equal(undone.outline.pages[2].body, '内容3')
+})
