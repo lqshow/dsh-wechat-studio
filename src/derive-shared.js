@@ -1564,13 +1564,20 @@ export function normalizeXhs(raw, {
   const middleWithHtml = middleCards.filter(x => Boolean(x.card.html))
   const allSameAlpineKind = middleWithHtml.length > 0 && middleWithHtml.every(({ card }) =>
     card.kind === middleWithHtml[0].card.kind && /\bap-layout\b/.test(card.html))
+  const isPersonalVerified = Boolean(verifiedSnapshot)
   if (middleWithHtml.length >= 2) {
     let hasAdjDup = false
     for (let i = 1; i < middleWithHtml.length; i++) {
       const previous = middleWithHtml[i - 1].card
       const current = middleWithHtml[i].card
       if (previous.kind === current.kind && [previous, current].every(card => /\bap-layout\b/.test(card.html))) continue
-      if (computeDomTopologySignature(middleWithHtml[i - 1].card.html) === computeDomTopologySignature(middleWithHtml[i].card.html)) {
+      const prevSig = computeDomTopologySignature(previous.html)
+      const currSig = computeDomTopologySignature(current.html)
+      if (prevSig === currSig) {
+        if (exemptTemplateRepeat({
+          personal: isPersonalVerified,
+          intentional: isIntentionalTemplateRepeat({ card: current, prevCard: previous, templateSnapshot: verifiedSnapshot, sig: currSig }),
+        })) continue
         hasAdjDup = true
         warnings.push(`第 ${middleWithHtml[i - 1].page} 页与第 ${middleWithHtml[i].page} 页排版结构雷同，可点「重设计此页」换一种版式`)
       }
@@ -1578,13 +1585,34 @@ export function normalizeXhs(raw, {
     if (!hasAdjDup && !allSameAlpineKind && middleWithHtml.length >= 3) {
       const uniqueSigs = new Set(middleWithHtml.map(x => computeDomTopologySignature(x.card.html)))
       if (uniqueSigs.size < 2) {
-        warnings.push('中间页排版拓扑较为单一，可对单页点击「重设计此页」增加层次')
+        const allExempt = isPersonalVerified && middleWithHtml.every((x, idx) => exemptTemplateRepeat({
+          personal: true,
+          intentional: isIntentionalTemplateRepeat({
+            card: x.card,
+            prevCard: middleWithHtml[idx === 0 ? 1 : idx - 1].card,
+            templateSnapshot: verifiedSnapshot,
+            sig: computeDomTopologySignature(x.card.html),
+          }),
+        }))
+        if (!allExempt) {
+          warnings.push('中间页排版拓扑较为单一，可对单页点击「重设计此页」增加层次')
+        }
       }
     }
   } else {
     const middleKinds = middleCards.map(x => x.card.kind)
     if (middleKinds.length >= 3 && new Set(middleKinds).size === 1) {
-      warnings.push('卡片版式较为单一，可在右侧切换不同卡型')
+      const allExempt = isPersonalVerified && middleCards.every((x, idx) => exemptTemplateRepeat({
+        personal: true,
+        intentional: isIntentionalTemplateRepeat({
+          card: x.card,
+          prevCard: middleCards[idx === 0 ? 1 : idx - 1].card,
+          templateSnapshot: verifiedSnapshot,
+        }),
+      }))
+      if (!allExempt) {
+        warnings.push('卡片版式较为单一，可在右侧切换不同卡型')
+      }
     }
   }
 
@@ -1630,6 +1658,69 @@ export function normalizeXhs(raw, {
   })
   if (referencePlan) out.referencePlan = referencePlan
   return out
+}
+
+function resolveVerifiedTemplateSnapshot(templateSnapshot) {
+  if (!templateSnapshot || typeof templateSnapshot !== 'object') return null
+  try {
+    return normalizePersonalTemplateSnapshot(templateSnapshot)
+  } catch {
+    return null
+  }
+}
+
+function templateRoleForCardKind(kind) {
+  if (kind === 'cover' || kind === 'quote' || kind === 'end') return kind
+  return 'interior'
+}
+
+export function exemptTemplateRepeat(pair) {
+  return Boolean(pair?.personal && pair?.intentional)
+}
+
+export function decideTemplateRepeatRepair({ personal, adjacent, sameTopology, sameFocus, alternatives = [] } = {}) {
+  if (!personal) return 'legacy'
+  return adjacent && sameTopology && sameFocus === true
+    ? (Array.isArray(alternatives) && alternatives.length ? alternatives[0] : null)
+    : null
+}
+
+export function isIntentionalTemplateRepeat({ card = null, prevCard = null, templateSnapshot = null, sig = '' } = {}) {
+  const verified = resolveVerifiedTemplateSnapshot(templateSnapshot)
+  if (!verified?.spec) return false
+  const spec = verified.spec
+  const role = card ? templateRoleForCardKind(card.kind) : 'interior'
+  const effectiveSig = typeof sig === 'string' && sig.trim()
+    ? sig.trim()
+    : (card?.html ? computeDomTopologySignature(card.html) : '')
+
+  if (effectiveSig) {
+    const exemplars = Array.isArray(spec.exemplars) ? spec.exemplars : []
+    for (const ex of exemplars) {
+      if (!ex || (ex.role && ex.role !== role)) continue
+      if (ex.topology && ex.topology === effectiveSig) return true
+      if (ex.skeletonHtml && computeDomTopologySignature(ex.skeletonHtml) === effectiveSig) return true
+    }
+    const layouts = Array.isArray(spec.layouts) ? spec.layouts : []
+    for (const layout of layouts) {
+      if (!layout || (layout.role && layout.role !== role)) continue
+      if (layout.topology && layout.topology === effectiveSig) return true
+    }
+  }
+
+  if (card && prevCard) {
+    const prevRole = templateRoleForCardKind(prevCard.kind)
+    const pattern = typeof card.layoutArchetype === 'string' ? card.layoutArchetype.trim() : ''
+    const prevPattern = typeof prevCard.layoutArchetype === 'string' ? prevCard.layoutArchetype.trim() : ''
+    if (role === prevRole && pattern && pattern === prevPattern) {
+      const layouts = Array.isArray(spec.layouts) ? spec.layouts : []
+      if (layouts.some(layout => layout && layout.role === role && layout.pattern === pattern)) {
+        return true
+      }
+    }
+  }
+
+  return false
 }
 
 function cleanOptionalCardField({ value, page, label, softLimit, strictCardLength, errors, warnings }) {

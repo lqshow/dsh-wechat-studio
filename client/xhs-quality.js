@@ -1,5 +1,13 @@
 // Measure rendered glyphs in 1080 × 1440 coordinates. No model calls or DOM writes.
-import { computeDomTopologySignature, missingXhsSvgCopy, numberTokens, stripHtmlToText, xhsFactText } from '../src/derive-shared.js'
+import {
+  computeDomTopologySignature,
+  exemptTemplateRepeat,
+  isIntentionalTemplateRepeat,
+  missingXhsSvgCopy,
+  numberTokens,
+  stripHtmlToText,
+  xhsFactText,
+} from '../src/derive-shared.js'
 
 import { compareDeckStyles } from './xhs-deck-style.js'
 
@@ -12,7 +20,7 @@ function dominant(values) {
   return [...counts].find(([, n]) => n >= 3 && n >= values.length * .75)?.[0]
 }
 
-export function auditXhsDeck(cards, pages, reference = null) {
+export function auditXhsDeck(cards, pages, reference = null, templateSnapshot = null) {
   const results = []
   const interiors = []
   const rows = []
@@ -66,7 +74,7 @@ export function auditXhsDeck(cards, pages, reference = null) {
       }
       if (html && !artPage && kind !== 'end' && body.length && !page.fallback) {
         const lead = body.reduce((a, b) => a.size >= b.size ? a : b)
-        interiors.push({ issues, font: lead.font, color: lead.color, art: page.artwork,
+        interiors.push({ card, issues, font: lead.font, color: lead.color, art: page.artwork,
           layout: computeDomTopologySignature(html) })
       }
     }
@@ -89,7 +97,21 @@ export function auditXhsDeck(cards, pages, reference = null) {
       if (!rows.length && font && color && p.font !== font && p.color !== color) p.issues.push({ label:'字体与配色有变化', advice:'对照相邻内页，核对标题字体和配色。' })
       if (!rows.length && art && !p.art) p.issues.push({ label:'插画较少', advice:'核对是否需要延续其他内页的主视觉。' })
     }
-    if (layout) interiors.find(p => p.layout === layout).issues.push({ label:'多页结构相似', advice:'如果内容适合，可将本页改用对比、流程或图解。' })
+    if (layout) {
+      const matching = interiors.filter(p => p.layout === layout)
+      const isPersonal = Boolean(templateSnapshot)
+      const intentional = isPersonal && matching.length > 0 && matching.every((p, idx) => (
+        isIntentionalTemplateRepeat({
+          card: p.card,
+          prevCard: matching[idx === 0 ? Math.min(1, matching.length - 1) : idx - 1].card,
+          templateSnapshot,
+          sig: p.layout,
+        })
+      ))
+      if (!exemptTemplateRepeat({ personal: isPersonal, intentional })) {
+        interiors.find(p => p.layout === layout).issues.push({ label:'多页结构相似', advice:'如果内容适合，可将本页改用对比、流程或图解。' })
+      }
+    }
   }
   const improved = pages.flatMap((page, index) => page?.changes ? [{ index, changes: page.changes }] : [])
   return { pending, improved, deck, pages: results.filter(p => p.issues.length) }

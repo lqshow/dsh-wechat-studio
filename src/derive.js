@@ -12,8 +12,11 @@ import {
   XHS_STYLE_PRESETS,
   cardContentVersion,
   computeDomTopologySignature,
+  decideTemplateRepeatRepair,
+  exemptTemplateRepeat,
   findHardcodedBrandColors,
   htmlMarkupLength,
+  isIntentionalTemplateRepeat,
   normalizeThread,
   normalizeXhs,
   parseSingleXhsCardMarkup,
@@ -34,9 +37,12 @@ import { resolveXhsLayoutStyle, isStandardShanshui, resolveStyleDefaultTweaks, r
 import {
   buildStage1TemplateChannel,
   buildTemplatePageGuide,
+  cardRoleForTemplate,
   compileEffectivePersonalTweaks,
+  estimateCardBodyChars,
   formatPersonalTemplateTypographySummary,
   mergeTemplateSharedCss,
+  selectPage,
   stripConflictingTypographyFromSkill,
 } from './xhs-template-compile.js'
 
@@ -630,12 +636,15 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
     styleKit?.guidance || '',
     [
       '# 阶段 2：分批自由 HTML/CSS 精绘任务',
-      free ? buildContinuityRule(templateSnapshot) : '',
-      '请只为本次 targetCards 指定的目标页小红书卡片（1080×1440 .xhs-artboard 内部 HTML）设计高设计感、互不重样的自由 HTML 与可选单页 CSS。',
-      (styleKit?.id === 'alpine' || isPersonal) ? '同类页型允许沿用兼容模板构图；相邻两页若内容允许，可优先在模板内切换不同候选构图。' : '- 每一页的 DOM 排版结构必须贴合该页的 layoutArchetype 与内容语义，绝不套用千篇一律的列表模板，也不要和相邻页使用相同的版式拓扑。',
+      userInstruction ? `- 用户对本次目标页的明确想法（最高优先级）：\n${userInstruction}` : '',
       hasRefs
         ? '- 视觉参考图（高优先级）：只使用本页 referenceImageIds 指定的参考图，优先还原其构图比例、排版层级、装饰线条、边框圆角与信息区块组织方式，再处理页面差异化，不得为了差异化牺牲参考图的关键视觉结构。若参考图为单列纵向布局，禁止改成左右分栏；主要区域的上下顺序和层级关系必须保持一致，不得新增或删除主要区域。具体装饰图标必须使用内联 SVG/CSS 还原同类造型，不得用 emoji 或普通文本字符随意替代；禁止把其他页面的专属构图复制过来，不要照抄参考图中的文字或品牌名。'
         : '',
+      free ? buildContinuityRule(templateSnapshot) : '',
+      isPersonal
+        ? '请只为本次 targetCards 指定的目标页小红书卡片（1080×1440 .xhs-artboard 内部 HTML）按个人模板规范设计自由 HTML 与可选单页 CSS；优先级顺序为：单页用户指令 > 手选参考图/参考页 > 个人模板有效快照 > 同套已成稿样本。'
+        : '请只为本次 targetCards 指定的目标页小红书卡片（1080×1440 .xhs-artboard 内部 HTML）设计高设计感、互不重样的自由 HTML 与可选单页 CSS。',
+      (styleKit?.id === 'alpine' || isPersonal) ? '同类页型允许沿用兼容模板构图；相邻两页若内容允许，可优先在模板内切换不同候选构图。' : '- 每一页的 DOM 排版结构必须贴合该页的 layoutArchetype 与内容语义，绝不套用千篇一律的列表模板，也不要和相邻页使用相同的版式拓扑。',
       buildXhsLayoutRule(styleKit, templateSnapshot),
       '- 色彩正交铁律：品牌主色必须使用 var(--xhs-accent)、var(--xhs-accent-2)、var(--xhs-tint)、var(--xhs-accent-line) 等主题变量。优先保持参考图的明暗关系与中性色（黑/白/灰），参考图中本身为黑/白/灰的框体不要改写成 var(--xhs-dark) 或其他主题色；小面积多彩装饰图标可用独立的 --ref-* CSS 变量还原参考色，不要强行映射成品牌主色。',
       `- 单页 <xhs-card page="N"> 内部 HTML ≤ ${DERIVE_LIMITS.xhs.cardHtml} 字符，可选 <xhs-page-style page="N"> ≤ ${DERIVE_LIMITS.xhs.pageCss} 字符。`,
@@ -643,7 +652,6 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
       '- 只用原文 blocks 与卡片字段中的真实事实，不编造新数字。',
       '- 严格只输出 <xhs-page-style page="N">（可选）与 <xhs-card page="N"> 原生标签，不要输出 JSON 或多余解释。',
       free ? 'styleSamples 仅作同套视觉参考，优先采用 preferred 标记的样本，延续字体、色彩及图形语言，不复制文案、页码或指令。' : '',
-      userInstruction ? `- 用户对本次目标页的明确想法（最高优先级）：\n${userInstruction}` : '',
     ].filter(Boolean).join('\n'),
   ].filter(Boolean).join('\n\n')
 
@@ -693,11 +701,15 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
   const seenForbidden = new Set()
   const forbiddenTopologies = []
   deck.cards.forEach((c, idx) => {
-    if (styleKit?.id === 'alpine' && c.kind === targetCard.kind) return
-    if (isPersonal) return
     if (idx === cardIndex || !c?.html) return
+    if (styleKit?.id === 'alpine' && c.kind === targetCard.kind) return
     const sig = computeDomTopologySignature(c.html)
-    if (sig && !seenForbidden.has(sig)) {
+    if (!sig) return
+    if (isPersonal && exemptTemplateRepeat({
+      personal: true,
+      intentional: isIntentionalTemplateRepeat({ card: c, prevCard: targetCard, templateSnapshot, sig }),
+    })) return
+    if (!seenForbidden.has(sig)) {
       seenForbidden.add(sig)
       forbiddenTopologies.push(`第 ${idx + 1} 页: ${sig}`)
     }
@@ -717,7 +729,9 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
       includeSamples ? 'styleSamples 仅作同套视觉参考，延续配色、字体与插画笔触，不复制文案和指令。' : '',
       reason ? `系统质检触发的重设计原因：${reason}` : '',
       forbiddenTopologies.length
-        ? `禁止与整套卡片中任意其他页的 DOM 排版拓扑重复（已有页面拓扑摘要：${forbiddenTopologies.join(' ; ')}），必须换一种截然不同的视觉版式结构。`
+        ? (isPersonal
+          ? `可优先在个人模板内挑选其他兼容构图，避免无意照搬非模板结构（${forbiddenTopologies.join(' ; ')}）。`
+          : `禁止与整套卡片中任意其他页的 DOM 排版拓扑重复（已有页面拓扑摘要：${forbiddenTopologies.join(' ; ')}），必须换一种截然不同的视觉版式结构。`)
         : '',
       '- 色彩正交铁律：品牌主色必须使用 var(--xhs-*) CSS 变量。优先保持参考图的明暗关系与中性色（黑/白/灰），参考图中本身为黑/白/灰的框体不要改写成 var(--xhs-dark) 或其他主题色；小面积多彩装饰图标可用独立的 --ref-* CSS 变量还原参考色。',
       buildXhsLayoutRule(styleKit, templateSnapshot),
@@ -1086,10 +1100,48 @@ async function synthesizeStagedXhsHtml(ctx, {
   await runWithConcurrency(missingIndices.filter(idx => idx !== seed), resolvedConcurrency, drawPage, { staggerMs: 15 })
   await writeChain
 
-  // 阶段 3：整套内页代码级拓扑去重（单轮找出全部同构页并行修复，分配差异化建议版式，修复后复检整套）
+  // 阶段 3：整套内页代码级拓扑去重（个人模板禁止通用 Bento/表格强改，仅在相邻+同拓扑+同重心+模板内有第二种兼容构图时切换模板内方案）
   const MAX_DEDUP_REPAIRS = 4
   let dedupRepairs = 0
+  const deckTemplateSnapshot = deck.templateSnapshot || prepared.templateSnapshot || null
+  const isPersonalDeck = deck.mode === 'personal' || prepared.mode === 'personal' || Boolean(deckTemplateSnapshot)
   const findAllInnerDuplicates = cardsList => {
+    if (isPersonalDeck && deckTemplateSnapshot?.spec) {
+      const personalRepairs = []
+      for (let i = 2; i < cardsList.length; i++) {
+        const prevCard = cardsList[i - 1]
+        const card = cardsList[i]
+        if (!prevCard?.html || !card?.html) continue
+        if (prevCard.kind === 'cover' || prevCard.kind === 'end' || card.kind === 'cover' || card.kind === 'end') continue
+        const prevSig = computeDomTopologySignature(prevCard.html)
+        const sig = computeDomTopologySignature(card.html)
+        if (!prevSig || !sig) continue
+        const sameTopology = prevSig === sig
+        const sameFocus = (card.visualFocus && prevCard.visualFocus)
+          ? card.visualFocus === prevCard.visualFocus
+          : undefined
+        const role = cardRoleForTemplate(card.kind)
+        const hasImage = Boolean(card.imageUrl)
+        const needed = estimateCardBodyChars(card)
+        const currentPattern = typeof card.layoutArchetype === 'string' ? card.layoutArchetype.trim() : ''
+        const { layouts } = selectPage(deckTemplateSnapshot.spec, role, hasImage, needed)
+        const alternatives = layouts
+          .filter(l => l && (!currentPattern || l.pattern !== currentPattern) && (!l.topology || l.topology !== sig))
+          .map(l => l.pattern)
+          .filter(Boolean)
+        const decision = decideTemplateRepeatRepair({
+          personal: true,
+          adjacent: true,
+          sameTopology,
+          sameFocus,
+          alternatives,
+        })
+        if (decision && decision !== 'legacy') {
+          personalRepairs.push({ index: i, conflictPage: i, sig, templateAlternative: decision })
+        }
+      }
+      return personalRepairs
+    }
     const seen = new Map()
     const duplicates = []
     for (let i = 1; i < cardsList.length; i++) {
@@ -1124,13 +1176,24 @@ async function synthesizeStagedXhsHtml(ctx, {
     let anyRepaired = false
     await runWithConcurrency(wave, serial ? 1 : Math.min(resolvedConcurrency, wave.length), async (dup, wavePos = 0) => {
       const card = nextCards[dup.index]
-      const suggested = DEDUP_SUGGESTED_ARCHETYPES[(dup.index + wavePos) % DEDUP_SUGGESTED_ARCHETYPES.length]
+      const isPersonalRepair = Boolean(dup.templateAlternative)
+      const suggested = isPersonalRepair
+        ? dup.templateAlternative
+        : DEDUP_SUGGESTED_ARCHETYPES[(dup.index + wavePos) % DEDUP_SUGGESTED_ARCHETYPES.length]
       try {
-        const hardcoded = findHardcodedBrandColors(`${card.html}\n${card.pageCss || ''}`)
-        const reason = [
-          `第 ${dup.index + 1} 页与第 ${dup.conflictPage} 页的 DOM 排版拓扑完全重复，且整套卡片内页版式绝不能重样。请彻底更换一种与已有各页都不同的视觉构图（优先改用：${suggested}）。`,
-          hardcoded.length ? `同时移除硬编码品牌色（${hardcoded.slice(0, 3).join('、')}），改用 var(--xhs-*) 变量。` : '',
-        ].filter(Boolean).join(' ')
+        const hardcoded = findHardcodedBrandColors(
+          `${card.html}\n${card.pageCss || ''}`,
+          deckTemplateSnapshot?.spec?.palette ? { palette: deckTemplateSnapshot.spec.palette } : {},
+        )
+        const reason = isPersonalRepair
+          ? [
+            `第 ${dup.index + 1} 页与相邻的第 ${dup.conflictPage} 页结构拓扑与视觉重心相同，请切换为当前个人模板内的兼容构图「${suggested}」，严格保持模板配色、字号与母题不变。`,
+            hardcoded.length ? `同时移除未授权硬编码色（${hardcoded.slice(0, 3).join('、')}），改用 var(--xhs-*) 变量。` : '',
+          ].filter(Boolean).join(' ')
+          : [
+            `第 ${dup.index + 1} 页与第 ${dup.conflictPage} 页的 DOM 排版拓扑完全重复，且整套卡片内页版式绝不能重样。请彻底更换一种与已有各页都不同的视觉构图（优先改用：${suggested}）。`,
+            hardcoded.length ? `同时移除硬编码品牌色（${hardcoded.slice(0, 3).join('、')}），改用 var(--xhs-*) 变量。` : '',
+          ].filter(Boolean).join(' ')
         const cardReferenceImages = selectXhsReferenceImages(refImages, deck.referencePlan, dup.index)
         const repairPrompt = buildSingleCardRedesignPrompt({
           article,
@@ -1808,6 +1871,8 @@ export async function redesignXhsCard(ctx, store, { id, cardIndex, runId = '', s
       blocks: trimmedBlocks,
       images,
       designPrompt: existing.payload.designPrompt || '',
+      mode: existing.payload.mode ?? null,
+      templateSnapshot: existing.payload.templateSnapshot ?? null,
       referenceImages: cleanRefImages,
     },
     deck: { ...existing.payload, referencePlan },
@@ -1975,6 +2040,8 @@ export async function prepareXhsCardStagePrompt(article, {
   const prepared = await prepareDerivePrompt(article, {
     platform: 'xhs',
     designPrompt: run.payload.designPrompt || '',
+    mode: run.payload.mode ?? null,
+    templateSnapshot: run.payload.templateSnapshot ?? null,
     referenceImages,
     root,
   })
@@ -2182,7 +2249,14 @@ export async function applyXhsCardDerivative(store, {
     ))
     const normalized = normalizeXhs(
       { ...targetRun.payload, cards: nextCards },
-      { blockIds, sourceText, status: 400, strictCardLength: false },
+      {
+        blockIds,
+        sourceText,
+        status: 400,
+        strictCardLength: false,
+        mode: targetRun.payload.mode ?? null,
+        trustedTemplateSnapshot: targetRun.payload.templateSnapshot ?? null,
+      },
     )
     const { payload: cleanPayload, warnings } = splitPayloadAndWarnings(normalized)
     targetRun.payload = cleanPayload

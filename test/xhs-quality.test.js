@@ -163,3 +163,44 @@ test('模板合格页筛选：排除白页、未精绘、pending、裁切、重�
   assert.equal(noInterior.byRole.interior.eligible, 0)
   assert.match(noInterior.blockingReason, /请先完成一张可用内页/)
 })
+
+test('Task 16: auditXhsDeck 对个人模板有意复用豁免“多页结构相似”，但保留裁切/空白/破图告警且自由稿仍告警', () => {
+  const tplHtml = '<header><span>栏目</span></header><main><h1>如何把图片做得更好</h1><p>共12次尝试</p></main>'
+  const snapshot = {
+    id: 'xpt_8f43ab12',
+    name: '青绿山水',
+    revision: 2,
+    spec: {
+      deckStyle: 'editorial',
+      palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+      type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+      layouts: [{ role: 'interior', pattern: 'steps-river', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.2] }] }],
+      exemplars: [{ role: 'interior', pattern: 'steps-river', skeletonHtml: '<header><span>{{badge}}</span></header><main><h1>{{heading}}</h1><p>{{item}}</p></main>' }],
+    },
+  }
+  const tplCard = { ...card, layoutArchetype: 'steps-river', html: tplHtml }
+  const cards = [tplCard, tplCard, tplCard, tplCard]
+  const pages = [page(), page(), page(), page()]
+
+  // 1. 自由稿：仍报“多页结构相似”
+  const freeReport = auditXhsDeck(cards, pages, null, null)
+  assert.ok(freeReport.pages.some(p => p.issues.some(i => i.label === '多页结构相似')))
+
+  // 2. 个人模板命中样板拓扑：豁免“多页结构相似”
+  const personalReport = auditXhsDeck(cards, pages, null, snapshot)
+  assert.equal(personalReport.pages.some(p => p.issues.some(i => i.label === '多页结构相似')), false)
+
+  // 3. 个人模板下裁切、空白、破图告警始终保留
+  const defectivePages = [page({ clipped: true }), page({ text: [] }), page({ broken: true }), page()]
+  const defectReport = auditXhsDeck(cards, defectivePages, null, snapshot)
+  const defectLabels = defectReport.pages.flatMap(p => p.issues.map(i => i.label))
+  assert.ok(defectLabels.includes('可能有裁切'))
+  assert.ok(defectLabels.includes('未检测到可见文字'))
+  assert.ok(defectLabels.includes('图片加载失败'))
+
+  // 4. 个人模板下未命中模板拓扑与构图的重复：仍报“多页结构相似”
+  const strayHtml = '<section><div><article><p>共12次尝试</p></article></div></section>'
+  const strayCard = { ...card, layoutArchetype: 'unregistered-grid', html: strayHtml }
+  const strayReport = auditXhsDeck([strayCard, strayCard, strayCard, strayCard], pages, null, snapshot)
+  assert.ok(strayReport.pages.some(p => p.issues.some(i => i.label === '多页结构相似')))
+})

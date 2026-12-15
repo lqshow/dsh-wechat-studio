@@ -1734,3 +1734,99 @@ test('Task 15: 个人模板激活时动态替换默认 22-26px 字号规则为 3
   // 4. 种子页失败后其余 4 页仍成功生成
   assert.equal(run.payload.cards.filter(c => Boolean(c.html)).length, 4)
 })
+
+test('Task 16: 个人模板阶段 3 豁免有意重复（不触发通用 Bento 重绘），删模板后仍可凭冻结快照单页重做并清 visualMatch', async () => {
+  const { store, article } = setupStore()
+  await store.update(state => { state.articles.push(article); state.currentId = article.id })
+  const [b1, b2] = article.blocks
+
+  const tplHtml = '<header class="cd-header"><span>栏目</span></header><main class="cd-main"><h1>标题</h1><ol><li>要点</li></ol></main>'
+  const templateSnapshot = {
+    id: 'xpt_8f43ab12',
+    name: '青绿山水',
+    revision: 2,
+    spec: {
+      deckStyle: 'editorial',
+      tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif' },
+      palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+      type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+      layouts: [
+        { role: 'interior', pattern: 'steps-river', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.2] }] },
+      ],
+      exemplars: [
+        { role: 'interior', pattern: 'steps-river', skeletonHtml: '<header class="cd-header"><span>{{badge}}</span></header><main class="cd-main"><h1>{{heading}}</h1><ol><li>{{item}}</li></ol></main>' },
+      ],
+    },
+  }
+
+  const stage1 = `<xhs-meta>
+{
+  "deckStyle": "editorial",
+  "title": "有意重复豁免",
+  "body": "${'这是一段超过一百个字符的正常小红书测试正文，用于验证个人模板内页有意沿用模板拓扑时，阶段 3 不会将其强行重绘成通用 Bento 或表格布局。'.repeat(2)}",
+  "tags": ["测试", "个人模板", "去重豁免"],
+  "cards": [
+    { "kind": "cover", "layoutArchetype": "cover-hero", "heading": "封面", "lines": ["看点"], "source": ["${b1.id}"] },
+    { "kind": "steps", "layoutArchetype": "steps-river", "heading": "第一步", "lines": ["一", "二", "三"], "source": ["${b1.id}"] },
+    { "kind": "steps", "layoutArchetype": "steps-river", "heading": "第二步", "lines": ["一", "二", "三"], "source": ["${b2.id}"] },
+    { "kind": "list", "layoutArchetype": "steps-river", "heading": "第三步", "lines": ["一", "二"], "source": ["${b2.id}"] },
+    { "kind": "end", "layoutArchetype": "end-boat", "heading": "收尾", "lines": ["互动"], "source": [] }
+  ]
+}
+</xhs-meta>`
+
+  let dedupCalls = 0
+  const llm = {
+    async listModels() { return [{ id: 'm', inputModalities: ['text'] }] },
+    prepareCall() {
+      return {
+        config: {},
+        async *stream({ messages }) {
+          const task = messages[0].source?.task
+          if (task === 'derive-xhs') {
+            yield { type: 'text-delta', text: stage1 }
+          } else if (task === 'derive-xhs-cards') {
+            const u = JSON.parse(messages[0].content[0].text)
+            const p = u.targetCards[0].page
+            yield { type: 'text-delta', text: `<xhs-card page="${p}">${tplHtml}</xhs-card>` }
+          } else {
+            dedupCalls += 1
+            yield { type: 'text-delta', text: `<xhs-card page="2">${tplHtml}</xhs-card>` }
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+  }
+  const ctx = { get: name => ({ llm, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } }[name] ?? null) }
+
+  const run = await generateDerivative(ctx, store, {
+    id: article.id,
+    platform: 'xhs',
+    mode: 'personal',
+    templateSnapshot,
+    stagedHtml: true,
+    concurrency: 2,
+  })
+  assert.equal(dedupCalls, 0, '命中个人模板拓扑的有意复用不应触发阶段 3 通用重绘请求')
+  assert.equal(run.warnings.some(w => /雷同|拓扑较为单一/.test(w)), false)
+
+  // 给第 2 页和第 3 页写入 visualMatch，然后单页重做第 2 页（无需任何模板目录存在！）
+  await store.update(s => {
+    const cur = s.articles.find(a => a.id === article.id)
+    cur.derivatives.xhs.payload.cards[1].visualMatch = { titleSize: 64, bodySize: 30 }
+    cur.derivatives.xhs.payload.cards[2].visualMatch = { titleSize: 64, bodySize: 30 }
+  })
+
+  const redrawFake = makeFakeCtx('<xhs-card page="2"><main class="cd-main"><h1>重做后的第一步</h1><p>保留个人模板风格</p></main></xhs-card>')
+  const redrawn = await redesignXhsCard(redrawFake.ctx, store, {
+    id: article.id,
+    cardIndex: 1,
+    cardPrompt: '把标题加大并多留白',
+  })
+  assert.equal(redrawn.payload.cards[1].visualMatch, undefined, '被重绘页应清除旧 visualMatch')
+  assert.deepEqual(redrawn.payload.cards[2].visualMatch, { titleSize: 64, bodySize: 30 }, '其他页 visualMatch 应保留')
+  assert.equal(redrawn.payload.templateSnapshot.id, templateSnapshot.id, '单页重做应完整保留 templateSnapshot')
+  assert.doesNotMatch(redrawFake.calls[0].system, /整套卡片中任意其他页.*绝不能重样|Bento/)
+  assert.match(redrawFake.calls[0].messages[0].content[0].text, /templatePageGuide/)
+})

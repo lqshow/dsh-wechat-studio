@@ -1246,7 +1246,7 @@ function usePageQuality(draft, refs, stageMode, zoom, palette, comparedRuns, ref
   }, [draft, refs, stageMode, zoom, palette, comparedRuns])
   return React.useMemo(() => {
     if (!draft) return null
-    return snapshot?.draft === draft ? auditXhsDeck(draft.cards, snapshot.pages, reference) : { pending:true, pages:[] }
+    return snapshot?.draft === draft ? auditXhsDeck(draft.cards, snapshot.pages, reference, draft.templateSnapshot || null) : { pending:true, pages:[] }
   }, [snapshot, draft, reference])
 }
 

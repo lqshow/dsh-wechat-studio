@@ -425,3 +425,52 @@ test('收藏冻结指定版本与未保存草稿：深拷贝隔离后续编辑�
   })
   assert.equal(settledNext['a1:r6'].templateId, 'xpt_next0001')
 })
+
+test('Task 16: mergeRedesignedXhsCardDraft 保留 mode/templateSnapshot/templateOverrides 并清理重绘页 visualMatch', () => {
+  const snapshot = {
+    id: 'xpt_8f43ab12',
+    name: '青绿山水',
+    revision: 2,
+    spec: { deckStyle: 'editorial', palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64' }, type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } } },
+  }
+  const card0 = { kind: 'cover', heading: '封面', lines: ['引子'], html: '<main><h1>封面</h1></main>' }
+  const card1Before = { kind: 'steps', heading: '第一步', lines: ['要点'], html: '<main><h1>旧页</h1></main>', visualMatch: { titleSize: 64 } }
+  const card2 = { kind: 'list', heading: '第二步', lines: ['要点'], html: '<main><h1>第二页</h1></main>', visualMatch: { titleSize: 64 } }
+  const card1After = { kind: 'steps', heading: '第一步', lines: ['要点'], html: '<main><h1>新页</h1></main>' }
+
+  const existingDraft = {
+    baseVersion: 'xr1:t1::',
+    payload: {
+      deckStyle: 'editorial',
+      mode: 'personal',
+      templateSnapshot: snapshot,
+      templateOverrides: ['accent'],
+      cards: [card0, card1Before, card2],
+    },
+  }
+  const serverRecord = {
+    id: 'xr1',
+    createdAt: 't1',
+    editedAt: 't2',
+    payload: {
+      deckStyle: 'editorial',
+      mode: 'personal',
+      templateSnapshot: snapshot,
+      templateOverrides: ['accent'],
+      cards: [card0, card1After, card2],
+    },
+  }
+
+  const merged = mergeRedesignedXhsCardDraft({
+    existingDraft,
+    serverRecord,
+    cardIndex: 1,
+    expectedDraftCardHash: xhsCardDraftSignature(card1Before),
+  })
+  assert.equal(merged.status, 'merged')
+  assert.equal(merged.nextDraft.payload.mode, 'personal')
+  assert.equal(merged.nextDraft.payload.templateSnapshot.id, 'xpt_8f43ab12')
+  assert.deepEqual(merged.nextDraft.payload.templateOverrides, ['accent'])
+  assert.equal(merged.nextDraft.payload.cards[1].visualMatch, undefined)
+  assert.deepEqual(merged.nextDraft.payload.cards[2].visualMatch, { titleSize: 64 })
+})

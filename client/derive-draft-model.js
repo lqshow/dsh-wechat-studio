@@ -51,6 +51,9 @@ export function mergeRedesignedXhsCardDraft({
       baseVersion: recordVersion(serverRecord),
       payload: {
         ...existingDraft.payload,
+        ...(serverRecord.payload?.mode !== undefined ? { mode: serverRecord.payload.mode } : {}),
+        ...(serverRecord.payload?.templateSnapshot !== undefined ? { templateSnapshot: serverRecord.payload.templateSnapshot } : {}),
+        ...(serverRecord.payload?.templateOverrides !== undefined ? { templateOverrides: serverRecord.payload.templateOverrides } : {}),
         cards: mergedCards,
       },
     },
