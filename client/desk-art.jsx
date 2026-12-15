@@ -4,7 +4,7 @@ import { Orbit } from './orbit.jsx'
 
 // 篇名只作刊头题签，模块标题由页面本身提供。
 const sections = {
-  备稿: '采撷篇', 稿面: '笔墨篇', 图库: '图鉴篇', 排期: '刊行篇', 复盘: '观澜篇', 技能: '器用篇',
+  备稿: '采撷篇', 稿面: '笔墨篇', 贴图: '画帖篇', 图库: '图鉴篇', 排期: '刊行篇', 复盘: '观澜篇', 技能: '器用篇',
 }
 const repeat = (n, draw) => Array.from({ length: n }, (_, i) => draw(i))
 const ink = 'currentColor'
@@ -40,6 +40,22 @@ function Vignette({ title }) {
           <g key={x} transform={`translate(${x} ${y}) rotate(${a})`}>
             <path d="M0 0Q-11-9 0-22Q11-10 0 0"/><path d="M0 0L1-16" stroke={paper} strokeWidth=".7"/>
           </g>)}
+      </g>
+    case '贴图':
+      return <g>
+        <g transform="translate(80 44) rotate(-14)">
+          <rect x="-15" y="-21" width="30" height="40" rx="2.5" fill={paper} stroke={ink} strokeWidth="1.25"/>
+          <path d="M-9-11h18M-9-5h12" stroke={ink} strokeWidth=".9" opacity=".6"/>
+        </g>
+        <g transform="translate(86 42) rotate(10)">
+          <rect x="-15" y="-21" width="30" height="40" rx="2.5" fill={paper} stroke={ink} strokeWidth="1.25"/>
+          <rect x="-10" y="-15" width="20" height="14" rx="1.2" fill={tint} opacity=".35"/>
+        </g>
+        <g transform="translate(81 42)">
+          <rect x="-15" y="-21" width="30" height="40" rx="2.5" fill={paper} stroke={ink} strokeWidth="1.45"/>
+          <rect x="-10" y="-15" width="20" height="15" rx="1.2" fill={tint} opacity=".82"/>
+          <path d="M-10 6h20M-10 11h13" stroke={ink} strokeWidth="1.15" strokeLinecap="round"/>
+        </g>
       </g>
     case '图库':
       return <g>
@@ -94,6 +110,7 @@ const PrintPlate = React.memo(function PrintPlate({ title }) {
 const contours = {
   备稿: t => [48+17*t, 41-10*t, 13, 28, -58+118*t],
   稿面: t => [31+50*t, 36-4*Math.sin(2*Math.PI*t), 16, 29, -48+96*t],
+  贴图: t => [36+40*t, 36-7*Math.sin(Math.PI*t), 14, 26, -24+48*t],
   图库: t => [56, 36, 15, 32, 180*t],
   排期: t => [25+62*t, 36, 10, 19+12*Math.sin(Math.PI*t), 26],
   复盘: t => [32+48*t, 46-20*t, 19, 12+10*t, -45],

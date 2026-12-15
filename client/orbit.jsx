@@ -1,7 +1,7 @@
 import React from 'react'
 
 const plates = {
-  备稿: ['01', '彗光'], 稿面: ['02', '星环'], 图库: ['03', '光阑'],
+  备稿: ['01', '彗光'], 稿面: ['02', '星环'], 贴图: ['07', '棱镜'], 图库: ['03', '光阑'],
   排期: ['04', '月序'], 复盘: ['05', '日冕'], 技能: ['06', '浑仪'],
 }
 const gold = '#ffda9c'
@@ -53,6 +53,16 @@ function Instrument({ title, paint }) {
         <circle r="52" fill={paint('flare')}/><circle r="11" fill="#fff9dd"/>
         <Spark x={0} y={0} r={38}/>
       </g>
+    case '贴图':
+      return <>
+        {series(3, i => (
+          <g key={i} transform={rotate(-14 + i * 14)}>
+            <rect x="-34" y="-46" width="68" height="92" rx="4" fill="var(--orbit-light)" fillOpacity={i === 1 ? '.09' : '.03'} stroke={i === 1 ? gold : ice} strokeWidth={i === 1 ? '1.2' : '.65'} />
+          </g>
+        ))}
+        <circle r="24" fill={paint('flare')} />
+        <Spark x={0} y={0} r={22} />
+      </>
     case '图库':
       return <>
         {series(24, i => <g key={i} transform={rotate(i*15)}>

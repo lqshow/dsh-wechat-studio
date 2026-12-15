@@ -2751,6 +2751,56 @@ export async function openNewspicWork(workId, { includeRuns = true } = {}) {
   return res
 }
 
+const newspicPreviewCache = new Map()
+const newspicPreviewInflight = new Map()
+const newspicPreviewQueue = []
+let newspicPreviewActive = 0
+const NEWSPIC_PREVIEW_CONCURRENCY = 3
+
+function pumpNewspicPreviewQueue() {
+  while (newspicPreviewActive < NEWSPIC_PREVIEW_CONCURRENCY && newspicPreviewQueue.length) {
+    const job = newspicPreviewQueue.shift()
+    newspicPreviewActive += 1
+    job.run().finally(() => {
+      newspicPreviewActive -= 1
+      pumpNewspicPreviewQueue()
+    })
+  }
+}
+
+export function fetchNewspicRunPreview(workId, runId, updatedAt = '') {
+  if (!workId || !runId) return Promise.resolve(null)
+  const key = `${workId}:${runId}:${updatedAt || ''}`
+  if (newspicPreviewCache.has(key)) return Promise.resolve(newspicPreviewCache.get(key))
+  if (newspicPreviewInflight.has(key)) return newspicPreviewInflight.get(key)
+  const promise = new Promise(resolve => {
+    newspicPreviewQueue.push({
+      run: async () => {
+        try {
+          const q = new URLSearchParams({ id: workId, runId })
+          const res = await request(`newspic/get?${q.toString()}`)
+          const run = res?.run ?? null
+          if (run) {
+            if (newspicPreviewCache.size >= 60) {
+              const oldest = newspicPreviewCache.keys().next().value
+              if (oldest) newspicPreviewCache.delete(oldest)
+            }
+            newspicPreviewCache.set(key, run)
+          }
+          resolve(run)
+        } catch {
+          resolve(null)
+        } finally {
+          newspicPreviewInflight.delete(key)
+        }
+      },
+    })
+    pumpNewspicPreviewQueue()
+  })
+  newspicPreviewInflight.set(key, promise)
+  return promise
+}
+
 export async function createNewspicWorkAction(payload = {}) {
   const res = await request('newspic/create', {
     method: 'POST',
@@ -2758,7 +2808,7 @@ export async function createNewspicWorkAction(payload = {}) {
     body: JSON.stringify(payload),
   })
   setState({ activeWorkId: res.work.id, activeWork: res.work, activeWorkRuns: [] })
-  void loadNewspicWorks().catch(() => {})
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }
 
@@ -2819,7 +2869,7 @@ export async function archiveNewspicWorkAction({ workId, expectedRev }) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ workId, expectedRev }),
   })
-  void loadNewspicWorks().catch(() => {})
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }
 
@@ -2829,7 +2879,7 @@ export async function restoreNewspicWorkAction({ workId, expectedRev }) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ workId, expectedRev }),
   })
-  void loadNewspicWorks().catch(() => {})
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }
 
@@ -2839,7 +2889,7 @@ export async function copyNewspicWorkAction({ workId, title }) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ workId, title }),
   })
-  void loadNewspicWorks().catch(() => {})
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }
 

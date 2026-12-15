@@ -1,9 +1,10 @@
 import React from 'react'
 import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
 import { WorkCanvasView } from './derive.jsx'
+import { EditorialMasthead } from './editorial-chrome.jsx'
 import { MaterialMentionsMenu } from './material-mentions.jsx'
 import { NewspicBrandSelector } from './newspic-brand.jsx'
-import { NewspicComposer } from './newspic-composer.jsx'
+import { NewspicComposer, NewspicQuickbar } from './newspic-composer.jsx'
 import { NewspicGallery } from './newspic-gallery.jsx'
 import { NewspicOutlineEditor } from './newspic-outline.jsx'
 import { NewspicTemplatesStrip } from './newspic-templates.jsx'
@@ -39,7 +40,9 @@ import {
 import { insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
 
 // 内置风格与文章小红书同一套风格库：ID 必须是服务端认识的风格，策划时按 ID 取完整设计提示词
-const BUILTIN_TEMPLATE_KITS = XHS_DESIGN_STYLE_OPTIONS.filter(o => o.id !== 'auto').map(({ id, label }) => ({ id, label }))
+const BUILTIN_TEMPLATE_KITS = XHS_DESIGN_STYLE_OPTIONS
+  .filter(o => o.id !== 'auto')
+  .map(({ id, label, tagline }) => ({ id, label, tagline }))
 
 export function NewspicHomeView({ data }) {
   const works = useStudio(s => s.newspicWorks)
@@ -75,12 +78,16 @@ export function NewspicHomeView({ data }) {
   const [composing, setComposing] = React.useState(false)
   const [dragging, setDragging] = React.useState(false)
   const [scrollTop, setScrollTop] = React.useState(0)
+  const [composerOutOfView, setComposerOutOfView] = React.useState(false)
   const [query, setQuery] = React.useState('')
   const [sourceFilter, setSourceFilter] = React.useState('all')
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [sortBy, setSortBy] = React.useState('updatedAt')
   const [mentionDismissed, setMentionDismissed] = React.useState(false)
 
+  const homeRef = React.useRef(null)
+  const composerSlotRef = React.useRef(null)
+  const dragDepthRef = React.useRef(0)
   const textareaRef = React.useRef(null)
   const selectionRef = React.useRef({ start: 0, end: 0 })
   const saveChainRef = React.useRef(Promise.resolve())
@@ -215,16 +222,18 @@ export function NewspicHomeView({ data }) {
       if (input.brandId) setSelectedBrandId(input.brandId)
       setUseBrand(input.useBrand !== false)
       setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+      homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
       textareaRef.current?.focus()
     }
   }
 
   const expandComposer = () => {
+    homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
     setScrollTop(0)
     requestAnimationFrame(() => {
       const el = textareaRef.current
       if (!el) return
-      el.focus()
+      el.focus({ preventScroll: true })
       el.setSelectionRange(selectionRef.current.start, selectionRef.current.end)
     })
   }
@@ -276,33 +285,35 @@ export function NewspicHomeView({ data }) {
           </button>
           <span className="ws-newspic-canvas-title">{activeWork.title || '大纲确认'}</span>
         </div>
-        <NewspicOutlineEditor
-          outline={activeWork.outline}
-          canUndo={Boolean(activeWork.outlineUndo)}
-          onChange={nextOutline => {
-            setState({ activeWork: { ...activeWork, outline: nextOutline } })
-          }}
-          onUndo={async () => {
-            try {
-              await undoNewspicOutlineAction({ workId: activeWork.id, expectedRev: activeWork.rev })
-              toast('已撤销上次大纲修改')
-            } catch (err) {
-              toast(err?.message || '撤销失败', true)
-            }
-          }}
-          onConfirm={async confirmedOutline => {
-            try {
-              await reviseNewspicOutlineAction({
-                workId: activeWork.id,
-                expectedRev: activeWork.rev,
-                outline: confirmedOutline,
-              })
-              await renderNewspicWorkAction({ workId: activeWork.id })
-            } catch (err) {
-              toast(err?.message || '开始设计失败', true)
-            }
-          }}
-        />
+        <div className="ws-newspic-subshell">
+          <NewspicOutlineEditor
+            outline={activeWork.outline}
+            canUndo={Boolean(activeWork.outlineUndo)}
+            onChange={nextOutline => {
+              setState({ activeWork: { ...activeWork, outline: nextOutline } })
+            }}
+            onUndo={async () => {
+              try {
+                await undoNewspicOutlineAction({ workId: activeWork.id, expectedRev: activeWork.rev })
+                toast('已撤销上次大纲修改')
+              } catch (err) {
+                toast(err?.message || '撤销失败', true)
+              }
+            }}
+            onConfirm={async confirmedOutline => {
+              try {
+                await reviseNewspicOutlineAction({
+                  workId: activeWork.id,
+                  expectedRev: activeWork.rev,
+                  outline: confirmedOutline,
+                })
+                await renderNewspicWorkAction({ workId: activeWork.id })
+              } catch (err) {
+                toast(err?.message || '开始设计失败', true)
+              }
+            }}
+          />
+        </div>
       </div>
     )
   }
@@ -311,6 +322,9 @@ export function NewspicHomeView({ data }) {
     const activeJob = activeWork.jobs?.active ?? null
     const pageEntries = Object.entries(activeJob?.pages ?? {})
     const failedCount = pageEntries.filter(([, meta]) => meta?.state === 'failed').length
+    const completed = activeJob?.completedPages ?? 0
+    const total = activeJob?.totalPages ?? pageEntries.length
+    const pct = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0
     return (
       <div className="ws-newspic-home">
         <div className="ws-newspic-canvas-bar">
@@ -326,32 +340,37 @@ export function NewspicHomeView({ data }) {
           </button>
           <span className="ws-newspic-canvas-title">{activeWork.title || '生成进度'}</span>
         </div>
-        <section className="ws-newspic-progress" aria-label="生成进度">
-          <h2>{activeWork.status === 'generating' ? '正在逐页生成贴图…' : '部分页面未完成'}</h2>
-          <p className="ws-muted">
-            已完成 {activeJob?.completedPages ?? 0} / {activeJob?.totalPages ?? pageEntries.length} 页
-            {failedCount ? `（失败 ${failedCount} 页）` : ''}
-          </p>
-          <div className="ws-newspic-actions">
-            {activeWork.status === 'generating' ? (
-              <button
-                type="button"
-                className="ws-btn"
-                onClick={() => void cancelNewspicWorkAction({ workId: activeWork.id })}
-              >
-                取消生成
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="ws-btn is-primary"
-                onClick={() => void retryNewspicWorkAction({ workId: activeWork.id })}
-              >
-                仅补绘失败页
-              </button>
-            )}
-          </div>
-        </section>
+        <div className="ws-newspic-subshell">
+          <section className="ws-newspic-progress" aria-label="生成进度">
+            <h2>{activeWork.status === 'generating' ? '正在逐页绘制贴图…' : '部分页面未完成'}</h2>
+            <p className="ws-muted">
+              已完成 {completed} / {total || '?'} 页
+              {failedCount ? `（失败 ${failedCount} 页）` : ''}
+            </p>
+            <div className="ws-newspic-progress-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+              <span style={{ width: `${pct}%` }} />
+            </div>
+            <div className="ws-newspic-actions">
+              {activeWork.status === 'generating' ? (
+                <button
+                  type="button"
+                  className="ws-newspic-cta-secondary"
+                  onClick={() => void cancelNewspicWorkAction({ workId: activeWork.id })}
+                >
+                  取消生成
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ws-newspic-cta-primary"
+                  onClick={() => void retryNewspicWorkAction({ workId: activeWork.id })}
+                >
+                  仅补绘失败页
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
       </div>
     )
   }
@@ -381,7 +400,21 @@ export function NewspicHomeView({ data }) {
     }).slice(0, 8)
     : []
 
-  const collapsed = shouldCollapseComposer({
+  React.useEffect(() => {
+    const root = homeRef.current
+    const target = composerSlotRef.current
+    if (!root || !target || typeof IntersectionObserver === 'undefined') return undefined
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        setComposerOutOfView(!entry?.isIntersecting)
+      },
+      { root, threshold: 0 },
+    )
+    io.observe(target)
+    return () => io.disconnect()
+  }, [activeWorkId])
+
+  const showFloatingBar = composerOutOfView && shouldCollapseComposer({
     scrollTop,
     focused,
     dragging,
@@ -389,73 +422,83 @@ export function NewspicHomeView({ data }) {
     hasError: saveState === 'error',
   })
   const visibleWorks = filterAndSortWorks(works, { query, sourceKind: sourceFilter, status: statusFilter, sortBy })
+  const activeWorkCount = works.filter(w => !w.archivedAt).length
   const readyToGenerate = hasInput({ text: prompt, refs }) && !submitting && !uploading
 
   return (
     <div
+      ref={homeRef}
       className="ws-newspic-home"
       onScroll={event => setScrollTop(event.currentTarget.scrollTop)}
-      onDragOver={event => { event.preventDefault(); setDragging(true) }}
-      onDragLeave={() => setDragging(false)}
+      onDragEnter={event => {
+        event.preventDefault()
+        dragDepthRef.current += 1
+        setDragging(true)
+      }}
+      onDragOver={event => {
+        event.preventDefault()
+      }}
+      onDragLeave={event => {
+        event.preventDefault()
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setDragging(false)
+      }}
       onDrop={event => {
         event.preventDefault()
+        dragDepthRef.current = 0
         setDragging(false)
         const files = [...(event.dataTransfer?.files ?? [])]
         if (files.length) void handleAddFiles(files)
       }}
     >
-      <header className="ws-newspic-head">
-        <div>
-          <h1>贴图</h1>
-          <p className="ws-muted">用一句话、截图或备稿资料，直接做成一套公众号贴图。</p>
+      {showFloatingBar ? (
+        <div className="ws-newspic-quickbar-float">
+          <NewspicQuickbar prompt={prompt} refsCount={refs.length} onExpand={expandComposer} />
         </div>
-        {draftWorkId ? (
-          <button type="button" className="ws-btn" onClick={() => void handleNewWork()}>新建贴图</button>
-        ) : null}
-      </header>
+      ) : null}
 
-      <div className={`ws-newspic-composer-slot${collapsed ? ' is-collapsed' : ''}`}>
-        <NewspicComposer
-          prompt={prompt}
-          onPromptChange={val => { setMentionDismissed(false); setPrompt(val) }}
-          refs={refs}
-          onAddFiles={files => void handleAddFiles(files)}
-          onRemoveRef={id => setRefs(prev => prev.filter(r => r.id !== id))}
-          uploading={uploading}
-          pageCount={pageCount}
-          onPageCountChange={setPageCount}
-          collapsed={collapsed}
-          onExpand={expandComposer}
-          saveState={saveState}
-          saveError={saveError}
-          onRetrySave={() => void flushSave(prompt, refs, style, pageCount)}
-          textareaRef={textareaRef}
-          selectionRef={selectionRef}
-          onFocusChange={setFocused}
-          onComposingChange={setComposing}
-          showSample={works.length === 0}
-          extraSlot={(
-            <>
-              <MaterialMentionsMenu
-                open={Boolean(mentionTrigger && mentionCandidates.length)}
-                candidates={mentionCandidates}
-                onClose={() => setMentionDismissed(true)}
-                onSelect={item => {
-                  const inserted = insertMentionToken(prompt, mentionTrigger, item)
-                  setPrompt(inserted.text)
-                  setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, roles: ['content'] }]))
-                  setMentionDismissed(true)
-                }}
-              />
-              <NewspicTemplatesStrip
-                builtInKits={BUILTIN_TEMPLATE_KITS}
-                personalTemplates={personalTemplates}
-                selection={templateSelection}
-                onSelect={next => {
-                  setTemplateSelection(next)
-                  setStyle(next.kit || 'auto')
-                }}
-              />
+      <div className="ws-newspic-shell">
+        <EditorialMasthead
+          title="贴图"
+          drag
+          meta={(
+            <span>
+              一句话、截图或备稿资料，直接排成 3:4 公众号贴图
+              {activeWorkCount > 0 ? ` · 共 ${activeWorkCount} 套作品` : ''}
+            </span>
+          )}
+          actions={draftWorkId ? (
+            <button type="button" className="ws-newspic-cta-secondary" onClick={() => void handleNewWork()}>
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 3V13M3 8H13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+              <span>新建贴图</span>
+            </button>
+          ) : null}
+        />
+
+        <div ref={composerSlotRef} className="ws-newspic-composer-slot">
+          <NewspicComposer
+            prompt={prompt}
+            onPromptChange={val => { setMentionDismissed(false); setPrompt(val) }}
+            refs={refs}
+            onAddFiles={files => void handleAddFiles(files)}
+            onRemoveRef={id => setRefs(prev => prev.filter(r => r.id !== id))}
+            uploading={uploading}
+            dragging={dragging}
+            pageCount={pageCount}
+            onPageCountChange={setPageCount}
+            collapsed={false}
+            onExpand={expandComposer}
+            saveState={saveState}
+            saveError={saveError}
+            onRetrySave={() => void flushSave(prompt, refs, style, pageCount)}
+            textareaRef={textareaRef}
+            selectionRef={selectionRef}
+            onFocusChange={setFocused}
+            onComposingChange={setComposing}
+            showSample={works.length === 0}
+            brandSlot={(
               <NewspicBrandSelector
                 profiles={brands}
                 selectedBrandId={selectedBrandId}
@@ -463,47 +506,76 @@ export function NewspicHomeView({ data }) {
                 onSelectBrand={setSelectedBrandId}
                 onToggleUseBrand={setUseBrand}
               />
-            </>
-          )}
-          actionsSlot={(
-            <>
-              <button
-                type="button"
-                className="ws-btn"
-                disabled={!readyToGenerate}
-                onClick={() => void handleStartGenerate('review')}
-              >
-                先看大纲
-              </button>
-              <button
-                type="button"
-                className="ws-btn is-primary"
-                disabled={!readyToGenerate}
-                onClick={() => void handleStartGenerate('direct')}
-              >
-                {submitting ? '正在启动…' : '直接生成'}
-              </button>
-            </>
-          )}
+            )}
+            extraSlot={(
+              <>
+                <MaterialMentionsMenu
+                  open={Boolean(mentionTrigger && mentionCandidates.length)}
+                  candidates={mentionCandidates}
+                  onClose={() => setMentionDismissed(true)}
+                  onSelect={item => {
+                    const inserted = insertMentionToken(prompt, mentionTrigger, item)
+                    setPrompt(inserted.text)
+                    setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, roles: ['content'] }]))
+                    setMentionDismissed(true)
+                  }}
+                />
+                <NewspicTemplatesStrip
+                  builtInKits={BUILTIN_TEMPLATE_KITS}
+                  personalTemplates={personalTemplates}
+                  selection={templateSelection}
+                  onSelect={next => {
+                    setTemplateSelection(next)
+                    setStyle(next.kit || 'auto')
+                  }}
+                />
+              </>
+            )}
+            actionsSlot={(
+              <>
+                <button
+                  type="button"
+                  className="ws-newspic-cta-secondary"
+                  disabled={!readyToGenerate}
+                  onClick={() => void handleStartGenerate('review')}
+                >
+                  先看大纲
+                </button>
+                <button
+                  type="button"
+                  className="ws-newspic-cta-primary"
+                  disabled={!readyToGenerate}
+                  onClick={() => void handleStartGenerate('direct')}
+                >
+                  <span>{submitting ? '正在启动…' : '直接生成'}</span>
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              </>
+            )}
+          />
+        </div>
+
+        <NewspicGallery
+          works={visibleWorks}
+          allWorks={works}
+          brand={data?.brand ?? null}
+          loading={loading}
+          query={query}
+          onQueryChange={setQuery}
+          sourceFilter={sourceFilter}
+          onSourceFilterChange={setSourceFilter}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          onOpenWork={handleOpenWork}
+          onCopyWork={item => copyNewspicWorkAction({ workId: item.id })}
+          onArchiveWork={item => archiveNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
+          onRestoreWork={item => restoreNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
         />
       </div>
-
-      <NewspicGallery
-        works={visibleWorks}
-        loading={loading}
-        query={query}
-        onQueryChange={setQuery}
-        sourceFilter={sourceFilter}
-        onSourceFilterChange={setSourceFilter}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
-        sortBy={sortBy}
-        onSortByChange={setSortBy}
-        onOpenWork={handleOpenWork}
-        onCopyWork={item => copyNewspicWorkAction({ workId: item.id })}
-        onArchiveWork={item => archiveNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
-        onRestoreWork={item => restoreNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
-      />
     </div>
   )
 }
