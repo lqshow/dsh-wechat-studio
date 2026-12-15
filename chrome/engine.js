@@ -1,5 +1,6 @@
 // In-page engine: runs src/host.js createHandler in memory over the VFS, behind client/state.js's transport.
 import { createHandler } from '../src/host.js'
+import { NewspicStore } from '../src/newspic-store.js'
 import { PREP_EMPTY } from '../src/prep.js'
 import { JsonStore, Store } from '../src/store.js'
 import { createChromeFetch } from './fetch-adapter.js'
@@ -88,14 +89,16 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
   const ctx = createChromeCtx({ providerStore, fetchImpl: chromeFetch })
   const store = new Store(ROOT)
   const prepStore = new JsonStore(ROOT, { file: 'prep.json', empty: PREP_EMPTY })
-  const handler = createHandler(ctx, { store, prepStore, fetchImpl: chromeFetch, hostLabel: 'chrome' })
+  const newspicStore = new NewspicStore(ROOT)
+  const handler = createHandler(ctx, { store, prepStore, newspicStore, fetchImpl: chromeFetch, hostLabel: 'chrome' })
   const started = markInterruptedJobs(store).catch(() => {})
 
   const invalidateCaches = detail => {
     const fullReset = Boolean(detail?.restored || detail?.synced || detail?.reset)
     if (fullReset) handler.resetReview()
-    for (const s of [store, prepStore]) {
+    for (const s of [store, prepStore, newspicStore]) {
       if (fullReset) s.reset()
+      else if (typeof s.reset === 'function' && !('cache' in s)) s.reset()
       else s.cache = null
     }
   }
@@ -160,7 +163,7 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     }),
   }, storageArea)
-  return { transport, handler, ctx, store, prepStore, invalidateCaches, seedOnboarding, hostBridge: { providers } }
+  return { transport, handler, ctx, store, prepStore, newspicStore, invalidateCaches, seedOnboarding, hostBridge: { providers } }
 }
 
 let onboardingChain = Promise.resolve()

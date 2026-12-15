@@ -1,0 +1,462 @@
+// 独立贴图作品持久化存储：
+// - newspic/works/<workId>/work.json       作品元数据、输入、大纲、活跃版本、任务与交付摘要
+// - newspic/works/<workId>/runs/<runId>.json 重型图卡 HTML 与版本快照（按需加载）
+// - newspic/index.json                     可重建的作品摘要与来源索引
+import { mkdir, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { readJsonSafe, writeJsonAtomic } from './fs-json.js'
+import {
+  NEWSPIC_SCHEMA_VERSION,
+  copyWork,
+  createWork,
+  isValidWorkId,
+  summarizeRun,
+} from './newspic-model.js'
+import { JsonStore, withFileLock } from './store.js'
+
+const RUN_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
+const INDEX_EMPTY = { schemaVersion: NEWSPIC_SCHEMA_VERSION, items: {}, sourceIndex: {}, legacyMap: {} }
+
+function bad(message, status = 400, extra = {}) {
+  return Object.assign(new Error(message), { status, ...extra })
+}
+
+function generateId(prefix = 'nw') {
+  const token = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+  return `${prefix}_${token}`
+}
+
+export function assertValidWorkId(workId) {
+  if (!isValidWorkId(workId)) throw bad(`非法作品 ID：${workId}`, 400)
+  return workId
+}
+
+export function assertValidRunId(runId) {
+  if (typeof runId !== 'string' || !RUN_ID_RE.test(runId)) throw bad(`非法版本 ID：${runId}`, 400)
+  return runId
+}
+
+export function assertSupportedSchema(work, workId = '') {
+  if (!work || typeof work !== 'object' || Array.isArray(work)) {
+    throw bad(`作品 ${workId} 数据格式无效`, 500)
+  }
+  if (work.schemaVersion !== NEWSPIC_SCHEMA_VERSION) {
+    throw bad(`不支持的作品 schema 版本：${work.schemaVersion}`, 400)
+  }
+  return work
+}
+
+export function nextRev(work, expectedRev) {
+  if (!work || typeof work.rev !== 'number') {
+    throw bad('作品缺少修订号', 500)
+  }
+  if (expectedRev !== undefined && expectedRev !== null && work.rev !== expectedRev) {
+    throw bad('作品已被其他窗口更新，请刷新后重试', 409, {
+      code: 'NEWSPIC_REV_CONFLICT',
+      latest: summarizeWork(work),
+    })
+  }
+  return work.rev + 1
+}
+
+export function summarizeWork(work) {
+  if (!work || typeof work !== 'object') return null
+  const runs = Array.isArray(work.runSummaries) ? work.runSummaries : []
+  const activeSummary = runs.find(r => r.id === work.activeRunId) ?? runs.at(-1) ?? null
+  const activeJob = work.jobs?.active ?? null
+  return {
+    id: work.id,
+    rev: work.rev,
+    title: work.title || activeSummary?.title || work.outline?.title || work.input?.prompt?.slice(0, 40) || '未命名贴图',
+    status: work.status || 'draft',
+    sourceKind: work.source?.kind ?? null,
+    sourceId: work.source?.id ?? null,
+    sourceTitle: work.source?.title ?? null,
+    activeRunId: work.activeRunId ?? null,
+    runCount: runs.length,
+    cardCount: activeSummary?.cardCount ?? work.outline?.pages?.length ?? 0,
+    styleId: activeSummary?.styleId ?? work.input?.style ?? 'auto',
+    styleLabel: activeSummary?.styleLabel ?? '',
+    coverPreview: work.coverPreview ?? null,
+    jobStatus: activeJob?.status ?? null,
+    completedPages: Number(activeJob?.completedPages ?? 0),
+    totalPages: Number(activeJob?.totalPages ?? 0),
+    deliveryCount: Object.keys(work.deliveries ?? {}).length,
+    scheduleCount: Object.keys(work.schedules ?? {}).length,
+    publicationCount: Array.isArray(work.publications) ? work.publications.length : 0,
+    archivedAt: work.archivedAt ?? null,
+    createdAt: work.createdAt ?? null,
+    updatedAt: work.updatedAt ?? null,
+  }
+}
+
+export class NewspicStore {
+  constructor(root) {
+    this.root = root
+    this.baseDir = join(root, 'newspic')
+    this.worksDir = join(this.baseDir, 'works')
+    this.indexStore = new JsonStore(root, { file: 'newspic/index.json', empty: INDEX_EMPTY })
+    this.workStores = new Map()
+    this.problems = []
+  }
+
+  reset() {
+    this.indexStore.reset()
+    for (const s of this.workStores.values()) s.reset()
+    this.workStores.clear()
+    this.problems = []
+  }
+
+  workDir(workId) {
+    assertValidWorkId(workId)
+    return join(this.worksDir, workId)
+  }
+
+  workFile(workId) {
+    return join(this.workDir(workId), 'work.json')
+  }
+
+  workLockFile(workId) {
+    return `${this.workFile(workId)}.lock`
+  }
+
+  runFile(workId, runId) {
+    assertValidRunId(runId)
+    return join(this.workDir(workId), 'runs', `${runId}.json`)
+  }
+
+  getWorkJsonStore(workId) {
+    assertValidWorkId(workId)
+    let store = this.workStores.get(workId)
+    if (!store) {
+      store = new JsonStore(this.root, { file: `newspic/works/${workId}/work.json`, empty: null })
+      this.workStores.set(workId, store)
+    }
+    return store
+  }
+
+  async readWorkFileStrict(workId) {
+    assertValidWorkId(workId)
+    const file = this.workFile(workId)
+    const res = await readJsonSafe(file)
+    if (res.status === 'missing') throw bad(`作品不存在：${workId}`, 404)
+    if (res.status === 'corrupt') {
+      const msg = `作品 ${workId} 文件已损坏，已改名保留以便恢复`
+      this.problems.push({ id: workId, file, message: msg })
+      throw bad(msg, 500, { code: 'NEWSPIC_CORRUPT', recoverable: true })
+    }
+    if (res.status === 'backup') {
+      this.problems.push({ id: workId, file, message: `作品 ${workId} 主文件损坏，已回退到上一版备份` })
+    }
+    return assertSupportedSchema(res.value, workId)
+  }
+
+  async getRun(workId, runId) {
+    assertValidWorkId(workId)
+    assertValidRunId(runId)
+    const file = this.runFile(workId, runId)
+    const res = await readJsonSafe(file)
+    if (res.status === 'missing') return null
+    if (res.status === 'corrupt') {
+      throw bad(`作品 ${workId} 的版本 ${runId} 已损坏，已改名保留`, 500, { code: 'NEWSPIC_RUN_CORRUPT' })
+    }
+    return res.value
+  }
+
+  async readAllRuns(work) {
+    const summaries = Array.isArray(work.runSummaries) ? work.runSummaries : []
+    const runs = []
+    for (const item of summaries) {
+      if (!item?.id) continue
+      const loaded = await this.getRun(work.id, item.id)
+      if (loaded) runs.push(loaded)
+    }
+    return runs
+  }
+
+  async syncIndexForWork(work) {
+    const summary = summarizeWork(work)
+    await this.indexStore.update(index => {
+      index.schemaVersion = NEWSPIC_SCHEMA_VERSION
+      index.items ||= {}
+      index.sourceIndex ||= {}
+      index.legacyMap ||= {}
+      const prev = index.items[work.id]
+      if (prev?.sourceId && prev.sourceId !== summary.sourceId) {
+        const list = (index.sourceIndex[prev.sourceId] ?? []).filter(id => id !== work.id)
+        if (list.length) index.sourceIndex[prev.sourceId] = list
+        else delete index.sourceIndex[prev.sourceId]
+      }
+      index.items[work.id] = summary
+      if (summary.sourceId) {
+        const list = Array.isArray(index.sourceIndex[summary.sourceId]) ? index.sourceIndex[summary.sourceId] : []
+        if (!list.includes(work.id)) list.push(work.id)
+        index.sourceIndex[summary.sourceId] = list
+      }
+    })
+    return summary
+  }
+
+  async removeFromIndex(workId) {
+    await this.indexStore.update(index => {
+      index.items ||= {}
+      index.sourceIndex ||= {}
+      const prev = index.items[workId]
+      delete index.items[workId]
+      if (prev?.sourceId && Array.isArray(index.sourceIndex[prev.sourceId])) {
+        const next = index.sourceIndex[prev.sourceId].filter(id => id !== workId)
+        if (next.length) index.sourceIndex[prev.sourceId] = next
+        else delete index.sourceIndex[prev.sourceId]
+      }
+    })
+  }
+
+  async rebuildIndex() {
+    const dirEntries = await readdir(this.worksDir).catch(err => {
+      if (err.code === 'ENOENT') return []
+      throw err
+    })
+    const items = {}
+    const sourceIndex = {}
+    const problems = []
+    for (const id of dirEntries) {
+      if (!isValidWorkId(id)) continue
+      try {
+        const work = await this.readWorkFileStrict(id)
+        const summary = summarizeWork(work)
+        items[id] = summary
+        if (summary.sourceId) {
+          sourceIndex[summary.sourceId] ||= []
+          sourceIndex[summary.sourceId].push(id)
+        }
+      } catch (err) {
+        problems.push({ id, message: err.message })
+      }
+    }
+    await this.indexStore.update(index => {
+      index.schemaVersion = NEWSPIC_SCHEMA_VERSION
+      index.items = items
+      index.sourceIndex = sourceIndex
+      index.legacyMap ||= {}
+    })
+    const list = Object.values(items).sort((a, b) => (
+      String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')) || a.id.localeCompare(b.id)
+    ))
+    return { items: list, problems }
+  }
+
+  async readIndex() {
+    const idx = await this.indexStore.read()
+    if (!idx || typeof idx.items !== 'object') {
+      await this.rebuildIndex()
+      return this.indexStore.read()
+    }
+    const existingDirs = await readdir(this.worksDir).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))
+    const validDirs = existingDirs.filter(isValidWorkId)
+    if (validDirs.length > 0 && Object.keys(idx.items).length === 0) {
+      await this.rebuildIndex()
+      return this.indexStore.read()
+    }
+    return idx
+  }
+
+  async list({
+    includeArchived = false,
+    onlyArchived = false,
+    sourceKind = null,
+    sourceId = null,
+    status = null,
+    query = '',
+    sortBy = 'updatedAt',
+    offset = 0,
+    limit = 100,
+  } = {}) {
+    const idx = await this.readIndex()
+    let items = Object.values(idx.items ?? {})
+    if (onlyArchived) items = items.filter(item => Boolean(item.archivedAt))
+    else if (!includeArchived) items = items.filter(item => !item.archivedAt)
+    if (sourceKind) items = items.filter(item => item.sourceKind === sourceKind)
+    if (sourceId) items = items.filter(item => item.sourceId === sourceId)
+    if (status) items = items.filter(item => item.status === status)
+    const q = String(query ?? '').trim().toLowerCase()
+    if (q) {
+      items = items.filter(item => (
+        String(item.title ?? '').toLowerCase().includes(q)
+        || String(item.sourceTitle ?? '').toLowerCase().includes(q)
+      ))
+    }
+    items.sort((a, b) => {
+      if (sortBy === 'createdAt') {
+        return String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')) || a.id.localeCompare(b.id)
+      }
+      return String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')) || a.id.localeCompare(b.id)
+    })
+    const total = items.length
+    const start = Math.max(0, Number(offset) || 0)
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return { items: items.slice(start, start + max), total }
+  }
+
+  async listBySource(sourceId) {
+    const { items } = await this.list({ sourceId, includeArchived: false })
+    return items
+  }
+
+  async get(workId, { includeRuns = false, runId = null } = {}) {
+    const work = await this.readWorkFileStrict(workId)
+    if (!includeRuns && !runId) return work
+    if (runId) {
+      const run = await this.getRun(workId, runId)
+      return { ...work, run }
+    }
+    const runs = await this.readAllRuns(work)
+    return { ...work, runs }
+  }
+
+  async create({ id, title = '', source = null, input = null, outline = null, now = new Date().toISOString() } = {}) {
+    const workId = id !== undefined ? assertValidWorkId(id) : generateId('nw')
+    const file = this.workFile(workId)
+    const dir = this.workDir(workId)
+    await mkdir(dir, { recursive: true })
+    const work = await withFileLock(this.workLockFile(workId), async () => {
+      const existing = await readJsonSafe(file)
+      if (existing.status === 'ok' || existing.status === 'backup') {
+        throw bad(`作品已存在：${workId}`, 409)
+      }
+      const created = createWork({ id: workId, now, title, source, input, outline })
+      await writeJsonAtomic(file, created)
+      return created
+    })
+    this.workStores.delete(workId)
+    await this.syncIndexForWork(work)
+    return work
+  }
+
+  async save(workId, { expectedRev, patch = null, mutate = null, now = new Date().toISOString() } = {}) {
+    assertValidWorkId(workId)
+    const file = this.workFile(workId)
+    const updated = await withFileLock(this.workLockFile(workId), async () => {
+      const current = await this.readWorkFileStrict(workId)
+      const rev = nextRev(current, expectedRev)
+      const draft = structuredClone(current)
+      if (patch && typeof patch === 'object') {
+        const forbidden = new Set(['id', 'rev', 'schemaVersion', 'createdAt'])
+        for (const [key, value] of Object.entries(patch)) {
+          if (!forbidden.has(key)) draft[key] = structuredClone(value)
+        }
+      }
+      if (typeof mutate === 'function') {
+        await mutate(draft)
+      }
+      draft.rev = rev
+      draft.updatedAt = now
+      await writeJsonAtomic(file, draft)
+      return draft
+    })
+    this.workStores.delete(workId)
+    await this.syncIndexForWork(updated)
+    return updated
+  }
+
+  async saveRun(workId, { expectedRev, run, setActive = true, now = new Date().toISOString() } = {}) {
+    assertValidWorkId(workId)
+    if (!run || typeof run !== 'object') throw bad('缺少版本数据', 400)
+    const runId = assertValidRunId(run.id || generateId('run'))
+    const file = this.workFile(workId)
+    const runsDir = join(this.workDir(workId), 'runs')
+    const runPath = this.runFile(workId, runId)
+    const result = await withFileLock(this.workLockFile(workId), async () => {
+      const current = await this.readWorkFileStrict(workId)
+      const rev = nextRev(current, expectedRev)
+      const nextRun = { ...structuredClone(run), id: runId, workId }
+      await mkdir(runsDir, { recursive: true })
+      await writeJsonAtomic(runPath, nextRun)
+
+      const draft = structuredClone(current)
+      const summary = summarizeRun(nextRun)
+      const list = Array.isArray(draft.runSummaries) ? draft.runSummaries : []
+      const idx = list.findIndex(item => item.id === runId)
+      if (idx >= 0) list[idx] = summary
+      else list.push(summary)
+      draft.runSummaries = list
+      if (setActive || !draft.activeRunId) draft.activeRunId = runId
+      if (!draft.title && summary?.title) draft.title = summary.title
+      if (draft.status === 'draft' || draft.status === 'awaiting-review') draft.status = 'editing'
+      draft.rev = rev
+      draft.updatedAt = now
+      await writeJsonAtomic(file, draft)
+      return { work: draft, run: nextRun }
+    })
+    this.workStores.delete(workId)
+    await this.syncIndexForWork(result.work)
+    return result
+  }
+
+  async deleteRun(workId, { expectedRev, runId, now = new Date().toISOString() } = {}) {
+    assertValidWorkId(workId)
+    assertValidRunId(runId)
+    const file = this.workFile(workId)
+    const runPath = this.runFile(workId, runId)
+    const updated = await withFileLock(this.workLockFile(workId), async () => {
+      const current = await this.readWorkFileStrict(workId)
+      const rev = nextRev(current, expectedRev)
+      const draft = structuredClone(current)
+      draft.runSummaries = (draft.runSummaries ?? []).filter(item => item.id !== runId)
+      if (draft.activeRunId === runId) {
+        draft.activeRunId = draft.runSummaries.at(-1)?.id ?? null
+      }
+      draft.rev = rev
+      draft.updatedAt = now
+      await writeJsonAtomic(file, draft)
+      await rm(runPath, { force: true })
+      await rm(`${runPath}.bak`, { force: true })
+      return draft
+    })
+    this.workStores.delete(workId)
+    await this.syncIndexForWork(updated)
+    return updated
+  }
+
+  async archive(workId, { expectedRev, now = new Date().toISOString() } = {}) {
+    return this.save(workId, { expectedRev, patch: { archivedAt: now }, now })
+  }
+
+  async restore(workId, { expectedRev, now = new Date().toISOString() } = {}) {
+    return this.save(workId, { expectedRev, patch: { archivedAt: null }, now })
+  }
+
+  async remove(workId) {
+    assertValidWorkId(workId)
+    await withFileLock(this.workLockFile(workId), async () => {
+      await rm(this.workDir(workId), { recursive: true, force: true })
+    }).catch(async err => {
+      if (err?.code !== 'ENOENT') throw err
+    })
+    this.workStores.delete(workId)
+    await this.removeFromIndex(workId)
+  }
+
+  async copy(workId, { title, now = new Date().toISOString() } = {}) {
+    const sourceWork = await this.readWorkFileStrict(workId)
+    const sourceRuns = await this.readAllRuns(sourceWork)
+    const newWorkId = generateId('nw')
+    const { work: copied, runs: copiedRuns } = copyWork(sourceWork, {
+      runs: sourceRuns,
+      newWorkId,
+      newRunId: () => generateId('run'),
+      now,
+      title,
+    })
+    const dir = this.workDir(newWorkId)
+    const runsDir = join(dir, 'runs')
+    await mkdir(runsDir, { recursive: true })
+    await withFileLock(this.workLockFile(newWorkId), async () => {
+      for (const run of copiedRuns) {
+        await writeJsonAtomic(this.runFile(newWorkId, run.id), run)
+      }
+      await writeJsonAtomic(this.workFile(newWorkId), copied)
+    })
+    await this.syncIndexForWork(copied)
+    return { work: copied, runs: copiedRuns }
+  }
+}

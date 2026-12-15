@@ -118,11 +118,16 @@ export class JsonStore {
       this.writing += 1
       try {
         const state = await this.read({ bypassWriting: true })
-        const result = await fn(state)
-        await mkdir(this.root, { recursive: true })
-        await writeJsonAtomic(this.file, state)
+        const draft = structuredClone(state)
+        const result = await fn(draft)
+        await mkdir(dirname(this.file), { recursive: true })
+        await writeJsonAtomic(this.file, draft)
+        this.cache = draft
         this.diskSig = await fileSig(this.file)
         return result
+      } catch (err) {
+        this.reset()
+        throw err
       } finally {
         this.writing -= 1
       }
