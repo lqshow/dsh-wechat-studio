@@ -215,6 +215,24 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         hydrateInput: (work, sourceText) => hydrateNewspicInput({ store, work, sourceText }),
       }))
 
+    // 旧版迁移作品：按某个版本的图卡整理出大纲，作品进入「待确认大纲」；已有大纲的作品不允许被覆盖
+    case 'newspic/outline/from-run': {
+      const workId = body.workId || body.id
+      const { candidate } = await buildLegacyOutlineCandidate({ newspicStore, store, workId, runId: body.runId ?? null })
+      const work = await newspicStore.save(workId, {
+        expectedRev: body.expectedRev,
+        mutate(draft) {
+          if (draft.outline?.pages?.length) {
+            throw Object.assign(new Error('该作品已有大纲，请直接编辑大纲'), { status: 409 })
+          }
+          draft.outline = applyOutlineRevision({ currentOutline: null, nextOutline: candidate }).outline
+          draft.outlineUndo = null
+          draft.status = 'awaiting-review'
+        },
+      })
+      return helpers.json(res, 200, { work, outline: work.outline })
+    }
+
     case 'newspic/outline/revise': {
       const workId = body.workId || body.id
       const work = await newspicStore.save(workId, {

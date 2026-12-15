@@ -96,7 +96,13 @@ async function executeRenderPages({
     const outline = (!isFullRender && existingRun?.outlineSnapshot?.pages?.length)
       ? existingRun.outlineSnapshot
       : initialWork.outline
-    if (!outline?.pages?.length) throw bad('请先完成大纲策划后再开始设计', 400)
+    if (!outline?.pages?.length) {
+      // 旧版迁移来的作品只有图卡没有大纲：交给前端先按现有图卡整理成待确认大纲
+      if (initialWork.activeRunId || initialWork.runSummaries?.length) {
+        throw bad('这是旧版作品，还没有大纲：请先按现有图卡整理大纲并确认后再重新生成', 409, { code: 'NEWSPIC_OUTLINE_MISSING' })
+      }
+      throw bad('请先完成大纲策划后再开始设计', 400)
+    }
     // 依据作品当前大纲渲染时，写回前要确认这一页在大纲里没被改过（按版本快照重绘则以快照为准，无需比对）
     const outlineFromWork = outline === initialWork.outline
     const unknownPageIds = (targetPageIds ?? []).filter(id => !outline.pages.some(p => p.id === id))

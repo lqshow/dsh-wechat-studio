@@ -166,11 +166,9 @@ export function NewspicHomeView({ data }) {
     return () => clearTimeout(timer)
   }, [prompt, refs, style, pageCount, templateSelection, selectedBrandId, useBrand, flushSave])
 
-  const handleNewWork = async () => {
-    if (hasInput({ text: prompt, refs })) {
-      const ok = await flushSave(prompt, refs, style, pageCount)
-      if (!ok) return
-    }
+  // 输入框与作品解绑，开一份新草稿（已进入策划的作品不再被自动保存改写）
+  const resetDraft = () => {
+    localSeqRef.current += 1
     draftIdRef.current = null
     draftRevRef.current = 1
     setDraftWorkId(null)
@@ -178,6 +176,14 @@ export function NewspicHomeView({ data }) {
     setRefs([])
     setSaveState('idle')
     setSaveError('')
+  }
+
+  const handleNewWork = async () => {
+    if (hasInput({ text: prompt, refs })) {
+      const ok = await flushSave(prompt, refs, style, pageCount)
+      if (!ok) return
+    }
+    resetDraft()
     textareaRef.current?.focus()
   }
 
@@ -254,11 +260,12 @@ export function NewspicHomeView({ data }) {
         mode,
         requestId: `${workId}:${draftRevRef.current}:${mode}`,
       })
+      // 策划已发出/完成：这份输入归这个作品了，输入框换成新草稿，之后的编辑与「新建贴图」不会再用旧修订号改它（否则 409）
+      resetDraft()
       if (planned?.collab) {
         await openNewspicWork(workId, { includeRuns: true })
         return
       }
-      draftRevRef.current = planned.work.rev
       if (mode !== 'direct') {
         await openNewspicWork(workId, { includeRuns: true })
         return

@@ -58,6 +58,7 @@ import {
   redesignXhsCard,
   renameXhsPersonalTemplate,
   renderNewspicWorkAction,
+  adoptNewspicOutlineFromRunAction,
   saveDerivative,
   saveNewspicRunAction,
   selectNewspicRunAction,
@@ -5959,15 +5960,28 @@ export function workToCanvasArticle(work, runs = []) {
 
 export function WorkCanvasView({ work, runs = [], brand, pending = null, onGenerate, onDelete, onBack }) {
   const canvasArticle = React.useMemo(() => workToCanvasArticle(work, runs), [work, runs])
+  // 旧版迁移作品没有大纲：先按现有图卡整理成待确认大纲，确认后再生成新版本（旧版本原样保留）
+  const adoptLegacyOutline = React.useCallback(async () => {
+    await adoptNewspicOutlineFromRunAction({ workId: work.id, expectedRev: work.rev, runId: work.activeRunId })
+    toast('这是旧版作品，已按现有图卡整理出大纲，确认后会生成新版本，旧版本保留')
+  }, [work?.id, work?.rev, work?.activeRunId])
   const defaultGenerate = React.useCallback(async () => {
     if (!work?.id) return
     try {
+      if (!work.outline?.pages?.length && work.activeRunId) {
+        await adoptLegacyOutline()
+        return
+      }
       const res = await renderNewspicWorkAction({ workId: work.id })
       if (!res?.collab) toast('已开始重新生成贴图卡片')
     } catch (err) {
+      if (err?.code === 'NEWSPIC_OUTLINE_MISSING') {
+        await adoptLegacyOutline().catch(e => toast(e?.message || '整理大纲失败', true))
+        return
+      }
       toast(err?.message || '重新生成失败', true)
     }
-  }, [work?.id])
+  }, [work?.id, work?.outline, work?.activeRunId, adoptLegacyOutline])
   const defaultDelete = React.useCallback(async () => {
     if (!work?.id || !work?.activeRunId) return
     try {

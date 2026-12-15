@@ -2925,6 +2925,18 @@ export async function planNewspicWorkAction({ workId, expectedRev, mode = 'direc
   return res
 }
 
+// 旧版迁移作品：按当前版本的图卡整理出待确认大纲（作品切到大纲页）
+export async function adoptNewspicOutlineFromRunAction({ workId, expectedRev, runId = null } = {}) {
+  const res = await request('newspic/outline/from-run', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, ...(runId ? { runId } : {}) }),
+  })
+  if (snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return res
+}
+
 export async function reviseNewspicOutlineAction({ workId, expectedRev, outline } = {}) {
   const res = await request('newspic/outline/revise', {
     method: 'POST',
