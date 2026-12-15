@@ -82,6 +82,7 @@ async function executeRenderPages({
   workId,
   runId = null,
   targetPageIds = null,
+  cardPrompt = '',
   renderPage,
   concurrency = 2,
   host = 'dsh',
@@ -99,8 +100,6 @@ async function executeRenderPages({
 
   try {
     const initialWork = await newspicStore.get(workId)
-    const outline = initialWork.outline
-    if (!outline?.pages?.length) throw bad('请先完成大纲策划后再开始设计', 400)
 
     // 整套生成永远产出新版本，旧版本（含用户手改）原样保留；只有按页补绘/重绘才在既有版本上逐页合并
     const isFullRender = !targetPageIds
@@ -108,6 +107,13 @@ async function executeRenderPages({
       || (!isFullRender && initialWork.activeRunId)
       || `run_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
     const existingRun = await newspicStore.getRun(workId, resolvedRunId)
+    // 在既有版本上按页重绘时以该版本自己的大纲快照为准：当前大纲已改动也不会丢掉这一版的其他页
+    const outline = (!isFullRender && existingRun?.outlineSnapshot?.pages?.length)
+      ? existingRun.outlineSnapshot
+      : initialWork.outline
+    if (!outline?.pages?.length) throw bad('请先完成大纲策划后再开始设计', 400)
+    const unknownPageIds = (targetPageIds ?? []).filter(id => !outline.pages.some(p => p.id === id))
+    if (unknownPageIds.length) throw bad(`要重绘的页不在该版本大纲中：${unknownPageIds.join('、')}`, 400)
     const existingCardsById = new Map(
       (existingRun?.payload?.cards ?? []).map(card => [card.id, card]),
     )
@@ -167,7 +173,7 @@ async function executeRenderPages({
       let renderedCard = null
       let pageError = null
       try {
-        renderedCard = await renderPage({ work: pre, outline, page, index, total, runId: resolvedRunId })
+        renderedCard = await renderPage({ work: pre, outline, page, index, total, runId: resolvedRunId, cardPrompt })
       } catch (err) {
         pageError = err?.message || '单页生成失败'
       }
@@ -325,14 +331,16 @@ function escapeAttr(value) {
  * 再将本页绑定的受控原图与品牌固定元素以受保护标记（data-trusted-original / data-fixed-brand）注入，供前端与 CLI 缺图校验。
  */
 export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn = callModel } = {}) {
-  return async function defaultPageRenderer({ work, outline, page, index }) {
+  return async function defaultPageRenderer({ work, outline, page, index, cardPrompt = '' }) {
     const cardModel = {
       id: page.id,
       kind: page.kind || (index === 0 ? 'cover' : 'list'),
       heading: page.heading || outline?.title || `第 ${index + 1} 页`,
       body: page.body || '',
+      // 画布文案面板按 xhs 卡片读 lines，缺了会整页白屏
+      lines: String(page.body || '').split(/\n+/).map(s => s.trim()).filter(Boolean),
     }
-    const { html: baseHtml, pageCss } = await renderNewspicCardWithModel(ctx, { work, outline, index, root, callModelFn })
+    const { html: baseHtml, pageCss } = await renderNewspicCardWithModel(ctx, { work, outline, index, root, callModelFn, cardPrompt })
 
     const boundRefs = Array.isArray(work?.input?.refs) ? work.input.refs : []
     const originalTags = (Array.isArray(page.assetIds) ? page.assetIds : [])

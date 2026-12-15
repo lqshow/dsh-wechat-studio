@@ -1952,13 +1952,19 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     let targetServerCard = record?.payload?.cards?.[index] || cards[index]
     let expectedDraftCardHash = xhsCardDraftSignature(draftEntry?.payload?.cards?.[index])
     if (saveFirst && draft) {
-      const saved = await saveDerivative({ id: article.id, platform: 'xhs', payload: draft, runId: activeRunId })
+      const saved = await saveCurrentXhsRun(draft, activeRunId)
       if (!saved) return
       const freshRecord = getState().data?.current?.derivatives?.find(item => item.platform === 'xhs') ?? null
       targetServerCard = freshRecord?.payload?.cards?.[index] || targetServerCard
       expectedDraftCardHash = ''
     }
     if (!targetServerCard) return
+    if (article.isStandaloneWork) {
+      await redrawWorkPages([targetServerCard.id], { cardPrompt: customPrompt, pages: String(index + 1) })
+      setSelectedIndex(index)
+      setCardPrompt('')
+      return
+    }
     const res = await redesignXhsCard({
       id: article.id,
       cardIndex: index,
@@ -2000,8 +2006,31 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     await executeRedesignCard(index, customPrompt, { referenceImages })
   }
 
+  // 独立作品的单页重绘与补绘走作品渲染任务：只重画目标页，按该版本的大纲快照合并回同一版本
+  const redrawWorkPages = async (pageIds, { cardPrompt = '', pages = '' } = {}) => {
+    const ids = pageIds.filter(Boolean)
+    if (!ids.length) {
+      toast('这一页缺少页 ID，无法单独重绘；请整套重新生成后再试', true)
+      return
+    }
+    setRepair({ page: pages })
+    try {
+      const res = await renderNewspicWorkAction({ workId: article.workId || article.id, runId: activeRunId, targetPageIds: ids, cardPrompt })
+      if (res?.status === 'completed') toast(`已重绘第 ${pages} 页（其余页面保持不变）`)
+      else toast(`重绘未全部完成（${res?.status || '未知状态'}），可稍后再试`, true)
+    } catch (err) {
+      toast(err?.message || '重绘失败', true)
+    } finally {
+      setRepair(null)
+    }
+  }
+
   const repairMissingPages = async () => {
     if (busy || archived || repairGuard.current || !repairable.length) return
+    if (article.isStandaloneWork) {
+      await redrawWorkPages(repairable.map(i => cards[i]?.id), { pages: repairable.map(i => i + 1).join('、') })
+      return
+    }
     const batch = {}
     if (singleRepair) {
       await executeRedesignCard(repairable[0])

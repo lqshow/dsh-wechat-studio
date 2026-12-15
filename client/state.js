@@ -2861,11 +2861,11 @@ export async function undoNewspicOutlineAction({ workId, expectedRev } = {}) {
   return res
 }
 
-export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null } = {}) {
+export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '' } = {}) {
   const res = await request('newspic/render', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ workId, runId, targetPageIds }),
+    body: JSON.stringify({ workId, runId, targetPageIds, ...(cardPrompt ? { cardPrompt } : {}) }),
   })
   await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
   void loadNewspicWorks({ includeArchived: true }).catch(() => {})

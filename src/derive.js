@@ -952,7 +952,7 @@ function newspicBrandPrompt(brand, isLast) {
   ].filter(Boolean).join('，') + '。品牌 Logo、头像与二维码由系统固定注入，不要自绘或编造。'
 }
 
-export async function renderNewspicCardWithModel(ctx, { work, outline, index, root = null, callModelFn = callModel } = {}) {
+export async function renderNewspicCardWithModel(ctx, { work, outline, index, root = null, callModelFn = callModel, cardPrompt: userCardPrompt = '' } = {}) {
   const pages = Array.isArray(outline?.pages) ? outline.pages : []
   const page = pages[index]
   if (!page) throw fail('大纲中不存在该页', 400)
@@ -972,6 +972,7 @@ export async function renderNewspicCardWithModel(ctx, { work, outline, index, ro
       .map(r => ({ id: String(r.id ?? ''), text: String(r.extractedText ?? r.text ?? '').trim() })),
   ].filter(b => b.text)
   const cardPrompt = [
+    userCardPrompt ? `用户对这一页的想法（优先落实）：${userCardPrompt}` : '',
     page.designIntent,
     page.emphasis ? `本页强调：${page.emphasis}` : '',
     newspicBrandPrompt(outline?.brandSnapshot, index === pages.length - 1),

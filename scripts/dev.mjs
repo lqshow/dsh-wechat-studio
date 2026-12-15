@@ -180,6 +180,20 @@ const replies = {
     }
     return (req.targetCards || []).map(c => byPage[c.page] || '').filter(Boolean).join('\n')
   },
+  'newspic-plan': user => {
+    const req = JSON.parse(user)
+    const topic = String(req.userRequest || '演示贴图').slice(0, 16)
+    return JSON.stringify({
+      title: topic,
+      publishCopy: `${topic}：本地预览用的假策划，只用来看流程。`,
+      tags: ['本地预览'],
+      pages: [
+        { kind: 'cover', heading: topic, body: '本地预览封面', designIntent: '大标题封面' },
+        { kind: 'list', heading: '三个要点', body: '要点一\n要点二\n要点三', designIntent: '编号清单' },
+        { kind: 'end', heading: '收藏备用', body: '本地预览尾页', designIntent: '浅色收尾' },
+      ],
+    })
+  },
   'derive-xhs-card': user => {
     const req = JSON.parse(user)
     const page = req.page || 1

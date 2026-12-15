@@ -1,5 +1,6 @@
 // src/newspic-routes.js
 // /wechat-studio/newspic/* 独立贴图路由模块，从 host.js 分流挂载，避免继续膨胀 host.js。
+import { DERIVE_LIMITS, validateXhsPrompt } from './derive-shared.js'
 import { NEWSPIC_ASSET_LIMITS } from './newspic-assets.js'
 import { BrandStore } from './newspic-brand.js'
 import {
@@ -253,6 +254,11 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         workId: body.workId || body.id,
         runId: body.runId ?? null,
         targetPageIds: body.targetPageIds ?? null,
+        cardPrompt: validateXhsPrompt(typeof body.cardPrompt === 'string' ? body.cardPrompt : '', {
+          maxChars: DERIVE_LIMITS.xhs.cardPrompt,
+          label: '单页重绘想法',
+          status: 400,
+        }),
         renderPage: deps.renderNewspicPage ?? body.renderPage,
         concurrency: body.concurrency ?? 2,
         host: deps.hostLabel || 'dsh',
