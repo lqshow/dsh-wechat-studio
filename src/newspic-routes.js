@@ -1,6 +1,7 @@
 // src/newspic-routes.js
 // /wechat-studio/newspic/* 独立贴图路由模块，从 host.js 分流挂载，避免继续膨胀 host.js。
 import { NEWSPIC_ASSET_LIMITS } from './newspic-assets.js'
+import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
   archiveNewspicWork,
   buildLegacyOutlineCandidate,
@@ -168,6 +169,45 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         workId: body.workId || body.id,
         runId: body.runId ?? null,
       }))
+
+    case 'newspic/plan':
+      return helpers.json(res, 200, await planWorkOutline({
+        newspicStore,
+        workId: body.workId || body.id,
+        expectedRev: body.expectedRev,
+        mode: body.mode || 'direct',
+        requestId: body.requestId ?? null,
+        sourceText: body.sourceText ?? '',
+        callPlanner: deps.planNewspicOutline ?? body.callPlanner,
+      }))
+
+    case 'newspic/outline/revise': {
+      const workId = body.workId || body.id
+      const current = await newspicStore.get(workId)
+      const revised = applyOutlineRevision({
+        currentOutline: current.outline,
+        nextOutline: body.outline,
+      })
+      const work = await newspicStore.save(workId, {
+        expectedRev: body.expectedRev,
+        patch: { outline: revised.outline, outlineUndo: revised.undoSnapshot },
+      })
+      return helpers.json(res, 200, { work, outline: work.outline })
+    }
+
+    case 'newspic/outline/undo': {
+      const workId = body.workId || body.id
+      const current = await newspicStore.get(workId)
+      const undone = undoOutlineRevision({
+        currentOutline: current.outline,
+        undoSnapshot: current.outlineUndo,
+      })
+      const work = await newspicStore.save(workId, {
+        expectedRev: body.expectedRev,
+        patch: { outline: undone.outline, outlineUndo: null },
+      })
+      return helpers.json(res, 200, { work, outline: work.outline })
+    }
 
     default:
       return helpers.json(res, 404, { error: '未知的贴图接口' })
