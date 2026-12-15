@@ -1,4 +1,5 @@
 import React from 'react'
+import { XHS_DESIGN_STYLE_OPTIONS } from '../src/xhs-style-kits.js'
 import { WorkCanvasView } from './derive.jsx'
 import { MaterialMentionsMenu } from './material-mentions.jsx'
 import { NewspicBrandSelector } from './newspic-brand.jsx'
@@ -13,6 +14,7 @@ import {
   createNewspicWorkAction,
   loadNewspicBrandsAction,
   loadNewspicWorks,
+  loadXhsTemplates,
   openNewspicWork,
   planNewspicWorkAction,
   renderNewspicWorkAction,
@@ -35,10 +37,8 @@ import {
 } from './newspic-home-model.js'
 import { insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
 
-const BUILTIN_TEMPLATE_KITS = [
-  { id: 'ink', label: '青绿山水' },
-  { id: 'magazine', label: '独立杂志' },
-]
+// 内置风格与文章小红书同一套风格库：ID 必须是服务端认识的风格，策划时按 ID 取完整设计提示词
+const BUILTIN_TEMPLATE_KITS = XHS_DESIGN_STYLE_OPTIONS.filter(o => o.id !== 'auto').map(({ id, label }) => ({ id, label }))
 
 export function NewspicHomeView({ data }) {
   const works = useStudio(s => s.newspicWorks)
@@ -51,10 +51,20 @@ export function NewspicHomeView({ data }) {
   const [refs, setRefs] = React.useState([])
   const [style, setStyle] = React.useState('auto')
   const [pageCount, setPageCount] = React.useState('auto')
-  const [templateSelection, setTemplateSelection] = React.useState({ kit: 'auto', templateId: null, templateRevision: null })
+  const [templateSelection, setTemplateSelection] = React.useState({ kit: null, templateId: null, templateRevision: null })
   const [brands, setBrands] = React.useState([])
   const [selectedBrandId, setSelectedBrandId] = React.useState(null)
   const [useBrand, setUseBrand] = React.useState(true)
+  const personalTemplates = useStudio(s => s.xhsTemplates?.templates) ?? []
+  // 模板与品牌选择随草稿输入保存，服务端在策划时据此冻结快照
+  const choicesRef = React.useRef({})
+  choicesRef.current = {
+    templateId: templateSelection.templateId ?? null,
+    templateRevision: templateSelection.templateRevision ?? null,
+    kit: templateSelection.kit || null,
+    brandId: selectedBrandId,
+    useBrand,
+  }
   const [submitting, setSubmitting] = React.useState(false)
   const [draftWorkId, setDraftWorkId] = React.useState(null)
   const [saveState, setSaveState] = React.useState('idle')
@@ -80,8 +90,9 @@ export function NewspicHomeView({ data }) {
     void loadNewspicWorks({ includeArchived: true }).catch(() => {})
     void loadNewspicBrandsAction().then(res => {
       setBrands(res?.profiles ?? [])
-      setSelectedBrandId(res?.defaultBrandId ?? res?.profiles?.[0]?.id ?? null)
+      setSelectedBrandId(prev => prev ?? res?.defaultBrandId ?? res?.profiles?.[0]?.id ?? null)
     }).catch(() => {})
+    void loadXhsTemplates().catch(() => {})
   }, [])
 
   React.useEffect(() => {
@@ -102,7 +113,7 @@ export function NewspicHomeView({ data }) {
         if (!draftIdRef.current) {
           const created = await createNewspicWorkAction({
             title: nextPrompt.trim().slice(0, 32) || '未命名贴图',
-            input: { prompt: nextPrompt, refs: nextRefs, style: nextStyle, pageCount: nextPageCount, aspectRatio: '3:4' },
+            input: { prompt: nextPrompt, refs: nextRefs, style: nextStyle, pageCount: nextPageCount, aspectRatio: '3:4', ...choicesRef.current },
           })
           draftIdRef.current = created.work.id
           draftRevRef.current = created.work.rev
@@ -112,7 +123,7 @@ export function NewspicHomeView({ data }) {
             workId: draftIdRef.current,
             expectedRev: draftRevRef.current,
             patch: {
-              input: { prompt: nextPrompt, refs: nextRefs, style: nextStyle, pageCount: nextPageCount, aspectRatio: '3:4' },
+              input: { prompt: nextPrompt, refs: nextRefs, style: nextStyle, pageCount: nextPageCount, aspectRatio: '3:4', ...choicesRef.current },
             },
           })
           const merged = mergeSaveResponse({
@@ -141,7 +152,7 @@ export function NewspicHomeView({ data }) {
       void flushSave(prompt, refs, style, pageCount)
     }, 600)
     return () => clearTimeout(timer)
-  }, [prompt, refs, style, pageCount, flushSave])
+  }, [prompt, refs, style, pageCount, templateSelection, selectedBrandId, useBrand, flushSave])
 
   const handleNewWork = async () => {
     if (hasInput({ text: prompt, refs })) {
@@ -165,8 +176,14 @@ export function NewspicHomeView({ data }) {
       draftIdRef.current = detail.work.id
       draftRevRef.current = detail.work.rev
       setDraftWorkId(detail.work.id)
-      setPrompt(detail.work.input?.prompt ?? '')
-      setRefs(detail.work.input?.refs ?? [])
+      const input = detail.work.input ?? {}
+      setPrompt(input.prompt ?? '')
+      setRefs(input.refs ?? [])
+      setStyle(input.style ?? 'auto')
+      setPageCount(input.pageCount ?? 'auto')
+      setTemplateSelection({ kit: input.kit ?? null, templateId: input.templateId ?? null, templateRevision: input.templateRevision ?? null })
+      if (input.brandId) setSelectedBrandId(input.brandId)
+      setUseBrand(input.useBrand !== false)
       setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
       textareaRef.current?.focus()
     }
@@ -363,8 +380,6 @@ export function NewspicHomeView({ data }) {
           prompt={prompt}
           onPromptChange={val => { setMentionDismissed(false); setPrompt(val) }}
           refs={refs}
-          style={style}
-          onStyleChange={setStyle}
           pageCount={pageCount}
           onPageCountChange={setPageCount}
           collapsed={collapsed}
@@ -392,6 +407,7 @@ export function NewspicHomeView({ data }) {
               />
               <NewspicTemplatesStrip
                 builtInKits={BUILTIN_TEMPLATE_KITS}
+                personalTemplates={personalTemplates}
                 selection={templateSelection}
                 onSelect={next => {
                   setTemplateSelection(next)

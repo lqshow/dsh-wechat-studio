@@ -1,5 +1,6 @@
 // 独立贴图策划与持久化大纲校验（双模式共用同一份大纲）。
 import { callModel, extractJson } from './ai.js'
+import { FROZEN_OUTLINE_KEYS } from './newspic-choices.js'
 import { buildNewspicPromptChannels, pageAssets } from './newspic-input.js'
 
 export const OUTLINE_LIMITS = Object.freeze({
@@ -74,6 +75,7 @@ export function validateAndNormalizeOutline(raw, {
     templateId: raw.templateId ?? null,
     templateRevision: raw.templateRevision ?? null,
     templateSnapshot: raw.templateSnapshot ? structuredClone(raw.templateSnapshot) : null,
+    kit: raw.kit ?? null,
     brandId: raw.brandId ?? null,
     brandSnapshot: raw.brandSnapshot ? structuredClone(raw.brandSnapshot) : null,
     confirmedAt: raw.confirmedAt ?? null,
@@ -109,6 +111,10 @@ export function assertLocks(before = [], after = []) {
 export function applyOutlineRevision({ currentOutline, nextOutline, now = new Date().toISOString() } = {}) {
   const prevPages = currentOutline?.pages ?? []
   const cleanNext = validateAndNormalizeOutline(nextOutline)
+  // 模板、风格与品牌快照由服务端在策划时冻结，客户端改大纲只能改内容
+  for (const key of FROZEN_OUTLINE_KEYS) {
+    cleanNext[key] = currentOutline?.[key] != null ? structuredClone(currentOutline[key]) : null
+  }
   assertLocks(prevPages, cleanNext.pages)
   cleanNext.rev = Number(currentOutline?.rev || 0) + 1
   return {
@@ -133,6 +139,7 @@ export async function planWorkOutline({
   mode = 'direct',
   requestId = null,
   callPlanner,
+  freezeChoices = null,
   sourceText = '',
   now = new Date().toISOString(),
 } = {}) {
@@ -162,11 +169,12 @@ export async function planWorkOutline({
     throw bad('当前环境未配置策划模型执行器', 503)
   }
 
-  // 在文件锁外执行耗时的模型策划请求
+  // 先冻结模板/风格/品牌（已删除或版本冲突直接报错，不浪费模型调用），再在文件锁外执行耗时的模型策划请求
+  const frozen = typeof freezeChoices === 'function' ? await freezeChoices(current) : {}
   const rawOutline = await callPlanner({ work: current, channels, mode })
   const allowedAssetIds = new Set(refs.map(r => r.id).filter(Boolean))
   const outline = validateAndNormalizeOutline(
-    { ...rawOutline, requestId: requestId || null },
+    { ...rawOutline, ...Object.fromEntries(FROZEN_OUTLINE_KEYS.map(k => [k, frozen?.[k] ?? null])), requestId: requestId || null },
     { allowedAssetIds },
   )
   outline.rev = Number(current.outline?.rev || 0) + 1

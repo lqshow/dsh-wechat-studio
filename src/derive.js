@@ -33,7 +33,7 @@ import { readSettings } from './settings.js'
 import { readStyleState } from './writing-style.js'
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
 import { synthesizeCardHtml } from '../client/xhs-card-html.js'
-import { resolveXhsLayoutStyle, isStandardShanshui, resolveStyleDefaultTweaks, resolveXhsRunStyleMeta, resolveXhsStyleKit } from './xhs-style-kits.js'
+import { resolveXhsDesignPromptOption, resolveXhsLayoutStyle, isStandardShanshui, resolveStyleDefaultTweaks, resolveXhsRunStyleMeta, resolveXhsStyleKit } from './xhs-style-kits.js'
 import {
   buildStage1TemplateChannel,
   buildTemplatePageGuide,
@@ -931,16 +931,38 @@ function diagnoseCardParseFailure(rawText) {
  * 独立贴图单页设计：把作品大纲当成一套卡片骨架，复用文章流水线的单页提示词、截断重试与 HTML 清洗，
  * 只设计 outline.pages[index] 这一页。事实只来自用户诉求与内容素材，模型连续两次给不出合法卡片即本页失败。
  */
+/** 由策划时冻结进大纲的个人模板 / 内置风格得出整套的设计模式，单页设计与版本 payload 共用。 */
+export function newspicDeckStyle(outline) {
+  const templateSnapshot = outline?.templateSnapshot || null
+  const kit = templateSnapshot ? null : (outline?.kit || null)
+  return {
+    mode: templateSnapshot ? 'personal' : kit ? 'kit' : 'auto',
+    designPrompt: kit ? (resolveXhsDesignPromptOption(kit).designPrompt || '') : '',
+    templateSnapshot,
+  }
+}
+
+function newspicBrandPrompt(brand, isLast) {
+  if (!brand?.name) return ''
+  return [
+    `品牌：${brand.name}`,
+    brand.signature ? `署名 ${brand.signature}` : '',
+    brand.colorMode && brand.colorMode !== 'follow-template' && brand.primaryColor ? `品牌主色 ${brand.primaryColor}${brand.accentColor ? `、辅色 ${brand.accentColor}` : ''}` : '',
+    isLast && brand.cta ? `本页可放行动引导「${brand.cta}」` : '',
+  ].filter(Boolean).join('，') + '。品牌 Logo、头像与二维码由系统固定注入，不要自绘或编造。'
+}
+
 export async function renderNewspicCardWithModel(ctx, { work, outline, index, root = null, callModelFn = callModel } = {}) {
   const pages = Array.isArray(outline?.pages) ? outline.pages : []
   const page = pages[index]
   if (!page) throw fail('大纲中不存在该页', 400)
-  const style = String(work?.input?.style ?? '')
+  const style = newspicDeckStyle(outline)
   const deck = {
     cards: pages.map(p => ({ kind: p.kind, heading: p.heading, body: p.body, emphasis: p.emphasis || '', layoutArchetype: p.kind, html: '' })),
-    designPrompt: style && style !== 'auto' ? style : '',
-    templateSnapshot: outline?.templateSnapshot || null,
-    customCss: '',
+    mode: style.mode,
+    designPrompt: style.designPrompt,
+    templateSnapshot: style.templateSnapshot,
+    customCss: style.templateSnapshot?.spec?.sharedCss || '',
   }
   const refs = Array.isArray(work?.input?.refs) ? work.input.refs : []
   const blocks = [
@@ -949,7 +971,11 @@ export async function renderNewspicCardWithModel(ctx, { work, outline, index, ro
       .filter(r => Array.isArray(r?.roles) && r.roles.includes('content'))
       .map(r => ({ id: String(r.id ?? ''), text: String(r.extractedText ?? r.text ?? '').trim() })),
   ].filter(b => b.text)
-  const cardPrompt = [page.designIntent, page.emphasis ? `本页强调：${page.emphasis}` : ''].filter(Boolean).join('\n')
+  const cardPrompt = [
+    page.designIntent,
+    page.emphasis ? `本页强调：${page.emphasis}` : '',
+    newspicBrandPrompt(outline?.brandSnapshot, index === pages.length - 1),
+  ].filter(Boolean).join('\n')
   const skill = await loadSkill('repurpose-xhs', root ? join(root, 'skills') : undefined).catch(() => '')
   const prompt = buildSingleCardRedesignPrompt({
     article: { title: outline?.title || work?.title || '' },

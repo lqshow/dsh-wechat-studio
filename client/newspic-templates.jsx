@@ -13,7 +13,7 @@ export function NewspicTemplatesStrip({
     <section className="ws-newspic-templates" aria-label="视觉模板">
       <div className="ws-newspic-templates-head">
         <strong>视觉风格</strong>
-        <button type="button" className="ws-btn is-ghost" onClick={onOpenAll}>全部模板</button>
+        {onOpenAll ? <button type="button" className="ws-btn is-ghost" onClick={onOpenAll}>全部模板</button> : null}
       </div>
       <div className="ws-newspic-templates-row" role="radiogroup" aria-label="选择视觉风格">
         <button

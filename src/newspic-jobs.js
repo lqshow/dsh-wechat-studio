@@ -1,7 +1,7 @@
 // 独立贴图后台渐进渲染任务引擎：按作品加租约、并发页按页合并、晚到结果拒绝、取消与仅补绘失败页。
 import { createHash } from 'node:crypto'
 import { callModel } from './ai.js'
-import { renderNewspicCardWithModel } from './derive.js'
+import { newspicDeckStyle, renderNewspicCardWithModel } from './derive.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { newspicAssetUrl } from './newspic-assets.js'
 import { resolveBrandElementsForPage } from './newspic-brand.js'
@@ -199,6 +199,8 @@ async function executeRenderPages({
               body: outline.publishCopy || '',
               tags: outline.tags ?? [],
               cards: [],
+              // 画布与导出按 payload 的模式、风格提示词与模板快照还原整套视觉
+              ...structuredClone(newspicDeckStyle(outline)),
             },
           }
           baseRun.payload ||= { cards: [] }

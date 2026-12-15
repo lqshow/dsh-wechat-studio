@@ -9,6 +9,7 @@ import { createHandler } from '../src/host.js'
 import { buildInsights, INSIGHTS_EMPTY } from '../src/insights.js'
 import { runCli } from '../src/cli.js'
 import { storeNewspicAsset } from '../src/newspic-assets.js'
+import { BrandStore } from '../src/newspic-brand.js'
 import { setWorkSchedule, targetKey } from '../src/newspic-delivery.js'
 import { computePageFingerprints, planIncrementalRedraw } from '../src/newspic-diff.js'
 import { ensureArticleNewspicDetached, migrateArticleLegacyXhs } from '../src/newspic-migrate.js'
@@ -288,12 +289,19 @@ test('Review C2, C6, I10, I11: 默认策划/渲染器、受控原图与品牌标
     ? JSON.stringify({ title: '三步', pages: [{ kind: 'cover', heading: '三个步骤', body: '拆成一套贴图' }, { kind: 'end', heading: '收尾', body: '收藏备用' }] })
     : `<xhs-card page="1" kind="cover"><div><h1>${JSON.parse(user).targetCard.heading}</h1><p>正文</p></div></xhs-card>`)
   const handler = createHandler(mockCtx(), { store, newspicStore, callModelFn: fakeModel })
+  // 品牌经作品输入选择，由服务端在策划时冻结快照（客户端改大纲不能注入品牌快照）
+  const brand = await new BrandStore(root).saveProfile({
+    name: '测试品牌',
+    elements: [{ id: 'el_qr', kind: 'qrcode', hash: storedQr.hash, scope: 'first' }],
+  })
 
   const created = await call(handler, 'POST', 'newspic/create', {
     title: '默认策划与渲染',
     input: {
       prompt: '把 3 个步骤拆成一套贴图',
       refs: [{ id: 'ref_orig', hash: storedOrig.hash, originalName: '实拍图.png', roles: ['original'] }],
+      brandId: brand.id,
+      useBrand: true,
     },
   })
   const w = created.body.work
@@ -306,14 +314,10 @@ test('Review C2, C6, I10, I11: 默认策划/渲染器、受控原图与品牌标
   assert.equal(planned.status, 200)
   assert.ok(planned.body.outline?.pages?.length >= 1)
 
-  // 给第一页绑定原图与品牌二维码元素再渲染
+  assert.equal(planned.body.outline.brandSnapshot?.name, '测试品牌')
+  // 给第一页绑定原图再渲染
   const outlineWithMedia = {
     ...planned.body.outline,
-    brandSnapshot: {
-      id: 'b1',
-      name: '测试品牌',
-      elements: [{ id: 'el_qr', kind: 'qrcode', hash: storedQr.hash, scope: 'first' }],
-    },
     pages: planned.body.outline.pages.map((p, idx) => (idx === 0 ? { ...p, assetIds: ['ref_orig'] } : p)),
   }
   await call(handler, 'POST', 'newspic/outline/revise', {

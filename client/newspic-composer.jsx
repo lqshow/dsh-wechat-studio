@@ -7,8 +7,6 @@ export function NewspicComposer({
   prompt,
   onPromptChange,
   refs = [],
-  style,
-  onStyleChange,
   pageCount,
   onPageCountChange,
   collapsed,
@@ -71,14 +69,6 @@ export function NewspicComposer({
       ) : null}
       <div className="ws-newspic-controls">
         <div className="ws-newspic-meta">
-          <label>
-            <span>风格</span>
-            <select value={style} onChange={e => onStyleChange(e.target.value)}>
-              <option value="auto">智能匹配</option>
-              <option value="ink">青绿山水</option>
-              <option value="magazine">独立杂志</option>
-            </select>
-          </label>
           <label>
             <span>页数</span>
             <select value={pageCount} onChange={e => onPageCountChange(e.target.value)}>

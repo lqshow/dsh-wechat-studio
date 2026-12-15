@@ -9,6 +9,7 @@ import {
   setWorkSchedule,
 } from './newspic-delivery.js'
 import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
+import { freezeGenerationChoices } from './newspic-choices.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
   archiveNewspicWork,
@@ -208,6 +209,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         requestId: body.requestId ?? null,
         sourceText: body.sourceText ?? '',
         callPlanner: deps.planNewspicOutline ?? body.callPlanner,
+        freezeChoices: work => freezeGenerationChoices(newspicStore.root, work.input),
       }))
 
     case 'newspic/outline/revise': {
