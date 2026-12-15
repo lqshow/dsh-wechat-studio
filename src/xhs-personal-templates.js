@@ -2,7 +2,7 @@
 // 仅依赖 chrome/shims/fs-promises.js 与 chrome/shims/crypto.js 支持的 API，兼容 DSH、Chrome VFS 与 Antigravity。
 import { createHash, randomBytes } from 'node:crypto'
 import * as nodeFs from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { join } from 'node:path'
 import { withFileLock } from './store.js'
 import {
   PREVIEW_ROLES,
@@ -56,8 +56,11 @@ function lockPath(root) {
 }
 
 function isInsideDir(parentReal, childReal) {
-  const prefix = parentReal.endsWith(sep) ? parentReal : `${parentReal}${sep}`
-  return childReal.startsWith(prefix)
+  const norm = p => String(p || '').replaceAll('\\', '/')
+  const parent = norm(parentReal)
+  const child = norm(childReal)
+  const prefix = parent.endsWith('/') ? parent : `${parent}/`
+  return child.startsWith(prefix)
 }
 
 async function assertDirNoSymlink(fs, dirPath, parentDirReal) {

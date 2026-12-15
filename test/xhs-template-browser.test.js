@@ -9,15 +9,23 @@ import { build } from 'esbuild'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 const CHROME_CANDIDATES = [
+  process.env.WECHAT_STUDIO_CHROME,
+  process.env.CHROME_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
   '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
-]
+  '/snap/bin/chromium',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+].filter(Boolean)
 const CHROME_BIN = CHROME_CANDIDATES.find(p => fs.existsSync(p)) || null
 
-async function runInHeadlessChrome(entryCode, { routes = {} } = {}) {
+async function runInHeadlessChrome(entryCode, { routes = {}, onRequest = null } = {}) {
   assert.ok(CHROME_BIN, '未找到本地 Chrome / Chromium 可执行文件，浏览器实测用例禁止假跳过')
   const built = await build({
     stdin: {
@@ -46,6 +54,7 @@ async function runInHeadlessChrome(entryCode, { routes = {} } = {}) {
 </html>`
 
   const server = http.createServer((req, res) => {
+    onRequest?.(req)
     const pathname = new URL(req.url, 'http://127.0.0.1').pathname
     if (pathname === '/bundle.js') {
       res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' })
@@ -85,7 +94,7 @@ async function runInHeadlessChrome(entryCode, { routes = {} } = {}) {
     return await Promise.race([
       resultPromise,
       new Promise((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error('等待 Headless Chrome 执行超时')), 15_000)
+        timeoutId = setTimeout(() => reject(new Error('等待 Headless Chrome 执行超时')), 25_000)
       }),
     ])
   } finally {
@@ -102,8 +111,10 @@ test('屏外隔离 ShadowRoot 测量与主画布缩放挂载产生完全一致�
   )
   const result = await runInHeadlessChrome(`
     import { balanceXhsArtboard } from './client/xhs-card-balance.js'
+    import { renderCardAmbientDecor } from './client/xhs-card-decor.js'
     import {
       buildCardStyleText,
+      ensureCardHtml,
       resolveArtboardClassName,
       resolveXhsThemeVars,
       themeVarsToCssText,
@@ -144,7 +155,7 @@ test('屏外隔离 ShadowRoot 测量与主画布缩放挂载产生完全一致�
               <h1 style="font-family:'Songti SC',Georgia,serif;font-size:58px;font-weight:700;color:var(--xhs-ink)">三处渡口整理读书笔记</h1>
               <p style="font-size:26px;color:var(--xhs-ink)">第一处渡口先做摘录，记下真正触动自己的那句原话与页码。</p>
               <p style="font-size:26px;color:var(--xhs-ink)">第二处渡口按当前手头正在解决的问题做归类，保持脉络清晰。</p>
-              <img src="/valid.png" alt="笔记示意" style="width:640px;height:240px;object-fit:contain" />
+              <img src="\${location.origin}/valid.png" alt="笔记示意" style="width:640px;height:240px;object-fit:contain" />
               <svg viewBox="0 0 944 200" style="width:944px;height:200px">
                 <path d="M0 160 Q240 90 480 140 T944 120 L944 200 L0 200 Z" fill="var(--xhs-accent)" fill-opacity="0.24" />
                 <circle cx="820" cy="48" r="20" fill="var(--xhs-accent-2)" />
@@ -180,7 +191,16 @@ test('屏外隔离 ShadowRoot 测量与主画布缩放挂载产生完全一致�
         const liveArtboard = document.createElement('div')
         liveArtboard.className = resolveArtboardClassName(card, deckOpts)
         liveArtboard.style.cssText = themeVarsToCssText(resolveXhsThemeVars(deckOpts))
-        liveArtboard.innerHTML = card.html
+        const liveHtml = ensureCardHtml(card, { ...deckOpts, index: 1, total: 5 })
+        const liveDecor = renderCardAmbientDecor({
+          preset: deckOpts.tweaks?.decor ?? 'auto',
+          scope: deckOpts.tweaks?.decorScope ?? 'smart',
+          cardKind: card.kind,
+          deckStyle: deckOpts.deckStyle,
+          designPrompt: '',
+          artDirection: null,
+        })
+        liveArtboard.innerHTML = liveDecor ? \`\${liveDecor}\${liveHtml}\` : liveHtml
         const balanceSheet = document.createElement('style')
         liveShadow.append(styleEl, liveArtboard, balanceSheet)
         document.getElementById('live-stage').appendChild(liveHost)
@@ -259,6 +279,8 @@ test('屏外隔离 ShadowRoot 测量与主画布缩放挂载产生完全一致�
 
   assert.equal(result.error, undefined, result.error)
   assert.ok(result.offscreen.text.length > 0)
+  assert.equal(result.offscreen.broken, false)
+  assert.equal(result.live.broken, false)
   assert.deepEqual(result.offscreen.visual, result.live.visual)
   assert.equal(result.reusedLive, true)
   assert.deepEqual(result.reusedVisual, result.live.visual)

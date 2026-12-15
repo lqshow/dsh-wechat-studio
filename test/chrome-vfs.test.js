@@ -161,6 +161,11 @@ test('chrome VFS: personal templates persist atomically, deduplicate concurrent 
     const del = await deletePersonalTemplate(root, { id: a.id, expectedRevision: 1 }, { fs: vfs })
     assert.equal(del.deleted, true)
     assert.equal((await listPersonalTemplates(root, { fs: vfs })).templates.length, 0)
+
+    // Windows Node 运行 VFS 测试时可能传入反斜杠拼接路径，应同样规范化到 /workspace 下
+    await vfs.mkdir('\\workspace\\win-path-check', { recursive: true })
+    await vfs.writeFile('\\workspace\\win-path-check\\ok.txt', 'ok')
+    assert.equal(await vfs.readFile('/workspace/win-path-check/ok.txt', 'utf8'), 'ok')
   } finally {
     resetPersonalTemplateCaches(root)
   }

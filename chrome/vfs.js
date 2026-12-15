@@ -87,7 +87,7 @@ export function createVfs({ backend = createIdbBackend(), bundledFiles = {}, loc
   }))
   const bundledLayer = { get: async p => bundled.get(p), list: async prefix => [...bundled.values()].filter(e => e.path.startsWith(prefix)) }
   const layerOf = p => (isUnder(p, '/tmp') ? tmp : backend)
-  const abs = p => resolve(rootDir, p instanceof URL || /^file:/.test(p) ? fileURLToPath(p) : String(p))
+  const abs = p => resolve(rootDir, (p instanceof URL || /^file:/.test(p) ? fileURLToPath(p) : String(p)).replaceAll('\\', '/'))
   const ROOTS = new Set(['/', '/workspace', '/tmp', '/bundled', '/bundled/skills'])
   const guard = (p, syscall) => {
     const writable = isUnder(p, '/workspace') || isUnder(p, '/tmp')
