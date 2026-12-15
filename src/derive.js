@@ -171,7 +171,7 @@ function platformContractSection(platform, variant, designPrompt, { mode = null,
 
   const xhs = DERIVE_LIMITS.xhs
   const isPersonal = mode === 'personal' || Boolean(templateSnapshot)
-  const kitId = isPersonal ? null : resolveXhsStyleKit({ mode, designPrompt })?.id
+  const kitId = isPersonal ? null : resolveXhsStyleKit(designPrompt, null, { mode })?.id
   return [
     '# 输出格式与约束（阶段 1：一文一格艺术方向 + 整套策划 + 笔记文案）',
     `风格（deckStyle）：可选 ${XHS_DECK_STYLES.join(' | ')}（按文章气质选择：杂志随笔/深度复盘优先 editorial，技术工程优先 tech，强观点海报优先 bold）；配色主题（tweaks.preset）仅决定色彩变量，可选 ${XHS_STYLE_PRESETS.join(' | ')}（按文章情绪匹配，不必总是 claude）。`,
@@ -629,7 +629,7 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
   const isPersonal = deck.mode === 'personal' || prepared.mode === 'personal' || Boolean(templateSnapshot)
   const free = isPersonal || !resolveXhsLayoutStyle(prepared.designPrompt)
   const samples = free || prepared.repairOnly ? siblingStyleSamples(deck.cards, batchIndices[0], prepared.styleReferenceIndex) : []
-  const styleKit = isPersonal ? null : resolveXhsStyleKit({ mode: deck.mode || prepared.mode, designPrompt: prepared.designPrompt }, deck.artDirection)
+  const styleKit = isPersonal ? null : resolveXhsStyleKit(prepared.designPrompt, deck.artDirection, { mode: deck.mode || prepared.mode })
   // 保持 Stage 2 system prompt 在同套卡片的并行调用之间完全稳定（不含动态页数/图片数），以最大化 LLM KV Prefix Cache 命中率
   const system = [
     stripConflictingTypographyFromSkill(prepared.skill, templateSnapshot),
@@ -696,7 +696,7 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
   const isPersonal = deck.mode === 'personal' || Boolean(templateSnapshot)
   const free = isPersonal || !resolveXhsLayoutStyle(deck.designPrompt)
   const includeSamples = free || (reason && !targetCard.html)
-  const styleKit = isPersonal ? null : resolveXhsStyleKit({ mode: deck.mode, designPrompt: deck.designPrompt || cardPrompt }, deck.artDirection)
+  const styleKit = isPersonal ? null : resolveXhsStyleKit(deck.designPrompt || cardPrompt, deck.artDirection, { mode: deck.mode })
   const cleanRefImages = Array.isArray(referenceImages) ? referenceImages : []
   const seenForbidden = new Set()
   const forbiddenTopologies = []
@@ -1545,7 +1545,7 @@ export async function generateDerivative(ctx, store, {
     const isPersonalMode = mode === 'personal' || Boolean(templateSnapshot)
     const activeStyleKit = isPersonalMode
       ? null
-      : resolveXhsStyleKit({ mode, designPrompt: prepared.designPrompt }, normalized.artDirection)
+      : resolveXhsStyleKit(prepared.designPrompt, normalized.artDirection, { mode })
     let mergedStyleTweaks = normalized.tweaks
     let overriddenFields = []
     let mergedCustomCss = normalized.customCss || ''
@@ -1557,7 +1557,7 @@ export async function generateDerivative(ctx, store, {
       overriddenFields = compiledTweaks.overriddenFields
       mergedCustomCss = mergeTemplateSharedCss(templateSnapshot, normalized.customCss || '')
     } else if (prepared.designPrompt) {
-      const styleDefaultTweaks = resolveStyleDefaultTweaks({ mode, designPrompt: prepared.designPrompt }, normalized.artDirection)
+      const styleDefaultTweaks = resolveStyleDefaultTweaks(prepared.designPrompt, normalized.artDirection, { mode })
       if (styleDefaultTweaks) {
         mergedStyleTweaks = { ...(normalized.tweaks || {}), ...styleDefaultTweaks }
       }

@@ -750,3 +750,83 @@ test('Task 12: 我的模板库按槽位隔离补充要求、选择不触发模�
   assert.equal(result.hasSourceBtn, true)
   assert.equal(result.hasRetryBtn, false, 'Task 12 不应显示尚未接通的重试按钮')
 })
+
+test('Task 17: 浏览器画布与渲染选项在个人模板下统一输出 is-free、不读取模板目录也不向 DOM 写入原始快照', async () => {
+  const forbiddenRequests = []
+  const result = await runInHeadlessChrome(`
+    import { buildXhsRenderOptions, ensureCardHtml, resolveArtboardClassName, resolveXhsThemeVars } from './client/xhs-card-html.js'
+    import { measureOffscreenXhsCard } from './client/xhs-card-render.js'
+
+    const report = payload => fetch('/result', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+
+    ;(async () => {
+      try {
+        const payload = {
+          mode: 'personal',
+          deckStyle: 'editorial',
+          designPrompt: '瑞士山岳海报的清爽构图',
+          templateSnapshot: {
+            id: 'xpt_8f43ab12',
+            name: '青绿山水',
+            revision: 1,
+            spec: {
+              deckStyle: 'editorial',
+              tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif', endMood: 'light' },
+              palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+              type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+              sharedCss: '.xhs-artboard .tpl-note { color: var(--xhs-accent-2); }',
+            },
+          },
+          cards: [
+            {
+              kind: 'list',
+              heading: '独立渲染验证',
+              lines: ['保留 30px 正文与双强调色'],
+              html: '<main class="cd-main"><h1 style="font-size:64px;color:var(--xhs-accent)">独立渲染验证</h1><p class="tpl-note" style="font-size:30px">保留 30px 正文与双强调色</p></main>',
+            },
+            {
+              kind: 'end',
+              heading: '收尾',
+              lines: ['欢迎交流'],
+              html: '<main class="cd-main"><h1>收尾</h1><p style="font-size:30px">欢迎交流</p></main>',
+            },
+          ],
+        }
+        const renderOpts = buildXhsRenderOptions(payload, { index: 0, total: 2, author: '测试' })
+        const clsList = resolveArtboardClassName(payload.cards[0], renderOpts)
+        const clsEnd = resolveArtboardClassName(payload.cards[1], renderOpts)
+        const vars = resolveXhsThemeVars({ deckStyle: renderOpts.deckStyle, tweaks: renderOpts.tweaks })
+        const html = ensureCardHtml(payload.cards[0], renderOpts)
+        const measured = await measureOffscreenXhsCard(payload.cards[0], renderOpts)
+        await report({
+          clsList,
+          clsEnd,
+          vars,
+          htmlHasSnapshotLeak: /xpt_8f43ab12|templateSnapshot|xhs-templates\\/|\\.jobs\\//.test(html),
+          bodySize: measured?.page?.visual?.bodySize ?? null,
+          titleSize: measured?.page?.visual?.titleSize ?? null,
+        })
+      } catch (err) {
+        await report({ error: String(err && err.stack || err) })
+      }
+    })()
+  `, {
+    onRequest(req) {
+      if (/xhs-templates\/|\.jobs\//.test(req.url || '')) forbiddenRequests.push(req.url)
+    },
+  })
+
+  assert.equal(result.error, undefined, result.error)
+  assert.match(result.clsList, /xhs-artboard is-free/)
+  assert.match(result.clsEnd, /xhs-artboard is-free is-free-letter/)
+  assert.equal(result.vars['--xhs-accent'], '#127C64')
+  assert.equal(result.vars['--xhs-accent-2'], '#C84B36')
+  assert.equal(result.htmlHasSnapshotLeak, false)
+  assert.equal(result.bodySize, 30)
+  assert.equal(result.titleSize, 64)
+  assert.equal(forbiddenRequests.length, 0)
+})

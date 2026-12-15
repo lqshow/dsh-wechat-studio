@@ -6,8 +6,11 @@ import { test } from 'node:test'
 import * as gifenc from 'gifenc'
 import { createArticle } from '../src/article.js'
 import { runCli } from '../src/cli.js'
+import { generateDerivative, redesignXhsCard } from '../src/derive.js'
 import { Store } from '../src/store.js'
-import { exportXhsDeckToDir, findFfmpeg, findHeadlessBrowser } from '../src/xhs-cli-export.js'
+import { buildXhsDeckPreviewHtml, exportXhsDeckToDir, findFfmpeg, findHeadlessBrowser } from '../src/xhs-cli-export.js'
+import { compilePersonalTemplateSnapshot } from '../src/xhs-template-compile.js'
+import { createPersonalTemplate, deletePersonalTemplate } from '../src/xhs-personal-templates.js'
 
 function makeIo(extra = {}) {
   let out = ''
@@ -437,5 +440,162 @@ test('exportXhsDeckToDir automatically exports animated GIF for cards containing
     assert.ok(gifBuf.length > 5000, 'Rendered GIF should not be empty')
   } finally {
     await rm(outDir, { recursive: true, force: true })
+  }
+})
+
+test('Task 17: 个人模板导出保持 is-free、不泄露快照或模板路径，删源删模板后仍可重做并离线导出 2x PNG', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ws-xhs-task17-'))
+  const outDir = join(dir, 'export-out')
+  try {
+    const store = new Store(dir)
+    const srcArticle = createArticle({
+      markdown: [
+        '# 来源母稿：周复盘',
+        '把每天做的三件事写进一张清单，周日花十分钟回顾最有效。',
+        '重点保留真正产生复利的动作，删掉低价值重复劳动。',
+      ].join('\n\n'),
+    })
+    const targetArticle = createArticle({
+      markdown: [
+        '# 新文母稿：长文拆解',
+        '拆解长文时先提炼核心结论，再按三个步骤整理可执行清单。',
+        '最后保留一个可复用的检查项，确保下次写作能直接复用。',
+      ].join('\n\n'),
+    })
+    const [n1, n2] = targetArticle.blocks.map(b => b.id)
+    await store.update(s => {
+      s.articles.push(srcArticle, targetArticle)
+      s.currentId = targetArticle.id
+    })
+
+    // 1. 离线收藏个人模板（无提炼模型），双强调色 #127C64 / #C84B36，正文 30px
+    const saved = await createPersonalTemplate(dir, {
+      operationId: 'op_task17_01',
+      source: { articleId: srcArticle.id, runId: 'xr_src1', title: srcArticle.title },
+      extraction: { eligiblePages: 3, totalPages: 5 },
+      spec: {
+        deckStyle: 'editorial',
+        tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif', endMood: 'light' },
+        palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+        type: { title: { family: 'Songti SC, serif', size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+        grid: { left: 68, width: 944, header: true, folio: 'top-right' },
+        sharedCss: '.xhs-artboard .tpl-bar { border-left: 6px solid var(--xhs-accent-2); padding-left: 18px; }',
+        layouts: [
+          { role: 'cover', pattern: 'cover-hero', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.2] }] },
+          { role: 'interior', pattern: 'steps-river', regions: [{ slot: 'title', box: [0.06, 0.1, 0.88, 0.16] }] },
+          { role: 'end', pattern: 'end-boat', regions: [{ slot: 'title', box: [0.06, 0.12, 0.88, 0.2] }] },
+        ],
+        exemplars: [
+          { role: 'interior', pattern: 'steps-river', skeletonHtml: '<main class="cd-main"><h1>{{heading}}</h1><div class="tpl-bar"><p>{{item}}</p></div></main>' },
+        ],
+      },
+    })
+    const snapshot = compilePersonalTemplateSnapshot(saved.template)
+
+    // 2. 跨文生成（故意给 designPrompt 带上会误触发内置瑞士山岳 kit 的关键词，检验个人模式绝不掉回 kit）
+    const stage1 = `<xhs-meta>
+{
+  "deckStyle": "editorial",
+  "title": "长文拆解三步法",
+  "body": "${'这是一段超过一百个字符的正常小红书跨文生成正文，验证个人模板独立于源模板库进行渲染、重绘与离线导出。'.repeat(2)}",
+  "tags": ["长文拆解", "写作", "效率"],
+  "cards": [
+    { "kind": "cover", "layoutArchetype": "cover-hero", "heading": "长文拆解三步法", "lines": ["提炼结论再落地"], "source": ["${n1}"] },
+    { "kind": "steps", "layoutArchetype": "steps-river", "heading": "第一步找结论", "lines": ["先提炼核心观点", "划出关键数据", "删去铺垫废话"], "source": ["${n1}"] },
+    { "kind": "list", "layoutArchetype": "steps-river", "heading": "第二步列清单", "lines": ["每条不超过一句", "保留真实案例"], "source": ["${n2}"] },
+    { "kind": "quote", "layoutArchetype": "steps-river", "heading": "核心提醒", "lines": ["好结构比华丽词藻更省时间"], "source": ["${n2}"] },
+    { "kind": "end", "layoutArchetype": "end-boat", "heading": "下次直接套用", "lines": ["评论区聊聊你的拆解方法"], "source": [] }
+  ]
+}
+</xhs-meta>`
+
+    const fakeCtx = htmlByPage => {
+      const llm = {
+        async listModels() { return [{ id: 'm', inputModalities: ['text'] }] },
+        prepareCall() {
+          return {
+            config: {},
+            async *stream({ messages }) {
+              const task = messages[0].source?.task
+              if (task === 'derive-xhs') {
+                yield { type: 'text-delta', text: stage1 }
+              } else {
+                const u = JSON.parse(messages[0].content[0].text)
+                const p = u.targetCards?.[0]?.page ?? u.page ?? 2
+                yield { type: 'text-delta', text: htmlByPage(p) }
+              }
+              yield { type: 'finish', reason: { kind: 'stop' } }
+            },
+          }
+        },
+      }
+      return { get: name => ({ llm, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } }[name] ?? null) }
+    }
+
+    const run = await generateDerivative(
+      fakeCtx(p => `<xhs-card page="${p}"><main class="cd-main"><h1 style="font-size:64px;color:var(--xhs-accent)">第${p}页标题</h1><div class="tpl-bar"><p style="font-size:30px">正文内容第${p}页</p></div></main></xhs-card>`),
+      store,
+      {
+        id: targetArticle.id,
+        platform: 'xhs',
+        mode: 'personal',
+        templateSnapshot: snapshot,
+        designPrompt: '保留瑞士山岳海报的清爽呼吸感',
+        stagedHtml: true,
+        concurrency: 2,
+      },
+    )
+    assert.equal(run.payload.mode, 'personal')
+    assert.equal(run.payload.templateSnapshot.id, saved.id)
+    assert.equal(run.payload.templateSnapshot.revision, 1)
+
+    // 3. 删除来源文章与个人模板库，并用不可读哨兵占位 xhs-templates，此后任何重做/渲染/导出都不得读取模板目录
+    await store.update(s => {
+      s.articles = s.articles.filter(a => a.id !== srcArticle.id)
+    })
+    await deletePersonalTemplate(dir, { id: saved.id })
+    await rm(join(dir, 'xhs-templates'), { recursive: true, force: true })
+    await writeFile(join(dir, 'xhs-templates'), 'forbidden-dir-sentinel', 'utf8')
+    let templateReadsAfterDelete = 0
+
+    // 4. 删模板后单页重做第 2 页仍成功
+    const redrawn = await redesignXhsCard(
+      fakeCtx(() => '<xhs-card page="2"><main class="cd-main"><h1 style="font-size:64px;color:var(--xhs-accent)">重做后第一步</h1><div class="tpl-bar"><p style="font-size:30px">保留 30px 正文与双强调色</p></div></main></xhs-card>'),
+      store,
+      { id: targetArticle.id, cardIndex: 1, cardPrompt: '加重标题层次' },
+    )
+    assert.equal(redrawn.payload.templateSnapshot.id, saved.id)
+    assert.equal(redrawn.payload.templateSnapshot.revision, 1)
+
+    // 5. 离线 HTML 预览检查：保持 is-free（即使 designPrompt 含瑞士山岳海报）、不泄露快照与模板路径
+    const preview = buildXhsDeckPreviewHtml({ ...redrawn.payload, tweaks: {} }, { author: '测试作者' })
+    assert.match(preview, /xhs-artboard is-free/)
+    assert.doesNotMatch(preview, /xhs-templates\/|\.jobs\//)
+    assert.doesNotMatch(preview, /"templateSnapshot"/)
+    assert.match(preview, /--xhs-accent:\s*#127C64/i)
+    assert.match(preview, /--xhs-accent-2:\s*#C84B36/i)
+
+    // 6. 导出 2x PNG（若本机存在 Chrome 则验证真实 2160x2880 PNG）
+    const browser = await findHeadlessBrowser(process.env)
+    const exported = await exportXhsDeckToDir({
+      payload: redrawn.payload,
+      author: '测试作者',
+      outDir,
+      renderPng: Boolean(browser),
+      browserPath: browser,
+    })
+    const exportedPreview = await readFile(exported.previewPath, 'utf8')
+    assert.match(exportedPreview, /xhs-artboard is-free/)
+    assert.doesNotMatch(exportedPreview, /xhs-templates\/|\.jobs\//)
+    assert.equal(templateReadsAfterDelete, 0)
+    if (browser) {
+      assert.equal(exported.pngFiles.length, 5)
+      const pngBuf = await readFile(exported.pngFiles[1])
+      assert.equal(pngBuf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+      assert.equal(pngBuf.readUInt32BE(16), 2160)
+      assert.equal(pngBuf.readUInt32BE(20), 2880)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })

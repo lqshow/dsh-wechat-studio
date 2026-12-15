@@ -67,6 +67,7 @@ import {
   XHS_STYLE_PRESETS,
   applyXhsPresetSwitch,
   buildCardStyleText,
+  buildXhsRenderOptions,
   ensureCardHtml,
   resolveArtboardClassName,
   resolveXhsThemeVars,
@@ -1104,12 +1105,14 @@ const HistoryCover = React.memo(function HistoryCover({ payload, styleId, author
   }, [card, visible])
 
   const renderCover = () => {
-    const deckStyle = XHS_DECK_STYLES.includes(payload.deckStyle) ? payload.deckStyle : 'tech'
-    const tweaks = { ...DEFAULT_XHS_TWEAKS, ...payload.tweaks }
-    const designPrompt = payload.designPrompt || ''
-    const artDirection = payload.artDirection || null
-    const options = { index: 0, total: payload.cards.length, author, palette, deckStyle, tweaks, designPrompt, artDirection }
-    const customCss = payload.customCss || ''
+    const baseOpts = buildXhsRenderOptions(payload, { index: 0, total: payload.cards.length, author, palette })
+    const deckStyle = XHS_DECK_STYLES.includes(baseOpts.deckStyle) ? baseOpts.deckStyle : 'tech'
+    const tweaks = baseOpts.tweaks
+    const designPrompt = baseOpts.designPrompt || ''
+    const artDirection = baseOpts.artDirection || null
+    const isPersonal = baseOpts.mode === 'personal' || Boolean(baseOpts.templateSnapshot)
+    const options = { ...baseOpts, deckStyle, tweaks }
+    const customCss = baseOpts.customCss || ''
     return (
       <div className="ws-cd-scale-layer">
         <XhsArtboardShadow visualMatch={card?.visualMatch}
@@ -1117,10 +1120,10 @@ const HistoryCover = React.memo(function HistoryCover({ payload, styleId, author
           fallbackHtml={card.html ? synthesizeCardHtml(card, options) : ''}
           decorSvg={renderCardAmbientDecor({
             preset: tweaks.decor || 'auto', scope: tweaks.decorScope || 'smart',
-            cardKind: card.kind, deckStyle, designPrompt, artDirection,
+            cardKind: card.kind, deckStyle, designPrompt: isPersonal ? '' : designPrompt, artDirection,
           })}
           className={resolveArtboardClassName(card, options)}
-          themeVars={resolveXhsThemeVars({ deckStyle, palette, tweaks })}
+          themeVars={resolveXhsThemeVars({ deckStyle, palette, tweaks, templateSnapshot: baseOpts.templateSnapshot })}
           styleText={buildCardStyleText({ customCss, pageCss: card.pageCss || '' })}
           fallbackStyleText={buildCardStyleText({ customCss, pageCss: '' })}
         />
@@ -1569,12 +1572,13 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
 
   const palette = article.xhsPalette ?? DEFAULT_PALETTE
   const author = brand?.author || ''
-  const deckStyle = XHS_DECK_STYLES.includes(draft?.deckStyle) ? draft.deckStyle : 'tech'
-  const tweaks = { ...DEFAULT_XHS_TWEAKS, ...(draft?.tweaks || {}) }
+  const draftRenderBase = React.useMemo(() => buildXhsRenderOptions(draft || {}), [draft])
+  const deckStyle = XHS_DECK_STYLES.includes(draftRenderBase.deckStyle) ? draftRenderBase.deckStyle : 'tech'
+  const tweaks = draftRenderBase.tweaks
   const currentPreset = XHS_STYLE_PRESETS.find(p => p.id === (tweaks.preset || 'claude')) || XHS_STYLE_PRESETS[0]
   const themeVars = React.useMemo(
-    () => resolveXhsThemeVars({ deckStyle, palette, tweaks }),
-    [deckStyle, palette, draft?.tweaks],
+    () => resolveXhsThemeVars({ deckStyle, palette, tweaks, templateSnapshot: draftRenderBase.templateSnapshot }),
+    [deckStyle, palette, tweaks, draftRenderBase.templateSnapshot],
   )
   const allRunsStale = xhsRuns.every(run => run.stale)
   React.useLayoutEffect(() => {
@@ -1716,16 +1720,15 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const selectedCardHtml = React.useMemo(() => {
     if (!selectedCard) return ''
     return ensureCardHtml(selectedCard, {
+      ...draftRenderBase,
       index: safeSelected,
       total: cards.length,
       author,
       palette,
       deckStyle,
       tweaks,
-      designPrompt: draft?.designPrompt || '',
-      artDirection: draft?.artDirection || null,
     })
-  }, [selectedCard, safeSelected, cards.length, author, palette, deckStyle, draft?.tweaks, draft?.designPrompt, draft?.artDirection])
+  }, [selectedCard, safeSelected, cards.length, author, palette, deckStyle, tweaks, draftRenderBase])
 
   // 当选中卡片、选中元素、HTML 或缩放变化时，标注 DOM 并读取计算样式与坐标框
   React.useLayoutEffect(() => {
@@ -2191,20 +2194,17 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
     const targetCards = targetPayload?.cards ?? []
     const card = targetCards[index]
     if (!card || exportingCards) return
-    const targetDeckStyle = XHS_DECK_STYLES.includes(targetPayload?.deckStyle) ? targetPayload.deckStyle : 'tech'
-    const targetTweaks = { ...DEFAULT_XHS_TWEAKS, ...(targetPayload?.tweaks || {}) }
+    const targetRenderOpts = buildXhsRenderOptions(targetPayload || {}, {
+      index,
+      total: targetCards.length,
+      palette,
+      author,
+    })
     setDownloadingCard(`${targetRun?.id ?? 'active'}:${index}`)
     try {
       const { blob, extension } = await renderCardDownload(card, {
-        index,
-        total: targetCards.length,
-        palette,
-        author,
-        deckStyle: targetDeckStyle,
-        tweaks: targetTweaks,
-        customCss: targetPayload?.customCss || '',
-        designPrompt: targetPayload?.designPrompt || '',
-        artDirection: targetPayload?.artDirection || null,
+        ...targetRenderOpts,
+        deckStyle: XHS_DECK_STYLES.includes(targetRenderOpts.deckStyle) ? targetRenderOpts.deckStyle : 'tech',
       })
       const num = String(index + 1).padStart(2, '0')
       const styleSuffix = xhsRuns.length > 1 && targetRun?.styleLabel ? `-${safeFileBase(targetRun.styleLabel)}` : ''
@@ -2224,8 +2224,12 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
   const downloadRunZip = async (targetRun = activeRun, targetPayload = draft) => {
     const targetCards = targetPayload?.cards ?? []
     if (!targetCards.length || exportingCards) return
-    const targetDeckStyle = XHS_DECK_STYLES.includes(targetPayload?.deckStyle) ? targetPayload.deckStyle : 'tech'
-    const targetTweaks = { ...DEFAULT_XHS_TWEAKS, ...(targetPayload?.tweaks || {}) }
+    const targetRenderBase = buildXhsRenderOptions(targetPayload || {}, {
+      total: targetCards.length,
+      palette,
+      author,
+    })
+    const targetDeckStyle = XHS_DECK_STYLES.includes(targetRenderBase.deckStyle) ? targetRenderBase.deckStyle : 'tech'
     setPacking(true)
     setExportingRunId(targetRun?.id ?? 'active')
     try {
@@ -2238,15 +2242,9 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
         while (cursor < targetCards.length) {
           const i = cursor++
           const { blob, extension } = await renderCardDownload(targetCards[i], {
+            ...targetRenderBase,
             index: i,
-            total: targetCards.length,
-            palette,
-            author,
             deckStyle: targetDeckStyle,
-            tweaks: targetTweaks,
-            customCss: targetPayload?.customCss || '',
-            designPrompt: targetPayload?.designPrompt || '',
-            artDirection: targetPayload?.artDirection || null,
           })
           const data = new Uint8Array(await blob.arrayBuffer())
           files[i] = { name: `${base}${styleSuffix}-${String(i + 1).padStart(2, '0')}.${extension}`, data }
@@ -3670,11 +3668,13 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                       const runPayload = getRunDisplayPayload(run)
                       if (!runPayload) return null
                       const runCards = runPayload.cards ?? []
-                      const runDeckStyle = XHS_DECK_STYLES.includes(runPayload.deckStyle) ? runPayload.deckStyle : 'tech'
-                      const runTweaks = { ...DEFAULT_XHS_TWEAKS, ...(runPayload.tweaks || {}) }
+                      const runRenderBase = buildXhsRenderOptions(runPayload, { palette, author, total: runCards.length })
+                      const runDeckStyle = XHS_DECK_STYLES.includes(runRenderBase.deckStyle) ? runRenderBase.deckStyle : 'tech'
+                      const runTweaks = runRenderBase.tweaks
+                      const runIsPersonal = runRenderBase.mode === 'personal' || Boolean(runRenderBase.templateSnapshot)
                       const runThemeVars = isActiveRun
                         ? themeVars
-                        : resolveXhsThemeVars({ deckStyle: runDeckStyle, palette, tweaks: runTweaks })
+                        : resolveXhsThemeVars({ deckStyle: runDeckStyle, palette, tweaks: runTweaks, templateSnapshot: runRenderBase.templateSnapshot })
                       const runHasUnsaved = Boolean(deriveDrafts[deriveDraftKey(article.id, 'xhs', run.id)])
                       const scaledW = Math.round(1080 * zoom)
                       const scaledH = Math.round(1440 * zoom)
@@ -3771,22 +3771,14 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                               const isCardPending = isActiveRun && isCardPendingAt(index, card)
                               const isCardActive = isCardPending && isCardActiveAt(index)
                               const pageNo = String(index + 1).padStart(2, '0')
+                              const cardRenderOpts = { ...runRenderBase, index, deckStyle: runDeckStyle }
                               const cardHtml = isCardPending
                                 ? ''
-                                : ensureCardHtml(card, {
-                                  index,
-                                  total: runCards.length,
-                                  author,
-                                  palette,
-                                  deckStyle: runDeckStyle,
-                                  tweaks: runTweaks,
-                                  designPrompt: runPayload.designPrompt || '',
-                                  artDirection: runPayload.artDirection || null,
-                                })
+                                : ensureCardHtml(card, cardRenderOpts)
                               const cardStyleText = isCardPending
                                 ? ''
                                 : buildCardStyleText({
-                                  customCss: runPayload.customCss || '',
+                                  customCss: runRenderBase.customCss || '',
                                   pageCss: card.pageCss || '',
                                 })
 
@@ -3891,28 +3883,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                       >
                                         <XhsArtboardShadow visualMatch={card?.visualMatch}
                                           html={cardHtml}
-                                          fallbackHtml={card?.html ? synthesizeCardHtml(card, {
-                                            index,
-                                            total: runCards.length,
-                                            author,
-                                            palette,
-                                            deckStyle: runDeckStyle,
-                                            tweaks: runTweaks,
-                                            designPrompt: runPayload.designPrompt || '',
-                                            artDirection: runPayload.artDirection || null,
-                                          }) : ''}
+                                          fallbackHtml={card?.html ? synthesizeCardHtml(card, cardRenderOpts) : ''}
                                           decorSvg={renderCardAmbientDecor({
                                             preset: runTweaks.decor || 'auto',
                                             scope: runTweaks.decorScope || 'smart',
                                             cardKind: card.kind,
                                             deckStyle: runDeckStyle,
-                                            designPrompt: runPayload.designPrompt || '',
-                                            artDirection: runPayload.artDirection || null,
+                                            designPrompt: runIsPersonal ? '' : (runRenderBase.designPrompt || ''),
+                                            artDirection: runRenderBase.artDirection || null,
                                           })}
-                                          className={resolveArtboardClassName(card, runPayload)}
+                                          className={resolveArtboardClassName(card, cardRenderOpts)}
                                           themeVars={runThemeVars}
                                           styleText={cardStyleText}
-                                          fallbackStyleText={buildCardStyleText({ customCss: runPayload.customCss || '', pageCss: '' })}
+                                          fallbackStyleText={buildCardStyleText({ customCss: runRenderBase.customCss || '', pageCss: '' })}
                                           onArtboardReady={isActiveRun ? (el => { artboardRefs.current[index] = el }) : undefined}
                                         />
                                         {isSelected && inspector?.rect ? (
@@ -3977,22 +3960,15 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                         const isCardPending = isCardPendingAt(index, card)
                         const isCardActive = isCardPending && isCardActiveAt(index)
                         const pageNo = String(index + 1).padStart(2, '0')
+                        const cardRenderOpts = { ...draftRenderBase, index, total: cards.length, author, palette, deckStyle, tweaks }
+                        const draftIsPersonal = draftRenderBase.mode === 'personal' || Boolean(draftRenderBase.templateSnapshot)
                         const cardHtml = isCardPending
                           ? ''
-                          : ensureCardHtml(card, {
-                            index,
-                            total: cards.length,
-                            author,
-                            palette,
-                            deckStyle,
-                            tweaks,
-                            designPrompt: draft?.designPrompt || '',
-                            artDirection: draft?.artDirection || null,
-                          })
+                          : ensureCardHtml(card, cardRenderOpts)
                         const cardStyleText = isCardPending
                           ? ''
                           : buildCardStyleText({
-                            customCss: draft?.customCss || '',
+                            customCss: draftRenderBase.customCss || '',
                             pageCss: card.pageCss || '',
                           })
                         const scaledW = Math.round(1080 * zoom)
@@ -4094,28 +4070,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                                 >
                                   <XhsArtboardShadow visualMatch={card?.visualMatch}
                                     html={cardHtml}
-                                    fallbackHtml={card?.html ? synthesizeCardHtml(card, {
-                                      index,
-                                      total: cards.length,
-                                      author,
-                                      palette,
-                                      deckStyle,
-                                      tweaks,
-                                      designPrompt: draft?.designPrompt || '',
-                                      artDirection: draft?.artDirection || null,
-                                    }) : ''}
+                                    fallbackHtml={card?.html ? synthesizeCardHtml(card, cardRenderOpts) : ''}
                                     decorSvg={renderCardAmbientDecor({
                                       preset: tweaks.decor || 'auto',
                                       scope: tweaks.decorScope || 'smart',
                                       cardKind: card.kind,
                                       deckStyle,
-                                      designPrompt: draft?.designPrompt || '',
-                                      artDirection: draft?.artDirection || null,
+                                      designPrompt: draftIsPersonal ? '' : (draftRenderBase.designPrompt || ''),
+                                      artDirection: draftRenderBase.artDirection || null,
                                     })}
-                                    className={resolveArtboardClassName(card, draft)}
+                                    className={resolveArtboardClassName(card, cardRenderOpts)}
                                     themeVars={themeVars}
                                     styleText={cardStyleText}
-                                    fallbackStyleText={buildCardStyleText({ customCss: draft?.customCss || '', pageCss: '' })}
+                                    fallbackStyleText={buildCardStyleText({ customCss: draftRenderBase.customCss || '', pageCss: '' })}
                                     onArtboardReady={el => { artboardRefs.current[index] = el }}
                                   />
                                   {isSelected && inspector?.rect ? (
@@ -5310,11 +5277,19 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
       ) : null}
 
       {lightboxMounted && activeLightbox !== null && lightboxCard && lightboxPayload ? (() => {
-        const lbDeckStyle = XHS_DECK_STYLES.includes(lightboxPayload.deckStyle) ? lightboxPayload.deckStyle : 'tech'
-        const lbTweaks = { ...DEFAULT_XHS_TWEAKS, ...(lightboxPayload.tweaks || {}) }
+        const lbRenderOpts = buildXhsRenderOptions(lightboxPayload, {
+          index: activeLightbox,
+          total: lightboxCards.length,
+          author,
+          palette,
+        })
+        const lbDeckStyle = XHS_DECK_STYLES.includes(lbRenderOpts.deckStyle) ? lbRenderOpts.deckStyle : 'tech'
+        const lbTweaks = lbRenderOpts.tweaks
+        const lbIsPersonal = lbRenderOpts.mode === 'personal' || Boolean(lbRenderOpts.templateSnapshot)
+        const lbFinalOpts = { ...lbRenderOpts, deckStyle: lbDeckStyle }
         const lbThemeVars = activeLightboxRun?.id === activeRunId
           ? themeVars
-          : resolveXhsThemeVars({ deckStyle: lbDeckStyle, palette, tweaks: lbTweaks })
+          : resolveXhsThemeVars({ deckStyle: lbDeckStyle, palette, tweaks: lbTweaks, templateSnapshot: lbRenderOpts.templateSnapshot })
         const lbRunOrder = runOrderMap.get(activeLightboxRun?.id) ?? 1
         const lbIsActive = activeLightboxRun?.id === activeRunId
         const multiple = lightboxRuns.length > 1
@@ -5384,42 +5359,24 @@ function XhsPanel({ article, brand, pending, onGenerate, onDelete }) {
                     >
                       <div className="ws-cd-scale-layer" style={{ transform: `scale(${frame.zoom})` }}>
                         <XhsArtboardShadow visualMatch={lightboxCard?.visualMatch}
-                          html={ensureCardHtml(lightboxCard, {
-                            index: activeLightbox,
-                            total: lightboxCards.length,
-                            author,
-                            palette,
-                            deckStyle: lbDeckStyle,
-                            tweaks: lbTweaks,
-                            designPrompt: lightboxPayload.designPrompt || '',
-                            artDirection: lightboxPayload.artDirection || null,
-                          })}
-                          fallbackHtml={lightboxCard?.html ? synthesizeCardHtml(lightboxCard, {
-                            index: activeLightbox,
-                            total: lightboxCards.length,
-                            author,
-                            palette,
-                            deckStyle: lbDeckStyle,
-                            tweaks: lbTweaks,
-                            designPrompt: lightboxPayload.designPrompt || '',
-                            artDirection: lightboxPayload.artDirection || null,
-                          }) : ''}
+                          html={ensureCardHtml(lightboxCard, lbFinalOpts)}
+                          fallbackHtml={lightboxCard?.html ? synthesizeCardHtml(lightboxCard, lbFinalOpts) : ''}
                           decorSvg={renderCardAmbientDecor({
                             preset: lbTweaks.decor || 'auto',
                             scope: lbTweaks.decorScope || 'smart',
                             cardKind: lightboxCard.kind,
                             deckStyle: lbDeckStyle,
-                            designPrompt: lightboxPayload.designPrompt || '',
-                            artDirection: lightboxPayload.artDirection || null,
+                            designPrompt: lbIsPersonal ? '' : (lbFinalOpts.designPrompt || ''),
+                            artDirection: lbFinalOpts.artDirection || null,
                           })}
-                          className={resolveArtboardClassName(lightboxCard, lightboxPayload)}
+                          className={resolveArtboardClassName(lightboxCard, lbFinalOpts)}
                           themeVars={lbThemeVars}
                           styleText={buildCardStyleText({
-                            customCss: lightboxPayload.customCss || '',
+                            customCss: lbFinalOpts.customCss || '',
                             pageCss: lightboxCard.pageCss || '',
                           })}
                           fallbackStyleText={buildCardStyleText({
-                            customCss: lightboxPayload.customCss || '',
+                            customCss: lbFinalOpts.customCss || '',
                             pageCss: '',
                           })}
                         />

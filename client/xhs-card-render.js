@@ -10,6 +10,7 @@ import { apiUrl } from './runtime.js'
 import { CARD_SIZE, FONT_STACK, layoutCard } from './xhs-card-layout.js'
 import {
   buildCardStyleText,
+  buildXhsRenderOptions,
   ensureCardHtml,
   synthesizeCardHtml,
   resolveArtboardClassName,
@@ -115,33 +116,35 @@ function createAbortError() {
 }
 
 function createShadowArtboardElements(card, opts = {}) {
+  const resolved = buildXhsRenderOptions(opts, opts)
   const themeVars = resolveXhsThemeVars({
-    deckStyle: opts.deckStyle,
-    palette: opts.palette,
-    tweaks: opts.tweaks,
+    deckStyle: resolved.deckStyle,
+    palette: resolved.palette,
+    tweaks: resolved.tweaks,
+    templateSnapshot: resolved.templateSnapshot,
   })
-  const html = ensureCardHtml(card, opts)
+  const html = ensureCardHtml(card, resolved)
   const host = document.createElement('div')
   host.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
   host.style.cssText = `width:${CARD_SIZE.width}px;height:${CARD_SIZE.height}px;overflow:hidden;margin:0;padding:0;visibility:visible;`
 
   const styleEl = document.createElement('style')
   styleEl.textContent = buildCardStyleText({
-    customCss: opts.customCss || '',
+    customCss: resolved.customCss || '',
     pageCss: card?.pageCss || '',
   })
   host.appendChild(styleEl)
 
   const artboard = document.createElement('div')
-  artboard.className = resolveArtboardClassName(card, opts)
+  artboard.className = resolveArtboardClassName(card, resolved)
   artboard.style.cssText = themeVarsToCssText(themeVars)
   const decorSvg = renderCardAmbientDecor({
-    preset: opts.tweaks?.decor ?? 'auto',
-    scope: opts.tweaks?.decorScope ?? 'smart',
+    preset: resolved.tweaks?.decor ?? 'auto',
+    scope: resolved.tweaks?.decorScope ?? 'smart',
     cardKind: card?.kind || 'list',
-    deckStyle: opts.deckStyle,
-    designPrompt: opts.designPrompt || '',
-    artDirection: opts.artDirection || null,
+    deckStyle: resolved.deckStyle,
+    designPrompt: resolved.mode === 'personal' || resolved.templateSnapshot ? '' : (resolved.designPrompt || ''),
+    artDirection: resolved.artDirection || null,
   })
   artboard.innerHTML = decorSvg ? `${decorSvg}${html}` : html
   host.appendChild(artboard)

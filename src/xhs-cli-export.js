@@ -12,6 +12,7 @@ import { promisify } from 'node:util'
 import {
   DEFAULT_XHS_TWEAKS,
   buildCardStyleText,
+  buildXhsRenderOptions,
   ensureCardHtml,
   synthesizeCardHtml,
   resolveArtboardClassName,
@@ -94,45 +95,39 @@ function buildCardDocumentHtml(card, {
   customCss = '',
   designPrompt = '',
   artDirection = null,
+  mode = undefined,
+  templateSnapshot = null,
 } = {}) {
-  const mergedTweaks = { ...DEFAULT_XHS_TWEAKS, ...(tweaks || {}) }
-  const themeVars = resolveXhsThemeVars({ deckStyle, palette, tweaks: mergedTweaks })
+  const renderOpts = buildXhsRenderOptions(
+    { mode, templateSnapshot, deckStyle, designPrompt, artDirection, customCss, tweaks },
+    { index, total, author, palette, mode, templateSnapshot, deckStyle, designPrompt, artDirection, customCss, tweaks },
+  )
+  const mergedTweaks = renderOpts.tweaks
+  const isPersonal = renderOpts.mode === 'personal' || Boolean(renderOpts.templateSnapshot)
+  const themeVars = resolveXhsThemeVars({
+    deckStyle: renderOpts.deckStyle,
+    palette,
+    tweaks: mergedTweaks,
+    templateSnapshot: renderOpts.templateSnapshot,
+  })
   const styleText = buildCardStyleText({
-    customCss,
+    customCss: renderOpts.customCss,
     pageCss: card?.pageCss || '',
   })
-  const cardHtml = ensureCardHtml(card, {
-    index,
-    total,
-    author,
-    palette,
-    deckStyle,
-    tweaks: mergedTweaks,
-    designPrompt,
-    artDirection,
-  })
+  const cardHtml = ensureCardHtml(card, renderOpts)
   const fallbackCardHtml = card?.html
-    ? synthesizeCardHtml(card, {
-      index,
-      total,
-      author,
-      palette,
-      deckStyle,
-      tweaks: mergedTweaks,
-      designPrompt,
-      artDirection,
-    })
+    ? synthesizeCardHtml(card, renderOpts)
     : ''
-  const fallbackStyleText = buildCardStyleText({ customCss, pageCss: '' })
+  const fallbackStyleText = buildCardStyleText({ customCss: renderOpts.customCss, pageCss: '' })
   const decorSvg = renderCardAmbientDecor({
     preset: mergedTweaks.decor || 'auto',
     scope: mergedTweaks.decorScope || 'smart',
     cardKind: card?.kind || 'list',
-    deckStyle,
-    designPrompt,
-    artDirection,
+    deckStyle: renderOpts.deckStyle,
+    designPrompt: isPersonal ? '' : renderOpts.designPrompt,
+    artDirection: renderOpts.artDirection,
   })
-  const className = resolveArtboardClassName(card, { designPrompt, artDirection, tweaks: mergedTweaks })
+  const className = resolveArtboardClassName(card, renderOpts)
   const cssVars = themeVarsToCssText(themeVars)
   return `<!doctype html>
 <html lang="zh-CN">
@@ -225,8 +220,15 @@ export function buildXhsDeckPreviewHtml(payload, {
   tweaks = {},
 } = {}) {
   const cards = Array.isArray(payload?.cards) ? payload.cards : []
-  const deckStyle = payload?.deckStyle || 'tech'
-  const mergedTweaks = { ...DEFAULT_XHS_TWEAKS, ...(payload?.tweaks || {}), ...(tweaks || {}) }
+  const hasExplicitTweaks = Boolean(
+    (payload?.tweaks && Object.keys(payload.tweaks).length > 0)
+    || (tweaks && Object.keys(tweaks).length > 0),
+  )
+  const baseRender = buildXhsRenderOptions(payload, {
+    ...(hasExplicitTweaks ? { tweaks: { ...(payload?.tweaks || {}), ...(tweaks || {}) } } : {}),
+  })
+  const deckStyle = baseRender.deckStyle
+  const mergedTweaks = baseRender.tweaks
   const postText = xhsClipboardText(payload)
   const frames = cards.map((card, index) => {
     const doc = buildCardDocumentHtml(card, {
@@ -236,9 +238,11 @@ export function buildXhsDeckPreviewHtml(payload, {
       palette,
       deckStyle,
       tweaks: mergedTweaks,
-      customCss: payload?.customCss || '',
-      designPrompt: payload?.designPrompt || '',
-      artDirection: payload?.artDirection || null,
+      customCss: baseRender.customCss,
+      designPrompt: baseRender.designPrompt,
+      artDirection: baseRender.artDirection,
+      mode: baseRender.mode,
+      templateSnapshot: baseRender.templateSnapshot,
     })
     const num = String(index + 1).padStart(2, '0')
     return `
@@ -482,8 +486,15 @@ export async function exportXhsDeckToDir({
   const absDir = resolve(outDir)
   await mkdir(absDir, { recursive: true })
 
-  const deckStyle = payload.deckStyle || 'tech'
-  const mergedTweaks = { ...DEFAULT_XHS_TWEAKS, ...(payload.tweaks || {}), ...(tweaks || {}) }
+  const hasExplicitTweaks = Boolean(
+    (payload?.tweaks && Object.keys(payload.tweaks).length > 0)
+    || (tweaks && Object.keys(tweaks).length > 0),
+  )
+  const baseRender = buildXhsRenderOptions(payload, {
+    ...(hasExplicitTweaks ? { tweaks: { ...(payload?.tweaks || {}), ...(tweaks || {}) } } : {}),
+  })
+  const deckStyle = baseRender.deckStyle
+  const mergedTweaks = baseRender.tweaks
   const postText = xhsClipboardText(payload)
   const postPath = join(absDir, 'post.txt')
   const jsonPath = join(absDir, 'deck.json')
@@ -521,9 +532,11 @@ export async function exportXhsDeckToDir({
             palette,
             deckStyle,
             tweaks: mergedTweaks,
-            customCss: payload.customCss || '',
-            designPrompt: payload.designPrompt || '',
-            artDirection: payload.artDirection || null,
+            customCss: baseRender.customCss,
+            designPrompt: baseRender.designPrompt,
+            artDirection: baseRender.artDirection,
+            mode: baseRender.mode,
+            templateSnapshot: baseRender.templateSnapshot,
           })
           return {
             index,

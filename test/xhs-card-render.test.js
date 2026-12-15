@@ -250,3 +250,116 @@ test('SVG foreignObject 导出含竖排侧栏（writing-mode: vertical-rl）的 
     server.close()
   }
 })
+
+test('Task 17: renderCardToBlob 在个人模板模式下保持 is-free 并应用快照双强调色，即使 designPrompt 含内置风格词也不退回 kit', { skip: !CHROME_BIN }, async () => {
+  const bundled = await build({
+    entryPoints: ['client/xhs-card-render.js'],
+    bundle: true,
+    format: 'iife',
+    globalName: 'XhsCardRender',
+    platform: 'browser',
+    write: false,
+  })
+  const bundleCode = bundled.outputFiles[0].text
+  const card = {
+    kind: 'list',
+    heading: '个人模板导出验证',
+    lines: ['正文 30px 与双强调色渲染'],
+    html: '<div style="width:100%;height:100%;display:flex;flex-direction:column;gap:24px;background:var(--xhs-bg);padding:48px"><h1 style="font-size:64px;color:var(--xhs-accent)">个人模板标题</h1><div style="width:240px;height:120px;background:var(--xhs-accent-2)"></div><p style="font-size:30px;color:var(--xhs-ink)">正文 30px 与双强调色渲染</p></div>',
+  }
+  const opts = {
+    index: 1,
+    total: 5,
+    mode: 'personal',
+    designPrompt: '瑞士山岳海报的呼吸感',
+    templateSnapshot: {
+      id: 'xpt_8f43ab12',
+      name: '青绿山水',
+      revision: 1,
+      spec: {
+        deckStyle: 'editorial',
+        tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', decor: 'none' },
+        palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+        type: { title: { size: 64, weight: 700 }, body: { size: 30, weight: 400 } },
+      },
+    },
+    // 故意留空 tweaks，验证渲染前从有效快照解析主题变量
+    tweaks: {},
+  }
+
+  const htmlDoc = `<!doctype html><html><head><meta charset="utf-8" /></head><body style="margin:0">
+<script src="/bundle.js" charset="utf-8"></script>
+<script>
+(async () => {
+  const report = payload => fetch('/result', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+  try {
+    const { blob } = await window.XhsCardRender.renderCardToBlob(${JSON.stringify(card)}, ${JSON.stringify(opts)});
+    const imgUrl = URL.createObjectURL(blob);
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('PNG decode failed'));
+      el.src = imgUrl;
+    });
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const bg = ctx.getImageData(20, 20, 1, 1).data;
+    // 扫描整张图寻找 #C84B36 (200, 75, 54) 第二强调色块像素
+    const all = ctx.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data;
+    let accent2Hits = 0;
+    for (let i = 0; i < all.length; i += 40) {
+      if (Math.abs(all[i] - 200) <= 12 && Math.abs(all[i + 1] - 75) <= 12 && Math.abs(all[i + 2] - 54) <= 12) accent2Hits++;
+    }
+    await report({ w: img.naturalWidth, h: img.naturalHeight, bg: [bg[0], bg[1], bg[2]], accent2Hits });
+  } catch (err) {
+    await report({ error: String(err && err.stack || err) });
+  }
+})();
+</script></body></html>`
+
+  let resolveResult
+  const resultPromise = new Promise(resolve => { resolveResult = resolve })
+  const server = http.createServer((req, res) => {
+    if (req.url === '/bundle.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' })
+      res.end(bundleCode)
+      return
+    }
+    if (req.url === '/result' && req.method === 'POST') {
+      const chunks = []
+      req.on('data', c => chunks.push(c))
+      req.on('end', () => {
+        res.writeHead(204)
+        res.end()
+        resolveResult(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      })
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(htmlDoc)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const chrome = spawn(CHROME_BIN, ['--headless=new', '--disable-gpu', '--no-sandbox', '--window-size=1200,1200', `http://127.0.0.1:${port}/`], { stdio: 'ignore' })
+  let timeoutId
+  try {
+    const result = await Promise.race([
+      resultPromise,
+      new Promise((_, reject) => { timeoutId = setTimeout(() => reject(new Error('等待 Chrome 渲染超时')), 15_000) }),
+    ])
+    assert.equal(result.error, undefined, result.error)
+    assert.equal(result.w, 2160)
+    assert.equal(result.h, 2880)
+    // #F6FAF8 = [246, 250, 248]
+    assert.deepEqual(result.bg, [246, 250, 248])
+    assert.ok(result.accent2Hits > 100, `期望渲染出第二强调色 #C84B36 像素，实际 ${result.accent2Hits}`)
+  } finally {
+    clearTimeout(timeoutId)
+    chrome.kill('SIGKILL')
+    server.closeAllConnections?.()
+    server.close()
+  }
+})

@@ -241,9 +241,49 @@ export function applyXhsPresetSwitch(tweaks = {}, presetId = 'claude') {
   }
 }
 
-export function resolveXhsThemeVars({ deckStyle = 'tech', palette = {}, tweaks = {} } = {}) {
-  const merged = { ...DEFAULT_XHS_TWEAKS, ...(tweaks || {}) }
-  const base = resolvePresetConfig({ deckStyle, tweaks })
+export function buildXhsRenderOptions(payload = {}, extra = {}) {
+  const src = payload && typeof payload === 'object' ? payload : {}
+  const mode = extra.mode ?? src.mode ?? undefined
+  const templateSnapshot = extra.templateSnapshot ?? src.templateSnapshot ?? null
+  const snapTweaks = templateSnapshot?.spec?.tweaks && typeof templateSnapshot.spec.tweaks === 'object'
+    ? templateSnapshot.spec.tweaks
+    : null
+  const snapPalette = templateSnapshot?.spec?.palette && typeof templateSnapshot.spec.palette === 'object'
+    ? templateSnapshot.spec.palette
+    : null
+  const baseSnapTweaks = templateSnapshot?.spec
+    ? {
+      ...(snapTweaks || {}),
+      ...(snapPalette?.paper && !snapTweaks?.surface ? { surface: snapPalette.paper } : {}),
+      ...(snapPalette?.ink && !snapTweaks?.ink ? { ink: snapPalette.ink } : {}),
+      ...(snapPalette?.primary && !snapTweaks?.accent ? { accent: snapPalette.primary } : {}),
+      ...(snapPalette?.accent && !snapTweaks?.accent2 ? { accent2: snapPalette.accent } : {}),
+    }
+    : null
+  const rawTweaks = extra.tweaks ?? src.tweaks ?? null
+  const hasExplicitTweaks = Boolean(rawTweaks && typeof rawTweaks === 'object' && Object.keys(rawTweaks).length > 0)
+  const tweaks = hasExplicitTweaks
+    ? { ...DEFAULT_XHS_TWEAKS, ...(baseSnapTweaks && !rawTweaks.preset ? baseSnapTweaks : {}), ...rawTweaks }
+    : { ...DEFAULT_XHS_TWEAKS, ...(baseSnapTweaks || {}) }
+  return {
+    ...extra,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(templateSnapshot ? { templateSnapshot } : {}),
+    deckStyle: extra.deckStyle ?? src.deckStyle ?? templateSnapshot?.spec?.deckStyle ?? 'tech',
+    designPrompt: extra.designPrompt ?? src.designPrompt ?? '',
+    artDirection: extra.artDirection ?? src.artDirection ?? null,
+    customCss: extra.customCss ?? src.customCss ?? templateSnapshot?.spec?.sharedCss ?? '',
+    tweaks,
+  }
+}
+
+export function resolveXhsThemeVars({ deckStyle = 'tech', palette = {}, tweaks = {}, templateSnapshot = null } = {}) {
+  const hasTweaks = Boolean(tweaks && typeof tweaks === 'object' && Object.keys(tweaks).length > 0)
+  const effectiveTweaks = !hasTweaks && templateSnapshot?.spec
+    ? buildXhsRenderOptions({ templateSnapshot, deckStyle }).tweaks
+    : tweaks
+  const merged = { ...DEFAULT_XHS_TWEAKS, ...(effectiveTweaks || {}) }
+  const base = resolvePresetConfig({ deckStyle, tweaks: effectiveTweaks })
   const useThemePalette = base.id === 'theme' && palette?.main
 
   const accent = merged.accent || (useThemePalette ? palette.main : base.accent)
