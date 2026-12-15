@@ -5,7 +5,7 @@ import { COVER_PROVIDER_META, COVER_RESOLUTIONS, COVER_FORMATS, MAX_COVER_COUNT,
 import { dirname, join, resolve, sep } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
-import { defaultSelection, listModels, modelInfo, modelOverride, modelSlotOverrides, modelStatus, modelVisionSupport, setModelOverride, setModelSlotOverrides, skillSources } from './ai.js'
+import { callModel, defaultSelection, listModels, modelInfo, modelOverride, modelSlotOverrides, modelStatus, modelVisionSupport, setModelOverride, setModelSlotOverrides, skillSources } from './ai.js'
 import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
 import { blockKind, cleanImportedMarkdown, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, layoutFingerprint, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
 import { MAX_LOCAL_IMAGE } from './cloudinary.js'
@@ -5421,14 +5421,15 @@ export function createHandler(ctx, {
   hostLabel = 'dsh',
   saveDownload = null,
   createCloudBackend = null,
+  callModelFn = callModel,
 } = {}) {
   const ownerId = createJobOwner()
   const selection = createSelectionController({ isolateSelection, selectionFile })
   const pipeline = new Pipeline({ ctx, store, skillsDir: join(store.root, 'skills'), fetchImpl, hostLabel, ownerId })
   const insightsStore = new JsonStore(store.root, { file: 'insights.json', empty: INSIGHTS_EMPTY })
   const versionChecker = createVersionChecker({ currentVersion: VERSION, fetchImpl })
-  const planNewspicOutline = createDefaultOutlinePlanner({ ctx })
-  const renderNewspicPage = createDefaultPageRenderer()
+  const planNewspicOutline = createDefaultOutlinePlanner({ ctx, callModelFn })
+  const renderNewspicPage = createDefaultPageRenderer({ ctx, root: store.root, callModelFn })
   const deps = { ctx, store, prepStore, newspicStore, pipeline, insightsStore, versionChecker, fetchImpl, selection, ownerId, hostLabel, isolateModel, saveDownload, createCloudBackend, planNewspicOutline, renderNewspicPage }
   const startupReady = (async () => {
     const [state] = await Promise.all([store.read(), prepStore.read(), reconcileInterruptedWorkJobs({ root: store.root, newspicStore }).catch(() => {})])

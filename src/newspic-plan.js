@@ -1,4 +1,5 @@
 // 独立贴图策划与持久化大纲校验（双模式共用同一份大纲）。
+import { callModel, extractJson } from './ai.js'
 import { buildNewspicPromptChannels, pageAssets } from './newspic-input.js'
 
 export const OUTLINE_LIMITS = Object.freeze({
@@ -194,84 +195,51 @@ export async function planWorkOutline({
   }
 }
 
+function outlinePageRule(pageCount) {
+  const n = Number(pageCount)
+  return Number.isInteger(n) && n >= OUTLINE_LIMITS.minPages && n <= OUTLINE_LIMITS.maxPages
+    ? `恰好 ${n} 页`
+    : `${OUTLINE_LIMITS.minAutoPages}–${OUTLINE_LIMITS.maxAutoPages} 页，按内容量决定`
+}
+
+export function buildOutlinePrompt({ work, channels }) {
+  const originals = Array.isArray(channels?.originals) ? channels.originals : []
+  const system = [
+    '你是公众号贴图（逐页图文卡片）的内容策划。把用户的创作想法与事实资料拆成一套逐页卡片大纲，只做策划，不写 HTML。',
+    `- 页数：${outlinePageRule(work?.input?.pageCount)}。`,
+    '- 第 1 页 kind=cover 作封面；最后一页 kind=end 收尾；中间页 kind 从 list、steps、compare、quote、data 中按内容选。',
+    '- 每页 heading 不超过 18 字，body 不超过 120 字，只写这一页要讲的内容，页与页之间不重复。',
+    `- ${channels?.factGuardrail || '所有数据仅可来自显式提供的事实资料。'}`,
+    originals.length
+      ? `- 可用原图素材（assetIds 只能填下列 ID，绑定到最需要这张图的页）：${originals.map(o => `${o.id}（${o.name}${o.note ? `，${o.note}` : ''}）`).join('；')}`
+      : '- 没有原图素材，assetIds 留空数组。',
+    '- designIntent 用一句话写这一页的版式意图（例如"大字数据 + 对比色块"），不写具体文案。',
+    '- 只输出一个 JSON 对象，不要解释：{"title":"","publishCopy":"发布正文 ≤ 200 字","tags":["…"],"pages":[{"kind":"","heading":"","body":"","emphasis":"","assetIds":[],"designIntent":""}]}',
+  ].join('\n')
+  const user = JSON.stringify({
+    userRequest: channels?.userRequest || '',
+    facts: (channels?.facts ?? []).map(f => ({ name: f.name, text: f.text, ...(f.note ? { note: f.note } : {}) })),
+    ...(channels?.sourceText ? { sourceText: channels.sourceText } : {}),
+    ...(channels?.styleRefs?.length ? { styleNotes: channels.styleRefs.map(r => r.note).filter(Boolean) } : {}),
+  })
+  return { system, user }
+}
+
 /**
- * 默认大纲策划执行器：当宿主配置了 LLM 时优先走模型策划，无模型时退回基于输入通道的结构化本地策划，确保路由可用且不 503。
+ * 默认大纲策划执行器：调用宿主模型产出大纲，页 ID 由服务端按顺序分配。
+ * 没有模型时 callModel 抛 NO_MODEL（Antigravity 下提示走对话协作），模型输出无法解析时报 502；绝不退回本地拼凑的假大纲。
  */
-export function createDefaultOutlinePlanner({ ctx = null, askFn = null } = {}) {
+export function createDefaultOutlinePlanner({ ctx = null, callModelFn = callModel } = {}) {
   return async function defaultOutlinePlanner({ work, channels }) {
-    const prompt = String(channels?.userRequest || '').trim()
-    const rawFacts = [
-      ...(channels?.facts ?? []).map(f => `${f.name ? `${f.name}：` : ''}${f.text}`),
-      ...(channels?.sourceText ? [channels.sourceText] : []),
-    ].filter(Boolean)
-
-    if (typeof askFn === 'function') {
-      const llmRes = await askFn({ work, channels, ctx })
-      if (llmRes && Array.isArray(llmRes.pages) && llmRes.pages.length) return llmRes
+    const { system, user } = buildOutlinePrompt({ work, channels })
+    const raw = await callModelFn(ctx, { system, user, task: 'newspic-plan', maxTokens: 6000 })
+    const parsed = extractJson(raw)
+    if (!parsed || !Array.isArray(parsed.pages) || !parsed.pages.length) {
+      throw bad('策划模型未返回有效大纲，请重试或切换指令遵循更稳的模型', 502, { code: 'NEWSPIC_PLAN_INVALID' })
     }
-
-    const title = (work?.title || prompt.split(/[。\n！？]/)[0] || '未命名贴图').trim().slice(0, 28) || '未命名贴图'
-    const requestedCount = Number(work?.input?.pageCount)
-    const targetCount = Number.isInteger(requestedCount) && requestedCount >= OUTLINE_LIMITS.minPages && requestedCount <= OUTLINE_LIMITS.maxPages
-      ? requestedCount
-      : Math.max(3, Math.min(OUTLINE_LIMITS.maxAutoPages, rawFacts.length + 2))
-
-    const originals = Array.isArray(channels?.originals) ? channels.originals : []
-    const pages = []
-    pages.push({
-      id: 'p1',
-      kind: 'cover',
-      heading: title,
-      body: prompt || rawFacts[0]?.slice(0, 120) || title,
-      emphasis: title.slice(0, 16),
-      assetIds: originals[0]?.id ? [originals[0].id] : [],
-      designIntent: '封面清晰呈现主题标题与视觉主焦点',
-      locked: false,
-      showPageNumber: false,
-      dependsOnPosition: true,
-    })
-
-    const middleCount = Math.max(1, targetCount - 2)
-    for (let i = 0; i < middleCount; i++) {
-      const factText = rawFacts[i] || prompt || `核心要点 ${i + 1}`
-      const orig = originals[i + 1]
-      pages.push({
-        id: `p${i + 2}`,
-        kind: 'list',
-        heading: `要点 ${i + 1}`,
-        body: factText.slice(0, 260),
-        emphasis: '',
-        assetIds: orig?.id ? [orig.id] : [],
-        designIntent: '信息层级分明，保留留白呼吸感',
-        locked: false,
-        showPageNumber: true,
-        dependsOnPosition: false,
-      })
-    }
-
-    if (targetCount >= 2) {
-      pages.push({
-        id: `p${pages.length + 1}`,
-        kind: 'end',
-        heading: '总结与行动建议',
-        body: prompt ? `围绕「${title}」整理的可直接复盘清单。` : '收藏备用，欢迎交流你的实践反馈。',
-        emphasis: '',
-        assetIds: [],
-        designIntent: '收尾留白简洁，预留品牌或行动引导位',
-        locked: false,
-        showPageNumber: true,
-        dependsOnPosition: true,
-      })
-    }
-
     return {
-      title,
-      audience: '',
-      goal: '',
-      tone: '',
-      publishCopy: prompt || rawFacts[0]?.slice(0, 200) || title,
-      tags: ['公众号贴图', '图文笔记'],
-      pages,
+      ...parsed,
+      pages: parsed.pages.map((p, i) => ({ ...(p && typeof p === 'object' ? p : {}), id: `p${i + 1}` })),
     }
   }
 }

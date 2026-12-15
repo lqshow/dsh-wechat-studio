@@ -53,11 +53,11 @@ const XHS_SINGLE_CARD_TIMEOUT_MS = 240_000
 const XHS_STAGE2_CARD_TIMEOUT_MS = 120_000
 const XHS_STAGE2_CONCURRENCY = 3
 
-async function callModelWithRateLimitRetry(ctx, opts, { maxRetries = 2, baseDelayMs = 2000 } = {}) {
+async function callModelWithRateLimitRetry(ctx, opts, { maxRetries = 2, baseDelayMs = 2000, callModelFn = callModel } = {}) {
   let lastErr = null
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await callModel(ctx, opts)
+      return await callModelFn(ctx, opts)
     } catch (err) {
       lastErr = err
       if (attempt >= maxRetries || !isRateLimitError(err) || opts?.signal?.aborted) {
@@ -860,7 +860,7 @@ function buildSingleCardRetryInstruction(failure) {
   return '上一轮输出不完整、被截断、超出 CSS 预算或未能提取到完整闭合的 <xhs-card> HTML。请精简重复 SVG 节点（优先用 <defs><pattern>）、将 <xhs-page-style> 精简到 ≤ 800 字符或直接省略，优先输出完整闭合的 <xhs-card>...</xhs-card>，不要把 CSS 写进卡片正文。'
 }
 
-async function runSingleCardModelCall(ctx, prompt, { maxTokens = 12288, retryMaxTokens = 16384, images = [], onImageFallback, visionSupport, attachmentCache, diagnostics = null } = {}) {
+async function runSingleCardModelCall(ctx, prompt, { maxTokens = 12288, retryMaxTokens = 16384, images = [], onImageFallback, visionSupport, attachmentCache, diagnostics = null, callModelFn = callModel } = {}) {
   let lastFailure = null
   for (let attempt = 0; attempt < 2; attempt++) {
     const attemptMaxTokens = attempt === 0 ? maxTokens : Math.max(maxTokens, retryMaxTokens)
@@ -883,7 +883,7 @@ async function runSingleCardModelCall(ctx, prompt, { maxTokens = 12288, retryMax
         task: 'derive-xhs-card',
         maxTokens: attemptMaxTokens,
         signal,
-      })
+      }, { callModelFn })
     } catch (err) {
       if (signal.aborted) {
         throw fail(`单页卡片生成超过 ${XHS_SINGLE_CARD_TIMEOUT_MS / 1000} 秒仍未完成，已停止本次请求。请重试，或切换响应更快的模型。`, 504)
@@ -925,6 +925,47 @@ function diagnoseCardParseFailure(rawText) {
     }
   }
   return { code: 'invalid_markup', label: '未提取到合法卡片 HTML', hint: '模型未按卡片结构输出完整 HTML，请重试或切换指令遵循更稳的模型。' }
+}
+
+/**
+ * 独立贴图单页设计：把作品大纲当成一套卡片骨架，复用文章流水线的单页提示词、截断重试与 HTML 清洗，
+ * 只设计 outline.pages[index] 这一页。事实只来自用户诉求与内容素材，模型连续两次给不出合法卡片即本页失败。
+ */
+export async function renderNewspicCardWithModel(ctx, { work, outline, index, root = null, callModelFn = callModel } = {}) {
+  const pages = Array.isArray(outline?.pages) ? outline.pages : []
+  const page = pages[index]
+  if (!page) throw fail('大纲中不存在该页', 400)
+  const style = String(work?.input?.style ?? '')
+  const deck = {
+    cards: pages.map(p => ({ kind: p.kind, heading: p.heading, body: p.body, emphasis: p.emphasis || '', layoutArchetype: p.kind, html: '' })),
+    designPrompt: style && style !== 'auto' ? style : '',
+    templateSnapshot: outline?.templateSnapshot || null,
+    customCss: '',
+  }
+  const refs = Array.isArray(work?.input?.refs) ? work.input.refs : []
+  const blocks = [
+    { id: 'request', text: String(work?.input?.prompt ?? '').trim() },
+    ...refs
+      .filter(r => Array.isArray(r?.roles) && r.roles.includes('content'))
+      .map(r => ({ id: String(r.id ?? ''), text: String(r.extractedText ?? r.text ?? '').trim() })),
+  ].filter(b => b.text)
+  const cardPrompt = [page.designIntent, page.emphasis ? `本页强调：${page.emphasis}` : ''].filter(Boolean).join('\n')
+  const skill = await loadSkill('repurpose-xhs', root ? join(root, 'skills') : undefined).catch(() => '')
+  const prompt = buildSingleCardRedesignPrompt({
+    article: { title: outline?.title || work?.title || '' },
+    blocks,
+    images: [],
+    deck,
+    cardIndex: index,
+    cardPrompt,
+    skill,
+  })
+  const diagnostics = {}
+  const parsed = await runSingleCardModelCall(ctx, prompt, { callModelFn, diagnostics })
+  if (!parsed?.html) {
+    throw fail(`第 ${index + 1} 页设计失败：${diagnostics.failure?.label || '模型未给出合法卡片'}。${diagnostics.failure?.hint || ''}`, 502)
+  }
+  return { html: parsed.html, pageCss: parsed.pageCss || '' }
 }
 
 function isRateLimitError(err) {

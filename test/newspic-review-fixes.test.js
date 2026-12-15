@@ -283,7 +283,11 @@ test('Review C2, C6, I10, I11: 默认策划/渲染器、受控原图与品牌标
   const newspicStore = new NewspicStore(root)
   const storedOrig = await storeNewspicAsset(root, TINY_PNG, { filename: 'orig.png', declaredMime: 'image/png' })
   const storedQr = await storeNewspicAsset(root, TINY_PNG, { filename: 'qr.png', declaredMime: 'image/png' })
-  const handler = createHandler(mockCtx(), { store, newspicStore })
+  // 默认策划/渲染器经 callModelFn 调模型：策划返回大纲 JSON，单页返回卡片标记
+  const fakeModel = async (_ctx, { task, user }) => (task === 'newspic-plan'
+    ? JSON.stringify({ title: '三步', pages: [{ kind: 'cover', heading: '三个步骤', body: '拆成一套贴图' }, { kind: 'end', heading: '收尾', body: '收藏备用' }] })
+    : `<xhs-card page="1" kind="cover"><div><h1>${JSON.parse(user).targetCard.heading}</h1><p>正文</p></div></xhs-card>`)
+  const handler = createHandler(mockCtx(), { store, newspicStore, callModelFn: fakeModel })
 
   const created = await call(handler, 'POST', 'newspic/create', {
     title: '默认策划与渲染',

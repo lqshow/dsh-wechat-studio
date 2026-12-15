@@ -1,6 +1,7 @@
 // 独立贴图后台渐进渲染任务引擎：按作品加租约、并发页按页合并、晚到结果拒绝、取消与仅补绘失败页。
 import { createHash } from 'node:crypto'
-import { synthesizeCardHtml } from '../client/xhs-card-html.js'
+import { callModel } from './ai.js'
+import { renderNewspicCardWithModel } from './derive.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { newspicAssetUrl } from './newspic-assets.js'
 import { resolveBrandElementsForPage } from './newspic-brand.js'
@@ -318,25 +319,18 @@ function escapeAttr(value) {
 }
 
 /**
- * 默认单页渲染执行器：将大纲页合成为标准 1080×1440 卡片 HTML，
- * 并将本页绑定的受控原图与品牌固定元素以受保护标记（data-trusted-original / data-fixed-brand）注入，供前端与 CLI 缺图校验。
+ * 默认单页渲染执行器：调用宿主模型设计本页 1080×1440 卡片 HTML（失败即抛错，由任务记为失败页），
+ * 再将本页绑定的受控原图与品牌固定元素以受保护标记（data-trusted-original / data-fixed-brand）注入，供前端与 CLI 缺图校验。
  */
-export function createDefaultPageRenderer() {
-  return async function defaultPageRenderer({ work, outline, page, index, total }) {
-    const lines = String(page.body || '').split(/\n+/).map(s => s.trim()).filter(Boolean)
+export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn = callModel } = {}) {
+  return async function defaultPageRenderer({ work, outline, page, index }) {
     const cardModel = {
       id: page.id,
       kind: page.kind || (index === 0 ? 'cover' : 'list'),
       heading: page.heading || outline?.title || `第 ${index + 1} 页`,
-      points: lines.length ? lines.map(text => ({ title: text.slice(0, 24), detail: text })) : [],
       body: page.body || '',
     }
-    const baseHtml = synthesizeCardHtml(cardModel, {
-      index,
-      total,
-      author: outline?.brandSnapshot?.signature || outline?.brandSnapshot?.name || '',
-      deckStyle: work?.input?.style && ['tech', 'editorial', 'bold'].includes(work.input.style) ? work.input.style : 'tech',
-    })
+    const { html: baseHtml, pageCss } = await renderNewspicCardWithModel(ctx, { work, outline, index, root, callModelFn })
 
     const boundRefs = Array.isArray(work?.input?.refs) ? work.input.refs : []
     const originalTags = (Array.isArray(page.assetIds) ? page.assetIds : [])
@@ -363,6 +357,7 @@ export function createDefaultPageRenderer() {
     return {
       ...cardModel,
       html,
+      pageCss,
     }
   }
 }
