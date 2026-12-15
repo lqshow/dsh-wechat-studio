@@ -15,10 +15,10 @@ import { listCoverStyles, resolveCoverReferenceImage, resolveCoverStyle } from '
 import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
 import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, recordXhsNewspicPush, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
 import { toPortableMarkdown } from './derive-markdown.js'
-import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, normalizeXhsTweaks, threadClipboardText, xhsClipboardText, xhsNewspicContent } from './derive-shared.js'
+import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, computeNewspicCardKey, normalizeXhsTweaks, threadClipboardText, xhsClipboardText, xhsNewspicContent } from './derive-shared.js'
 import { XHS_DESIGN_STYLE_OPTIONS, isStandardShanshui, resolveXhsDesignPromptOption, resolveXhsStyleKit } from './xhs-style-kits.js'
 import { exportXhsDeckToDir } from './xhs-cli-export.js'
-import { XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
+import { DEFAULT_XHS_TWEAKS, XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
 import { XHS_DECOR_PRESETS, XHS_DECOR_SCOPES } from '../client/xhs-card-decor.js'
 import { buildInsights, importData, INSIGHTS_EMPTY } from './insights.js'
 import { checkBanner, detectionText, renderLayout, renderSvgCard, renderWechatHtml, resolveLayoutPreferences, STYLES, SVG_CARD_KINDS, THEMES } from './layout.js'
@@ -1888,10 +1888,37 @@ async function handleDeriveXhs(rest, io, secrets) {
     const tempOutDir = customOutDir ? '' : await mkdtemp(join(tmpdir(), 'wechat-studio-newspic-'))
     const targetOutDir = customOutDir || tempOutDir
 
-    try {
+    const deckAuthor = settings.brand?.author || settings.author || ''
+    const deckStyle = nextPayload.deckStyle || 'tech'
+    const mergedTweaks = { ...DEFAULT_XHS_TWEAKS, ...(nextPayload.tweaks || {}) }
+    const cardKeys = nextPayload.cards.map((card, idx) => computeNewspicCardKey({
+      card,
+      index: idx,
+      total: nextPayload.cards.length,
+      palette: null,
+      author: deckAuthor,
+      deckStyle,
+      tweaks: mergedTweaks,
+      customCss: nextPayload.customCss || '',
+      designPrompt: nextPayload.designPrompt || '',
+      artDirection: nextPayload.artDirection || null,
+    }))
+
+    const savedNewspic = existing.wechatNewspic ?? null
+    const sameAccount = Boolean(!savedNewspic?.appId || !appId || savedNewspic.appId === appId)
+    const savedCardsByKey = new Map()
+    if (!values['dry-run'] && sameAccount && Array.isArray(savedNewspic?.cards)) {
+      for (const entry of savedNewspic.cards) {
+        if (entry?.cardKey && entry?.mediaId && !savedCardsByKey.has(entry.cardKey)) {
+          savedCardsByKey.set(entry.cardKey, entry)
+        }
+      }
+    }
+
+    const renderImagesFromExport = async () => {
       const exported = await exportFn({
         payload: nextPayload,
-        author: settings.brand?.author || settings.author || '',
+        author: deckAuthor,
         tweaks: nextPayload.tweaks || {},
         outDir: targetOutDir,
         renderPng: true,
@@ -1900,16 +1927,46 @@ async function handleDeriveXhs(rest, io, secrets) {
       if (!exported?.mediaFiles?.length) {
         throw new UsageError(`未能无头渲染小红书卡片图片：${exported?.pngSkippedReason || '请确认本机已安装 Chrome/Chromium/Edge，或通过 WECHAT_STUDIO_CHROME 指定浏览器可执行文件路径。'}`)
       }
-      const images = await Promise.all(
+      const rendered = await Promise.all(
         exported.mediaFiles.map(async (filePath, idx) => ({
           buffer: await readFile(filePath),
           label: `${String(idx + 1).padStart(2, '0')} · ${nextPayload.cards[idx]?.kind || 'card'}`,
           file: basename(filePath),
+          cardKey: cardKeys[idx] || '',
         })),
       )
-      const totalBytes = images.reduce((sum, item) => sum + item.buffer.length, 0)
+      return { exported, rendered }
+    }
+
+    try {
+      const canSkipRender = !values['dry-run']
+        && !customOutDir
+        && cardKeys.length > 0
+        && cardKeys.every(key => savedCardsByKey.has(key))
+
+      let exported = null
+      let images = []
+      if (canSkipRender) {
+        images = nextPayload.cards.map((card, idx) => {
+          const saved = savedCardsByKey.get(cardKeys[idx])
+          return {
+            reused: true,
+            mediaId: saved.mediaId,
+            cardKey: cardKeys[idx],
+            label: `${String(idx + 1).padStart(2, '0')} · ${card?.kind || 'card'}`,
+            format: saved.format ?? null,
+            finalBytes: saved.finalBytes ?? null,
+            compressed: Boolean(saved.compressed),
+          }
+        })
+      } else {
+        const renderedPack = await renderImagesFromExport()
+        exported = renderedPack.exported
+        images = renderedPack.rendered
+      }
 
       if (values['dry-run']) {
+        const totalBytes = images.reduce((sum, item) => sum + (item.buffer?.length || 0), 0)
         const payload = {
           dryRun: true,
           id,
@@ -1920,7 +1977,7 @@ async function handleDeriveXhs(rest, io, secrets) {
           cardCount: images.length,
           totalBytes,
           files: images.map(item => ({ file: item.file, bytes: item.buffer.length })),
-          ...(customOutDir ? { outDir: exported.outDir } : {}),
+          ...(customOutDir && exported?.outDir ? { outDir: exported.outDir } : {}),
         }
         const humanPreview = resolvedContent.replace(/<a\b[^>]*class="wx_topic_link"[^>]*>([\s\S]*?)<\/a>/g, '$1')
         const human = [
@@ -1978,28 +2035,40 @@ async function handleDeriveXhs(rest, io, secrets) {
         }).catch(() => {})
       }
 
-      const savedNewspic = existing.wechatNewspic ?? null
       const existingMediaId = !values.new
         && savedNewspic?.mediaId
-        && (!savedNewspic.appId || savedNewspic.appId === appId)
+        && sameAccount
         ? savedNewspic.mediaId
         : null
 
+      const pushOpts = targetImages => ({
+        article,
+        title: resolvedTitle,
+        content: resolvedContent,
+        images: targetImages,
+        settings: {
+          ...settings,
+          mp: { ...settings.mp, author, appId, appSecret },
+        },
+        uploadedMaterialCache,
+        existingMediaId,
+        fetchImpl: io.fetchImpl,
+      })
+
       let result
       try {
-        result = await pushWechatNewspicDraft({
-          article,
-          title: resolvedTitle,
-          content: resolvedContent,
-          images,
-          settings: {
-            ...settings,
-            mp: { ...settings.mp, author, appId, appSecret },
-          },
-          uploadedMaterialCache,
-          existingMediaId,
-          fetchImpl: io.fetchImpl,
-        })
+        try {
+          result = await pushWechatNewspicDraft(pushOpts(images))
+        } catch (err) {
+          if (err?.code === 'NEWSPIC_REUSED_MEDIA_EXPIRED' && canSkipRender) {
+            const renderedPack = await renderImagesFromExport()
+            exported = renderedPack.exported
+            images = renderedPack.rendered
+            result = await pushWechatNewspicDraft(pushOpts(images))
+          } else {
+            throw err
+          }
+        }
       } finally {
         await flushCache()
       }
@@ -2011,21 +2080,24 @@ async function handleDeriveXhs(rest, io, secrets) {
           mediaId: result.mediaId,
           appId,
           pushedAt: new Date().toISOString(),
+          cards: result.cardReceipts,
         })
       }
 
       const payload = {
         mediaId: result.mediaId,
         updated: result.updated,
+        textOnly: Boolean(result.textOnly),
         id,
         runId: existing.id ?? null,
         title: resolvedTitle,
         author,
         cardCount: images.length,
         cachedCount: result.cachedCount,
+        reusedCount: result.reusedCount,
         compressedCount: result.compressedCount,
         warnings: result.warnings,
-        ...(customOutDir ? { outDir: exported.outDir } : {}),
+        ...(customOutDir && exported?.outDir ? { outDir: exported.outDir } : {}),
       }
       const actionVerb = result.updated ? '已更新公众号小绿书草稿' : '已推送到公众号小绿书草稿箱'
       const cacheNote = result.cachedCount > 0 ? `，复用永久素材 ${result.cachedCount} 张` : ''

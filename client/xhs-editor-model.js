@@ -1,3 +1,4 @@
+import { computeNewspicCardKey } from '../src/derive-shared.js'
 import { deriveDraftKey } from './derive-draft-model.js'
 
 const GRID_GAP = 28
@@ -28,6 +29,65 @@ export function hasSameAccountNewspic(run, mpAppId = '') {
 
 export function newspicActionLabel(run, mpAppId = '') {
   return hasSameAccountNewspic(run, mpAppId) ? '更新贴图' : '推送贴图'
+}
+
+export function planNewspicIncrementalPush({
+  cards = [],
+  run = null,
+  mpAppId = '',
+  palette = null,
+  author = '',
+  deckStyle = 'tech',
+  tweaks = null,
+  customCss = '',
+  designPrompt = '',
+  artDirection = null,
+  forceFullRender = false,
+} = {}) {
+  const safeCards = Array.isArray(cards) ? cards : []
+  const canReuse = !forceFullRender && hasSameAccountNewspic(run, mpAppId)
+  const savedByKey = new Map()
+  if (canReuse && Array.isArray(run?.wechatNewspic?.cards)) {
+    for (const entry of run.wechatNewspic.cards) {
+      if (entry?.cardKey && entry?.mediaId && !savedByKey.has(entry.cardKey)) {
+        savedByKey.set(entry.cardKey, entry)
+      }
+    }
+  }
+  const items = []
+  const dirtyIndices = []
+  const reusedIndices = []
+  for (let i = 0; i < safeCards.length; i++) {
+    const cardKey = computeNewspicCardKey({
+      card: safeCards[i],
+      index: i,
+      total: safeCards.length,
+      palette,
+      author,
+      deckStyle,
+      tweaks,
+      customCss,
+      designPrompt,
+      artDirection,
+    })
+    const saved = savedByKey.get(cardKey) ?? null
+    if (saved?.mediaId) {
+      reusedIndices.push(i)
+      items.push({ index: i, cardKey, reused: true, saved })
+    } else {
+      dirtyIndices.push(i)
+      items.push({ index: i, cardKey, reused: false, saved: null })
+    }
+  }
+  const textOnly = safeCards.length > 0 && dirtyIndices.length === 0
+  return {
+    items,
+    dirtyIndices,
+    reusedIndices,
+    textOnly,
+    renderCount: dirtyIndices.length,
+    reuseCount: reusedIndices.length,
+  }
 }
 
 export function newspicGuide(article, mpAppId, drafts = {}) {

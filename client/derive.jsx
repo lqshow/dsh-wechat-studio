@@ -6,7 +6,7 @@ import { auditXhsDeck, qualityPrompt, groupXhsWarnings } from './xhs-quality.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
 import { DraftPushLedger, useDraftElapsedClock } from './draft-push-ledger.jsx'
 import { resolveDraftPushView } from './draft-push-model.js'
-import { fitGrid, fitPreview, newspicActionLabel } from './xhs-editor-model.js'
+import { fitGrid, fitPreview, newspicActionLabel, planNewspicIncrementalPush } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
 import { apiUrl, getHostKind, resolveHtmlAssetUrls } from './runtime.js'
@@ -1316,10 +1316,12 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const [exportingRunId, setExportingRunId] = React.useState(null)
   const [downloadingCard, setDownloadingCard] = React.useState(null)
   const [newspicRender, setNewspicRender] = React.useState(null)
+  const [newspicTextOnlySubmit, setNewspicTextOnlySubmit] = React.useState(false)
   const [newspicPreviews, setNewspicPreviews] = React.useState([])
   const newspicPreviewsRef = React.useRef([])
   const newspicSessionRef = React.useRef(0)
   const lastNewspicRunIdRef = React.useRef('')
+  const autoRehealNewspicJobRef = React.useRef(null)
   const exportingCards = packing || downloadingCard !== null
   const imageInputRef = React.useRef(null)
   const deckRefInputRef = React.useRef(null)
@@ -1804,8 +1806,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
       kind: 'newspic',
       clientRender: newspicRender,
       previewUrls: newspicPreviews,
+      textOnly: newspicTextOnlySubmit,
     }),
-    [newspicJob, pending, newspicRender, newspicPreviews],
+    [newspicJob, pending, newspicRender, newspicPreviews, newspicTextOnlySubmit],
   )
   const newspicElapsed = useDraftElapsedClock(
     newspicView?.job?.id || (newspicRender?.active ? 'newspic-render' : null),
@@ -1816,13 +1819,21 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   if (lastNewspicArticleIdRef.current !== article.id) {
     lastNewspicArticleIdRef.current = article.id
     handledNewspicJobRef.current = newspicJob?.status === 'succeeded' ? newspicJob.id : null
+    autoRehealNewspicJobRef.current = null
   }
   React.useEffect(() => {
     if (!newspicJob?.id || newspicJob.status !== 'succeeded') return
     if (handledNewspicJobRef.current === newspicJob.id) return
     handledNewspicJobRef.current = newspicJob.id
-    toast(newspicJob.updated ? '已更新公众号贴图草稿，去后台「草稿箱」查看' : '贴图已推送至公众号草稿箱，去后台「草稿箱」查看')
-  }, [newspicJob?.id, newspicJob?.status, newspicJob?.updated])
+    setNewspicTextOnlySubmit(false)
+    if (newspicJob.updated && newspicJob.textOnly) {
+      toast('已原地同步贴图文案（复用全部图卡），去后台「草稿箱」查看')
+    } else if (newspicJob.updated) {
+      toast('已更新公众号贴图草稿，去后台「草稿箱」查看')
+    } else {
+      toast('贴图已推送至公众号草稿箱，去后台「草稿箱」查看')
+    }
+  }, [newspicJob?.id, newspicJob?.status, newspicJob?.updated, newspicJob?.textOnly])
 
   const busy = Boolean(repair) || pending === 'derive/xhs'
     || Boolean(xhsJob)
@@ -2318,13 +2329,14 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const handleDismissNewspic = React.useCallback(() => {
     newspicSessionRef.current += 1
     setNewspicRender(null)
+    setNewspicTextOnlySubmit(false)
     revokeNewspicPreviews()
     if (newspicJob?.id) {
       void dismissWechatNewspicDraft({ id: article.id, jobId: newspicJob.id })
     }
   }, [article.id, newspicJob?.id, revokeNewspicPreviews])
 
-  const pushRunToNewspic = async (targetRun = activeRun, targetPayload = draft) => {
+  const pushRunToNewspic = async (targetRun = activeRun, targetPayload = draft, { forceFullRender = false } = {}) => {
     const targetCards = targetPayload?.cards ?? []
     if (!targetCards.length || busy || archived || exportingCards) return
     if (!mpReady) {
@@ -2357,9 +2369,59 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     const targetDeckStyle = XHS_DECK_STYLES.includes(targetPayload?.deckStyle) ? targetPayload.deckStyle : 'tech'
     const targetTweaks = { ...DEFAULT_XHS_TWEAKS, ...(targetPayload?.tweaks || {}) }
     const labels = targetCards.map((card, idx) => `${String(idx + 1).padStart(2, '0')} · ${CARD_KIND_LABELS[card?.kind] || '卡片'}`)
-    const sizes = new Array(targetCards.length).fill(null)
+    const plan = planNewspicIncrementalPush({
+      cards: targetCards,
+      run: targetRun,
+      mpAppId,
+      palette,
+      author,
+      deckStyle: targetDeckStyle,
+      tweaks: targetTweaks,
+      customCss: targetPayload?.customCss || '',
+      designPrompt: targetPayload?.designPrompt || '',
+      artDirection: targetPayload?.artDirection || null,
+      forceFullRender,
+    })
+
+    const resolvedTitle = String(targetPayload?.title || article.title || '未命名').trim()
+    const content = xhsNewspicContent({
+      body: targetPayload?.body ?? '',
+      tags: targetPayload?.tags ?? [],
+      fallbackTitle: resolvedTitle,
+    })
+
+    // 仅文案/标题/话题变更：全部卡片逻辑指纹命中已存永久素材，0 重绘 0 重传，秒级原地更新
+    if (plan.textOnly) {
+      setNewspicRender(null)
+      setNewspicTextOnlySubmit(true)
+      const manifestBytes = new TextEncoder().encode(JSON.stringify({
+        id: article.id,
+        runId: targetRunId,
+        title: resolvedTitle,
+        content,
+        warnings: [],
+        cards: plan.items.map(item => ({
+          label: labels[item.index],
+          cardKey: item.cardKey,
+          reuseMediaId: item.saved.mediaId,
+          ...(item.saved.format ? { format: item.saved.format } : {}),
+          ...(item.saved.finalBytes ? { finalBytes: item.saved.finalBytes } : {}),
+          ...(item.saved.compressed ? { compressed: true } : {}),
+        })),
+      }))
+      const zipBytes = createZip([{ name: 'manifest.json', data: manifestBytes }])
+      if (newspicSessionRef.current !== session) return
+      const res = await startWechatNewspicDraft(new Blob([zipBytes], { type: 'application/zip' }), { id: article.id })
+      if (!res?.ok) setNewspicTextOnlySubmit(false)
+      return
+    }
+
+    setNewspicTextOnlySubmit(false)
+    const sizes = targetCards.map((_, idx) => plan.items[idx]?.saved?.finalBytes ?? null)
     const previewList = new Array(targetCards.length).fill('')
     const startedAt = Date.now()
+    const dirtyIndices = plan.dirtyIndices
+    const renderedIndices = []
     let completedCount = 0
 
     setNewspicRender({
@@ -2370,17 +2432,20 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
       runId: targetRunId,
       done: 0,
       total: targetCards.length,
+      renderTotal: dirtyIndices.length,
+      reusedIndices: plan.reusedIndices,
+      renderedIndices: [],
       labels,
       sizes: [...sizes],
     })
 
-    const files = new Array(targetCards.length)
-    const concurrency = Math.min(3, targetCards.length)
+    const renderedFiles = new Map()
+    const concurrency = Math.min(3, dirtyIndices.length)
     let cursor = 0
     try {
       await Promise.all(Array.from({ length: concurrency }, async () => {
-        while (cursor < targetCards.length) {
-          const i = cursor++
+        while (cursor < dirtyIndices.length) {
+          const i = dirtyIndices[cursor++]
           if (newspicSessionRef.current !== session) return
           const { blob, extension } = await renderCardDownload(targetCards[i], {
             index: i,
@@ -2408,8 +2473,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
           newspicPreviewsRef.current = [...previewList]
           sizes[i] = data.byteLength
           completedCount += 1
+          renderedIndices.push(i)
           const num = String(i + 1).padStart(2, '0')
-          files[i] = { file: `card-${num}.${extension}`, label: labels[i], data }
+          renderedFiles.set(i, { file: `card-${num}.${extension}`, label: labels[i], data })
           setNewspicPreviews([...previewList])
           setNewspicRender({
             active: true,
@@ -2419,6 +2485,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             runId: targetRunId,
             done: completedCount,
             total: targetCards.length,
+            renderTotal: dirtyIndices.length,
+            reusedIndices: plan.reusedIndices,
+            renderedIndices: [...renderedIndices],
             labels,
             sizes: [...sizes],
           })
@@ -2426,15 +2495,29 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
       }))
       if (newspicSessionRef.current !== session) return
 
-      const missingPagesList = targetCards.flatMap((c, idx) => (c?.html ? [] : [idx + 1]))
+      const missingPagesList = dirtyIndices
+        .filter(idx => !targetCards[idx]?.html)
+        .map(idx => idx + 1)
       const clientWarnings = missingPagesList.length
         ? [`第 ${missingPagesList.join('、')} 页尚未生成自由 HTML，已按默认结构化卡片光栅化推送。`]
         : []
-      const resolvedTitle = String(targetPayload?.title || article.title || '未命名').trim()
-      const content = xhsNewspicContent({
-        body: targetPayload?.body ?? '',
-        tags: targetPayload?.tags ?? [],
-        fallbackTitle: resolvedTitle,
+      const manifestCards = plan.items.map(item => {
+        if (item.reused && item.saved?.mediaId) {
+          return {
+            label: labels[item.index],
+            cardKey: item.cardKey,
+            reuseMediaId: item.saved.mediaId,
+            ...(item.saved.format ? { format: item.saved.format } : {}),
+            ...(item.saved.finalBytes ? { finalBytes: item.saved.finalBytes } : {}),
+            ...(item.saved.compressed ? { compressed: true } : {}),
+          }
+        }
+        const rendered = renderedFiles.get(item.index)
+        return {
+          file: rendered.file,
+          label: rendered.label,
+          cardKey: item.cardKey,
+        }
       })
       const manifestBytes = new TextEncoder().encode(JSON.stringify({
         id: article.id,
@@ -2442,11 +2525,14 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
         title: resolvedTitle,
         content,
         warnings: clientWarnings,
-        cards: files.map(item => ({ file: item.file, label: item.label })),
+        cards: manifestCards,
       }))
       const zipBytes = createZip([
         { name: 'manifest.json', data: manifestBytes },
-        ...files.map(item => ({ name: item.file, data: item.data })),
+        ...dirtyIndices.map(idx => {
+          const item = renderedFiles.get(idx)
+          return { name: item.file, data: item.data }
+        }),
       ])
       if (newspicSessionRef.current !== session) return
       setNewspicRender(null)
@@ -2461,6 +2547,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
         runId: targetRunId,
         done: completedCount,
         total: targetCards.length,
+        renderTotal: dirtyIndices.length,
+        reusedIndices: plan.reusedIndices,
+        renderedIndices: [...renderedIndices],
         labels,
         sizes: [...sizes],
       })
@@ -2471,8 +2560,21 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     const retryRunId = newspicJob?.runId || lastNewspicRunIdRef.current || activeRunId
     const retryRun = xhsRuns.find(r => r.id === retryRunId) || activeRun
     const retryPayload = getRunDisplayPayload(retryRun) || draft
-    void pushRunToNewspic(retryRun, retryPayload)
+    void pushRunToNewspic(retryRun, retryPayload, { forceFullRender: Boolean(newspicJob?.reusedMediaExpired) })
   }
+
+  React.useEffect(() => {
+    if (!newspicJob?.id || newspicJob.status !== 'failed' || !newspicJob.reusedMediaExpired) return
+    if (autoRehealNewspicJobRef.current === newspicJob.id) return
+    autoRehealNewspicJobRef.current = newspicJob.id
+    setNewspicTextOnlySubmit(false)
+    const retryRunId = newspicJob.runId || lastNewspicRunIdRef.current || activeRunId
+    const retryRun = xhsRuns.find(r => r.id === retryRunId) || activeRun
+    const retryPayload = getRunDisplayPayload(retryRun) || draft
+    if (!retryPayload?.cards?.length) return
+    toast('检测到部分旧贴图素材已在微信后台失效，正自动重新制版补传…')
+    void pushRunToNewspic(retryRun, retryPayload, { forceFullRender: true })
+  }, [newspicJob?.id, newspicJob?.status, newspicJob?.reusedMediaExpired])
 
   const generatingXhs = Boolean(xhsJob) || pending === 'derive/xhs'
   const openNotes = () => {

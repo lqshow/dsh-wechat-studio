@@ -826,4 +826,233 @@ test('resolveDraftPushView 支持 newspic 四道工序（前端制版 -> 验印 
   assert.equal(doneView.percent, 100)
   assert.equal(doneView.headline, '已更新公众号贴图草稿')
   assert.deepEqual(doneView.receiptTags, ['贴图 · 3 张', '首图封面', '复用 1 张', '压图 1 张'])
+
+  // 6) 纯文案同步视图（仅 2 步：验印 -> 入匣，0 重绘 0 重传）
+  const textOnlyRunning = resolveDraftPushView({
+    id: 'np-job-text',
+    kind: 'newspic',
+    textOnly: true,
+    status: 'running',
+    stage: 'draft',
+    totalImages: 3,
+    images: [
+      { index: 0, label: '01 · 封面', status: 'done', cached: true, reused: true },
+      { index: 1, label: '02 · 清单', status: 'done', cached: true, reused: true },
+      { index: 2, label: '03 · 尾页', status: 'done', cached: true, reused: true },
+    ],
+  }, { kind: 'newspic' })
+  assert.deepEqual(textOnlyRunning.steps.map(s => s.id), ['auth', 'draft'])
+  assert.match(textOnlyRunning.detail, /复用全部 3 张/)
+
+  const textOnlyDone = resolveDraftPushView({
+    id: 'np-job-text',
+    kind: 'newspic',
+    textOnly: true,
+    status: 'succeeded',
+    stage: 'done',
+    updated: true,
+    totalImages: 3,
+    images: [
+      { index: 0, label: '01 · 封面', status: 'done', cached: true, reused: true },
+      { index: 1, label: '02 · 清单', status: 'done', cached: true, reused: true },
+      { index: 2, label: '03 · 尾页', status: 'done', cached: true, reused: true },
+    ],
+  }, { kind: 'newspic' })
+  assert.match(textOnlyDone.detail, /0 重绘 0 重传/)
+  assert.ok(textOnlyDone.receiptTags.includes('仅同步文案'))
+
+  // 7) 单张增量制版阶段：仅渲染改动页，其余页标为复用
+  const partialRenderView = resolveDraftPushView(null, {
+    kind: 'newspic',
+    clientRender: {
+      active: true,
+      done: 0,
+      total: 3,
+      renderTotal: 1,
+      reusedIndices: [0, 2],
+      renderedIndices: [],
+      labels: ['01 · 封面', '02 · 清单', '03 · 尾页'],
+      sizes: [420_000, null, 380_000],
+    },
+  })
+  assert.equal(partialRenderView.counterText, '0 / 1')
+  assert.match(partialRenderView.detail, /已改动的 0 \/ 1 张卡片（其余 2 张直接复用）/)
+  assert.equal(partialRenderView.job.images[0].cached, true)
+  assert.equal(partialRenderView.job.images[1].status, 'rendering')
+  assert.equal(partialRenderView.job.images[2].cached, true)
+})
+
+test('host 接口 wechat/newspic/start 支持按 cardKey 持久化回执、纯文案 0 图 ZIP 同步、单卡增量更新与失效自动清理回执', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ws-newspic-inc-'))
+  try {
+    const store = new Store(root)
+    const article = createArticle({
+      markdown: '# 增量更新测试母稿\n\n测试正文内容充足。',
+    })
+    await store.update(state => {
+      state.articles.push(article)
+      state.currentId = article.id
+    })
+    const runRecord = await applyXhsDerivative(store, {
+      id: article.id,
+      payload: {
+        deckStyle: 'editorial',
+        title: '初始贴图标题',
+        body: '初始贴图正文，字数充足。'.repeat(6),
+        tags: ['测试', '贴图', '公众号'],
+        cards: [
+          { kind: 'cover', heading: '封面', lines: ['副标题'] },
+          { kind: 'list', heading: '要点', lines: ['一 | 说明', '二 | 说明'] },
+          { kind: 'steps', heading: '步骤', lines: ['1 | 制版', '2 | 传图', '3 | 入匣'] },
+          { kind: 'quote', heading: '金句', lines: ['增量更新很快。'] },
+          { kind: 'end', heading: '尾页', lines: ['再见'] },
+        ],
+      },
+    })
+    await updateSettings(root, { mp: { name: '贴图号', appId: 'wx-inc', appSecret: 'c'.repeat(32) } })
+
+    const card1 = placeholderPng(108, 144, [15, 35, 55])
+    const card2 = placeholderPng(108, 144, [55, 35, 15])
+    const card2New = placeholderPng(108, 144, [95, 15, 135])
+
+    let uploads = 0
+    let adds = 0
+    let updates = 0
+    let expireReused = false
+    let lastUpdate = null
+
+    const fetchImpl = async (url, init) => {
+      const target = String(url)
+      if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok-inc' })
+      if (target.includes('/cgi-bin/material/add_material')) {
+        uploads += 1
+        return Response.json({ media_id: `INC_MAT_${uploads}`, url: `https://mmbiz.qpic.cn/inc${uploads}.png` })
+      }
+      if (target.includes('/cgi-bin/draft/add')) {
+        adds += 1
+        if (expireReused) return Response.json({ errcode: 40007, errmsg: 'invalid media_id' })
+        return Response.json({ media_id: `INC_DRAFT_${adds}` })
+      }
+      if (target.includes('/cgi-bin/draft/update')) {
+        updates += 1
+        lastUpdate = JSON.parse(init.body)
+        if (expireReused) return Response.json({ errcode: 40007, errmsg: 'invalid media_id' })
+        return Response.json({ errcode: 0, errmsg: 'ok' })
+      }
+      throw new Error(`unexpected ${target}`)
+    }
+
+    const handler = createHandler(ALLOW_CTX, { store, fetchImpl })
+    const waitJob = async prevId => {
+      for (let i = 0; i < 40; i++) {
+        const s = mockRes()
+        await handler(mockReq('GET', '/wechat-studio/state'), s)
+        const snap = await s.json()
+        const job = snap.current.newspicJob
+        if (job && job.id !== prevId && job.status !== 'running') return snap
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      throw new Error('newspic job timeout')
+    }
+
+    // 1) 首次全量推送，带 cardKey，回执应写入 run.wechatNewspic.cards
+    const zip1 = createZip([
+      {
+        name: 'manifest.json',
+        data: new TextEncoder().encode(JSON.stringify({
+          id: article.id,
+          runId: runRecord.id,
+          title: '初始贴图标题',
+          content: '初始文案',
+          cards: [
+            { file: 'card-01.png', label: '01 · 封面', cardKey: 'card:sha256:k1' },
+            { file: 'card-02.png', label: '02 · 尾页', cardKey: 'card:sha256:k2' },
+          ],
+        })),
+      },
+      { name: 'card-01.png', data: card1 },
+      { name: 'card-02.png', data: card2 },
+    ])
+    const r1 = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/newspic/start', zip1), r1)
+    assert.equal(r1.statusCode, 200)
+    const snap1 = await waitJob(null)
+    assert.equal(snap1.current.newspicJob.status, 'succeeded')
+    assert.deepEqual(
+      snap1.current.xhsRuns[0].wechatNewspic.cards.map(c => [c.cardKey, c.mediaId]),
+      [['card:sha256:k1', 'INC_MAT_1'], ['card:sha256:k2', 'INC_MAT_2']],
+    )
+
+    // 2) 纯文案同步：ZIP 中只有 manifest.json，不含任何 PNG，0 上传原地更新
+    const zip2 = createZip([
+      {
+        name: 'manifest.json',
+        data: new TextEncoder().encode(JSON.stringify({
+          id: article.id,
+          runId: runRecord.id,
+          title: '改完的新标题',
+          content: '改完的新文案',
+          cards: [
+            { label: '01 · 封面', cardKey: 'card:sha256:k1', reuseMediaId: 'INC_MAT_1' },
+            { label: '02 · 尾页', cardKey: 'card:sha256:k2', reuseMediaId: 'INC_MAT_2' },
+          ],
+        })),
+      },
+    ])
+    const r2 = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/newspic/start', zip2), r2)
+    assert.equal(r2.statusCode, 200)
+    const snap2 = await waitJob(snap1.current.newspicJob.id)
+    assert.equal(snap2.current.newspicJob.status, 'succeeded')
+    assert.equal(snap2.current.newspicJob.updated, true)
+    assert.equal(snap2.current.newspicJob.textOnly, true)
+    assert.equal(uploads, 2)
+    assert.equal(adds, 1)
+    assert.equal(updates, 1)
+    assert.equal(lastUpdate.articles.title, '改完的新标题')
+    assert.equal(lastUpdate.articles.content, '改完的新文案')
+
+    // 3) 单卡增量更新：只传第 2 张 PNG，第 1 张复用
+    const zip3 = createZip([
+      {
+        name: 'manifest.json',
+        data: new TextEncoder().encode(JSON.stringify({
+          id: article.id,
+          runId: runRecord.id,
+          title: '改第2张图',
+          content: '改完的新文案',
+          cards: [
+            { label: '01 · 封面', cardKey: 'card:sha256:k1', reuseMediaId: 'INC_MAT_1' },
+            { file: 'card-02.png', label: '02 · 尾页', cardKey: 'card:sha256:k2_v2' },
+          ],
+        })),
+      },
+      { name: 'card-02.png', data: card2New },
+    ])
+    const r3 = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/newspic/start', zip3), r3)
+    assert.equal(r3.statusCode, 200)
+    const snap3 = await waitJob(snap2.current.newspicJob.id)
+    assert.equal(snap3.current.newspicJob.status, 'succeeded')
+    assert.equal(snap3.current.newspicJob.updated, true)
+    assert.equal(snap3.current.newspicJob.textOnly, false)
+    assert.equal(uploads, 3)
+    assert.deepEqual(
+      snap3.current.xhsRuns[0].wechatNewspic.cards.map(c => [c.cardKey, c.mediaId]),
+      [['card:sha256:k1', 'INC_MAT_1'], ['card:sha256:k2_v2', 'INC_MAT_3']],
+    )
+
+    // 4) 若复用素材失效：job 标记 reusedMediaExpired 并清空 cards，但保留草稿 mediaId 供自动全量补传原地更新
+    expireReused = true
+    const r4 = mockRes()
+    await handler(mockReq('POST', '/wechat-studio/wechat/newspic/start', zip2), r4)
+    assert.equal(r4.statusCode, 200)
+    const snap4 = await waitJob(snap3.current.newspicJob.id)
+    assert.equal(snap4.current.newspicJob.status, 'failed')
+    assert.equal(snap4.current.newspicJob.reusedMediaExpired, true)
+    assert.equal(snap4.current.xhsRuns[0].wechatNewspic.mediaId, 'INC_DRAFT_1')
+    assert.equal(snap4.current.xhsRuns[0].wechatNewspic.cards, undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

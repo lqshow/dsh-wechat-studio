@@ -162,7 +162,7 @@ export function DraftPushLedger({
   const isNewspic = view.kind === 'newspic'
   const sheetTitle = isNewspic ? '贴图' : '正文图片'
   const sheetProgressText = isNewspic && job.stage === 'render'
-    ? `${view.renderedCount ?? 0} / ${imageStats.total}`
+    ? `${view.renderedCount ?? 0} / ${job.renderTotal || imageStats.total}`
     : `${imageStats.settled} / ${imageStats.total}`
 
   return (
@@ -265,7 +265,10 @@ export function DraftPushLedger({
 
       {isSucceeded && imageStats.total > 0 ? (
         <dl className="ws-dp-stats" aria-label={`${sheetTitle}统计`}>
-          <div><dt>{isNewspic ? '上传成功' : '转存成功'}</dt><dd>{imageStats.done}<small> / {imageStats.total}</small></dd></div>
+          <div>
+            <dt>{isNewspic ? (imageStats.cached > 0 ? '新传' : '上传成功') : '转存成功'}</dt>
+            <dd>{isNewspic && imageStats.cached > 0 ? Math.max(0, imageStats.done - imageStats.cached) : imageStats.done}<small> / {imageStats.total}</small></dd>
+          </div>
           <div><dt>复用</dt><dd>{imageStats.cached}</dd></div>
           <div><dt>压缩</dt><dd>{imageStats.compressed}</dd></div>
           {imageStats.retried > 0 && <div><dt>重试恢复</dt><dd>{imageStats.retried}</dd></div>}

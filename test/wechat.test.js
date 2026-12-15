@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { publicSettings, readSettings, updateSettings } from '../src/settings.js'
 import { Store } from '../src/store.js'
-import { xhsNewspicContent } from '../src/derive-shared.js'
+import { computeNewspicCardKey, xhsNewspicContent } from '../src/derive-shared.js'
 import { applyXhsDerivative, derivativesView, recordXhsNewspicPush, selectXhsRun, updateDerivative, xhsRunsView } from '../src/derive.js'
 import { contentImageUrls, friendlyWechatError, latestCover, placeholderPng, pushWechatDraft, pushWechatNewspicDraft, rewriteContentImages, verifyCredentials } from '../src/wechat.js'
 import { computeWechatCrop1x1, coverSquareFocusLabel, coverSquareObjectPosition, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
@@ -834,4 +835,183 @@ test('pushWechatNewspicDraft 单张卡片上传失败时中止入匣，且保留
   )
   assert.equal(draftCalled, false)
   assert.equal(cacheMap.size, 1)
+})
+
+test('computeNewspicCardKey 生成标准 SHA-256 跨端稳定指纹，仅对单卡渲染入参敏感', () => {
+  const baseCard = { kind: 'list', heading: '要点', lines: ['第一条', '第二条'], html: '<section>A</section>' }
+  const reorderedCard = { html: '<section>A</section>', lines: ['第一条', '第二条'], heading: '要点', kind: 'list' }
+  const k1 = computeNewspicCardKey({
+    card: baseCard,
+    index: 1,
+    total: 5,
+    palette: { bg: '#fff', accent: '#111' },
+    author: '林月半子',
+    deckStyle: 'editorial',
+    tweaks: { theme: 'ink', decor: 'auto' },
+  })
+  const k2 = computeNewspicCardKey({
+    card: reorderedCard,
+    index: 1,
+    total: 5,
+    palette: { accent: '#111', bg: '#fff' },
+    author: '林月半子',
+    deckStyle: 'editorial',
+    tweaks: { decor: 'auto', theme: 'ink' },
+  })
+  assert.equal(k1, k2)
+  assert.match(k1, /^card:sha256:[0-9a-f]{64}$/)
+
+  // 验证纯 JS SHA-256 与 node:crypto 严格一致
+  const expectedPayload = '{"artDirection":null,"author":"林月半子","card":{"heading":"要点","html":"<section>A</section>","kind":"list","lines":["第一条","第二条"]},"customCss":"","deckStyle":"editorial","designPrompt":"","index":1,"palette":{"accent":"#111","bg":"#fff"},"total":5,"tweaks":{"decor":"auto","theme":"ink"},"v":1}'
+  assert.equal(k1, `card:sha256:${createHash('sha256').update(expectedPayload).digest('hex')}`)
+
+  // 改动该卡内容或页序或样式，指纹应变化
+  const kEdited = computeNewspicCardKey({
+    card: { ...baseCard, heading: '要点已改' },
+    index: 1,
+    total: 5,
+    palette: { bg: '#fff', accent: '#111' },
+    author: '林月半子',
+    deckStyle: 'editorial',
+    tweaks: { theme: 'ink', decor: 'auto' },
+  })
+  assert.notEqual(kEdited, k1)
+})
+
+test('pushWechatNewspicDraft 支持纯文案原地更新、单张增量更新、非 40007 绝不新建重复草稿与复用素材失效信号', async () => {
+  const card2New = placeholderPng(60, 80, [120, 40, 200])
+  let uploads = 0
+  let updates = 0
+  let adds = 0
+  let mode = 'ok'
+  let lastUpdateBody = null
+
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('/cgi-bin/material/add_material')) {
+      uploads += 1
+      return Response.json({ media_id: `NEW_MAT_${uploads}`, url: `https://mmbiz.qpic.cn/n${uploads}.png` })
+    }
+    if (target.includes('/cgi-bin/draft/update')) {
+      updates += 1
+      lastUpdateBody = JSON.parse(init.body)
+      if (mode === 'content-error') {
+        return Response.json({ errcode: 45166, errmsg: 'invalid content' })
+      }
+      if (mode === 'reused-expired' || mode === 'draft-deleted') {
+        return Response.json({ errcode: 40007, errmsg: 'invalid media_id' })
+      }
+      return Response.json({ errcode: 0, errmsg: 'ok' })
+    }
+    if (target.includes('/cgi-bin/draft/add')) {
+      adds += 1
+      if (mode === 'reused-expired') {
+        return Response.json({ errcode: 40007, errmsg: 'invalid media_id' })
+      }
+      return Response.json({ media_id: `FALLBACK_DRAFT_${adds}` })
+    }
+    throw new Error(`unexpected ${target}`)
+  }
+
+  // 1) 纯文案更新：全部卡片复用已有永久 media_id -> 0 上传、跳过 images 阶段、直接 draft/update
+  const stages1 = []
+  const textRes = await pushWechatNewspicDraft({
+    title: '只改了标题',
+    content: '只改了正文文案',
+    images: [
+      { reused: true, mediaId: 'OLD_M1', cardKey: 'card:sha256:aaa', label: '01 · 封面', format: 'png', finalBytes: 120_000 },
+      { reused: true, mediaId: 'OLD_M2', cardKey: 'card:sha256:bbb', label: '02 · 清单', format: 'png', finalBytes: 130_000 },
+    ],
+    settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+    existingMediaId: 'DRAFT_EXIST_1',
+    fetchImpl,
+    onProgress: ev => { if (ev.type === 'stage') stages1.push(ev.stage) },
+  })
+  assert.equal(textRes.updated, true)
+  assert.equal(textRes.textOnly, true)
+  assert.equal(textRes.mediaId, 'DRAFT_EXIST_1')
+  assert.equal(textRes.reusedCount, 2)
+  assert.equal(uploads, 0)
+  assert.equal(updates, 1)
+  assert.equal(adds, 0)
+  assert.deepEqual(stages1, ['auth', 'draft'])
+  assert.deepEqual(lastUpdateBody.articles.image_info.image_list, [
+    { image_media_id: 'OLD_M1' },
+    { image_media_id: 'OLD_M2' },
+  ])
+  assert.equal(textRes.cardReceipts.length, 2)
+
+  // 2) 只改第 2 张图：第 1 张直接复用，只上传第 2 张
+  const partialRes = await pushWechatNewspicDraft({
+    title: '改了第2张图',
+    content: '正文',
+    images: [
+      { reused: true, mediaId: 'OLD_M1', cardKey: 'card:sha256:aaa', label: '01 · 封面' },
+      { buffer: card2New, cardKey: 'card:sha256:bbb2', label: '02 · 清单' },
+    ],
+    settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+    existingMediaId: 'DRAFT_EXIST_1',
+    fetchImpl,
+  })
+  assert.equal(partialRes.updated, true)
+  assert.equal(partialRes.textOnly, false)
+  assert.equal(partialRes.reusedCount, 1)
+  assert.equal(uploads, 1)
+  assert.equal(adds, 0)
+  assert.deepEqual(lastUpdateBody.articles.image_info.image_list, [
+    { image_media_id: 'OLD_M1' },
+    { image_media_id: 'NEW_MAT_1' },
+  ])
+  assert.deepEqual(partialRes.cardReceipts.map(c => [c.cardKey, c.mediaId]), [
+    ['card:sha256:aaa', 'OLD_M1'],
+    ['card:sha256:bbb2', 'NEW_MAT_1'],
+  ])
+
+  // 3) 非 40007 错误（如 45166 正文不合规）：直接抛出真实错误，绝不降级调 draft/add 制造重复草稿
+  mode = 'content-error'
+  await assert.rejects(
+    () => pushWechatNewspicDraft({
+      title: '报错测试',
+      content: '异常正文',
+      images: [{ reused: true, mediaId: 'OLD_M1', cardKey: 'card:sha256:aaa' }],
+      settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+      existingMediaId: 'DRAFT_EXIST_1',
+      imageRetries: 0,
+      fetchImpl,
+    }),
+    err => err.errcode === 45166,
+  )
+  assert.equal(adds, 0)
+
+  // 4) 复用素材在微信素材库已失效（update 与 add 均报 40007）：抛出 NEWSPIC_REUSED_MEDIA_EXPIRED 信号，便于前端自动全量补传
+  mode = 'reused-expired'
+  await assert.rejects(
+    () => pushWechatNewspicDraft({
+      title: '素材失效',
+      content: '正文',
+      images: [{ reused: true, mediaId: 'OLD_M1', cardKey: 'card:sha256:aaa' }],
+      settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+      existingMediaId: 'DRAFT_EXIST_1',
+      imageRetries: 0,
+      fetchImpl,
+    }),
+    err => err.code === 'NEWSPIC_REUSED_MEDIA_EXPIRED' && err.errcode === 40007,
+  )
+
+  // 5) 原草稿在后台被删，但复用素材有效：0 重传降级新建，并附带清晰提醒 warning
+  mode = 'draft-deleted'
+  const recreated = await pushWechatNewspicDraft({
+    title: '原草稿已删',
+    content: '正文',
+    images: [{ reused: true, mediaId: 'OLD_M1', cardKey: 'card:sha256:aaa' }],
+    settings: { mp: { appId: 'wx', appSecret: 'sec' } },
+    existingMediaId: 'DRAFT_EXIST_1',
+    imageRetries: 0,
+    fetchImpl,
+  })
+  assert.equal(recreated.updated, false)
+  assert.equal(recreated.mediaId, 'FALLBACK_DRAFT_2')
+  assert.equal(uploads, 1)
+  assert.ok(recreated.warnings.some(w => /原贴图草稿已在公众号后台删除或发布/.test(w)))
 })

@@ -110,7 +110,7 @@ wechat-studio derive xhs article.md --design-prompt "杂志暖纸感，克制留
 wechat-studio derive xhs apply article.md deck.json --style monocle --theme editorial --decor silk-dots --decor-scope smart --out-dir ./xhs-out --json
 # 零模型成本换配色 / 换背景氛围装饰重新出图：
 wechat-studio derive xhs render <articleId> --theme bold --decor orbital-arc --decor-scope cover --out-dir ./xhs-out --json
-# 一键直推公众号「小绿书（newspic 图片消息）」草稿箱（支持 --dry-run 本地预检、--run 指定版本、--new 强制新建）：
+# 一键直推公众号「贴图（小绿书 / newspic）」草稿箱（与画布共享图卡版本，支持 --dry-run 本地预检、--run 指定版本、--new 强制新建；同版本二次仅改文案直接跳过渲染原地增量同步）：
 wechat-studio derive xhs push <articleId> --json
 ```
 
@@ -127,5 +127,6 @@ wechat-studio derive xhs push <articleId> --json
    - 若返回 `mode: "agent_generate"`（未配独立 CLI 模型 Key），直接用你自身的大模型按返回的 `system`、`user`、`styleKit.guidance`（内置排版原语类）与 `articleImages`（原文配图）生成精绘 `deck.json`，再执行返回的 `applyCommand`（即 `wechat-studio derive xhs apply ... --out-dir <dir> --json`）一步入库并渲染 2× 高清 PNG。
    - 生成后向用户汇报 `post.txt`（可直接复制的小红书标题/正文/标签）、`preview.html`（离线画廊）以及导出的 2× 高清 PNG 路径列表。
    - 若用户后续想换配色、换背景装饰或只给封面加装饰，**不要重新调模型**，直接调用 `wechat-studio derive xhs render <articleId> --theme ... --decor ... --decor-scope ... --out-dir <dir> --json` 秒级重出图。
+   - 同一套图卡版本与公众号「贴图（小绿书）」共享画布数据，可直接运行 `wechat-studio derive xhs push <articleId> --json` 推到公众号草稿箱；后续仅改标题/正文/话题标签时会自动按单卡指纹跳过渲染并原地增量更新原草稿。
 
 `--operation-id` 可选。重试同一次建稿时，沿用相同的 ID、袋子和 Markdown 内容。

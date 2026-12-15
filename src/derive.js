@@ -1107,6 +1107,29 @@ function clampOverlongXhsTitle(parsed) {
   }
 }
 
+function normalizeWechatNewspicCards(rawCards) {
+  if (!Array.isArray(rawCards)) return []
+  const out = []
+  for (const item of rawCards.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue
+    const cardKey = typeof item.cardKey === 'string' ? item.cardKey.trim().slice(0, 96) : ''
+    const mediaId = typeof item.mediaId === 'string' ? item.mediaId.trim() : ''
+    if (!cardKey || !mediaId) continue
+    const format = typeof item.format === 'string' && item.format.trim() ? item.format.trim().slice(0, 12) : ''
+    const finalBytes = Number.isFinite(Number(item.finalBytes)) && Number(item.finalBytes) > 0
+      ? Math.round(Number(item.finalBytes))
+      : null
+    out.push({
+      cardKey,
+      mediaId,
+      ...(format ? { format } : {}),
+      ...(finalBytes ? { finalBytes } : {}),
+      ...(item.compressed ? { compressed: true } : {}),
+    })
+  }
+  return out
+}
+
 function normalizeWechatNewspicMeta(raw) {
   if (!raw || typeof raw !== 'object') return null
   const mediaId = typeof raw.mediaId === 'string' ? raw.mediaId.trim() : ''
@@ -1115,10 +1138,12 @@ function normalizeWechatNewspicMeta(raw) {
   const pushedAt = typeof raw.pushedAt === 'string' && raw.pushedAt.trim()
     ? raw.pushedAt.trim()
     : null
+  const cards = normalizeWechatNewspicCards(raw.cards)
   return {
     mediaId,
     ...(appId ? { appId } : {}),
     ...(pushedAt ? { pushedAt } : {}),
+    ...(cards.length ? { cards } : {}),
   }
 }
 
@@ -2226,8 +2251,9 @@ export async function recordXhsNewspicPush(store, {
   mediaId,
   appId = '',
   pushedAt = new Date().toISOString(),
+  cards = null,
 } = {}) {
-  const meta = normalizeWechatNewspicMeta({ mediaId, appId, pushedAt })
+  const meta = normalizeWechatNewspicMeta({ mediaId, appId, pushedAt, cards })
   if (!meta) throw fail('无效的公众号贴图草稿 mediaId。', 400)
   const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
   return store.update(state => {
@@ -2246,6 +2272,29 @@ export async function recordXhsNewspicPush(store, {
     }
     touch(article)
     return structuredClone(meta)
+  })
+}
+
+export async function clearXhsNewspicCardReceipts(store, { id, runId = '' } = {}) {
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
+  return store.update(state => {
+    const article = findArticle(state, id)
+    const runs = ensureXhsRuns(article)
+    const active = article.derivatives?.xhs ?? null
+    const targetRun = (cleanRunId ? runs.find(r => r.id === cleanRunId) : null)
+      || (active?.id ? runs.find(r => r.id === active.id) : null)
+      || runs.at(-1)
+      || null
+    let changed = false
+    if (targetRun?.wechatNewspic?.cards) {
+      delete targetRun.wechatNewspic.cards
+      changed = true
+    }
+    if (active?.wechatNewspic?.cards && (!targetRun || active.id === targetRun.id || (!cleanRunId && !active.id))) {
+      delete active.wechatNewspic.cards
+      changed = true
+    }
+    if (changed) touch(article)
   })
 }
 

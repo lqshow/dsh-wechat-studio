@@ -809,19 +809,47 @@ export async function pushWechatNewspicDraft({
   }
 
   const normalizedImages = images.map((item, idx) => {
+    const label = typeof item?.label === 'string' && item.label.trim()
+      ? item.label.trim()
+      : `卡片 ${String(idx + 1).padStart(2, '0')}`
+    const cardKey = typeof item?.cardKey === 'string' ? item.cardKey.trim().slice(0, 96) : ''
+    const reuseMediaId = item?.reused && typeof item?.mediaId === 'string' ? item.mediaId.trim() : ''
+    if (reuseMediaId) {
+      const format = typeof item?.format === 'string' && item.format.trim() ? item.format.trim() : null
+      const finalBytes = Number.isFinite(Number(item?.finalBytes)) && Number(item.finalBytes) > 0
+        ? Math.round(Number(item.finalBytes))
+        : null
+      return {
+        reused: true,
+        mediaId: reuseMediaId,
+        cardKey,
+        label,
+        format,
+        finalBytes,
+        compressed: Boolean(item?.compressed),
+        buffer: null,
+        cacheKey: null,
+      }
+    }
     const raw = item?.buffer ?? item
     const buffer = Buffer.isBuffer(raw) ? raw : (raw instanceof Uint8Array ? Buffer.from(raw) : null)
     if (!buffer || buffer.length === 0) {
       throw Object.assign(new Error(`第 ${idx + 1} 张卡片图片数据为空。`), { status: 400 })
     }
     return {
+      reused: false,
+      mediaId: '',
+      cardKey,
       buffer,
-      label: typeof item?.label === 'string' && item.label.trim()
-        ? item.label.trim()
-        : `卡片 ${String(idx + 1).padStart(2, '0')}`,
+      label,
+      format: null,
+      finalBytes: null,
+      compressed: false,
       cacheKey: computeMaterialCacheKey(buffer),
     }
   })
+
+  const textOnly = normalizedImages.every(item => item.reused && item.mediaId)
 
   const rawTitle = String(title ?? '').trim() || deriveDraftTitle(article, '未命名')
   const resolvedTitle = sliceUtf16Safe(rawTitle, MAX_TITLE)
@@ -853,18 +881,51 @@ export async function pushWechatNewspicDraft({
       total: normalizedImages.length,
       labels: normalizedImages.map(item => item.label),
     })
-    safeEmit(onProgress, { type: 'stage', stage: 'images', total: normalizedImages.length })
+    if (!textOnly) {
+      safeEmit(onProgress, { type: 'stage', stage: 'images', total: normalizedImages.length })
+    }
 
     const results = new Array(normalizedImages.length)
     let cursor = 0
 
     const worker = async workerIndex => {
-      if (workerIndex > 0 && baseDelay > 0) {
+      if (workerIndex > 0 && baseDelay > 0 && !textOnly) {
         await sleep(Math.min(WORKER_STAGGER_MS * workerIndex, baseDelay))
       }
       while (cursor < normalizedImages.length) {
         const index = cursor++
         const item = normalizedImages[index]
+
+        if (item.reused && item.mediaId) {
+          results[index] = {
+            ok: true,
+            index,
+            mediaId: item.mediaId,
+            cached: true,
+            reused: true,
+            compressed: Boolean(item.compressed),
+            format: item.format ?? null,
+            finalBytes: item.finalBytes ?? null,
+            cacheKey: null,
+            cardKey: item.cardKey,
+          }
+          safeEmit(onProgress, {
+            type: 'image',
+            index,
+            label: item.label,
+            status: 'done',
+            cached: true,
+            reused: true,
+            attempt: 1,
+            maxAttempts,
+            retried: false,
+            format: item.format ?? null,
+            originalBytes: item.finalBytes ?? null,
+            finalBytes: item.finalBytes ?? null,
+            compressed: Boolean(item.compressed),
+          })
+          continue
+        }
 
         if (!ignoreCache) {
           const cached = uploadedMaterialCache?.get?.(item.cacheKey) ?? null
@@ -874,8 +935,12 @@ export async function pushWechatNewspicDraft({
               index,
               mediaId: String(cached.mediaId),
               cached: true,
+              reused: false,
               compressed: Boolean(cached.compressed),
+              format: cached.format ?? null,
+              finalBytes: cached.finalBytes ?? item.buffer.length,
               cacheKey: item.cacheKey,
+              cardKey: item.cardKey,
             }
             safeEmit(onProgress, {
               type: 'image',
@@ -883,6 +948,7 @@ export async function pushWechatNewspicDraft({
               label: item.label,
               status: 'done',
               cached: true,
+              reused: false,
               attempt: 1,
               maxAttempts,
               retried: false,
@@ -921,8 +987,12 @@ export async function pushWechatNewspicDraft({
               index,
               mediaId: uploaded.mediaId,
               cached: false,
+              reused: false,
               compressed: prepared.compressed,
+              format: prepared.format,
+              finalBytes: prepared.finalBytes,
               cacheKey: item.cacheKey,
+              cardKey: item.cardKey,
             }
             try {
               uploadedMaterialCache?.set?.(item.cacheKey, {
@@ -942,6 +1012,7 @@ export async function pushWechatNewspicDraft({
               label: item.label,
               status: 'done',
               cached: false,
+              reused: false,
               attempt,
               maxAttempts,
               retried: attempt > 1,
@@ -1026,9 +1097,13 @@ export async function pushWechatNewspicDraft({
             canRetry: err => err?.errcode === -1 || Boolean(err?.retryable && !err?.errcode),
           },
         )
-        return { mediaId: targetMediaId, updated: true, batch }
-      } catch {
-        // 原草稿可能已在公众号后台删除/群发（或永久素材已失效），继续尝试 draft/add 区分并兜底
+        return { mediaId: targetMediaId, updated: true, batch, warnings: [] }
+      } catch (updateErr) {
+        // 仅当微信明确返回 40007（invalid media_id：可能是原草稿已在后台被删/发布，或某张复用/缓存素材失效）时
+        // 才继续向下探明；其他错误（如正文校验、权限、网络故障）直接报错，绝不静默新建重复草稿。
+        if (updateErr?.errcode !== 40007) {
+          throw updateErr
+        }
       }
     }
 
@@ -1045,11 +1120,20 @@ export async function pushWechatNewspicDraft({
           canRetry: err => err?.errcode === -1 || Boolean(err?.preSendConnectError),
         },
       )
-      return { mediaId: data.media_id, updated: false, batch }
+      const fallbackWarnings = targetMediaId
+        ? ['原贴图草稿已在公众号后台删除或发布，已为你新建一份贴图草稿。']
+        : []
+      return { mediaId: data.media_id, updated: false, batch, warnings: fallbackWarnings }
     } catch (err) {
-      if (allowSelfHeal && err?.errcode === 40007 && batch.some(item => item.cached)) {
+      if (err?.errcode === 40007 && batch.some(item => item.reused)) {
+        throw Object.assign(
+          new Error('部分已复用的贴图永久素材已在公众号素材库失效，正在自动重新制版上传。'),
+          { status: 409, errcode: 40007, code: 'NEWSPIC_REUSED_MEDIA_EXPIRED' },
+        )
+      }
+      if (allowSelfHeal && err?.errcode === 40007 && batch.some(item => item.cached && item.cacheKey)) {
         for (const item of batch) {
-          if (item.cached) {
+          if (item.cached && item.cacheKey) {
             try { uploadedMaterialCache?.delete?.(item.cacheKey) } catch {}
           }
         }
@@ -1063,22 +1147,37 @@ export async function pushWechatNewspicDraft({
   const initialBatch = await uploadBatch({ ignoreCache: false })
   const outcome = await writeDraftWithBatch(initialBatch, { allowSelfHeal: true })
   const cachedCount = outcome.batch.filter(item => item.cached).length
+  const reusedCount = outcome.batch.filter(item => item.reused).length
   const compressedCount = outcome.batch.filter(item => item.compressed).length
-  const warnings = []
+  const warnings = Array.isArray(outcome.warnings) ? [...outcome.warnings] : []
+  const cardReceipts = outcome.batch
+    .filter(item => item.cardKey && item.mediaId)
+    .map(item => ({
+      cardKey: item.cardKey,
+      mediaId: item.mediaId,
+      ...(item.format ? { format: item.format } : {}),
+      ...(item.finalBytes ? { finalBytes: item.finalBytes } : {}),
+      ...(item.compressed ? { compressed: true } : {}),
+    }))
 
   safeEmit(onProgress, {
     type: 'done',
     mediaId: outcome.mediaId,
     updated: outcome.updated,
     cachedCount,
+    reusedCount,
     compressedCount,
+    textOnly,
     warnings: [...warnings],
   })
   return {
     mediaId: outcome.mediaId,
     updated: outcome.updated,
     cachedCount,
+    reusedCount,
     compressedCount,
+    textOnly,
+    cardReceipts,
     warnings,
   }
 }

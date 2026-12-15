@@ -17,6 +17,11 @@ const NEWSPIC_STAGES = Object.freeze([
   { id: 'draft', shortLabel: '入匣', title: '写入公众号草稿箱' },
 ])
 
+const NEWSPIC_TEXT_ONLY_STAGES = Object.freeze([
+  { id: 'auth', shortLabel: '验印', title: '校验公众号凭证' },
+  { id: 'draft', shortLabel: '入匣', title: '原地更新贴图草稿' },
+])
+
 export const IMAGE_STATUS_META = Object.freeze({
   pending: { badge: '', verb: '待同步' },
   rendering: { badge: '绘', verb: '光栅化 2× 高清卡片' },
@@ -56,36 +61,79 @@ export function extractWhitelistIp(errorMessage) {
  * 归一化后端 draftJob 与乐观提交态（pending === 'wechat/draft/start'）。
  * 返回 null 表示当前没有需要展示的送印单。
  */
-export function normalizeDraftJob(job, pending = null, { kind = 'news', clientRender = null, previewUrls = null } = {}) {
+export function normalizeDraftJob(job, pending = null, { kind = 'news', clientRender = null, previewUrls = null, textOnly = false } = {}) {
   const resolvedKind = (job?.kind === 'newspic' || kind === 'newspic') ? 'newspic' : 'news'
   const previews = Array.isArray(previewUrls) ? previewUrls : []
 
   if (resolvedKind === 'newspic' && !job && clientRender && (clientRender.active || clientRender.failed)) {
     const total = Math.max(0, Math.floor(Number(clientRender.total) || 0))
-    const done = Math.max(0, Math.min(total, Math.floor(Number(clientRender.done) || 0)))
+    const renderTotal = Math.max(0, Math.min(total, Number.isFinite(Number(clientRender.renderTotal)) ? Math.floor(Number(clientRender.renderTotal)) : total))
+    const done = Math.max(0, Math.min(renderTotal, Math.floor(Number(clientRender.done) || 0)))
     const labels = Array.isArray(clientRender.labels) ? clientRender.labels : []
     const sizes = Array.isArray(clientRender.sizes) ? clientRender.sizes : []
+    const reusedSet = new Set(Array.isArray(clientRender.reusedIndices) ? clientRender.reusedIndices : [])
+    const hasExplicitRendered = Array.isArray(clientRender.renderedIndices)
+    const renderedSet = new Set(hasExplicitRendered ? clientRender.renderedIndices : [])
     const isFailed = Boolean(clientRender.failed)
-    const images = Array.from({ length: total }, (_, idx) => ({
-      index: idx,
-      url: String(previews[idx] || ''),
-      label: String(labels[idx] || `卡片 ${String(idx + 1).padStart(2, '0')}`),
-      status: idx < done ? 'pending' : (isFailed && idx === done ? 'failed' : (isFailed ? 'pending' : 'rendering')),
-      format: null,
-      originalBytes: Number.isFinite(Number(sizes[idx])) ? Number(sizes[idx]) : null,
-      finalBytes: null,
-      compressed: false,
-      cached: false,
-      attempt: 1,
-      maxAttempts: 1,
-      retried: false,
-      error: isFailed && idx === done ? String(clientRender.error || '卡片光栅化失败') : null,
-    }))
+    let failedAssigned = false
+    const images = Array.from({ length: total }, (_, idx) => {
+      if (reusedSet.has(idx)) {
+        return {
+          index: idx,
+          url: String(previews[idx] || ''),
+          label: String(labels[idx] || `卡片 ${String(idx + 1).padStart(2, '0')}`),
+          status: 'done',
+          format: null,
+          originalBytes: Number.isFinite(Number(sizes[idx])) ? Number(sizes[idx]) : null,
+          finalBytes: Number.isFinite(Number(sizes[idx])) ? Number(sizes[idx]) : null,
+          compressed: false,
+          cached: true,
+          reused: true,
+          attempt: 1,
+          maxAttempts: 1,
+          retried: false,
+          error: null,
+        }
+      }
+      const isRendered = hasExplicitRendered ? renderedSet.has(idx) : idx < done
+      let status = 'rendering'
+      let error = null
+      if (isRendered) {
+        status = 'pending'
+      } else if (isFailed) {
+        if (!failedAssigned) {
+          failedAssigned = true
+          status = 'failed'
+          error = String(clientRender.error || '卡片光栅化失败')
+        } else {
+          status = 'pending'
+        }
+      }
+      return {
+        index: idx,
+        url: String(previews[idx] || ''),
+        label: String(labels[idx] || `卡片 ${String(idx + 1).padStart(2, '0')}`),
+        status,
+        format: null,
+        originalBytes: Number.isFinite(Number(sizes[idx])) ? Number(sizes[idx]) : null,
+        finalBytes: null,
+        compressed: false,
+        cached: false,
+        reused: false,
+        attempt: 1,
+        maxAttempts: 1,
+        retried: false,
+        error,
+      }
+    })
     return {
       id: null,
       kind: 'newspic',
       runId: clientRender.runId ?? null,
+      textOnly: false,
+      reusedMediaExpired: false,
       renderedCount: done,
+      renderTotal,
       status: isFailed ? 'failed' : 'running',
       stage: 'render',
       failedStage: isFailed ? 'render' : null,
@@ -118,6 +166,7 @@ export function normalizeDraftJob(job, pending = null, { kind = 'news', clientRe
         finalBytes: Number.isFinite(Number(item?.finalBytes)) ? Number(item.finalBytes) : null,
         compressed: Boolean(item?.compressed),
         cached: Boolean(item?.cached),
+        reused: Boolean(item?.reused),
         attempt: Number(item?.attempt) || 1,
         maxAttempts: Number(item?.maxAttempts) || 1,
         retried: Boolean(item?.retried),
@@ -130,7 +179,10 @@ export function normalizeDraftJob(job, pending = null, { kind = 'news', clientRe
       id: job.id || null,
       kind: resolvedKind,
       runId: job.runId ?? null,
+      textOnly: Boolean(job.textOnly),
+      reusedMediaExpired: Boolean(job.reusedMediaExpired),
       renderedCount: totalImages,
+      renderTotal: totalImages,
       status,
       stage,
       failedStage: job.failedStage || (status === 'failed' ? stage : null),
@@ -159,12 +211,13 @@ export function normalizeDraftJob(job, pending = null, { kind = 'news', clientRe
       index: idx,
       url: String(url || ''),
       label: `卡片 ${String(idx + 1).padStart(2, '0')}`,
-      status: 'pending',
+      status: textOnly ? 'done' : 'pending',
       format: null,
       originalBytes: null,
       finalBytes: null,
       compressed: false,
-      cached: false,
+      cached: Boolean(textOnly),
+      reused: Boolean(textOnly),
       attempt: 1,
       maxAttempts: 1,
       retried: false,
@@ -174,7 +227,10 @@ export function normalizeDraftJob(job, pending = null, { kind = 'news', clientRe
       id: null,
       kind: 'newspic',
       runId: null,
+      textOnly: Boolean(textOnly),
+      reusedMediaExpired: false,
       renderedCount: images.length,
+      renderTotal: textOnly ? 0 : images.length,
       status: 'running',
       stage: 'auth',
       failedStage: null,
@@ -287,10 +343,16 @@ export function computeDraftProgressPercent(job) {
   const stage = job.status === 'failed' ? (job.failedStage || job.stage) : job.stage
 
   if (job.kind === 'newspic') {
+    if (job.textOnly) {
+      if (stage === 'auth') return job.isSubmitting ? 25 : 45
+      if (stage === 'draft') return 85
+      return 30
+    }
     const total = Math.max(1, job.images.length || job.totalImages)
     if (stage === 'render') {
-      const done = Math.max(0, Math.min(total, Number(job.renderedCount) || 0))
-      return Math.min(22, Math.round(4 + (done / total) * 18))
+      const renderTotal = Math.max(1, Number(job.renderTotal) || total)
+      const done = Math.max(0, Math.min(renderTotal, Number(job.renderedCount) || 0))
+      return Math.min(22, Math.round(4 + (done / renderTotal) * 18))
     }
     if (stage === 'auth') return job.isSubmitting ? 24 : 28
     if (stage === 'images') {
@@ -382,14 +444,14 @@ export function formatImageTileTooltip(image) {
 /**
  * 汇总「付梓送印单」所需的全部展示状态。
  */
-export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', clientRender = null, previewUrls = null } = {}) {
-  const job = normalizeDraftJob(rawJob, pending, { kind, clientRender, previewUrls })
+export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', clientRender = null, previewUrls = null, textOnly = false } = {}) {
+  const job = normalizeDraftJob(rawJob, pending, { kind, clientRender, previewUrls, textOnly })
   if (!job) return null
 
   const isNewspic = job.kind === 'newspic'
   const hasImages = job.totalImages > 0
   const stageDefs = isNewspic
-    ? NEWSPIC_STAGES
+    ? (job.textOnly ? NEWSPIC_TEXT_ONLY_STAGES : NEWSPIC_STAGES)
     : (hasImages ? ALL_STAGES : ALL_STAGES.filter(item => item.id !== 'images'))
   const activeStageId = job.status === 'failed'
     ? (stageDefs.some(s => s.id === job.failedStage) ? job.failedStage : stageDefs[0].id)
@@ -427,7 +489,14 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
   if (job.status === 'succeeded') {
     if (isNewspic) {
       headline = job.updated ? '已更新公众号贴图草稿' : '贴图已入公众号草稿箱'
-      detail = '3:4 高清卡片组（首图即封面）与 #话题 文案已同步，可前往公众号后台校对发出。'
+      if (job.updated && job.textOnly) {
+        detail = `标题、正文与 #话题 已原地同步至原草稿，全部 ${imageStats.total} 张卡片直接复用已有素材，0 重绘 0 重传。`
+      } else if (job.updated && imageStats.cached > 0 && imageStats.cached < imageStats.total) {
+        const uploadedNew = imageStats.total - imageStats.cached
+        detail = `已原地更新原草稿：仅上传 ${uploadedNew} 张变动卡片，其余 ${imageStats.cached} 张复用已有微信素材。`
+      } else {
+        detail = '3:4 高清卡片组（首图即封面）与 #话题 文案已同步，可前往公众号后台校对发出。'
+      }
       buttonLabel = '推送贴图草稿'
       counterText = durationMs != null ? formatDurationCompact(durationMs) : '已完成'
     } else {
@@ -452,13 +521,21 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
   } else {
     counterText = `${currentStep.num}/${String(steps.length).padStart(2, '0')}`
     if (activeStageId === 'render') {
-      const doneCount = Math.max(0, Math.min(job.totalImages, Number(job.renderedCount) || 0))
-      detail = `正在浏览器内光栅化 2× 高清 3:4 卡片（已完成 ${doneCount} / ${job.totalImages} 张）…`
-      buttonLabel = `制版 ${doneCount}/${job.totalImages}`
-      counterText = `${doneCount} / ${job.totalImages}`
+      const renderTotal = Math.max(1, Number(job.renderTotal) || job.totalImages)
+      const doneCount = Math.max(0, Math.min(renderTotal, Number(job.renderedCount) || 0))
+      if (job.renderTotal > 0 && job.renderTotal < job.totalImages) {
+        const reusedCount = job.totalImages - job.renderTotal
+        detail = `仅光栅化已改动的 ${doneCount} / ${job.renderTotal} 张卡片（其余 ${reusedCount} 张直接复用）…`
+      } else {
+        detail = `正在浏览器内光栅化 2× 高清 3:4 卡片（已完成 ${doneCount} / ${job.totalImages} 张）…`
+      }
+      buttonLabel = `制版 ${doneCount}/${renderTotal}`
+      counterText = `${doneCount} / ${renderTotal}`
     } else if (activeStageId === 'auth') {
       detail = isNewspic
-        ? '卡片组已打包送达，正在核验公众号凭证并换取调用令牌…'
+        ? (job.textOnly
+          ? '卡片未改动，跳过制版与传图，正核验凭证准备原地同步文案…'
+          : '卡片组已打包送达，正在核验公众号凭证并换取调用令牌…')
         : '正在与微信公众平台核验凭证并换取调用令牌…'
       buttonLabel = '校验凭证…'
     } else if (activeStageId === 'cover') {
@@ -473,7 +550,9 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
       counterText = `${imageStats.settled} / ${imageStats.total}`
     } else if (activeStageId === 'draft') {
       detail = isNewspic
-        ? `全部 ${imageStats.total} 张永久卡片素材就绪，正封缄写入公众号草稿箱…`
+        ? (job.textOnly
+          ? `已复用全部 ${imageStats.total} 张卡片素材，正原地更新贴图标题与文案…`
+          : `全部 ${imageStats.total} 张永久卡片素材就绪，正封缄写入公众号草稿箱…`)
         : (hasImages
           ? (imageStats.failed > 0
             ? `素材处理完成（${imageStats.failed} 张保留原链），正封缄写入草稿箱…`
@@ -488,6 +567,9 @@ export function resolveDraftPushView(rawJob, { pending = null, kind = 'news', cl
     if (isNewspic) {
       receiptTags.push(`贴图 · ${imageStats.total} 张`)
       receiptTags.push('首图封面')
+      if (job.textOnly && job.updated) {
+        receiptTags.push('仅同步文案')
+      }
     } else {
       receiptTags.push(job.cover.usingPlaceholder ? '占位封面' : '头条封面')
       if (hasImages) {

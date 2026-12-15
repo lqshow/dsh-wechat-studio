@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { buildLayerTree, readElementInspectorState } from '../client/xhs-dom-inspector.js'
-import { fitGrid, fitPreview, hasSameAccountNewspic, newspicActionLabel, newspicGuide } from '../client/xhs-editor-model.js'
+import { fitGrid, fitPreview, hasSameAccountNewspic, newspicActionLabel, newspicGuide, planNewspicIncrementalPush } from '../client/xhs-editor-model.js'
 import { XHS_STYLE_PRESETS as CLIENT } from '../client/xhs-card-html.js'
 import { XHS_STYLE_PRESETS as SERVER } from '../src/derive-shared.js'
 
@@ -366,4 +366,53 @@ test('贴图引导按当前版本、账号、未保存图卡与母稿更新状�
   assert.equal(newspicGuide(article, 'wx1')[0], '母稿已更新')
   assert.equal(newspicGuide({ ...article, xhsJob: {} })[0], '正在制作贴图')
   assert.equal(newspicGuide({ ...article, newspicJob: { status: 'running' } })[0], '正在推送贴图')
+})
+
+test('planNewspicIncrementalPush 精准区分首推全量、纯文案 0 重绘、单卡改动与跨账号隔离', () => {
+  const cards = [
+    { kind: 'cover', heading: '封面', lines: ['副标'] },
+    { kind: 'list', heading: '清单', lines: ['一', '二'] },
+    { kind: 'end', heading: '尾页', lines: ['总结'] },
+  ]
+  const common = {
+    mpAppId: 'wx1',
+    palette: { bg: '#fff', accent: '#000' },
+    author: '作者',
+    deckStyle: 'editorial',
+    tweaks: { theme: 'ink' },
+  }
+
+  // 1) 首推：无历史回执 -> 全量渲染
+  const firstPlan = planNewspicIncrementalPush({ ...common, cards, run: null })
+  assert.equal(firstPlan.textOnly, false)
+  assert.deepEqual(firstPlan.dirtyIndices, [0, 1, 2])
+  assert.deepEqual(firstPlan.reusedIndices, [])
+
+  const savedRun = {
+    id: 'r1',
+    wechatNewspic: {
+      mediaId: 'DRAFT_1',
+      appId: 'wx1',
+      cards: firstPlan.items.map((item, idx) => ({ cardKey: item.cardKey, mediaId: `MAT_${idx + 1}` })),
+    },
+  }
+
+  // 2) 只改文案（cards 不变）：textOnly = true，0 张需要渲染
+  const textOnlyPlan = planNewspicIncrementalPush({ ...common, cards, run: savedRun })
+  assert.equal(textOnlyPlan.textOnly, true)
+  assert.deepEqual(textOnlyPlan.dirtyIndices, [])
+  assert.deepEqual(textOnlyPlan.reusedIndices, [0, 1, 2])
+
+  // 3) 只改第 2 张卡：仅第 2 张（index 1）进入 dirtyIndices
+  const editedCards = [cards[0], { ...cards[1], heading: '清单改了' }, cards[2]]
+  const partialPlan = planNewspicIncrementalPush({ ...common, cards: editedCards, run: savedRun })
+  assert.equal(partialPlan.textOnly, false)
+  assert.deepEqual(partialPlan.dirtyIndices, [1])
+  assert.deepEqual(partialPlan.reusedIndices, [0, 2])
+
+  // 4) 切换账号或强制全量：不复用旧素材
+  const otherAccountPlan = planNewspicIncrementalPush({ ...common, mpAppId: 'wx2', cards, run: savedRun })
+  assert.deepEqual(otherAccountPlan.dirtyIndices, [0, 1, 2])
+  const forcedPlan = planNewspicIncrementalPush({ ...common, cards, run: savedRun, forceFullRender: true })
+  assert.deepEqual(forcedPlan.dirtyIndices, [0, 1, 2])
 })

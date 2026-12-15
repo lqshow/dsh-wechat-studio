@@ -291,11 +291,23 @@ agy plugin uninstall wechat-studio
 
 <br>
 
-### 05 · 一稿多发与小红书自由画布
+### 05 · 公众号贴图（小绿书）与一稿多发
 
-> 打磨好一篇公众号母稿，顺手拆成小红书高清图文、串推与通用 Markdown。
+> 打磨好一篇公众号母稿，进入独立「贴图」或「一稿多发 → 小红书」共用同一套图文画布——一边直推公众号贴图草稿箱（支持增量原地更新），一边导出小红书 2× 高清图文，顺手派生串推与通用 Markdown。
 
-<img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/xhs.webp" alt="小红书图文自由设计画布：多版本风格切换、瑞士大字报卡片网格、配图剪裁与整页样式调节" width="100%">
+```mermaid
+flowchart LR
+  M["公众号母稿"] --> NP["贴图（小绿书）"]
+  M --> D["一稿多发"]
+  D --> XHS["小红书"]
+  D --> MD["Markdown / 串推"]
+  NP --> C["共享图文画布"]
+  XHS --> C
+  C --> PUSH["直推 / 增量更新公众号贴图"]
+  C --> EXP["导出小红书 2× 高清图文"]
+```
+
+<img src="https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/docs/assets/xhs.webp" alt="小红书图文与公众号贴图共享设计画布：多版本风格切换、瑞士大字报卡片网格、配图剪裁与整页样式调节" width="100%">
 
 <table>
 <tr>
@@ -304,12 +316,12 @@ agy plugin uninstall wechat-studio
   <p>内置自由发挥、瑞士大字报 + 荧光笔、复古科技报纸、Monocle 日系杂志、工业工具说明书、红笔手账备课本、工程实测报告、编辑部杂志画报、黑胶 × 潮流 Zine 与瑞士山岳海报；支持叠加自然语言想法与最多 <strong>10 张参考图</strong>。</p>
 </td>
 <td width="33.3%" valign="top">
-  <strong>无限画布 × 多版同屏对比</strong>
-  <p>1080×1440 画板支持单行与网格缩放、点选图层直改字号样式、<strong>10 套配色 × 6 套背景装饰</strong>、无损插图剪裁与单页定向重设计；最多保留 <strong>12 轮设计快照</strong>，支持最多 <strong>4 版同屏对比</strong>。</p>
+  <strong>共享无限画布 × 多版同屏对比</strong>
+  <p>公众号贴图与小红书共用 1080×1440 画布与版本历史；支持单行/网格缩放、点选图层直改字号样式、<strong>10 套配色 × 6 套背景装饰</strong>、无损插图剪裁与单页定向重设计；最多保留 <strong>12 轮设计快照</strong>，支持 <strong>4 版同屏对比</strong>。</p>
 </td>
 <td width="33.3%" valign="top">
-  <strong>2× 高清直出 &amp; 多平台派生</strong>
-  <p>同步生成标题（≤20 字）、正文与标签；静态页直出 2160×2880 PNG，含动图自动合成整页 GIF（≤10 MB），一键打包 <code>.zip</code>。另支持<strong>即刻 / X 串推</strong>与<strong>知乎 / 掘金 / 博客 Markdown</strong> 派生。</p>
+  <strong>公众号贴图增量直推 &amp; 多平台派生</strong>
+  <p>一键直推公众号「贴图（小绿书）」草稿箱，自动附带微信原生可点击 <code>#话题</code>；二次点「更新贴图」按单卡指纹<strong>原地增量同步</strong>（只改文案 0 重绘 0 重传，改单卡只传改动页）。同时支持 2160×2880 PNG / 整页 GIF 打包导出，以及<strong>即刻 / X 串推</strong>与<strong>知乎 / 掘金 / 博客 Markdown</strong> 派生。</p>
 </td>
 </tr>
 </table>
@@ -368,7 +380,7 @@ agy plugin uninstall wechat-studio
 | `detect` | 调用朱雀文本检测并定位标红段落 | `wechat-studio detect article.md --json` |
 | `cover` | 生成 2.35:1 封面（支持 `--prompt-only` / `--prompt-file` 免生图模型 Key 闭环） | `wechat-studio cover article.md --style felt --out cover.png --json` |
 | `draft` | 校验公众号凭证或直接推送排版稿件到草稿箱（`verify` / `push`） | `wechat-studio draft push article.md --article <articleId> --style neo --theme forest --cover cover.png --json` |
-| `derive` | 一稿多发（`markdown` / `thread` / `xhs`，支持 10 套风格与 `--out-dir` 导出 2× PNG） | `wechat-studio derive xhs article.md --style vinyl --out-dir ./xhs-out --json` |
+| `derive` | 一稿多发与公众号贴图直推（`markdown` / `thread` / `xhs` / `xhs push`，10 套风格、2× PNG 导出与增量原地更新） | `wechat-studio derive xhs push <articleId> --json` |
 | `style` | 管理个人写作风格（`status` / `analyze` / `preview` / `apply` / `restore`） | `wechat-studio style analyze sample1.md --prompt-only --json` |
 | `articles` | 管理共享稿件库（`list` / `get` / `import`） | `cat article.md \| wechat-studio articles import - --json` |
 | `insights` | 导入公众号后台 XLS 并汇总复盘指标 | `wechat-studio insights summary --range 30 --json` |
