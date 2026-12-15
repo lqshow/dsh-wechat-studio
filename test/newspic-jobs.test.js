@@ -107,7 +107,7 @@ test('取消任务后晚到的页面结果被丢弃，断线孤立任务标记�
     concurrency: 1,
   })
 
-  // 等待真正进入 p1 渲染（此时 jobs.active 已落盘）后再取消
+  // 等待真正进入 p1 渲染（此时本机任务文件已落盘）后再取消
   await p1Started
   await cancelRenderJob({ newspicStore: store, workId: work.id })
   releaseSlow()
@@ -116,22 +116,14 @@ test('取消任务后晚到的页面结果被丢弃，断线孤立任务标记�
 
   // 模拟宿主机崩溃遗留的 running 任务（无活跃租约）
   const latest = await store.get(work.id)
-  await store.save(work.id, {
-    expectedRev: latest.rev,
-    patch: {
-      status: 'generating',
-      jobs: {
-        active: {
-          id: 'orphan_job',
-          runId: latest.activeRunId || 'run_orphan',
-          status: 'running',
-          pages: { p1: { state: 'ready' }, p2: { state: 'pending' }, p3: { state: 'pending' } },
-          completedPages: 1,
-          totalPages: 3,
-        },
-      },
-    },
-  })
+  await store.updateJob(work.id, () => ({
+    id: 'orphan_job',
+    runId: latest.activeRunId || 'run_orphan',
+    status: 'running',
+    pages: { p1: { state: 'ready' }, p2: { state: 'pending' }, p3: { state: 'pending' } },
+    completedPages: 1,
+    totalPages: 3,
+  }))
 
   const reconciled = await reconcileInterruptedWorkJobs({ root, newspicStore: store })
   assert.equal(reconciled.interruptedCount, 1)

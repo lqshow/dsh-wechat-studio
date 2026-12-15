@@ -2,6 +2,7 @@
 // - newspic/works/<workId>/work.json       作品元数据、输入、大纲、活跃版本、任务与交付摘要
 // - newspic/works/<workId>/runs/<runId>.json 重型图卡 HTML 与版本快照（按需加载）
 // - newspic/index.json                     可重建的作品摘要与来源索引
+// - .jobs/newspic-works/<workId>.json       本机渲染任务状态（不同步、不备份；读取时叠加进作品）
 import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readJsonSafe, writeJsonAtomic } from './fs-json.js'
@@ -25,7 +26,6 @@ const WORK_PATCH_ALLOWLIST = new Set([
   'coverPreview',
   'activeRunId',
   'archivedAt',
-  'jobs',
   'source',
 ])
 
@@ -79,7 +79,6 @@ export function summarizeWork(work) {
   if (!work || typeof work !== 'object') return null
   const runs = Array.isArray(work.runSummaries) ? work.runSummaries : []
   const activeSummary = runs.find(r => r.id === work.activeRunId) ?? runs.at(-1) ?? null
-  const activeJob = work.jobs?.active ?? null
   return {
     id: work.id,
     rev: work.rev,
@@ -94,15 +93,32 @@ export function summarizeWork(work) {
     styleId: activeSummary?.styleId ?? work.input?.style ?? 'auto',
     styleLabel: activeSummary?.styleLabel ?? '',
     coverPreview: work.coverPreview ?? null,
-    jobStatus: activeJob?.status ?? null,
-    completedPages: Number(activeJob?.completedPages ?? 0),
-    totalPages: Number(activeJob?.totalPages ?? 0),
     deliveryCount: Object.keys(work.deliveries ?? {}).length,
     scheduleCount: Object.keys(work.schedules ?? {}).length,
     publicationCount: Array.isArray(work.publications) ? work.publications.length : 0,
     archivedAt: work.archivedAt ?? null,
     createdAt: work.createdAt ?? null,
     updatedAt: work.updatedAt ?? null,
+  }
+}
+
+// 本机任务状态叠加：running 的任务让作品对外呈现为生成中，其余状态以 work.json 为准
+function overlayJob(work, job) {
+  if (!work) return work
+  return {
+    ...work,
+    status: job?.status === 'running' ? 'generating' : work.status,
+    jobs: job ? { active: job } : {},
+  }
+}
+
+function overlayJobSummary(summary, job) {
+  return {
+    ...summary,
+    status: job?.status === 'running' ? 'generating' : summary.status,
+    jobStatus: job?.status ?? null,
+    completedPages: Number(job?.completedPages ?? 0),
+    totalPages: Number(job?.totalPages ?? 0),
   }
 }
 
@@ -135,6 +151,52 @@ export class NewspicStore {
   workLockFile(workId) {
     assertValidWorkId(workId)
     return join(this.baseDir, '.locks', `${workId}.lock`)
+  }
+
+  jobsDir() {
+    return join(this.root, '.jobs', 'newspic-works')
+  }
+
+  jobFile(workId) {
+    assertValidWorkId(workId)
+    return join(this.jobsDir(), `${workId}.json`)
+  }
+
+  async readJob(workId) {
+    const res = await readJsonSafe(this.jobFile(workId))
+    return res.status === 'ok' || res.status === 'backup' ? res.value : null
+  }
+
+  async listJobWorkIds() {
+    const names = await readdir(this.jobsDir()).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))
+    return names.filter(n => n.endsWith('.json')).map(n => n.slice(0, -5)).filter(isValidWorkId)
+  }
+
+  // 锁内读写本机任务状态：fn(current) 返回新任务对象则落盘，返回假值则不写
+  async updateJob(workId, fn) {
+    return withFileLock(this.workLockFile(workId), async () => {
+      const current = await this.readJob(workId)
+      const next = await fn(current ? structuredClone(current) : null)
+      if (!next) return current
+      await this.writeJob(workId, next)
+      return next
+    })
+  }
+
+  async writeJob(workId, job) {
+    await mkdir(this.jobsDir(), { recursive: true })
+    await writeJsonAtomic(this.jobFile(workId), job)
+  }
+
+  async withJob(work) {
+    return work ? overlayJob(work, await this.readJob(work.id)) : work
+  }
+
+  async assertRunNotGenerating(workId, runId) {
+    const job = await this.readJob(workId)
+    if (job?.status === 'running' && !job.cancelled && job.runId === runId) {
+      throw bad('该版本正在后台生成，请等生成结束或取消后再修改', 409, { code: 'NEWSPIC_RUN_GENERATING' })
+    }
   }
 
   runFile(workId, runId) {
@@ -290,6 +352,10 @@ export class NewspicStore {
   } = {}) {
     const idx = await this.readIndex()
     let items = Object.values(idx.items ?? {})
+    const jobIds = new Set(await this.listJobWorkIds())
+    items = await Promise.all(items.map(async item => (
+      jobIds.has(item.id) ? overlayJobSummary(item, await this.readJob(item.id)) : overlayJobSummary(item, null)
+    )))
     if (onlyArchived) items = items.filter(item => Boolean(item.archivedAt))
     else if (!includeArchived) items = items.filter(item => !item.archivedAt)
     if (sourceKind) items = items.filter(item => item.sourceKind === sourceKind)
@@ -320,7 +386,7 @@ export class NewspicStore {
   }
 
   async get(workId, { includeRuns = false, runId = null } = {}) {
-    const work = await this.readWorkFileStrict(workId)
+    const work = await this.withJob(await this.readWorkFileStrict(workId))
     if (!includeRuns && !runId) return work
     if (runId) {
       const run = await this.getRun(workId, runId)
@@ -349,12 +415,15 @@ export class NewspicStore {
     return work
   }
 
-  async save(workId, { expectedRev, allowUnchecked = false, patch = null, mutate = null, now = new Date().toISOString() } = {}) {
+  /**
+   * keepRev：后台任务写回（只动任务派生字段）不推进修订号，避免生成期间客户端编辑反复 409。
+   */
+  async save(workId, { expectedRev, allowUnchecked = false, keepRev = false, patch = null, mutate = null, now = new Date().toISOString() } = {}) {
     assertValidWorkId(workId)
     const file = this.workFile(workId)
     const updated = await withFileLock(this.workLockFile(workId), async () => {
       const current = await this.readWorkFileStrict(workId)
-      const rev = nextRev(current, expectedRev, { allowUnchecked })
+      const rev = keepRev ? current.rev : nextRev(current, expectedRev, { allowUnchecked })
       const draft = structuredClone(current)
       if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
         for (const [key, value] of Object.entries(patch)) {
@@ -366,6 +435,7 @@ export class NewspicStore {
       if (typeof mutate === 'function') {
         await mutate(draft)
       }
+      delete draft.jobs
       draft.rev = rev
       draft.updatedAt = now
       await writeJsonAtomic(file, draft)
@@ -373,12 +443,14 @@ export class NewspicStore {
       return draft
     })
     this.workStores.delete(workId)
-    return updated
+    return this.withJob(updated)
   }
 
   /**
    * 单锁原子写回版本与作品。run 可以是完整对象，也可以是 (currentRun) => run 的构建函数：
    * 构建函数在作品锁内读取磁盘上的最新版本再合并，供后台逐页写回使用，避免锁外读、锁内整体覆盖丢失并发修改。
+   * mutateJob(job, run) 在同一把锁内核对并更新本机任务状态，返回 false 则整次写回作废；
+   * 带 mutateJob 的是后台任务写回，不推进修订号；不带的是客户端写回，正在生成的版本拒绝覆盖。
    */
   async saveRunAndMutateWork(workId, {
     expectedRev,
@@ -386,7 +458,7 @@ export class NewspicStore {
     run,
     runId: explicitRunId = null,
     setActive = true,
-    mutateWork = null,
+    mutateJob = null,
     now = new Date().toISOString(),
   } = {}) {
     assertValidWorkId(workId)
@@ -399,14 +471,17 @@ export class NewspicStore {
     const runPath = this.runFile(workId, runId)
     const result = await withFileLock(this.workLockFile(workId), async () => {
       const current = await this.readWorkFileStrict(workId)
-      const rev = nextRev(current, expectedRev, { allowUnchecked })
+      const isJobWrite = typeof mutateJob === 'function'
+      if (!isJobWrite) await this.assertRunNotGenerating(workId, runId)
+      const rev = isJobWrite ? current.rev : nextRev(current, expectedRev, { allowUnchecked })
       const draft = structuredClone(current)
       const built = buildRun ? await buildRun(await this.getRun(workId, runId)) : run
       if (!built || typeof built !== 'object') throw bad('缺少版本数据', 400)
       const nextRun = { ...structuredClone(built), id: runId, workId }
-      if (typeof mutateWork === 'function') {
-        const decision = await mutateWork(draft, nextRun)
-        if (decision === false) return { work: current, run: null, skipped: true }
+      let nextJob = null
+      if (isJobWrite) {
+        nextJob = await this.readJob(workId)
+        if (!nextJob || (await mutateJob(nextJob, nextRun)) === false) return { work: current, run: null, skipped: true }
       }
       await mkdir(runsDir, { recursive: true })
       await writeJsonAtomic(runPath, nextRun)
@@ -420,14 +495,16 @@ export class NewspicStore {
       if (setActive || !draft.activeRunId) draft.activeRunId = runId
       if (!draft.title && summary?.title) draft.title = summary.title
       if (draft.status === 'draft' || draft.status === 'awaiting-review') draft.status = 'editing'
+      delete draft.jobs
       draft.rev = rev
       draft.updatedAt = now
       await writeJsonAtomic(file, draft)
+      if (nextJob) await this.writeJob(workId, nextJob)
       await this.syncIndexForWork(draft)
       return { work: draft, run: nextRun, skipped: false }
     })
     this.workStores.delete(workId)
-    return result
+    return { ...result, work: await this.withJob(result.work) }
   }
 
   async saveRun(workId, { expectedRev, allowUnchecked = false, run, setActive = true, now = new Date().toISOString() } = {}) {
@@ -442,8 +519,10 @@ export class NewspicStore {
     const runPath = this.runFile(workId, runId)
     const updated = await withFileLock(this.workLockFile(workId), async () => {
       const current = await this.readWorkFileStrict(workId)
+      await this.assertRunNotGenerating(workId, runId)
       const rev = nextRev(current, expectedRev, { allowUnchecked })
       const draft = structuredClone(current)
+      delete draft.jobs
       draft.runSummaries = (draft.runSummaries ?? []).filter(item => item.id !== runId)
       if (draft.activeRunId === runId) {
         draft.activeRunId = draft.runSummaries.at(-1)?.id ?? null
@@ -457,7 +536,7 @@ export class NewspicStore {
       return draft
     })
     this.workStores.delete(workId)
-    return updated
+    return this.withJob(updated)
   }
 
   async archive(workId, { expectedRev, allowUnchecked = false, now = new Date().toISOString() } = {}) {
@@ -472,6 +551,7 @@ export class NewspicStore {
     assertValidWorkId(workId)
     await withFileLock(this.workLockFile(workId), async () => {
       await rm(this.workDir(workId), { recursive: true, force: true })
+      await rm(this.jobFile(workId), { force: true })
       await this.removeFromIndex(workId)
     })
     this.workStores.delete(workId)

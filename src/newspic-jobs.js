@@ -41,6 +41,10 @@ export const canApply = (job, result) => Boolean(
 export function assertWorkDeliverable(workOrDetail) {
   const work = workOrDetail?.work ?? workOrDetail
   if (!work) throw bad('作品不存在', 404)
+  // 任务状态是本机专属的；同步过来的作品靠落盘的 error 状态同样拦住半成品
+  if (work.status === 'error') {
+    throw bad('当前作品仍有未完成或失败的页面，请先补绘完成后再导出或推送', 409, { code: 'WORK_INCOMPLETE' })
+  }
   const activeJob = work.jobs?.active
   if (activeJob && activeJob.status !== 'completed') {
     const pageStates = Object.values(activeJob.pages ?? {})
@@ -123,25 +127,22 @@ async function executeRenderPages({
     })
 
     const countReady = pagesObj => Object.values(pagesObj).filter(p => p.state === 'ready').length
-    await newspicStore.save(workId, {
-      expectedRev: initialWork.rev,
-      patch: {
-        status: 'generating',
-        jobs: {
-          active: {
-            id: jobId,
-            runId: resolvedRunId,
-            status: 'running',
-            cancelled: false,
-            pages: pageMeta,
-            completedPages: countReady(pageMeta),
-            totalPages: total,
-            startedAt: now(),
-          },
-        },
-      },
-      now: now(),
-    })
+    // 任务状态只写本机 .jobs 文件，不碰 work.json：不推进修订号，也不随同步漂到其他设备
+    await newspicStore.updateJob(workId, () => ({
+      id: jobId,
+      workId,
+      runId: resolvedRunId,
+      status: 'running',
+      cancelled: false,
+      pages: pageMeta,
+      completedPages: countReady(pageMeta),
+      totalPages: total,
+      startedAt: now(),
+    }))
+    const isCurrentJob = (job, pageId, hash) => canApply(
+      job ? { id: job.id, cancelled: Boolean(job.cancelled), hash: job.pages?.[pageId]?.hash } : null,
+      { id: jobId, hash },
+    )
 
     const pagesToRender = outline.pages
       .map((page, index) => ({ page, index, hash: pageHashes[page.id] }))
@@ -157,9 +158,10 @@ async function executeRenderPages({
     }
 
     await runWithConcurrency(pagesToRender, concurrency, async ({ page, index, hash }) => {
-      // 渲染前先检查是否已取消
+      // 渲染前先检查是否已取消或被新任务取代
+      const preJob = await newspicStore.readJob(workId)
+      if (preJob?.id !== jobId || preJob?.cancelled) return
       const pre = await newspicStore.get(workId)
-      if (pre.jobs?.active?.id !== jobId || pre.jobs?.active?.cancelled) return
 
       let renderedCard = null
       let pageError = null
@@ -173,21 +175,11 @@ async function executeRenderPages({
       await serializeWrite(async () => {
         if (pageError) {
           failedPageIds.push(page.id)
-          await newspicStore.save(workId, {
-            allowUnchecked: true,
-            mutate(draft) {
-              const activeJob = draft.jobs?.active
-              const expected = activeJob ? {
-                id: activeJob.id,
-                cancelled: Boolean(activeJob.cancelled),
-                hash: activeJob.pages?.[page.id]?.hash,
-              } : null
-              if (!canApply(expected, { id: jobId, hash })) return
-              activeJob.pages ||= {}
-              activeJob.pages[page.id] = { state: 'failed', hash, error: pageError }
-              activeJob.completedPages = countReady(activeJob.pages)
-            },
-            now: now(),
+          await newspicStore.updateJob(workId, job => {
+            if (!isCurrentJob(job, page.id, hash)) return null
+            job.pages[page.id] = { state: 'failed', hash, error: pageError }
+            job.completedPages = countReady(job.pages)
+            return job
           })
           return
         }
@@ -224,17 +216,10 @@ async function executeRenderPages({
           runId: resolvedRunId,
           run: mergeIntoRun,
           setActive: true,
-          mutateWork(draft) {
-            const activeJob = draft.jobs?.active
-            const expected = activeJob ? {
-              id: activeJob.id,
-              cancelled: Boolean(activeJob.cancelled),
-              hash: activeJob.pages?.[page.id]?.hash,
-            } : null
-            if (!canApply(expected, { id: jobId, hash })) return false
-            activeJob.pages ||= {}
-            activeJob.pages[page.id] = { state: 'ready', hash, error: null }
-            activeJob.completedPages = countReady(activeJob.pages)
+          mutateJob(job) {
+            if (!isCurrentJob(job, page.id, hash)) return false
+            job.pages[page.id] = { state: 'ready', hash, error: null }
+            job.completedPages = countReady(job.pages)
             return true
           },
           now: now(),
@@ -242,41 +227,42 @@ async function executeRenderPages({
       })
     })
 
-    // 锁内原子收尾状态
+    // 锁内收尾任务状态，再把结果落成 work.json 上的作品状态（error 随同步传播，其他设备据此拦截交付）
     let finalOutcome = { jobId, runId: resolvedRunId, status: 'superseded', failedPageIds }
-    await newspicStore.save(workId, {
-      allowUnchecked: true,
-      mutate(draft) {
-        const activeJob = draft.jobs?.active
-        if (!activeJob || activeJob.id !== jobId) {
-          finalOutcome = { jobId, runId: resolvedRunId, status: 'superseded', failedPageIds }
-          return
-        }
-        if (activeJob.cancelled) {
-          draft.status = draft.runSummaries?.length ? 'editing' : 'awaiting-review'
-          draft.jobs.active = { ...activeJob, status: 'cancelled', finishedAt: now() }
-          finalOutcome = { jobId, runId: resolvedRunId, status: 'cancelled', failedPageIds }
-          return
-        }
-        const states = Object.entries(activeJob.pages ?? {})
-        const remainingFailed = states.filter(([, s]) => s.state !== 'ready').map(([id]) => id)
-        const finalStatus = remainingFailed.length === 0 ? 'completed' : 'partial'
-        draft.status = finalStatus === 'completed' ? 'editing' : 'error'
-        draft.jobs.active = {
-          ...activeJob,
-          status: finalStatus,
-          completedPages: countReady(activeJob.pages ?? {}),
-          finishedAt: now(),
-        }
-        finalOutcome = { jobId, runId: resolvedRunId, status: finalStatus, failedPageIds: remainingFailed }
-      },
-      now: now(),
+    await newspicStore.updateJob(workId, job => {
+      if (!job || job.id !== jobId) return null
+      if (job.cancelled) {
+        finalOutcome = { jobId, runId: resolvedRunId, status: 'cancelled', failedPageIds }
+        return { ...job, status: 'cancelled', finishedAt: now() }
+      }
+      const remainingFailed = Object.entries(job.pages ?? {}).filter(([, s]) => s.state !== 'ready').map(([id]) => id)
+      const finalStatus = remainingFailed.length === 0 ? 'completed' : 'partial'
+      finalOutcome = { jobId, runId: resolvedRunId, status: finalStatus, failedPageIds: remainingFailed }
+      return { ...job, status: finalStatus, completedPages: countReady(job.pages ?? {}), finishedAt: now() }
     })
+    if (finalOutcome.status !== 'superseded') {
+      await settleWorkStatus(newspicStore, workId, finalOutcome.status, now())
+    }
 
     return finalOutcome
   } finally {
     lease.release()
   }
+}
+
+// 任务结束后作品落盘状态：部分失败/中断为 error，其余回到可编辑或待确认（覆盖策划阶段写下的 generating）
+async function settleWorkStatus(newspicStore, workId, jobStatus, now) {
+  await newspicStore.save(workId, {
+    keepRev: true,
+    mutate(draft) {
+      if (jobStatus === 'partial' || jobStatus === 'interrupted') draft.status = 'error'
+      else if (jobStatus === 'completed') draft.status = 'editing'
+      else if (draft.status === 'generating' || draft.status === 'error') {
+        draft.status = draft.runSummaries?.length ? 'editing' : 'awaiting-review'
+      }
+    },
+    now,
+  })
 }
 
 export async function startRenderJob(params) {
@@ -286,17 +272,25 @@ export async function startRenderJob(params) {
 export async function retryFailedPages({ root, newspicStore, workId, renderPage, concurrency = 2, host = 'dsh', ownerId = null } = {}) {
   const work = await newspicStore.get(workId)
   const activeJob = work.jobs?.active
-  const targetPageIds = Object.entries(activeJob?.pages ?? {})
-    .filter(([, meta]) => meta.state !== 'ready')
-    .map(([id]) => id)
+  const runId = activeJob?.runId ?? work.activeRunId
+  let targetPageIds
+  if (activeJob) {
+    targetPageIds = Object.entries(activeJob.pages ?? {}).filter(([, meta]) => meta.state !== 'ready').map(([id]) => id)
+  } else {
+    // 本机没有任务记录（作品从其他设备同步而来）：按目标版本里缺卡的大纲页补绘
+    const run = runId ? await newspicStore.getRun(workId, runId) : null
+    const have = new Set((run?.payload?.cards ?? []).map(c => c.id))
+    targetPageIds = (work.outline?.pages ?? []).map(p => p.id).filter(id => !have.has(id))
+  }
   if (!targetPageIds.length) {
-    return { status: 'completed', runId: activeJob?.runId ?? work.activeRunId, failedPageIds: [] }
+    if (work.status === 'error') await settleWorkStatus(newspicStore, workId, 'completed', new Date().toISOString())
+    return { status: 'completed', runId, failedPageIds: [] }
   }
   return executeRenderPages({
     root,
     newspicStore,
     workId,
-    runId: activeJob?.runId ?? work.activeRunId,
+    runId,
     targetPageIds,
     renderPage,
     concurrency,
@@ -307,17 +301,12 @@ export async function retryFailedPages({ root, newspicStore, workId, renderPage,
 
 export async function cancelRenderJob({ newspicStore, workId, now = new Date().toISOString() } = {}) {
   let cancelled = false
-  const updated = await newspicStore.save(workId, {
-    allowUnchecked: true,
-    mutate(draft) {
-      const activeJob = draft.jobs?.active
-      if (!activeJob) return
-      cancelled = true
-      draft.jobs.active = { ...activeJob, cancelled: true, status: 'cancelled', cancelledAt: now }
-    },
-    now,
+  await newspicStore.updateJob(workId, job => {
+    if (!job || job.status !== 'running') return null
+    cancelled = true
+    return { ...job, cancelled: true, status: 'cancelled', cancelledAt: now }
   })
-  return { cancelled, work: updated }
+  return { cancelled, work: await newspicStore.get(workId) }
 }
 
 function escapeAttr(value) {
@@ -378,27 +367,20 @@ export function createDefaultPageRenderer() {
   }
 }
 
-/** 宿主重启后扫描所有处于 running 但无活跃租约的独立贴图任务，标记为可恢复的 interrupted。 */
+/** 宿主重启后扫描本机 running 但无活跃租约的独立贴图任务，标记为可恢复的 interrupted。只看本机任务文件，不会误伤同步来的作品。 */
 export async function reconcileInterruptedWorkJobs({ root, newspicStore, now = new Date().toISOString() } = {}) {
-  const { items } = await newspicStore.list({ includeArchived: true, limit: 500 })
   let interruptedCount = 0
-  for (const item of items) {
-    if (item.jobStatus !== 'running' && item.status !== 'generating') continue
-    if (readActiveJobLeaseSync(root, item.id, NEWSPIC_JOB_SCOPE)) continue
+  for (const workId of await newspicStore.listJobWorkIds()) {
+    if (readActiveJobLeaseSync(root, workId, NEWSPIC_JOB_SCOPE)) continue
     try {
-      const work = await newspicStore.get(item.id)
-      const activeJob = work.jobs?.active
-      if (!activeJob || activeJob.status !== 'running') continue
-      await newspicStore.save(item.id, {
-        expectedRev: work.rev,
-        patch: {
-          status: 'error',
-          jobs: {
-            active: { ...activeJob, status: 'interrupted', interruptedAt: now },
-          },
-        },
-        now,
+      let marked = false
+      await newspicStore.updateJob(workId, job => {
+        if (job?.status !== 'running') return null
+        marked = true
+        return { ...job, status: 'interrupted', interruptedAt: now }
       })
+      if (!marked) continue
+      await settleWorkStatus(newspicStore, workId, 'interrupted', now)
       interruptedCount += 1
     } catch {}
   }

@@ -209,12 +209,7 @@ test('Review C1: 独立作品通过 wechat/newspic/start 推送草稿箱校验�
     run: { id: 'run_1', payload: { title: '纯独立作品', body: '正文', tags: ['测试'], cards: [{ id: 'p1', html: '<div>ok</div>' }] } },
   })
   // 先设为不完整状态，应被 409 拦截
-  const broken = await newspicStore.save(work.id, {
-    expectedRev: saved.work.rev,
-    mutate(d) {
-      d.jobs = { active: { id: 'j1', status: 'partial', pages: { p1: { state: 'failed' } } } }
-    },
-  })
+  await newspicStore.updateJob(work.id, () => ({ id: 'j1', status: 'partial', pages: { p1: { state: 'failed' } } }))
   const zipBytes = Buffer.from(createZip([
     {
       name: 'manifest.json',
@@ -236,12 +231,7 @@ test('Review C1: 独立作品通过 wechat/newspic/start 推送草稿箱校验�
   assert.equal(blocked.status, 409)
 
   // 改为 completed 后允许推送，并在异步完成后写入 work.deliveries
-  await newspicStore.save(work.id, {
-    expectedRev: broken.rev,
-    mutate(d) {
-      d.jobs = { active: { id: 'j1', status: 'completed', pages: { p1: { state: 'ready' } } } }
-    },
-  })
+  await newspicStore.updateJob(work.id, () => ({ id: 'j1', status: 'completed', pages: { p1: { state: 'ready' } } }))
 
   const pushed = await call(handler, 'POST', `wechat/newspic/start?workId=${work.id}`, null, {
     contentType: 'application/zip',

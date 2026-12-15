@@ -57,7 +57,6 @@ export function createWork({
     outline: outline ? structuredClone(outline) : null,
     activeRunId: null,
     runSummaries: [],
-    jobs: {},
     deliveries: {},
     schedules: {},
     publications: [],

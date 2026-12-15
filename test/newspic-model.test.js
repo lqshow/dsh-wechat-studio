@@ -40,7 +40,7 @@ test('createWork 服务端传入 ID 与时间，初始 rev 为 1，来源可空'
   assert.equal(work.activeRunId, null)
   assert.deepEqual(work.runSummaries, [])
   assert.deepEqual(work.deliveries, {})
-  assert.deepEqual(work.jobs, {})
+  assert.equal(work.jobs, undefined) // 任务状态在本机 .jobs，不进 work.json
   assert.deepEqual(work.schedules, {})
   assert.deepEqual(work.publications, [])
   assert.equal(work.archivedAt, null)
@@ -105,7 +105,7 @@ test('copyWork 深拷贝输入与所选版本，生成新 ID 并清空排期、�
   assert.equal(copied.rev, 1)
   assert.equal(copied.createdAt, '2026-12-15T13:00:00.000Z')
   assert.equal(copied.activeRunId, 'run_copy_1')
-  assert.deepEqual(copied.jobs, {})
+  assert.equal(copied.jobs, undefined)
   assert.deepEqual(copied.deliveries, {})
   assert.deepEqual(copied.schedules, {})
   assert.deepEqual(copied.publications, [])

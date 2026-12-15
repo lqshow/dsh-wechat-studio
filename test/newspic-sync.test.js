@@ -104,5 +104,5 @@ test('云端 3-way 合并：独立作品双向冲突分配新 workId 并清除�
   assert.deepEqual(conflict.conflictWork.deliveries, {})
   assert.deepEqual(conflict.conflictWork.schedules, {})
   assert.deepEqual(conflict.conflictWork.publications, [])
-  assert.deepEqual(conflict.conflictWork.jobs, {})
+  assert.equal(conflict.conflictWork.jobs, undefined)
 })

@@ -55,7 +55,7 @@ test('同一篇文章可拥有两个独立作品', () => {
 })
 ```
 
-- **持久化**　newspic/works/<workId>/work.json 保存 schemaVersion、id、rev、source、input、outline、activeRunId、runSummaries、jobs、deliveries、archivedAt；重型图卡 HTML 与版本快照分片存于 newspic/works/<workId>/runs/<runId>.json，避免改标题或切版本时整包重写历史图卡。newspic/index.json 保存可重建的作品摘要与来源索引，列表只读索引不加载完整 HTML。媒体二进制（含品牌图片）按内容摘要存于 newspic/assets/<sha256>，另存安全 MIME、尺寸和原名；预览缓存与临时产物固定落入 .newspic-cache/ 等宿主本地忽略目录。禁止将用户文件名拼进路径。新 ID 由服务端生成，外部 ID 先校验再访问。
+- **持久化**　newspic/works/<workId>/work.json 保存 schemaVersion、id、rev、source、input、outline、activeRunId、runSummaries、deliveries、archivedAt；渲染任务进度是本机状态，存于宿主本地的 .jobs/newspic-works/<workId>.json，读取时叠加进作品，不进 work.json，不推进 rev，也不参与同步；重型图卡 HTML 与版本快照分片存于 newspic/works/<workId>/runs/<runId>.json，避免改标题或切版本时整包重写历史图卡。newspic/index.json 保存可重建的作品摘要与来源索引，列表只读索引不加载完整 HTML。媒体二进制（含品牌图片）按内容摘要存于 newspic/assets/<sha256>，另存安全 MIME、尺寸和原名；预览缓存与临时产物固定落入 .newspic-cache/ 等宿主本地忽略目录。禁止将用户文件名拼进路径。新 ID 由服务端生成，外部 ID 先校验再访问。
 - **并发**　所有写请求带 workId、expectedRev，命令返回新 rev。写锁内重读、校验、在副本上修改，失败时 reset 缓存；耗时提取和模型请求在锁外。异步结果额外核对 jobId、runId、pageId 和输入摘要。并行页按页合并，不因同任务兄弟页先写入就丢弃结果。冲突返回 409 和最新摘要，保留用户输入。
 - **跨宿主与发包**　所有被 src/backup.js、src/cloud-*.js 导入的同步辅助模块（如 src/newspic-sync.js）必须零 node: 内置导入，确保 Chrome 扩展可原样打包。严禁 src/ 或 bin/ 导入未列入 package.json#files 的 client/ 文件；双端共用纯函数统一放在 src/。新增媒体 GET 路由须同步注册进 chrome/media-proxy.js，新增 store 须同步接入 chrome/engine.js 的缓存失效与中断任务恢复。
 - **接口**　沿用 src/host.js 路由和 client/state.js 传输，新增路由抽入独立模块 src/newspic-routes.js 挂载，避免继续膨胀 host.js。新增 newspic/list、get、create、save、archive、copy、assets、plan、render、retry、schedule、publish 等操作，按现有请求方式注册。列表分页、详情按需读。原 wechat/newspic/start 的 ZIP 通道继续负责推送。旧 articleId 与新 workId 显式区分。
