@@ -2927,7 +2927,10 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     () => (selectedPersonalTemplateId ? personalTemplates.find(t => t.id === selectedPersonalTemplateId) ?? null : null),
     [personalTemplates, selectedPersonalTemplateId],
   )
-  const activeGenerationMode = selectedPersonalTemplate ? 'personal' : (selectedStyle === 'auto' ? 'auto' : 'kit')
+  const activeGenerationMode = stylePickerTab === 'personal' && selectedPersonalTemplate
+    ? 'personal'
+    : (selectedStyle === 'auto' ? 'auto' : 'kit')
+  const awaitingPersonalTemplate = stylePickerTab === 'personal' && !selectedPersonalTemplate
   const activePromptInputKey = buildStyleInputKey(
     article.id,
     activeGenerationMode,
@@ -2968,7 +2971,11 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             role="tab"
             aria-selected={stylePickerTab === 'builtin'}
             className={`ws-xpt-picker-tab ${stylePickerTab === 'builtin' ? 'is-on' : ''}`}
-            onClick={() => setStylePickerTab('builtin')}
+            onClick={() => {
+              setStylePickerTab('builtin')
+              setSelectedPersonalTemplateId('')
+              setDesignPasteOver(null)
+            }}
           >
             自由与内置
           </button>
@@ -3051,134 +3058,142 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
         </div>
       )}
 
-      <div className="ws-cd-prompt-head">
-        <span className="ws-cd-prompt-label is-section">
-          {selectedPersonalTemplate
-            ? `本次补充要求（可选） · 已选「${selectedPersonalTemplate.name}」`
-            : '设计想法（可选）'}
-        </span>
-        <span
-          className={`ws-derive-count ${designPromptOver ? 'is-over' : ''}`}
-          aria-live="polite"
-        >
-          {designPromptCount} / {DERIVE_LIMITS.xhs.designPrompt} 字
-        </span>
-      </div>
-      <textarea
-        aria-label={selectedPersonalTemplate ? '本次补充要求（可选）' : '设计想法（可选）'}
-        aria-invalid={designPromptOver || undefined}
-        className={`ws-cd-prompt-input ${designPromptOver ? 'is-over' : ''}`}
-        rows={3}
-        placeholder={selectedPersonalTemplate
-          ? '比如：这次用暖色落日、少用插画。不写就完整沿用所选模板。'
-          : '比如：深色底，大号数字，少用图标。不写就按文章内容自己定。'}
-        value={activePromptValue}
-        disabled={busy || archived}
-        onChange={e => updateActivePrompt(e.target.value)}
-        onPaste={event => {
-          const files = extractClipboardImageFiles(event)
-          if (files.length) {
-            event.preventDefault()
-            void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
-            return
-          }
-          const pastedText = event.clipboardData?.getData('text/plain') || ''
-          if (!pastedText) return
-          const check = measureXhsPromptPaste({
-            currentValue: activePromptValue,
-            pastedText,
-            selectionStart: event.currentTarget.selectionStart,
-            selectionEnd: event.currentTarget.selectionEnd,
-            limit: DERIVE_LIMITS.xhs.designPrompt,
-          })
-          if (check.exceeded) {
-            setDesignPasteOver({ count: check.count, over: check.over })
-            toast(`粘贴内容超出整套设计提示词 ${check.limit} 字上限（当前 ${check.count} 字，多出 ${check.over} 字），已完整保留未截断，请精简后再生成。`, true)
-          } else {
-            setDesignPasteOver(null)
-          }
-        }}
-      />
-      {designPromptOver ? (
-        <p className="ws-cd-prompt-alert" role="alert">
-          {designPasteOver
-            ? `粘贴内容超出 ${DERIVE_LIMITS.xhs.designPrompt} 字上限（当前 ${designPromptCount} 字，多出 ${designPromptCount - DERIVE_LIMITS.xhs.designPrompt} 字），已完整保留未截断，请精简后再生成。`
-            : `设计想法超出 ${DERIVE_LIMITS.xhs.designPrompt} 字上限（当前 ${designPromptCount} 字，多出 ${designPromptCount - DERIVE_LIMITS.xhs.designPrompt} 字），请精简后再生成。`}
-        </p>
-      ) : null}
-      <div className="ws-cd-prompt-row">
-        <input
-          ref={deckRefInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          multiple
-          hidden
-          onChange={event => {
-            const files = event.target.files
-            void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
-            event.target.value = ''
-          }}
-        />
-        <button
-          type="button"
-          className="ws-btn"
-          disabled={busy || archived || deckRefImages.length >= DERIVE_LIMITS.xhs.referenceImages}
-          onClick={() => deckRefInputRef.current?.click()}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><polyline points="21 15 16 10 5 21" /></svg>
-          添加参考图{deckRefImages.length > 0 ? ` ${deckRefImages.length}/${DERIVE_LIMITS.xhs.referenceImages}` : ''}
-        </button>
-        <span className="ws-cd-vision-hint">{`最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可以直接粘贴截图`}</span>
-        {designPrompt ? (
-          <button
-            type="button"
-            className="ws-link"
-            disabled={busy}
-            onClick={() => {
-              setDesignPrompt('')
-              setDesignPasteOver(null)
-            }}
-          >
-            清空
-          </button>
-        ) : null}
-      </div>
-      {deckRefImages.length > 0 ? (
-        <div className="ws-cd-ref-strip" aria-label="已上传的整套设计参考图">
-          {deckRefImages.map((src, idx) => (
-            <div key={`${idx}-${src.slice(-16)}`} className="ws-cd-ref-thumb">
-              <img src={src} alt={`参考图 ${idx + 1}`} />
-              <button
-                type="button"
-                className="ws-cd-ref-remove"
-                aria-label={`移除第 ${idx + 1} 张参考图`}
-                disabled={busy}
-                onClick={() => setDeckRefImages(prev => prev.filter((_, i) => i !== idx))}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
-            <span className={`ws-cd-vision-hint ${modelSupportsImages === false ? 'is-warn' : modelSupportsImages === true ? 'is-ok' : ''}`}>
-              {modelSupportsImages === false
-                ? '当前模型看不了图，生成时会忽略参考图。想用参考图请换一个能识图的模型。'
-                : modelSupportsImages === true
-                  ? '当前模型能看图，会参考这些图的版式和气质，文字仍按原文。'
-                  : '能识图的模型会参考这些图；不能识图的只按文字生成。'}
+      {awaitingPersonalTemplate ? (
+        personalTemplates.length > 0 ? (
+          <p className="ws-cd-vision-hint">先在上方点选一套模板，选中后可直接生成或填写本次补充要求。</p>
+        ) : null
+      ) : (
+        <>
+          <div className="ws-cd-prompt-head">
+            <span className="ws-cd-prompt-label is-section">
+              {selectedPersonalTemplate
+                ? `本次补充要求（可选） · 已选「${selectedPersonalTemplate.name}」`
+                : '设计想法（可选）'}
             </span>
+            <span
+              className={`ws-derive-count ${designPromptOver ? 'is-over' : ''}`}
+              aria-live="polite"
+            >
+              {designPromptCount} / {DERIVE_LIMITS.xhs.designPrompt} 字
+            </span>
+          </div>
+          <textarea
+            aria-label={selectedPersonalTemplate ? '本次补充要求（可选）' : '设计想法（可选）'}
+            aria-invalid={designPromptOver || undefined}
+            className={`ws-cd-prompt-input ${designPromptOver ? 'is-over' : ''}`}
+            rows={3}
+            placeholder={selectedPersonalTemplate
+              ? '比如：这次用暖色落日、少用插画。不写就完整沿用所选模板。'
+              : '比如：深色底，大号数字，少用图标。不写就按文章内容自己定。'}
+            value={activePromptValue}
+            disabled={busy || archived}
+            onChange={e => updateActivePrompt(e.target.value)}
+            onPaste={event => {
+              const files = extractClipboardImageFiles(event)
+              if (files.length) {
+                event.preventDefault()
+                void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
+                return
+              }
+              const pastedText = event.clipboardData?.getData('text/plain') || ''
+              if (!pastedText) return
+              const check = measureXhsPromptPaste({
+                currentValue: activePromptValue,
+                pastedText,
+                selectionStart: event.currentTarget.selectionStart,
+                selectionEnd: event.currentTarget.selectionEnd,
+                limit: DERIVE_LIMITS.xhs.designPrompt,
+              })
+              if (check.exceeded) {
+                setDesignPasteOver({ count: check.count, over: check.over })
+                toast(`粘贴内容超出整套设计提示词 ${check.limit} 字上限（当前 ${check.count} 字，多出 ${check.over} 字），已完整保留未截断，请精简后再生成。`, true)
+              } else {
+                setDesignPasteOver(null)
+              }
+            }}
+          />
+          {designPromptOver ? (
+            <p className="ws-cd-prompt-alert" role="alert">
+              {designPasteOver
+                ? `粘贴内容超出 ${DERIVE_LIMITS.xhs.designPrompt} 字上限（当前 ${designPromptCount} 字，多出 ${designPromptCount - DERIVE_LIMITS.xhs.designPrompt} 字），已完整保留未截断，请精简后再生成。`
+                : `设计想法超出 ${DERIVE_LIMITS.xhs.designPrompt} 字上限（当前 ${designPromptCount} 字，多出 ${designPromptCount - DERIVE_LIMITS.xhs.designPrompt} 字），请精简后再生成。`}
+            </p>
+          ) : null}
+          <div className="ws-cd-prompt-row">
+            <input
+              ref={deckRefInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              hidden
+              onChange={event => {
+                const files = event.target.files
+                void appendRefImages(files, { max: DERIVE_LIMITS.xhs.referenceImages, currentCount: deckRefImages.length, setter: setDeckRefImages, label: '整套设计' })
+                event.target.value = ''
+              }}
+            />
             <button
               type="button"
-              className="ws-link"
-              style={{ fontSize: '11.5px', alignSelf: 'flex-start' }}
-              disabled={busy}
-              onClick={() => setDeckRefImages([])}
+              className="ws-btn"
+              disabled={busy || archived || deckRefImages.length >= DERIVE_LIMITS.xhs.referenceImages}
+              onClick={() => deckRefInputRef.current?.click()}
             >
-              清空参考图
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><polyline points="21 15 16 10 5 21" /></svg>
+              添加参考图{deckRefImages.length > 0 ? ` ${deckRefImages.length}/${DERIVE_LIMITS.xhs.referenceImages}` : ''}
             </button>
+            <span className="ws-cd-vision-hint">{`最多 ${DERIVE_LIMITS.xhs.referenceImages} 张，也可以直接粘贴截图`}</span>
+            {activePromptValue ? (
+              <button
+                type="button"
+                className="ws-link"
+                disabled={busy}
+                onClick={() => {
+                  updateActivePrompt('')
+                  setDesignPasteOver(null)
+                }}
+              >
+                清空
+              </button>
+            ) : null}
           </div>
-        </div>
-      ) : null}
+          {deckRefImages.length > 0 ? (
+            <div className="ws-cd-ref-strip" aria-label="已上传的整套设计参考图">
+              {deckRefImages.map((src, idx) => (
+                <div key={`${idx}-${src.slice(-16)}`} className="ws-cd-ref-thumb">
+                  <img src={src} alt={`参考图 ${idx + 1}`} />
+                  <button
+                    type="button"
+                    className="ws-cd-ref-remove"
+                    aria-label={`移除第 ${idx + 1} 张参考图`}
+                    disabled={busy}
+                    onClick={() => setDeckRefImages(prev => prev.filter((_, i) => i !== idx))}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+                <span className={`ws-cd-vision-hint ${modelSupportsImages === false ? 'is-warn' : modelSupportsImages === true ? 'is-ok' : ''}`}>
+                  {modelSupportsImages === false
+                    ? '当前模型看不了图，生成时会忽略参考图。想用参考图请换一个能识图的模型。'
+                    : modelSupportsImages === true
+                      ? '当前模型能看图，会参考这些图的版式和气质，文字仍按原文。'
+                      : '能识图的模型会参考这些图；不能识图的只按文字生成。'}
+                </span>
+                <button
+                  type="button"
+                  className="ws-link"
+                  style={{ fontSize: '11.5px', alignSelf: 'flex-start' }}
+                  disabled={busy}
+                  onClick={() => setDeckRefImages([])}
+                >
+                  清空参考图
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   )
 
@@ -3577,7 +3592,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
               <button
                 type="button"
                 className="ws-xe-btn is-outline"
-                disabled={busy || archived || designPromptOver}
+                disabled={busy || archived || designPromptOver || awaitingPersonalTemplate}
                 onClick={() => {
                   setPromptPopoverOpen(false)
                   onGenerate('xhs', undefined, {
@@ -3912,7 +3927,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                     <button
                       type="button"
                       className="ws-btn is-primary"
-                      disabled={busy || archived || designPromptOver}
+                      disabled={busy || archived || designPromptOver || awaitingPersonalTemplate}
                       onClick={() => onGenerate('xhs', undefined, {
                         dirty: false,
                         record: null,
