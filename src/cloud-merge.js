@@ -4,6 +4,7 @@ import { newId as defaultNewId } from './article.js'
 import { collectCoverEntries, collectDiagramEntries } from './article-duplicate-core.js'
 import { stripSecrets } from './backup.js'
 import { canonicalManifestHash } from './cloud-manifest.js'
+import { buildConflictWorkCopy, extractWorkIdFromPath, isNewspicAssetFile, isWorkRunFile } from './newspic-sync.js'
 import { DELETE_WINS_GROWTH_KEYS, growthKeys } from './review-growth/sync.js'
 
 const SHARED_JSON_PATHS = new Set([
@@ -1560,6 +1561,154 @@ async function recordIndependentConflict({
   })
 }
 
+async function resolveNewspicEntities({
+  baseFiles,
+  localFiles,
+  remoteFiles,
+  remoteTombstones,
+  readLocalJson,
+  displayDevice,
+  humanStamp,
+  newId,
+  newUuid,
+  nowIso,
+  handledPaths,
+  pushSet,
+  pullMap,
+  pushDeleteSet,
+  pullDeleteSet,
+  revivedSet,
+  pendingConflicts,
+  summaryConflicts,
+}) {
+  // 1. 内容寻址不可变素材 newspic/assets/<sha256>：永不冲突改名
+  const assetPaths = new Set()
+  const workMap = new Map()
+  const collect = map => {
+    for (const p of map.keys()) {
+      if (isNewspicAssetFile(p)) {
+        assetPaths.add(p)
+        continue
+      }
+      const workId = extractWorkIdFromPath(p)
+      if (workId) {
+        if (!workMap.has(workId)) workMap.set(workId, new Set())
+        workMap.get(workId).add(p)
+      }
+    }
+  }
+  collect(baseFiles)
+  collect(localFiles)
+  collect(remoteFiles)
+
+  for (const p of [...assetPaths].sort()) {
+    handledPaths.add(p)
+    const lHas = localFiles.has(p)
+    const rMeta = remoteFiles.get(p) ?? null
+    const rHas = Boolean(rMeta)
+    if (lHas && !rHas) {
+      pushSet.add(p)
+      if (remoteTombstones.has(p)) revivedSet.add(p)
+    } else if (!lHas && rHas) {
+      pullMap.set(p, { path: p, sha256: rMeta.sha256, size: rMeta.size })
+    }
+  }
+
+  // 2. 独立作品实体 newspic/works/<workId>/*：双向冲突分配新 workId，清空远端回执
+  for (const [workId, paths] of [...workMap.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    for (const p of paths) handledPaths.add(p)
+    const baseHas = [...paths].some(p => baseFiles.has(p))
+    const localHas = [...paths].some(p => localFiles.has(p))
+    const remoteHas = [...paths].some(p => remoteFiles.has(p))
+
+    const localModified = baseHas && localHas && allPathsDifferOrMissing(paths, localFiles, baseFiles)
+    const remoteModified = baseHas && remoteHas && allPathsDifferOrMissing(paths, remoteFiles, baseFiles)
+
+    const keepLocal = () => {
+      for (const p of paths) {
+        if (localFiles.has(p)) {
+          if (localFiles.get(p).sha256 !== remoteFiles.get(p)?.sha256) pushSet.add(p)
+          if (remoteTombstones.has(p)) revivedSet.add(p)
+        } else if (remoteFiles.has(p) && baseFiles.has(p)) {
+          pushDeleteSet.add(p)
+        }
+      }
+    }
+    const keepRemote = () => {
+      for (const p of paths) {
+        if (remoteFiles.has(p)) {
+          const meta = remoteFiles.get(p)
+          if (meta.sha256 !== localFiles.get(p)?.sha256) {
+            pullMap.set(p, { path: p, sha256: meta.sha256, size: meta.size })
+          }
+        } else if (localFiles.has(p)) {
+          pullDeleteSet.add(p)
+        }
+      }
+    }
+
+    const emitConflict = async () => {
+      keepRemote()
+      const workJsonPath = `newspic/works/${workId}/work.json`
+      const localWork = localFiles.has(workJsonPath) ? await readLocalJson(workJsonPath) : null
+      if (!localWork) return
+      const localRuns = []
+      for (const p of [...paths].sort()) {
+        if (isWorkRunFile(p) && localFiles.has(p)) {
+          const runDoc = await readLocalJson(p)
+          if (runDoc) localRuns.push(runDoc)
+        }
+      }
+      const titleSuffix = `（冲突副本 · ${displayDevice} ${humanStamp}）`
+      const allocatedWorkId = typeof newId === 'function' ? newId('nw') : `nw_${String(newUuid()).replace(/-/g, '').slice(0, 12)}`
+      const { work: conflictWork, files } = buildConflictWorkCopy({
+        localWork,
+        localRuns,
+        newWorkId: allocatedWorkId,
+        newRunId: () => `run_${String(newUuid()).replace(/-/g, '').slice(0, 12)}`,
+        titleSuffix,
+        now: nowIso,
+      })
+      pendingConflicts.push({
+        kind: 'newspic-work',
+        workId,
+        conflictWork,
+        files,
+        titleSuffix,
+      })
+      summaryConflicts.push({
+        kind: 'newspic-work',
+        sourcePath: workJsonPath,
+        workId,
+        conflictWorkId: conflictWork.id,
+        conflictTitle: conflictWork.title,
+        detail: `贴图作品「${localWork.title || workId}」双端均有修改，保留远端版本并将本机版本另存为独立冲突副本`,
+      })
+    }
+
+    if (!baseHas) {
+      if (localHas && !remoteHas) keepLocal()
+      else if (!localHas && remoteHas) keepRemote()
+      else if (localHas && remoteHas && allPathsDifferOrMissing(paths, localFiles, remoteFiles)) await emitConflict()
+      continue
+    }
+
+    if (localHas && !remoteHas) {
+      if (localModified) keepLocal()
+      else for (const p of paths) if (localFiles.has(p)) pullDeleteSet.add(p)
+    } else if (!localHas && remoteHas) {
+      if (remoteModified) keepRemote()
+      else for (const p of paths) if (remoteFiles.has(p)) pushDeleteSet.add(p)
+    } else if (localHas && remoteHas) {
+      if (localModified && !remoteModified) keepLocal()
+      else if (!localModified && remoteModified) keepRemote()
+      else if (localModified && remoteModified && allPathsDifferOrMissing(paths, localFiles, remoteFiles)) {
+        await emitConflict()
+      }
+    }
+  }
+}
+
 async function resolveIndependentFiles({
   baseFiles,
   localFiles,
@@ -1799,6 +1948,28 @@ export async function planThreeWayMerge({
     pushSet,
     pullMap,
     revivedSet,
+  })
+
+  await resolveNewspicEntities({
+    baseFiles,
+    localFiles,
+    remoteFiles,
+    remoteTombstones,
+    readLocalJson,
+    readRemoteJson,
+    displayDevice,
+    humanStamp,
+    newId,
+    newUuid,
+    nowIso: nowDate.toISOString(),
+    handledPaths,
+    pushSet,
+    pullMap,
+    pushDeleteSet,
+    pullDeleteSet,
+    revivedSet,
+    pendingConflicts,
+    summaryConflicts,
   })
 
   await resolveIndependentFiles({

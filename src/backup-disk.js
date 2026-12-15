@@ -23,7 +23,7 @@ async function readFileWithWindowsRetry(filePath, maxAttempts = 10) {
   }
 }
 // Stays in place across a swap: per-machine state (see isHostLocal in backup.js) and lock files other processes hold.
-const keepInPlace = name => /^\.(?:jobs|restore-|antigravity-|sync-)/.test(name) || name.endsWith('.lock')
+const keepInPlace = name => /^\.(?:jobs|restore-|antigravity-|sync-|newspic-cache)/.test(name) || name.endsWith('.lock')
 
 export function createDiskVfs(root) {
   const real = p => {

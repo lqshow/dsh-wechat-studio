@@ -656,6 +656,19 @@ async function stageConflictsAndMerged({
       pushSet.add('index.json')
       pullMap.delete('index.json')
       if (remoteManifest?.tombstones?.['index.json']) revivedSet.add('index.json')
+    } else if (item.kind === 'newspic-work') {
+      for (const fileEntry of item.files ?? []) {
+        validateSyncRelPath(fileEntry.relPath, '独立作品冲突副本路径')
+        const stagedPath = `${STAGING_CONFLICTS_DIR}/${fileEntry.relPath}`
+        await writeVfsJson(vfs, stagedPath, fileEntry.value)
+        const bytes = toBytes(await vfs.readFile(stagedPath))
+        const sha256 = await sha256Hex(bytes)
+        await writeVfsBytes(vfs, `${STAGING_BLOBS_DIR}/${sha256}`, bytes)
+        stagedConflicts.set(fileEntry.relPath, stagedPath)
+        stagedMeta.set(fileEntry.relPath, { sha256, size: bytes.byteLength })
+        pushSet.add(fileEntry.relPath)
+        if (remoteManifest?.tombstones?.[fileEntry.relPath]) revivedSet.add(fileEntry.relPath)
+      }
     } else if (item.kind === 'library-asset') {
       const raw = await readOptionalFile(vfs, `${WS}/${item.sourceRelPath}`)
       if (raw !== null) {
