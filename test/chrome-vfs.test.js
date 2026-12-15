@@ -10,6 +10,14 @@ import { createHash, createHmac, randomBytes, randomUUID } from '../chrome/shims
 import { deflateSync, inflateSync } from '../chrome/shims/zlib.js'
 import { isIP } from '../chrome/shims/net.js'
 import * as posixPath from '../chrome/shims/path.js'
+import {
+  createPersonalTemplate,
+  deletePersonalTemplate,
+  listPersonalTemplates,
+  readPersonalTemplatePreview,
+  resetPersonalTemplateCaches,
+} from '../src/xhs-personal-templates.js'
+import { renderTemplatePreviews } from '../src/xhs-template-preview.js'
 
 const BACKENDS = {
   memory: () => createMemoryIdbBackend(),
@@ -109,6 +117,53 @@ test('chrome shims: crypto hashes, zlib sync roundtrip, net.isIP, and POSIX path
   assert.equal(isIP('::1'), 6)
   assert.equal(isIP('api.weixin.qq.com'), 0)
   assert.equal(posixPath.join('/workspace', 'a', '../b/c.json'), '/workspace/b/c.json')
+})
+
+test('chrome VFS: personal templates persist atomically, deduplicate concurrent captures, and read safe previews', async () => {
+  const vfs = mk()
+  await vfs.init()
+  const root = '/workspace'
+  const spec = {
+    deckStyle: 'editorial',
+    tweaks: { preset: 'emerald', surface: '#F6FAF8', ink: '#10231F', accent: '#127C64', accent2: '#C84B36', font: 'serif' },
+    palette: { paper: '#F6FAF8', ink: '#10231F', primary: '#127C64', accent: '#C84B36' },
+    layouts: [{
+      role: 'interior',
+      pattern: 'steps-river',
+      regions: [
+        { slot: 'title', box: [0.06, 0.1, 0.88, 0.16] },
+        { slot: 'body', box: [0.06, 0.3, 0.88, 0.4] },
+      ],
+    }],
+  }
+  const previews = renderTemplatePreviews(spec)
+  const makeInput = op => ({
+    operationId: op,
+    onSourceConflict: 'check',
+    source: { articleId: 'a1', runId: 'r2' },
+    extraction: { eligiblePages: 3, totalPages: 4 },
+    spec,
+    previews,
+  })
+  try {
+    const [a, b] = await Promise.all([
+      createPersonalTemplate(root, makeInput('op_vfs_1'), { fs: vfs }),
+      createPersonalTemplate(root, makeInput('op_vfs_2'), { fs: vfs }),
+    ])
+    assert.deepEqual([a.status, b.status].sort(), [200, 201])
+    assert.equal(a.id, b.id)
+
+    const listed = await listPersonalTemplates(root, { fs: vfs })
+    assert.equal(listed.templates.length, 1)
+    const svgRes = await readPersonalTemplatePreview(root, a.id, 'interior', { fs: vfs })
+    assert.match(svgRes.svg, /viewBox="0 0 1080 1440"/)
+
+    const del = await deletePersonalTemplate(root, { id: a.id, expectedRevision: 1 }, { fs: vfs })
+    assert.equal(del.deleted, true)
+    assert.equal((await listPersonalTemplates(root, { fs: vfs })).templates.length, 0)
+  } finally {
+    resetPersonalTemplateCaches(root)
+  }
 })
 
 test('chrome fs shim: exports every name src/ statically imports from node:fs', async () => {
