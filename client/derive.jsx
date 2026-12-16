@@ -2143,9 +2143,15 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
 
   // 同一时刻只跑一个页面操作（含上传、导入、AI 新页启动出图）
   const withPageOp = async fn => {
-    if (pageOpBusyRef.current) return undefined
+    if (pageOpBusyRef.current) {
+      toast('上一步还在处理，请稍候')
+      return undefined
+    }
     pageOpBusyRef.current = true
     setPageOpBusy(true)
+    // 页序可能变：待放的图和待裁切目标都按旧页码记的，先清掉
+    setLibraryChoice(null)
+    setPageCrop(null)
     try {
       return await fn()
     } finally {
@@ -2177,10 +2183,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const restoreImagePage = index => withPageOp(() =>
     savePagePair(pair => restoreReplacedPage(pair, index), `第 ${index + 1} 页已恢复原页`))
 
-  const fillPageWithImage = (index, asset) => withPageOp(() => {
-    setLibraryChoice(null)
-    return placePageImage({ mode: 'replace', index }, asset)
-  })
+  const fillPageWithImage = (index, asset) => withPageOp(() => placePageImage({ mode: 'replace', index }, asset))
 
   const handlePageCropApply = dataUrl => withPageOp(async () => {
     const target = pageCrop
@@ -4448,6 +4451,10 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                         const isCompactHead = scaledW < 235
                         const isMissing = !card.html && !isCardPending && !xhsJob && !showPagePlaceholder(card)
                         const hold = showPagePlaceholder(card) ? pagePlaceholder(card.id) : null
+                        // 大纲页有标题的是普通页（之前出图失败），只有无标题的才是 AI 新页
+                        const holdPage = hold ? runPages.find(p => p.id === card.id) : null
+                        const holdIsAiPage = Boolean(hold) && !holdPage?.heading
+                        const holdHeading = hold ? card.heading || holdPage?.heading || '' : ''
 
                         return (
                           <div
@@ -4509,8 +4516,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                                 aria-label={`第 ${index + 1} 页${hold === 'drawing' ? '出图中' : '出图失败'}`}
                                 onClick={() => setSelectedIndex(index)}
                               >
-                                <span className="ws-cd-skel-badge">AI 新页</span>
-                                <strong className="ws-cd-skel-heading">{runPages.find(p => p.id === card.id)?.body || `第 ${index + 1} 页`}</strong>
+                                {holdIsAiPage ? <span className="ws-cd-skel-badge">AI 新页</span> : null}
+                                <strong className="ws-cd-skel-heading">{(holdIsAiPage ? '' : holdHeading) || holdPage?.body || `第 ${index + 1} 页`}</strong>
                                 <div className="ws-cd-skel-line is-short" />
                                 <div className="ws-cd-skel-block" />
                                 <div className="ws-cd-skel-status">
