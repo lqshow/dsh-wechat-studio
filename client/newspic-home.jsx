@@ -127,6 +127,7 @@ export function NewspicHomeView({ data }) {
   const saveChainRef = React.useRef(Promise.resolve())
   const localSeqRef = React.useRef(0)
   const draftIdRef = React.useRef(null)
+  const lastSaveErrorRef = React.useRef('')
   const draftRevRef = React.useRef(1)
 
   React.useEffect(() => {
@@ -192,7 +193,8 @@ export function NewspicHomeView({ data }) {
         return true
       } catch (err) {
         setSaveState('error')
-        setSaveError(err?.message || '自动保存失败，请重试')
+        lastSaveErrorRef.current = err?.message || '自动保存失败，请重试'
+        setSaveError(lastSaveErrorRef.current)
         return false
       }
     })
@@ -234,7 +236,10 @@ export function NewspicHomeView({ data }) {
     const ref = refs.find(r => r.id === refId && r.kind === 'article')
     if (!ref?.id) return
     const ok = await flushSave(prompt, refs, style, pageCount)
-    if (!ok) return
+    if (!ok) {
+      toast(lastSaveErrorRef.current || '自动保存失败，请重试', true)
+      return
+    }
     const opened = await openArticleInPaper(ref.id)
     if (!opened) toast('这篇文章打不开了', true)
   }
@@ -406,11 +411,11 @@ export function NewspicHomeView({ data }) {
     if (restoreTriedRef.current) return
     restoreTriedRef.current = true
     const id = getState().newspicComposerDraftId
-    if (!id || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+    if (!id || getState().activeWorkId || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
     mountedRef.current = true
     void fetchNewspicWorkDetail(id).then(res => {
       if (!mountedRef.current) return
-      if (draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+      if (getState().activeWorkId || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
       if (restorableDraft(res?.work)) loadDraftIntoComposer(res.work)
       else setState({ newspicComposerDraftId: null })
     }).catch(() => {
