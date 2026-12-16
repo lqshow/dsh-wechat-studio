@@ -426,8 +426,12 @@ export function sanitizeXhsCardHtml(rawHtml) {
     }
   }
 
-  // 严格标签与属性白名单重写
-  s = s.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*?)?(\/?)>/g, (full, slash, tagName, rawAttrs = '', selfClose = '') => {
+  // 严格标签与属性白名单重写。按浏览器的切分规则：标签名读到空白、/ 或 > 为止，属性之间也可用 / 分隔
+  // （否则 <img/src=x/onerror=…> 这类写法整段漏过白名单）。不构成标签的 < 一律转义：
+  // 单遍替换里删掉非法标签后，前后文字（如 <im<x>g …>）就拼不出新标签。
+  s = s.replace(/<(\/?)([a-zA-Z][^\s/>]*)([^>]*)>|</g, (full, slash, tagName, rawAttrs = '') => {
+    if (tagName === undefined) return '&lt;'
+    const selfClose = /\/\s*$/.test(rawAttrs) ? '/' : ''
     const lowerTag = tagName.toLowerCase()
     if (!ALLOWED_HTML_TAGS.has(lowerTag)) return ''
     const emitTag = SVG_CANONICAL_TAGS[lowerTag] || lowerTag

@@ -137,7 +137,8 @@ export function resolveTrustedOriginalSlot({ pageId, assetId, boundRefs = [] } =
     hash: matched.hash,
     src: newspicAssetUrl(matched.hash),
     alt: matched.originalName || '原图素材',
-    fit: matched.crop?.fit || 'contain',
+    // 会拼进 style="object-fit:…"，只放行两个合法值
+    fit: matched.crop?.fit === 'cover' ? 'cover' : 'contain',
     ratio: matched.crop?.ratio ?? null,
     trustedOriginal: true,
   }
