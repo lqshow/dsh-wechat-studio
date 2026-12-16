@@ -24313,7 +24313,7 @@ body[data-ds-dark-theme] .ws-lp-push.is-pushing:disabled {
 }
 
 /* 刊物 · 纸色只用于六个首页和外观样张，不改动校样纸、导出和侧栏。 */
-.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page)),
+.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home)),
 .ws-look [data-look="editorial"] {
   --bg: color-mix(in srgb, var(--day-bg) 18%, #f4f1ea);
   --card: color-mix(in srgb, var(--day-bg) 18%, #fbf9f4);
@@ -24329,7 +24329,7 @@ body[data-ds-dark-theme] .ws-lp-push.is-pushing:disabled {
   background: var(--ed-fibres), var(--ws-paper-grain), var(--bg);
   color: var(--ink);
 }
-body[data-ds-dark-theme] .ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page)),
+body[data-ds-dark-theme] .ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home)),
 body[data-ds-dark-theme] .ws-look [data-look="editorial"] {
   --bg: color-mix(in srgb, var(--night-bg) 38%, #211e19);
   --card: color-mix(in srgb, var(--night-card) 38%, #302b24);
@@ -24337,8 +24337,8 @@ body[data-ds-dark-theme] .ws-look [data-look="editorial"] {
   --rule: color-mix(in srgb, var(--accent) 55%, var(--bg));
 }
 /* 让顶端拖动区与正文共用一张纸纹，滚动时没有拼接线。 */
-.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page))
-  > :is(.ws-drag-strip, main, .ws-lib) { background-color: transparent; }
+.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home))
+  > :is(.ws-drag-strip, main, .ws-lib, .ws-newspic-home) { background-color: transparent; }
 .ws-root[data-ui-skin="editorial"] :is(.ws-ed-masthead, .ws-lib-mast-row) {
   border-bottom-color: transparent;
   background-image: linear-gradient(var(--rule), var(--rule)), linear-gradient(var(--line), var(--line));
@@ -24382,7 +24382,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
   --land-night: 1;
   --land-stamp: #ffb39c;
 }
-.ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page) {
+.ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home) {
   background-color: var(--bg);
   background-image: var(--ws-paper-grain);
 }
@@ -24636,7 +24636,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
   --land-shadow: 0 5px 18px -12px rgb(9 24 46 / .22);
   background-image: none;
 }
-.ws-root[data-ui-skin="orbit"] :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page) {
+.ws-root[data-ui-skin="orbit"] :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home) {
   --display-font: var(--studio-sans);
   --land-stamp: var(--accent);
   background-image: none;
@@ -26346,6 +26346,7 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
 
 /* 独立贴图工作台 — 刊物画室（自动适配四套皮肤、四套色板与暗色主题） */
 .ws-newspic-home {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -26354,9 +26355,10 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
 }
 .ws-newspic-shell {
   width: 100%;
-  max-width: 1320px;
+  /* 与其他模块首页同一栏宽与边距：正文 --page-col，两侧留白同稿面 */
+  max-width: calc(var(--page-col) + 2 * clamp(18px, 3.2cqw, 38px));
   margin: 0 auto;
-  padding: 16px 36px 76px;
+  padding: 0 clamp(18px, 3.2cqw, 38px) 76px;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -27795,7 +27797,7 @@ body[data-ds-dark-theme] .ws-newspic-card:hover .ws-newspic-poster-wrap {
 /* 窄屏与移动侧栏自适应 */
 @media (max-width: 820px) {
   .ws-newspic-shell {
-    padding: 16px 20px 64px;
+    padding: 0 20px 64px;
     gap: 22px;
   }
   .ws-newspic-quickbar-float {
@@ -27817,7 +27819,7 @@ body[data-ds-dark-theme] .ws-newspic-card:hover .ws-newspic-poster-wrap {
 }
 @media (max-width: 560px) {
   .ws-newspic-shell {
-    padding: 14px 14px 56px;
+    padding: 0 14px 56px;
   }
   .ws-newspic-quickbar-float {
     padding: 0 14px;
