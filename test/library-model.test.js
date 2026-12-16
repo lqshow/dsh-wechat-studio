@@ -1,7 +1,7 @@
 // test/library-model.test.js
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildLibrarySections, cardKind, groupByChain, matchesQuery, plainTitle, splitArticleCards } from '../client/library-model.js'
+import { buildLibrarySections, cardKind, groupByChain, matchesQuery, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
 
 const cover = (id, inUse, createdAt, articleId = 'a1') => ({
   key: `cover:${articleId}:${id}`, chainKey: `cover:${articleId}:${id}`, kind: 'cover', inUse, createdAt,
@@ -101,4 +101,20 @@ test('splitArticleCards：在用封面做主图，历史候选单列（收起或
 
 test('没有结果时返回空数组', () => {
   assert.deepEqual(buildLibrarySections(items, { kind: 'all', query: '不存在', layout: 'article', historyOpen: new Set() }), [])
+})
+
+test('pickableLibraryImages 只取图库自有图、按创建时间倒序；空 view 返回 []', () => {
+  const view = {
+    items: [
+      { ref: { kind: 'cover', articleId: 'a1' }, kind: 'cover', url: 'c.png', width: 900, height: 383, createdAt: '2026-12-09', title: '' },
+      { ref: { kind: 'asset', assetId: 'old' }, kind: 'asset', url: 'lib/old', width: 1080, height: 1440, createdAt: '2026-12-01', title: '旧图' },
+      { ref: { kind: 'asset', assetId: 'new' }, kind: 'asset', url: 'lib/new', width: 1600, height: 900, createdAt: '2026-12-05', title: '新图', prompt: 'x' },
+    ],
+  }
+  assert.deepEqual(pickableLibraryImages(view), [
+    { id: 'new', title: '新图', url: 'lib/new', width: 1600, height: 900 },
+    { id: 'old', title: '旧图', url: 'lib/old', width: 1080, height: 1440 },
+  ])
+  assert.deepEqual(pickableLibraryImages(null), [])
+  assert.deepEqual(pickableLibraryImages({}), [])
 })

@@ -102,3 +102,11 @@ export function buildLibrarySections(items, { kind = 'all', query = '', layout =
   }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
   return [...sections, ...articleSections]
 }
+
+// 选图层：只取图库自有图（ref.kind === 'asset'），最新在前
+export function pickableLibraryImages(view) {
+  return (view?.items ?? [])
+    .filter(item => item.ref?.kind === 'asset')
+    .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+    .map(item => ({ id: item.ref.assetId, title: item.title ?? '', url: item.url, width: item.width ?? 0, height: item.height ?? 0 }))
+}

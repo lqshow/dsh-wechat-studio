@@ -53,6 +53,7 @@ import {
   downloadBlob,
   generateDerivative,
   getState,
+  importLibraryImageAction,
   loadPortableMarkdown,
   loadXhsTemplateDetail,
   loadXhsTemplates,
@@ -70,6 +71,7 @@ import {
   setXhsTemplateCaptureState,
   startWechatNewspicDraft,
   toast,
+  uploadNewspicAssetAction,
   useStudio,
   visibleXhsError,
 } from './state.js'
@@ -109,6 +111,9 @@ import {
   resizeCropRect,
 } from './xhs-image-crop.js'
 import { createZip } from '../src/zip.js'
+import { isImagePage } from '../src/newspic-model.js'
+import { canEditPages, replaceWithImagePage, restoreReplacedPage } from './newspic-page-ops.js'
+import { LibraryPicker } from './library-picker.jsx'
 
 const SUB_TABS = [
   { id: 'markdown', label: 'Markdown' },
@@ -568,11 +573,11 @@ const DESIGN_PROMPT_CHIPS = XHS_DESIGN_STYLE_OPTIONS.map(({ designPrompt, ...opt
 
 const CROP_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 
-function XhsImageCropModal({ src, onCancel, onApply }) {
+function XhsImageCropModal({ src, onCancel, onApply, initialAspect = 'free' }) {
   const stageRef = React.useRef(null)
   const imgRef = React.useRef(null)
   const [naturalSize, setNaturalSize] = React.useState({ w: 0, h: 0 })
-  const [aspectId, setAspectId] = React.useState('free')
+  const [aspectId, setAspectId] = React.useState(initialAspect)
   const [cropRect, setCropRect] = React.useState(DEFAULT_CROP_RECT)
   const [error, setError] = React.useState('')
   const [applying, setApplying] = React.useState(false)
@@ -589,7 +594,10 @@ function XhsImageCropModal({ src, onCancel, onApply }) {
 
   const handleImageLoad = e => {
     const el = e.currentTarget
-    setNaturalSize({ w: el.naturalWidth || el.width || 1, h: el.naturalHeight || el.height || 1 })
+    const w = el.naturalWidth || el.width || 1
+    const h = el.naturalHeight || el.height || 1
+    setNaturalSize({ w, h })
+    if (activePreset.ratio) setCropRect(fitCropToAspect({ x: 0, y: 0, w: 1, h: 1 }, activePreset.ratio, w, h))
     setError('')
   }
 
@@ -1111,6 +1119,10 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const [lightboxIndex, setLightboxIndex] = React.useState(null)
   const [lightboxRunId, setLightboxRunId] = React.useState(null)
   const [cropImageSrc, setCropImageSrc] = React.useState('')
+  const [libraryPickerOpen, setLibraryPickerOpen] = React.useState(false)
+  const [libraryChoice, setLibraryChoice] = React.useState(null)
+  const [pageCrop, setPageCrop] = React.useState(null)
+  const closeLibraryPicker = React.useCallback(() => setLibraryPickerOpen(false), [])
   const errorOnExit = React.useMemo(() => ({ articleId: article.id, text: null }), [article.id])
   React.useLayoutEffect(() => {
     errorOnExit.text = article.xhsError
@@ -1467,6 +1479,12 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const lightboxDir = useDirection(activeLightbox ?? 0)
   const lightboxSlideClass = lightboxDir > 0 ? 'ws-slide-next' : lightboxDir < 0 ? 'ws-slide-prev' : 'ws-view-enter'
   const selectedCard = cards[safeSelected] ?? null
+  // 独立贴图的图片页：按卡片 id 查本版大纲快照（文章衍生画布没有这些入口）
+  const runPages = article.isStandaloneWork ? activeRun?.outlineSnapshot?.pages ?? [] : []
+  const isImageCardAt = index => isImagePage(runPages.find(p => p.id === cards[index]?.id))
+  const selectedIsImagePage = isImageCardAt(safeSelected)
+  const selectedReplacedFrom = selectedIsImagePage ? runPages.find(p => p.id === selectedCard?.id)?.replacedFrom ?? null : null
+  const pageOpsReady = article.isStandaloneWork && canEditPages({ outlineSnapshot: activeRun?.outlineSnapshot, payload: { cards } })
   const articleImages = article.articleImages ?? []
 
   const openLightbox = React.useCallback((index, runId = activeRunId) => {
@@ -1543,7 +1561,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
 
   // Esc 先关浮层、再关面板；有对话框、剪裁框或大图时不动面板
   const panelEscBlocked = promptPopoverOpen || historyPopoverOpen || paletteOpen || exportMenuOpen || warningsOpen
-    || redesignConfirmMounted || runDeleteMounted || Boolean(cropImageSrc) || safeLightbox !== null
+    || redesignConfirmMounted || runDeleteMounted || Boolean(cropImageSrc) || Boolean(pageCrop) || libraryPickerOpen || safeLightbox !== null
   React.useEffect(() => {
     if (!inspectorOpen || panelEscBlocked) return undefined
     const onKeyDown = event => {
@@ -1771,6 +1789,10 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const handleRedesignCard = async (index, customPrompt = '', referenceImages = []) => {
     const serverCard = record?.payload?.cards?.[index] || cards[index]
     if (!serverCard || busy || archived) return
+    if (isImageCardAt(index)) {
+      toast('图片页不需要 AI 出图')
+      return
+    }
     const promptLen = charCount(customPrompt)
     if (promptLen > DERIVE_LIMITS.xhs.cardPrompt) {
       toast(`单页重绘提示词超出 ${DERIVE_LIMITS.xhs.cardPrompt} 字上限（当前 ${promptLen} 字，多出 ${promptLen - DERIVE_LIMITS.xhs.cardPrompt} 字），未自动截断，请精简后再重做。`, true)
@@ -2058,14 +2080,14 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     }
   }
 
-  const saveCurrentXhsRun = async (payloadToSave, targetRunId = activeRunId) => {
+  const saveCurrentXhsRun = async (payloadToSave, targetRunId = activeRunId, { outlineSnapshot } = {}) => {
     if (article.isStandaloneWork) {
       try {
         const currentRun = xhsRuns.find(r => r.id === targetRunId) || activeRun || { id: targetRunId || undefined }
         await saveNewspicRunAction({
           workId: article.workId || article.id,
           expectedRev: article.rev,
-          run: { ...currentRun, payload: payloadToSave, editedAt: new Date().toISOString() },
+          run: { ...currentRun, ...(outlineSnapshot ? { outlineSnapshot } : {}), payload: payloadToSave, editedAt: new Date().toISOString() },
           setActive: true,
         })
         clearDeriveDraft(article.id, 'xhs', targetRunId)
@@ -2076,6 +2098,67 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
       }
     }
     return saveDerivative({ id: article.id, platform: 'xhs', payload: payloadToSave, runId: targetRunId })
+  }
+
+  // 页面操作（铺满整页 / 恢复原页）：以当前草稿 cards（含未保存修改）+ 本版大纲快照为一对，整版保存
+  const savePagePair = async (op, doneText) => {
+    if (!draft || archived) return false
+    let next
+    try {
+      next = op({ outlineSnapshot: activeRun?.outlineSnapshot, cards })
+    } catch (err) {
+      toast(err?.message || '页面操作失败', true)
+      return false
+    }
+    const ok = await saveCurrentXhsRun({ ...draft, cards: next.cards }, activeRunId, { outlineSnapshot: next.outlineSnapshot })
+    if (ok && doneText) toast(doneText)
+    return ok
+  }
+
+  const commitImagePage = (index, { hash, url }) =>
+    savePagePair(pair => replaceWithImagePage(pair, index, { hash, url }), `第 ${index + 1} 页已换成整页图片`)
+
+  const restoreImagePage = index =>
+    savePagePair(pair => restoreReplacedPage(pair, index), `第 ${index + 1} 页已恢复原页`)
+
+  // 图片不是 3:4 时先按 3:4 裁切，裁好的图再进贴图素材池
+  const fillPageWithImage = async (index, asset) => {
+    setLibraryChoice(null)
+    const ratio = asset.width && asset.height ? asset.width / asset.height : 0
+    if (!ratio || Math.abs(ratio - 3 / 4) > 0.02) {
+      setPageCrop({ index, src: apiUrl(asset.url) })
+      return
+    }
+    await commitImagePage(index, asset)
+  }
+
+  const handlePageCropApply = async dataUrl => {
+    const target = pageCrop
+    setPageCrop(null)
+    if (!target) return
+    try {
+      const [head, b64] = dataUrl.split(',')
+      const blob = new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: head.slice(5).split(';')[0] })
+      const { asset } = await uploadNewspicAssetAction(blob)
+      await commitImagePage(target.index, asset)
+    } catch (err) {
+      toast(err?.message || '上传裁切后的图片失败', true)
+    }
+  }
+
+  const handleLibraryPick = async item => {
+    const index = safeSelected
+    let asset
+    try {
+      ;({ asset } = await importLibraryImageAction(item.id))
+    } catch (err) {
+      toast(err?.message || '图库图片导入失败', true)
+      return
+    }
+    setLibraryPickerOpen(false)
+    if (pageOpsReady && selectedIsImagePage) await fillPageWithImage(index, asset)
+    else if (pageOpsReady) setLibraryChoice({ index, asset })
+    else applyImageToCard(asset.url, item.title)
   }
 
   const handleSave = async () => {
@@ -4053,7 +4136,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                                           type="button"
                                           className="ws-cd-act-text"
                                           aria-label={`重设计第 ${index + 1} 页卡片`}
-                                          disabled={busy || archived || isCardPending}
+                                          title={isImageCardAt(index) ? '图片页不需要 AI 出图' : undefined}
+                                          disabled={busy || archived || isCardPending || isImageCardAt(index)}
                                           onClick={() => handleRedesignCard(index, '')}
                                         >
                                           {isCardRedesigning ? '重做中…' : '重做这页'}
@@ -4245,7 +4329,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                                 <button
                                   type="button"
                                   className="ws-cd-act-text"
-                                  disabled={busy || archived || isCardPending}
+                                  title={isImageCardAt(index) ? '图片页不需要 AI 出图' : undefined}
+                                  disabled={busy || archived || isCardPending || isImageCardAt(index)}
                                   onClick={() => handleRedesignCard(index, '')}
                                 >
                                   {isCardRedesigning ? '重做中…' : '重做这页'}
@@ -4769,6 +4854,36 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
               panX: 0,
               panY: 0,
             }
+            const libraryTile = article.isStandaloneWork ? (
+              <button
+                type="button"
+                className="ws-xe-img-tile is-upload"
+                aria-label="从图库选"
+                title="从图库选"
+                disabled={busy || archived}
+                onClick={() => { setLibraryChoice(null); setLibraryPickerOpen(true) }}
+              >
+                {imageIcon}
+                <span>从图库选</span>
+              </button>
+            ) : null
+            const choice = libraryChoice?.index === safeSelected ? libraryChoice : null
+            if (selectedIsImagePage) {
+              return (
+                <section className="ws-xe-panel-sec" aria-label="整页图片">
+                  <span className="ws-xe-panel-label">整页图片</span>
+                  {pageOpsReady ? <div className="ws-xe-img-grid">{libraryTile}</div> : null}
+                  <span className="ws-xe-panel-hint">这一页是整张图，换图会铺满整页；图片页不需要 AI 出图</span>
+                  {selectedReplacedFrom && pageOpsReady ? (
+                    <div className="ws-xe-row">
+                      <button type="button" className="ws-xe-btn is-outline" disabled={busy || archived} onClick={() => void restoreImagePage(safeSelected)}>
+                        恢复原页
+                      </button>
+                    </div>
+                  ) : null}
+                </section>
+              )
+            }
             return (
               <>
                 <section className="ws-xe-panel-sec" aria-label="配图">
@@ -4802,7 +4917,22 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                       {plusIcon}
                       <span>上传图片</span>
                     </button>
+                    {libraryTile}
                   </div>
+                  {choice ? (
+                    <div className="ws-xe-libchoice" role="group" aria-label="这张图怎么用">
+                      <img src={apiUrl(choice.asset.url)} alt="" />
+                      <div className="ws-xe-row">
+                        <button type="button" className="ws-xe-btn is-outline" onClick={() => { setLibraryChoice(null); applyImageToCard(choice.asset.url) }}>
+                          放进配图位
+                        </button>
+                        <button type="button" className="ws-xe-btn is-outline" disabled={busy || archived || !pageOpsReady} onClick={() => void fillPageWithImage(safeSelected, choice.asset)}>
+                          铺满整页
+                        </button>
+                        <button type="button" className="ws-link" onClick={() => setLibraryChoice(null)}>取消</button>
+                      </div>
+                    </div>
+                  ) : null}
                   <input
                     ref={imageInputRef}
                     type="file"
@@ -5051,6 +5181,12 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
           )
 
           const submitRedesign = () => handleRedesignCard(safeSelected, cardPrompt, cardRefImages)
+          const imagePageRedesignHint = (
+            <div className="ws-xe-row">
+              <button type="button" className="ws-xe-btn is-outline" disabled title="图片页不需要 AI 出图">重做这页</button>
+              <span className="ws-xe-panel-hint">图片页不需要 AI 出图</span>
+            </div>
+          )
           const redesignBody = (
             <>
               <div className="ws-cd-prompt-head">
@@ -5394,11 +5530,11 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                     ) : (
                       <section className="ws-xe-panel-sec" aria-label="重做这页">
                         <span className="ws-xe-panel-label">重做这页</span>
-                        {redesignBody}
+                        {selectedIsImagePage ? imagePageRedesignHint : redesignBody}
                       </section>
                     )}
                     <nav className="ws-xe-folds" aria-label="更多">
-                      {mode === 'image' ? fold('重做这页', redesignBody) : null}
+                      {mode === 'image' ? fold('重做这页', selectedIsImagePage ? imagePageRedesignHint : redesignBody) : null}
                       {fold('图层和添加元素（文本、胶囊、截图位、结论框）', layersBody)}
                       {fold('换一种页面版式', layoutBody, { aside: kindLabel })}
                       {mode === 'page' && st ? fold('整页样式', renderRows(['fill', 'padding', 'gap', 'width', 'height', 'grow', 'radius', 'opacity', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align'])) : null}
@@ -5710,6 +5846,15 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
         )
       })() : null}
 
+      <LibraryPicker open={libraryPickerOpen} onPick={handleLibraryPick} onClose={closeLibraryPicker} />
+      {pageCrop ? (
+        <XhsImageCropModal
+          src={pageCrop.src}
+          initialAspect="3:4"
+          onCancel={() => setPageCrop(null)}
+          onApply={dataUrl => void handlePageCropApply(dataUrl)}
+        />
+      ) : null}
       {cropImageSrc ? (
         <XhsImageCropModal
           src={cropImageSrc}
