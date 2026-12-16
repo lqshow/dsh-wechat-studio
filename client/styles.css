@@ -26507,6 +26507,103 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
   color: var(--ink3);
 }
 
+/* 行内 @ 胶囊编辑器（contenteditable） */
+.ws-newspic-editor {
+  width: 100%;
+  min-height: 62px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0;
+  color: var(--ink);
+  font-size: 15.5px;
+  line-height: 1.72;
+  letter-spacing: .005em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  outline: 0;
+  cursor: text;
+}
+.ws-root .ws-newspic-editor:focus-visible { outline: 0; }
+.ws-newspic-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--ink3);
+  pointer-events: none;
+}
+.ws-newspic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin: 0 1px;
+  padding: 0 2px 0 6px;
+  vertical-align: -3px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--card));
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 22px;
+  white-space: nowrap;
+  user-select: all;
+  -webkit-user-select: all;
+  cursor: default;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.ws-newspic-chip-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+}
+.ws-newspic-chip-label {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-newspic-chip.is-clickable { cursor: pointer; }
+.ws-newspic-chip.is-clickable:hover {
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+}
+.ws-newspic-chip-x {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color .15s ease, color .15s ease;
+}
+.ws-newspic-chip-x:hover {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+.ws-root .ws-newspic-chip-x:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 0;
+}
+body[data-ds-dark-theme] .ws-root .ws-newspic-chip {
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+}
+body[data-ds-dark-theme] .ws-root .ws-newspic-chip.is-clickable:hover {
+  background: color-mix(in srgb, var(--accent) 26%, var(--card));
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-newspic-chip, .ws-newspic-chip-x { transition: none; }
+}
+
 /* 素材托盘 */
 .ws-newspic-refs {
   display: flex;

@@ -1,0 +1,386 @@
+// 贴图创作台行内 @ 胶囊编辑器：手写 contenteditable，纯文本 value 为唯一真相源。
+// React 只渲染空壳 div，子节点全部命令式构建；输入法组合期间绝不碰 DOM。
+import React from 'react'
+import { parsePromptSegments, refMentionLabels } from './newspic-materials.js'
+
+const ICON_PATHS = {
+  article: 'M4 2.5h5.5L12 5v8.5H4zM9.5 2.5V5H12M6 8h4M6 10.5h4',
+  prep: 'M3.5 3.5h9v6l-3 3h-6zM12.5 9.5h-3v3',
+  image: 'M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10.5 6.2a.7.7 0 1 0 0 .1',
+  template: 'M2.5 3h11v10h-11zM2.5 6.5h11M7 6.5V13',
+  file: 'M4 2.5h5.5L12 5v8.5H4zM9.5 2.5V5H12',
+}
+
+function chipIcon(ref) {
+  const kind = ref?.kind
+  if (kind === 'article' || kind === 'prep' || kind === 'template') return kind
+  if (kind === 'library' || /^image\//i.test(String(ref?.mimeType || ''))) return 'image'
+  return 'file'
+}
+
+export function chipView(ref, segment) {
+  const label = String(segment?.label ?? '')
+  const kind = ref?.kind || segment?.kind || 'file'
+  const clickable = kind === 'article' && Boolean(ref?.id)
+  return {
+    className: `ws-newspic-chip is-${kind}${clickable ? ' is-clickable' : ''}`,
+    label,
+    title: clickable ? `点击查看文章：${label}` : label,
+    removeLabel: `移除 ${label}`,
+    clickable,
+    icon: chipIcon(ref),
+  }
+}
+
+const isChip = n => n?.nodeType === 1 && n.hasAttribute('data-raw')
+const isSentinel = n => n?.nodeName === 'BR' && n.hasAttribute('data-sentinel')
+const closestChip = n => (n?.nodeType === 1 ? n : n?.parentElement)?.closest?.('[data-raw]') ?? null
+
+// DOM -> 纯文本：文本取原文、胶囊取 data-raw、哨兵 br 忽略、浏览器插的 br / div 计换行
+function serializeNode(root) {
+  let out = ''
+  const visit = parent => {
+    const kids = parent.childNodes
+    for (let i = 0; i < kids.length; i++) {
+      const n = kids[i]
+      if (n.nodeType === 3) out += n.nodeValue
+      else if (n.nodeType !== 1) continue
+      else if (isChip(n)) out += n.getAttribute('data-raw')
+      else if (n.nodeName === 'BR') {
+        // 末尾的 br 只是浏览器撑高空行/空编辑区的占位，不算换行
+        if (!isSentinel(n) && i !== kids.length - 1) out += '\n'
+      } else {
+        if (/^(DIV|P|LI)$/.test(n.nodeName) && out && !out.endsWith('\n')) out += '\n'
+        visit(n)
+      }
+    }
+  }
+  visit(root)
+  return out
+}
+
+function buildChip(doc, ref, seg) {
+  const v = chipView(ref, seg)
+  const chip = doc.createElement('span')
+  chip.className = v.className
+  chip.setAttribute('contenteditable', 'false')
+  chip.setAttribute('data-ref-id', seg.refId)
+  chip.setAttribute('data-raw', seg.raw)
+  if (v.clickable) chip.setAttribute('data-clickable', '')
+  chip.title = v.title
+  const icon = doc.createElement('span')
+  icon.className = 'ws-newspic-chip-icon'
+  icon.setAttribute('aria-hidden', 'true')
+  icon.innerHTML = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON_PATHS[v.icon]}"/></svg>`
+  const label = doc.createElement('span')
+  label.className = 'ws-newspic-chip-label'
+  label.textContent = v.label
+  const x = doc.createElement('button')
+  x.type = 'button'
+  x.className = 'ws-newspic-chip-x'
+  x.setAttribute('aria-label', v.removeLabel)
+  x.title = v.removeLabel
+  x.textContent = '×'
+  chip.append(icon, label, x)
+  return chip
+}
+
+function rebuild(root, text, refs) {
+  const doc = root.ownerDocument
+  const byId = new Map((refs || []).map(r => [r.id, r]))
+  const frag = doc.createDocumentFragment()
+  for (const seg of parsePromptSegments(text, refs)) {
+    frag.appendChild(seg.type === 'text' ? doc.createTextNode(seg.text) : buildChip(doc, byId.get(seg.refId), seg))
+  }
+  if (text.endsWith('\n')) {
+    const br = doc.createElement('br')
+    br.setAttribute('data-sentinel', '')
+    frag.appendChild(br)
+  }
+  root.replaceChildren(frag)
+}
+
+// 浏览器留下的 div / 普通 br / 包裹元素，或空文本仍有子节点、末尾换行缺哨兵 -> 需要规整
+function isDirty(root, text) {
+  if (!text) return root.childNodes.length > 0
+  const kids = [...root.childNodes]
+  const bad = kids.some((n, i) => n.nodeType === 1 && !isChip(n) && !(isSentinel(n) && i === kids.length - 1))
+  return bad || text.endsWith('\n') !== isSentinel(kids[kids.length - 1])
+}
+
+function offsetAt(root, container, offset) {
+  const range = root.ownerDocument.createRange()
+  range.selectNodeContents(root)
+  try { range.setEnd(container, offset) } catch { return 0 }
+  return serializeNode(range.cloneContents()).length
+}
+
+function readCaret(root) {
+  const sel = root.ownerDocument.getSelection?.()
+  if (!sel?.rangeCount || !root.contains(sel.anchorNode)) return null
+  const r = sel.getRangeAt(0)
+  const start = offsetAt(root, r.startContainer, r.startOffset)
+  return { start, end: r.collapsed ? start : offsetAt(root, r.endContainer, r.endOffset) }
+}
+
+// 纯文本偏移 -> DOM 位置；落在胶囊内部时放到胶囊之后
+function placeCaret(root, offset) {
+  const doc = root.ownerDocument
+  const range = doc.createRange()
+  let acc = 0
+  let placed = false
+  for (const n of root.childNodes) {
+    const len = n.nodeType === 3 ? n.nodeValue.length : isChip(n) ? n.getAttribute('data-raw').length : isSentinel(n) ? 0 : serializeNode(n).length
+    if (n.nodeType === 3 && offset <= acc + len) { range.setStart(n, Math.max(0, offset - acc)); placed = true; break }
+    if (offset <= acc && !isSentinel(n)) { range.setStartBefore(n); placed = true; break }
+    if (offset <= acc + len && !isSentinel(n)) { range.setStartAfter(n); placed = true; break }
+    acc += len
+  }
+  if (!placed) {
+    const last = root.lastChild
+    if (isSentinel(last)) range.setStartBefore(last)
+    else { range.selectNodeContents(root); range.collapse(false) }
+  }
+  range.collapse(true)
+  const sel = doc.getSelection()
+  sel.removeAllRanges()
+  sel.addRange(range)
+}
+
+// SSR（静态渲染测试）下没有 layout effect，退回 useEffect 免告警
+const useIsoLayoutEffect = typeof document === 'undefined' ? React.useEffect : React.useLayoutEffect
+
+function refsKey(refs) {
+  return (refs || []).map(r => `${r.id}\u0001${r.kind}\u0001${refMentionLabels(r).join('\u0002')}`).join('\u0003')
+}
+
+// 光标紧邻（跳过空文本节点）的胶囊；dir = -1 往前找，1 往后找
+function adjacentChip(root, dir) {
+  const sel = root.ownerDocument.getSelection()
+  if (!sel?.rangeCount || !sel.isCollapsed) return null
+  const inside = closestChip(sel.anchorNode)
+  if (inside && root.contains(inside)) return inside
+  let { anchorNode: node, anchorOffset: off } = sel
+  let n
+  if (node.nodeType === 3) {
+    if (dir < 0 ? off > 0 : off < node.nodeValue.length) return null
+    n = dir < 0 ? node.previousSibling : node.nextSibling
+  } else {
+    n = node.childNodes[dir < 0 ? off - 1 : off]
+  }
+  while (n && n.nodeType === 3 && !n.nodeValue) n = dir < 0 ? n.previousSibling : n.nextSibling
+  return isChip(n) ? n : null
+}
+
+export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEditor({
+  value = '', refs = [], placeholder = '', composing = false,
+  onChange, onSelectionChange, onKeyDown, onPaste, onFocusChange, onComposingChange, onChipRemove, onChipOpen,
+}, ref) {
+  const rootRef = React.useRef(null)
+  const lastTextRef = React.useRef(null)
+  const lastKeyRef = React.useRef(null)
+  const composingRef = React.useRef(false)
+  const pendingRef = React.useRef(false)
+  const caretRef = React.useRef({ start: 0, end: 0 })
+  const propsRef = React.useRef(null)
+  propsRef.current = { value: String(value ?? ''), refs, onChange, onSelectionChange }
+
+  const reportCaret = React.useCallback(() => {
+    const caret = rootRef.current && readCaret(rootRef.current)
+    if (!caret) return
+    caretRef.current = caret
+    propsRef.current.onSelectionChange?.(caret)
+  }, [])
+
+  // 外部值 -> DOM（保留光标）
+  const sync = React.useCallback(() => {
+    const root = rootRef.current
+    const { value: text, refs: rs } = propsRef.current
+    const caret = root.ownerDocument.activeElement === root ? readCaret(root) : null
+    rebuild(root, text, rs)
+    lastTextRef.current = text
+    lastKeyRef.current = refsKey(rs)
+    if (caret) placeCaret(root, Math.min(caret.start, text.length))
+  }, [])
+
+  // DOM -> 纯文本，必要时规整 DOM，再上报
+  const commit = React.useCallback(() => {
+    const root = rootRef.current
+    const { refs: rs } = propsRef.current
+    const text = serializeNode(root)
+    const key = refsKey(rs)
+    if (isDirty(root, text) || key !== lastKeyRef.current) {
+      const caret = readCaret(root)
+      rebuild(root, text, rs)
+      lastKeyRef.current = key
+      if (caret) placeCaret(root, Math.min(caret.start, text.length))
+    }
+    const changed = text !== lastTextRef.current
+    lastTextRef.current = text
+    reportCaret()
+    if (changed) propsRef.current.onChange?.(text)
+  }, [reportCaret])
+
+  // 改文本 + 重建 + 放光标：换行、粘贴都走这一条路径
+  const replaceSelection = React.useCallback(str => {
+    const root = rootRef.current
+    const text = serializeNode(root)
+    const { start, end } = readCaret(root) ?? { start: text.length, end: text.length }
+    const next = text.slice(0, start) + str + text.slice(end)
+    rebuild(root, next, propsRef.current.refs)
+    lastKeyRef.current = refsKey(propsRef.current.refs)
+    placeCaret(root, start + str.length)
+    commit()
+  }, [commit])
+
+  useIsoLayoutEffect(() => {
+    if (!rootRef.current) return
+    if (String(value ?? '') === lastTextRef.current && refsKey(refs) === lastKeyRef.current) return
+    if (composingRef.current || composing) { pendingRef.current = true; return }
+    pendingRef.current = false
+    sync()
+  })
+
+  React.useEffect(() => {
+    const doc = rootRef.current?.ownerDocument
+    if (!doc) return undefined
+    doc.addEventListener('selectionchange', reportCaret)
+    return () => doc.removeEventListener('selectionchange', reportCaret)
+  }, [reportCaret])
+
+  React.useImperativeHandle(ref, () => ({
+    focus() {
+      const root = rootRef.current
+      root?.focus({ preventScroll: true })
+      if (root && !readCaret(root)) placeCaret(root, caretRef.current.start)
+    },
+    setCaret(offset) {
+      const root = rootRef.current
+      if (!root) return
+      root.focus({ preventScroll: true })
+      placeCaret(root, Math.max(0, Number(offset) || 0))
+      reportCaret()
+    },
+    getCaret() {
+      return (rootRef.current && readCaret(rootRef.current)) || caretRef.current
+    },
+  }), [reportCaret])
+
+  const removeChip = chip => {
+    const root = rootRef.current
+    const range = root.ownerDocument.createRange()
+    range.setStartBefore(chip)
+    range.collapse(true)
+    const sel = root.ownerDocument.getSelection()
+    sel.removeAllRanges()
+    sel.addRange(range)
+    chip.remove()
+    commit()
+  }
+
+  const handleKeyDown = event => {
+    if (composingRef.current || event.nativeEvent?.isComposing || event.keyCode === 229) return
+    if (onKeyDown?.(event) === true) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      replaceSelection('\n')
+    } else if (event.key === 'Backspace' || event.key === 'Delete') {
+      const chip = adjacentChip(rootRef.current, event.key === 'Backspace' ? -1 : 1)
+      if (!chip) return
+      event.preventDefault()
+      removeChip(chip)
+    }
+  }
+
+  const handlePaste = event => {
+    const files = [...(event.clipboardData?.files ?? [])]
+    event.preventDefault()
+    if (files.length) { onPaste?.(files); return }
+    const text = String(event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n')
+    if (text) replaceSelection(text)
+  }
+
+  // 拖入文本只取纯文本；文件交给外层 drop 处理（不在这里重复上传）
+  const handleDrop = event => {
+    if (event.dataTransfer?.files?.length) return
+    event.preventDefault()
+    const text = String(event.dataTransfer?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n')
+    const doc = rootRef.current.ownerDocument
+    let pos = doc.caretRangeFromPoint?.(event.clientX, event.clientY) ?? null
+    const p = pos ? null : doc.caretPositionFromPoint?.(event.clientX, event.clientY)
+    if (p) { pos = doc.createRange(); pos.setStart(p.offsetNode, p.offset) }
+    rootRef.current.focus({ preventScroll: true })
+    if (pos && rootRef.current.contains(pos.startContainer)) {
+      const sel = doc.getSelection()
+      sel.removeAllRanges()
+      sel.addRange(pos)
+    }
+    if (text) replaceSelection(text)
+  }
+
+  const handleMouseDown = event => {
+    if (closestChip(event.target)) event.preventDefault()
+  }
+
+  const handleClick = event => {
+    const chip = closestChip(event.target)
+    if (!chip || !rootRef.current.contains(chip)) return
+    const refId = chip.getAttribute('data-ref-id')
+    if (event.target.closest('.ws-newspic-chip-x')) {
+      event.preventDefault()
+      event.stopPropagation()
+      onChipRemove?.(refId)
+      return
+    }
+    if (chip.hasAttribute('data-clickable')) { onChipOpen?.(refId); return }
+    const root = rootRef.current
+    root.focus({ preventScroll: true })
+    const range = root.ownerDocument.createRange()
+    range.setStartAfter(chip)
+    range.collapse(true)
+    const sel = root.ownerDocument.getSelection()
+    sel.removeAllRanges()
+    sel.addRange(range)
+    reportCaret()
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      className="ws-newspic-editor"
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-multiline="true"
+      aria-label={placeholder || undefined}
+      data-placeholder={placeholder}
+      onInput={event => {
+        if (composingRef.current || event.nativeEvent?.isComposing) return
+        commit()
+      }}
+      onCompositionStart={() => {
+        composingRef.current = true
+        onComposingChange?.(true)
+      }}
+      onCompositionEnd={() => {
+        composingRef.current = false
+        // 组合期间外部改过 value：以外部为准重建；否则把输入法结果序列化一次
+        if (pendingRef.current && propsRef.current.value !== lastTextRef.current) {
+          pendingRef.current = false
+          sync()
+        } else {
+          pendingRef.current = false
+          commit()
+        }
+        onComposingChange?.(false)
+      }}
+      onKeyDown={handleKeyDown}
+      onPaste={handlePaste}
+      onDrop={handleDrop}
+      onMouseDown={handleMouseDown}
+      onClick={handleClick}
+      onFocus={() => onFocusChange?.(true)}
+      onBlur={() => onFocusChange?.(false)}
+    />
+  )
+})
