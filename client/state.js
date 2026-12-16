@@ -419,6 +419,18 @@ export function toast(text, error = false) {
   setTimeout(() => { if (snap.toast === item) setState({ toast: null }) }, error ? 6000 : 2600)
 }
 
+// 用户点击触发的操作出错时弹提示：按钮回调里 void 掉的 Promise 被拒绝时，界面上什么都不显示
+export function withErrorToast(fn, fallback = '操作失败，请重试') {
+  return async (...args) => {
+    try {
+      return await fn(...args)
+    } catch (err) {
+      toast(err?.message || fallback, true)
+      return undefined
+    }
+  }
+}
+
 export function confirmAction(message, { title = '请确认', confirmText = '确定', cancelText = '取消', danger = false } = {}) {
   const text = String(message || '')
   if (getHostKind() !== 'antigravity' && typeof window !== 'undefined' && typeof window.confirm === 'function') {

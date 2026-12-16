@@ -28,6 +28,7 @@ import {
   undoNewspicOutlineAction,
   uploadNewspicAssetAction,
   useStudio,
+  withErrorToast,
 } from './state.js'
 import {
   filterAndSortWorks,
@@ -38,6 +39,13 @@ import {
   workResumeTarget,
 } from './newspic-home-model.js'
 import { insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
+
+// 按钮直接触发的作品操作：失败时弹出服务端给的原因（如正在推送时补绘返回的 409），不再静默
+const cancelWork = withErrorToast(cancelNewspicWorkAction, '取消生成失败，请重试')
+const retryWork = withErrorToast(retryNewspicWorkAction, '补绘失败，请重试')
+const copyWork = withErrorToast(item => copyNewspicWorkAction({ workId: item.id }), '复制作品失败，请重试')
+const archiveWork = withErrorToast(item => archiveNewspicWorkAction({ workId: item.id, expectedRev: item.rev }), '归档失败，请重试')
+const restoreWork = withErrorToast(item => restoreNewspicWorkAction({ workId: item.id, expectedRev: item.rev }), '恢复作品失败，请重试')
 
 // 内置风格与文章小红书同一套风格库：ID 必须是服务端认识的风格，策划时按 ID 取完整设计提示词
 const BUILTIN_TEMPLATE_KITS = XHS_DESIGN_STYLE_OPTIONS
@@ -216,7 +224,7 @@ export function NewspicHomeView({ data }) {
     }
   }
 
-  const handleOpenWork = async item => {
+  const handleOpenWork = withErrorToast(async item => {
     const target = workResumeTarget(item)
     const detail = await openNewspicWork(item.id, { includeRuns: true })
     if (target === 'composer' && detail?.work) {
@@ -235,7 +243,7 @@ export function NewspicHomeView({ data }) {
       homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
       textareaRef.current?.focus()
     }
-  }
+  }, '打开作品失败，请重试')
 
   const expandComposer = () => {
     homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
@@ -389,7 +397,7 @@ export function NewspicHomeView({ data }) {
                 <button
                   type="button"
                   className="ws-newspic-cta-secondary"
-                  onClick={() => void cancelNewspicWorkAction({ workId: activeWork.id })}
+                  onClick={() => void cancelWork({ workId: activeWork.id })}
                 >
                   取消生成
                 </button>
@@ -397,7 +405,7 @@ export function NewspicHomeView({ data }) {
                 <button
                   type="button"
                   className="ws-newspic-cta-primary"
-                  onClick={() => void retryNewspicWorkAction({ workId: activeWork.id })}
+                  onClick={() => void retryWork({ workId: activeWork.id })}
                 >
                   仅补绘失败页
                 </button>
@@ -592,9 +600,9 @@ export function NewspicHomeView({ data }) {
           sortBy={sortBy}
           onSortByChange={setSortBy}
           onOpenWork={handleOpenWork}
-          onCopyWork={item => copyNewspicWorkAction({ workId: item.id })}
-          onArchiveWork={item => archiveNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
-          onRestoreWork={item => restoreNewspicWorkAction({ workId: item.id, expectedRev: item.rev })}
+          onCopyWork={copyWork}
+          onArchiveWork={archiveWork}
+          onRestoreWork={restoreWork}
         />
       </div>
     </div>
