@@ -61,6 +61,7 @@ export function NewspicComposer({
   onRetrySave,
   editorRef,
   selectionRef,
+  onCaretChange,
   composing = false,
   onFocusChange,
   onComposingChange,
@@ -103,7 +104,10 @@ export function NewspicComposer({
           placeholder={PLACEHOLDER}
           composing={composing}
           onChange={onPromptChange}
-          onSelectionChange={caret => { if (selectionRef) selectionRef.current = caret }}
+          onSelectionChange={caret => {
+            if (selectionRef) selectionRef.current = caret
+            onCaretChange?.(caret)
+          }}
           onKeyDown={onEditorKeyDown}
           onPaste={files => onAddFiles?.(files)}
           onFocusChange={onFocusChange}

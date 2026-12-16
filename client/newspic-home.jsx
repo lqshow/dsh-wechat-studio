@@ -109,6 +109,11 @@ export function NewspicHomeView({ data }) {
   const [mentionDismissed, setMentionDismissed] = React.useState(false)
   // 候选键盘高亮：记下当时那组候选，候选一变就回到第一项
   const [mentionNav, setMentionNav] = React.useState({ key: '', index: 0 })
+  // 光标移动不重渲染；只有它让 @ 触发（起点 / 查询）变了才刷新一次，菜单随之开关
+  const [, setCaretTick] = React.useState(0)
+  const triggerKeyRef = React.useRef('')
+  // 插入候选后的目标光标：等编辑器按新文本重建完（子组件 layout effect 先跑）再放，不赌 rAF 时序
+  const pendingCaretRef = React.useRef(null)
 
   const homeRef = React.useRef(null)
   const composerSlotRef = React.useRef(null)
@@ -139,6 +144,13 @@ export function NewspicHomeView({ data }) {
     }, watchingActive ? 1500 : 3000)
     return () => clearInterval(timer)
   }, [works, watchingActive, activeWorkId])
+
+  React.useLayoutEffect(() => {
+    const pending = pendingCaretRef.current
+    if (!pending || pending.text !== prompt) return
+    pendingCaretRef.current = null
+    editorRef.current?.setCaret(pending.offset)
+  })
 
   const flushSave = React.useCallback(async (nextPrompt, nextRefs, nextStyle, nextPageCount) => {
     // 还没建草稿时空输入不建；已有草稿时删空也要存，免得重开又冒出删掉的引用
@@ -531,7 +543,7 @@ export function NewspicHomeView({ data }) {
       for (let i = next.indexOf(tok); i !== -1; i = next.indexOf(tok, i + 1)) {
         if (at === -1 || Math.abs(i - trigger.start) < Math.abs(at - trigger.start)) at = i
       }
-      if (at !== -1) requestAnimationFrame(() => editorRef.current?.setCaret(at + tok.length))
+      pendingCaretRef.current = at === -1 ? null : { text: next, offset: at + tok.length }
       setRefs(prev => (prev.some(r => r.hash === asset.hash) ? prev : [...prev, {
         id: `ref_${asset.hash.slice(0, 12)}`,
         kind: 'asset',
@@ -548,7 +560,8 @@ export function NewspicHomeView({ data }) {
     }
   }
 
-  const mentionTrigger = !mentionDismissed
+  // 编辑区失焦（点到页面别处）时菜单收起，回到编辑区按光标位置重新判断
+  const mentionTrigger = !mentionDismissed && focused
     ? matchMentionQuery(prompt, selectionRef.current?.start ?? prompt.length, { composing })
     : null
   const mentionCandidates = mentionTrigger
@@ -561,6 +574,16 @@ export function NewspicHomeView({ data }) {
     : []
 
   const mentionOpen = Boolean(mentionTrigger && mentionCandidates.length)
+  const triggerKey = t => (t ? `${t.start}:${t.query}` : '')
+  triggerKeyRef.current = triggerKey(mentionTrigger)
+  const handleCaretChange = caret => {
+    if (composing || mentionDismissed || !focused) return
+    const next = triggerKey(matchMentionQuery(promptRef.current, caret.start))
+    if (next !== triggerKeyRef.current) {
+      triggerKeyRef.current = next
+      setCaretTick(n => n + 1)
+    }
+  }
   const mentionKey = mentionOpen ? `${mentionTrigger.start}:${mentionCandidates.map(c => c.key).join('|')}` : ''
   const mentionActive = mentionNav.key === mentionKey ? Math.min(mentionNav.index, mentionCandidates.length - 1) : 0
 
@@ -573,12 +596,15 @@ export function NewspicHomeView({ data }) {
     setPrompt(inserted.text)
     setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, mentionLabel: inserted.token.label, roles: ['content'] }]))
     setMentionDismissed(true)
-    requestAnimationFrame(() => editorRef.current?.setCaret(inserted.cursor))
+    pendingCaretRef.current = { text: inserted.text, offset: inserted.cursor }
   }
 
   // 候选菜单打开时接管 ↑↓ Enter Esc；返回 true 表示已处理（编辑器在输入法组合中不会调用）
   const handleEditorKeyDown = event => {
     if (!mentionOpen || composing) return false
+    // 以按键时的真实光标为准：光标已离开 @ 触发处就不接管（Enter 照常换行）
+    const live = matchMentionQuery(prompt, editorRef.current?.getCaret()?.start ?? -1)
+    if (!live || live.start !== mentionTrigger.start || live.end !== mentionTrigger.end) return false
     const n = mentionCandidates.length
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const step = event.key === 'ArrowDown' ? 1 : n - 1
@@ -669,6 +695,7 @@ export function NewspicHomeView({ data }) {
             prompt={prompt}
             onPromptChange={(val, chipIds, prevChipIds) => {
               setMentionDismissed(false)
+              pendingCaretRef.current = null
               // 以编辑器里真实的胶囊为准：某引用的胶囊删光了才移除它（手打的 @标题 没有胶囊，不受影响）
               if (chipIds) setRefs(prev => refsAfterChipChange(prev, prevChipIds, chipIds))
               setPrompt(val)
@@ -690,6 +717,7 @@ export function NewspicHomeView({ data }) {
             onRetrySave={() => void flushSave(prompt, refs, style, pageCount)}
             editorRef={editorRef}
             selectionRef={selectionRef}
+            onCaretChange={handleCaretChange}
             composing={composing}
             onFocusChange={setFocused}
             onComposingChange={setComposing}
