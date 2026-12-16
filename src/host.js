@@ -68,7 +68,8 @@ import { isLibraryPath, routeLibrary } from './library-routes.js'
 import { NewspicStore } from './newspic-store.js'
 import { ensureArticleNewspicDetached } from './newspic-migrate.js'
 import { isNewspicPath, routeNewspic } from './newspic-routes.js'
-import { deleteNewspicRun, getNewspicStore, resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
+import { getNewspicStore } from './newspic-service.js'
+import { assertArticleXhsWritable, migratedXhsWorkId } from './newspic-legacy-guard.js'
 import { listAllWorkSchedules, planWorkAccountPush, recordWorkDelivery, workPublicationsOf } from './newspic-delivery.js'
 import { alignDuplicateTendencyKeys, parseTargetRef } from './newspic-insights.js'
 import { assertWorkDeliverable, createDefaultPageRenderer, reconcileInterruptedWorkJobs } from './newspic-jobs.js'
@@ -1859,18 +1860,22 @@ async function renderStylePreviewMarkdown(storeRoot, profile) {
   }
 }
 
+const withXhsWorkId = (current, xhsWorkId) => (current ? { ...current, xhsWorkId } : current)
+
 async function snapshotState(ctx, store, pipeline, prepStore, { selection = null, ownerId = null, newspicStore = null } = {}) {
   const state = await store.read()
   const activeId = selection ? selection.get(state) : state.currentId
   const current = state.articles.find(a => a.id === activeId && !a.archivedAt) ?? null
   const info = modelInfo(ctx)
-  const [settings, inlineCatalog, styleState, modelSupportsImages, prepState, newspicSchedules] = await Promise.all([
+  const [settings, inlineCatalog, styleState, modelSupportsImages, prepState, newspicSchedules, xhsWorkId] = await Promise.all([
     readSettings(store.root),
     readInlineStyleCatalog(join(store.root, 'skills'), { storeRoot: store.root }),
     readStyleState(store.root),
     modelVisionSupport(ctx, 'derive'),
     prepStore ? prepStore.read() : Promise.resolve(PREP_EMPTY),
     newspicStore ? listAllWorkSchedules(newspicStore).catch(() => []) : Promise.resolve([]),
+    // 卡片已迁移到贴图作品时，文章页只给「在贴图中打开」
+    current ? migratedXhsWorkId(store.root, current.id, newspicStore).catch(() => null) : Promise.resolve(null),
   ])
   return {
     brand: settings.brand,
@@ -1885,7 +1890,7 @@ async function snapshotState(ctx, store, pipeline, prepStore, { selection = null
     hasPersonalStyle: styleState.active,
     personalStyleScopes: styleState.scopes,
     articles: state.articles.map(listMeta).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    current: view(current, pipeline, store, inlineCatalog.styles.map(withInlineStylePreviewUrl), inlineCatalog.warnings, settings, prepStore ? prepState : PREP_EMPTY, state.articles, ownerId),
+    current: withXhsWorkId(view(current, pipeline, store, inlineCatalog.styles.map(withInlineStylePreviewUrl), inlineCatalog.warnings, settings, prepStore ? prepState : PREP_EMPTY, state.articles, ownerId), xhsWorkId),
     prepPlaceholders: buildPrepPlaceholders(prepState),
     newspicSchedules,
     model: info ? info.model : null, modelPinned: Boolean(modelOverride()), modelSlots: modelSlotOverrides(), modelOk: modelStatus.ok, modelError: modelStatus.error, modelSupportsImages,
@@ -2589,6 +2594,8 @@ export async function route(deps, req, res) {
     }
     const state = await store.read()
     const article = mustFind(state, parsed.id || url.searchParams.get('id'), selection)
+    // 已迁移文章的卡片在作品里推送，文章侧的旧版本只读
+    await assertArticleXhsWritable(store, article.id, deps.newspicStore)
     const runs = xhsRunsView(article)
     const matchedRun = (parsed.runId ? runs.find(r => r.id === parsed.runId) : null)
       || runs.find(r => r.active)
@@ -4799,6 +4806,7 @@ export async function route(deps, req, res) {
       if (!DERIVE_PLATFORMS.includes(body.platform)) {
         return json(res, 400, { error: `不支持的派生平台：${body.platform}（可选：${DERIVE_PLATFORMS.join('、')}）。` })
       }
+      if (body.platform === 'xhs') await assertArticleXhsWritable(store, article.id, deps.newspicStore)
       if (body.platform !== 'xhs' && article.derivatives?.[body.platform]?.editedAt && body.confirmOverwrite !== true) {
         return json(res, 409, { error: '这份派生稿你手动改过，重新生成会覆盖。', code: 'edited' })
       }
@@ -4904,16 +4912,6 @@ export async function route(deps, req, res) {
                 delete target.xhsCollabJob
               }
             })
-            const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
-            if (migrated) {
-              const latestArt = (await store.read()).articles.find(a => a.id === article.id)
-              const latestRun = latestArt?.derivatives?.xhs
-              if (latestRun) {
-                await saveNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, allowUnchecked: true, run: latestRun, setActive: true }).catch(err => {
-                  console.warn('[wechat-studio] sync async derive/generate xhs to work failed:', err?.message)
-                })
-              }
-            }
           } catch (err) {
             await store.update(s => {
               const target = s.articles.find(a => a.id === article.id)
@@ -4945,18 +4943,6 @@ export async function route(deps, req, res) {
       } finally {
         jobs.delete(lockKey)
         leaseHandle?.release()
-      }
-      if (body.platform === 'xhs') {
-        const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
-        if (migrated) {
-          const latestArt = (await store.read()).articles.find(a => a.id === article.id)
-          const latestRun = latestArt?.derivatives?.xhs
-          if (latestRun) {
-            await saveNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, allowUnchecked: true, run: latestRun, setActive: true }).catch(err => {
-              console.warn('[wechat-studio] sync derive/generate xhs to work failed:', err?.message)
-            })
-          }
-        }
       }
       return ok()
     }
@@ -5002,36 +4988,12 @@ export async function route(deps, req, res) {
         jobs.delete(lockKey)
         leaseHandle?.release()
       }
-      const migratedRedesign = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
-      if (migratedRedesign) {
-        const latestArt = (await store.read()).articles.find(a => a.id === article.id)
-        const targetRunId = typeof body.runId === 'string' && body.runId ? body.runId : latestArt?.derivatives?.xhs?.id
-        const updatedRun = (latestArt?.xhsRuns ?? []).find(r => r.id === targetRunId) || latestArt?.derivatives?.xhs
-        if (updatedRun) {
-          await saveNewspicRun({ newspicStore: deps.newspicStore, store, workId: migratedRedesign.id, allowUnchecked: true, run: updatedRun, setActive: false }).catch(err => {
-            console.warn('[wechat-studio] sync derive/redesign-card to work failed:', err?.message)
-          })
-        }
-      }
       return ok()
     }
     case 'derive/update': {
       const state = await store.read()
       const article = mustFind(state, body.id, selection)
       await updateDerivative(store, { id: article.id, platform: body.platform, payload: body.payload, runId: body.runId })
-      if (body.platform === 'xhs') {
-        const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
-        if (migrated) {
-          const latestState = await store.read()
-          const latestArticle = latestState.articles.find(a => a.id === article.id)
-          const updatedRun = (latestArticle?.xhsRuns ?? []).find(r => r.id === (body.runId || migrated.activeRunId)) || latestArticle?.derivatives?.xhs
-          if (updatedRun) {
-            await saveNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, allowUnchecked: true, run: updatedRun, setActive: false }).catch(err => {
-              console.warn('[wechat-studio] sync derive/update to work failed:', err?.message)
-            })
-          }
-        }
-      }
       return ok()
     }
     case 'derive/delete': {
@@ -5041,16 +5003,6 @@ export async function route(deps, req, res) {
         return json(res, 409, { error: '图卡正在生成、重设计或推送贴图，请稍候。' })
       }
       await deleteDerivative(store, { id: article.id, platform: body.platform })
-      if (body.platform === 'xhs') {
-        const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
-        if (migrated) {
-          for (const runSummary of migrated.runSummaries ?? []) {
-            await deleteNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, allowUnchecked: true, runId: runSummary.id }).catch(err => {
-              console.warn('[wechat-studio] sync derive/delete to work failed:', err?.message)
-            })
-          }
-        }
-      }
       return ok()
     }
     case 'derive/xhs/select': {
@@ -5060,12 +5012,6 @@ export async function route(deps, req, res) {
         return json(res, 409, { error: '小红书卡片正在生成或重设计，请稍候。' })
       }
       await selectXhsRun(store, { id: article.id, runId: body.runId })
-      const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
-      if (migrated && body.runId) {
-        await selectNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, allowUnchecked: true, runId: body.runId }).catch(err => {
-          console.warn('[wechat-studio] sync derive/xhs/select to work failed:', err?.message)
-        })
-      }
       return ok()
     }
     case 'derive/xhs/delete-run': {
@@ -5075,12 +5021,6 @@ export async function route(deps, req, res) {
         return json(res, 409, { error: '图卡正在生成、重设计或推送贴图，请稍候。' })
       }
       await deleteXhsRun(store, { id: article.id, runId: body.runId })
-      const migrated = await resolveMigratedWorkForArticle({ store, newspicStore: deps.newspicStore, articleId: article.id, workId: body.workId || null })
-      if (migrated && body.runId) {
-        await deleteNewspicRun({ newspicStore: deps.newspicStore, store, workId: migrated.id, allowUnchecked: true, runId: body.runId }).catch(err => {
-          console.warn('[wechat-studio] sync derive/xhs/delete-run to work failed:', err?.message)
-        })
-      }
       return ok()
     }
     case 'prep/notes': {

@@ -30,6 +30,7 @@ import {
 } from './derive-shared.js'
 import { feishuImageUrls, markdownImageDestinations } from './markdown-images.js'
 import { QRCODE_RESERVE_PX, resolveBrandElementsForPage } from './newspic-brand.js'
+import { assertArticleXhsWritable } from './newspic-legacy-guard.js'
 import { readSettings } from './settings.js'
 import { readStyleState } from './writing-style.js'
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
@@ -359,6 +360,12 @@ export async function prepareDerivePrompt(article, {
 function splitPayloadAndWarnings(normalized) {
   const { warnings, ...payload } = normalized
   return { payload, warnings }
+}
+
+// 卡片已迁移到贴图作品的文章，文章侧的小红书卡片只读（作品是唯一数据源）
+async function assertXhsWritable(store, id) {
+  const articleId = id ?? (await store?.read?.())?.currentId
+  await assertArticleXhsWritable(store, articleId)
 }
 
 function findArticle(state, id) {
@@ -1506,6 +1513,7 @@ export async function generateDerivative(ctx, store, {
   onProgress = null,
   root,
 } = {}) {
+  if (platform === 'xhs') await assertXhsWritable(store, id)
   const dataDir = root ?? store.root
   const initial = await store.read()
   const article = findArticle(initial, id)
@@ -1940,6 +1948,7 @@ export async function generateDerivative(ctx, store, {
 }
 
 export async function redesignXhsCard(ctx, store, { id, cardIndex, runId = '', styleReferenceIndex = null, repairOnly = false, cardPrompt = '', referenceImages = [], baseCardHash = '', root } = {}) {
+  await assertXhsWritable(store, id)
   const dataDir = root ?? store.root
   const initial = await store.read()
   const article = findArticle(initial, id)
@@ -2084,6 +2093,7 @@ export async function applyXhsDerivative(store, {
   referenceImageCount = 0,
   beforeUpdate = null,
 } = {}) {
+  await assertXhsWritable(store, id)
   const dataDir = root ?? store.root
   const settings = dataDir ? await readSettings(dataDir) : { fixedLines: [] }
   const cleanSourceHash = typeof sourceHash === 'string' && sourceHash.trim() ? sourceHash.trim() : ''
@@ -2201,6 +2211,7 @@ export async function applyXhsPlanDerivative(store, {
   root,
   beforeUpdate = null,
 } = {}) {
+  await assertXhsWritable(store, id)
   const dataDir = root ?? store.root
   const settings = dataDir ? await readSettings(dataDir) : { fixedLines: [] }
   const cleanDesignPrompt = validateXhsPrompt(designPrompt, {
@@ -2326,6 +2337,7 @@ export async function applyXhsCardDerivative(store, {
   root,
   beforeUpdate = null,
 } = {}) {
+  await assertXhsWritable(store, id)
   const dataDir = root ?? store.root
   const settings = dataDir ? await readSettings(dataDir) : { fixedLines: [] }
   const idx = Number(cardIndex)
@@ -2441,6 +2453,7 @@ export async function clearXhsCollabJob(store, articleId) {
 }
 
 export async function selectXhsRun(store, { id, runId } = {}) {
+  await assertXhsWritable(store, id)
   const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
   if (!cleanRunId) throw fail('请指定要切换的小红书版本 ID。', 400)
   return store.update(state => {
@@ -2455,6 +2468,7 @@ export async function selectXhsRun(store, { id, runId } = {}) {
 }
 
 export async function deleteXhsRun(store, { id, runId } = {}) {
+  await assertXhsWritable(store, id)
   const cleanRunId = typeof runId === 'string' ? runId.trim() : ''
   if (!cleanRunId) throw fail('请指定要删除的小红书版本 ID。', 400)
   return store.update(state => {
@@ -2484,6 +2498,7 @@ export async function deleteXhsRun(store, { id, runId } = {}) {
 }
 
 export async function updateDerivative(store, { id, platform, payload, runId = '', root } = {}) {
+  if (platform === 'xhs') await assertXhsWritable(store, id)
   if (!DERIVE_PLATFORMS.includes(platform)) {
     throw fail(`不支持的派生平台：${platform}（可选：${DERIVE_PLATFORMS.join('、')}）。`, 400)
   }
@@ -2593,6 +2608,7 @@ export async function clearXhsNewspicCardReceipts(store, { id, runId = '' } = {}
 }
 
 export async function deleteDerivative(store, { id, platform } = {}) {
+  if (platform === 'xhs') await assertXhsWritable(store, id)
   if (!DERIVE_PLATFORMS.includes(platform)) {
     throw fail(`不支持的派生平台：${platform}（可选：${DERIVE_PLATFORMS.join('、')}）。`, 400)
   }

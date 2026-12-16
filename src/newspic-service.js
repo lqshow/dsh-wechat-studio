@@ -76,39 +76,6 @@ async function legacyOwnerWorkId(ns, articleId) {
   return (await ns.readLegacyMap())[legacyKey(articleId)]?.workId ?? null
 }
 
-export async function syncRunToArticleProjection({ store, newspicStore = null, work, run, runs = null } = {}) {
-  if (!store || work?.source?.kind !== 'article' || !work?.source?.id) return
-  const articleId = work.source.id
-  // 仅当该作品是文章 legacyMap 登记的原始迁移作品时才回写兼容投影，副本/冲突副本/伪造 source 一律不得改写文章
-  const ns = newspicStore ?? new NewspicStore(store.root)
-  if (await legacyOwnerWorkId(ns, articleId) !== work.id) return
-  const state = await store.read()
-  if (!state.articles.some(a => a.id === articleId)) return
-  // 仅当文章仍是该迁移作品的原始映射源时更新兼容投影，避免多作品互盖
-  await store.update(s => {
-    const target = s.articles.find(a => a.id === articleId)
-    if (!target) return
-    if (Array.isArray(runs)) {
-      target.xhsRuns = structuredClone(runs)
-      const active = runs.find(r => r.id === work.activeRunId) ?? runs.at(-1) ?? null
-      target.derivatives ||= {}
-      if (active) target.derivatives.xhs = structuredClone(active)
-      else delete target.derivatives.xhs
-      return
-    }
-    if (run) {
-      target.xhsRuns ||= []
-      const idx = target.xhsRuns.findIndex(r => r.id === run.id)
-      if (idx >= 0) target.xhsRuns[idx] = structuredClone(run)
-      else target.xhsRuns.push(structuredClone(run))
-      if (work.activeRunId === run.id) {
-        target.derivatives ||= {}
-        target.derivatives.xhs = structuredClone(run)
-      }
-    }
-  })
-}
-
 export async function createNewspicWork({ newspicStore, store, title = '', source = null, input = null, outline = null } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
   // 迁移标记只能由迁移流程写入；外部创建的作品即便声明了文章来源也不得获得文章投影权
@@ -128,11 +95,6 @@ export async function saveNewspicWork({ newspicStore, store, workId, expectedRev
 export async function saveNewspicRun({ newspicStore, store, workId, expectedRev, allowUnchecked = false, run, setActive = true } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
   const res = await ns.saveRun(workId, { expectedRev, allowUnchecked, run, setActive })
-  if (res.work.source?.migratedFromLegacy) {
-    await syncRunToArticleProjection({ store, newspicStore: ns, work: res.work, run: res.run }).catch(err => {
-      console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
-    })
-  }
   return res
 }
 
@@ -141,23 +103,12 @@ export async function selectNewspicRun({ newspicStore, store, workId, expectedRe
   const loadedRun = await ns.getRun(workId, runId)
   if (!loadedRun) throw Object.assign(new Error(`版本不存在：${runId}`), { status: 404 })
   const work = await ns.save(workId, { expectedRev, allowUnchecked, patch: { activeRunId: runId } })
-  if (work.source?.migratedFromLegacy) {
-    await syncRunToArticleProjection({ store, newspicStore: ns, work, run: loadedRun }).catch(err => {
-      console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
-    })
-  }
   return { work, run: loadedRun }
 }
 
 export async function deleteNewspicRun({ newspicStore, store, workId, expectedRev, allowUnchecked = false, runId } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
   const work = await ns.deleteRun(workId, { expectedRev, allowUnchecked, runId })
-  if (work.source?.migratedFromLegacy) {
-    const detail = await ns.get(workId, { includeRuns: true })
-    await syncRunToArticleProjection({ store, newspicStore: ns, work, runs: detail.runs }).catch(err => {
-      console.warn('[wechat-studio] syncRunToArticleProjection failed:', err?.message)
-    })
-  }
   return { work }
 }
 

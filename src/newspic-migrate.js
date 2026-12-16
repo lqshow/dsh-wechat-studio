@@ -21,7 +21,9 @@ function bad(message, status = 409) {
   return Object.assign(new Error(message), { status })
 }
 
-export const legacyKey = articleId => JSON.stringify(['legacy-xhs', String(articleId ?? '')])
+import { legacyKey } from './newspic-legacy-guard.js'
+
+export { legacyKey }
 
 export function deterministicLegacyWorkId(articleId) {
   const hex = createHash('sha256').update(legacyKey(articleId)).digest('hex').slice(0, 16)

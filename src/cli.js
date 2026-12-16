@@ -15,6 +15,7 @@ import { listCoverStyles, resolveCoverReferenceImage, resolveCoverStyle } from '
 import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
 import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, recordXhsNewspicPush, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
 import { resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
+import { assertArticleXhsWritable, migratedXhsWorkId } from './newspic-legacy-guard.js'
 import { workPublicationsOf } from './newspic-delivery.js'
 import { NewspicStore } from './newspic-store.js'
 import { toPortableMarkdown } from './derive-markdown.js'
@@ -1776,13 +1777,21 @@ async function handleDeriveXhs(rest, io, secrets) {
         title: selected.payload?.title || '',
       }, human)
     }
-    const selected = await selectXhsRun(store, { id, runId })
-    const migrated = await resolveMigratedWorkForArticle({ store, articleId: id })
-    if (migrated) {
-      await selectNewspicRun({ store, workId: migrated.id, allowUnchecked: true, runId }).catch(err => {
-        console.warn('[wechat-studio] cli selectNewspicRun sync failed:', err?.message)
-      })
+    // 卡片已迁移到贴图作品：切的是作品的版本（文章侧只读）
+    const migratedWorkId = await migratedXhsWorkId(dataDir, id)
+    if (migratedWorkId) {
+      const res = await selectNewspicRun({ newspicStore: new NewspicStore(dataDir), store, workId: migratedWorkId, allowUnchecked: true, runId })
+      const picked = res.run
+      return emitSuccess(io, values.json, {
+        id,
+        workId: migratedWorkId,
+        runId: picked.id,
+        styleId: picked.styleId,
+        styleLabel: picked.styleLabel,
+        title: picked.payload?.title || '',
+      }, `稿件 ${id} 的卡片已迁移到贴图作品 ${migratedWorkId}，已将作品的当前版本切换为 ${picked.id}（《${picked.payload?.title || '未命名'}》）。`)
     }
+    const selected = await selectXhsRun(store, { id, runId })
     const human = `已将稿件 ${id} 的当前小红书版本切换为 ${selected.id}（${selected.styleLabel} · 《${selected.payload?.title || '未命名'}》）。`
     return emitSuccess(io, values.json, {
       id,
@@ -1829,7 +1838,8 @@ async function handleDeriveXhs(rest, io, secrets) {
     if (tweakOverrides) {
       const mergedTweaks = normalizeXhsTweaks({ ...(existing.payload.tweaks || {}), ...tweakOverrides })
       nextPayload = { ...existing.payload, tweaks: mergedTweaks }
-      if (article) {
+      // 卡片已迁移到作品时只写作品（文章侧只读）
+      if (article && !migrated) {
         await store.update(s => {
           const target = s.articles.find(a => a.id === id)
           if (!target) return
@@ -1852,7 +1862,7 @@ async function handleDeriveXhs(rest, io, secrets) {
           allowUnchecked: true,
           run: { ...existing, payload: nextPayload },
           setActive: false,
-        }).catch(err => console.warn('[wechat-studio] cli render saveNewspicRun failed:', err?.message))
+        })
       }
     }
     const settings = await readSettings(dataDir)
@@ -1887,6 +1897,8 @@ async function handleDeriveXhs(rest, io, secrets) {
     const state = await store.read()
     const article = state.articles.find(a => a.id === id)
     if (!article) throw Object.assign(new Error(`找不到稿件：${id}`), { status: 404 })
+    // 卡片已迁移到贴图作品：文章里的旧版本只读，推送请在贴图工作台对作品操作
+    await assertArticleXhsWritable(store, article.id)
     const requestedRunId = typeof values.run === 'string' ? values.run.trim() : ''
     const runs = xhsRunsView(article)
     const existing = requestedRunId
