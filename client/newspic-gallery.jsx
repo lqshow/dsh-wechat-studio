@@ -59,7 +59,7 @@ function formatRelativeDate(iso) {
   return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`
 }
 
-function parseRunPayload(run) {
+export function parseRunPayload(run) {
   if (!run?.payload) return null
   if (typeof run.payload === 'string') {
     try {
@@ -71,7 +71,7 @@ function parseRunPayload(run) {
   return run.payload
 }
 
-const NewspicMiniArtboard = React.memo(function NewspicMiniArtboard({
+export const NewspicMiniArtboard = React.memo(function NewspicMiniArtboard({
   payload,
   cardIndex = 0,
   author = '',
