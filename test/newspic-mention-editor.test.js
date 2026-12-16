@@ -13,8 +13,8 @@ async function loadEditor() {
       contents: `
         import React from 'react'
         import { renderToStaticMarkup } from 'react-dom/server'
-        import { NewspicMentionEditor, chipView } from './client/newspic-mention-editor.jsx'
-        export { chipView }
+        import { NewspicMentionEditor, chipView, mentionsMatch } from './client/newspic-mention-editor.jsx'
+        export { chipView, mentionsMatch }
         export const render = props => renderToStaticMarkup(React.createElement(NewspicMentionEditor, props))
       `,
       resolveDir: process.cwd(),
@@ -63,4 +63,22 @@ test('编辑区静态壳：contenteditable 文本框、带 placeholder、无子�
   assert.match(html, /class="ws-newspic-editor"/)
   assert.match(html, /data-placeholder="输入一句想法、粘贴截图，或输入 @ 引用备稿与文章…"/)
   assert.match(html, /<div[^>]*><\/div>/)
+})
+
+test('mentionsMatch：DOM 胶囊序列须与纯文本解析出的 mention 一致', async () => {
+  const { mentionsMatch } = await loadEditor()
+  const refs = [{ id: 'a', kind: 'article', mentionLabel: '标题' }, { id: 'b', kind: 'prep', mentionLabel: 'B' }]
+  const A = { refId: 'a', raw: '@标题' }
+  const B = { refId: 'b', raw: '@B' }
+  assert.equal(mentionsMatch('看 @标题 和 @B ', refs, [A, B]), true)
+  assert.equal(mentionsMatch('纯文本', refs, []), true)
+  // 胶囊后贴着非空白：文本里已不是 mention，DOM 却还有胶囊
+  assert.equal(mentionsMatch('@标题，', refs, [A]), false)
+  assert.equal(mentionsMatch('@标题@B', refs, [A, B]), false)
+  // 撤销复活的胶囊：refs 里已没有该引用
+  assert.equal(mentionsMatch('@B ', refs.slice(0, 1), [B]), false)
+  // 手打出了已引用的 @标签，DOM 里还是文本
+  assert.equal(mentionsMatch('@B ', refs, []), false)
+  // 顺序不同
+  assert.equal(mentionsMatch('@B @标题 ', refs, [A, B]), false)
 })

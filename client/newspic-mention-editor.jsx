@@ -46,10 +46,9 @@ function serializeNode(root) {
       if (n.nodeType === 3) out += n.nodeValue
       else if (n.nodeType !== 1) continue
       else if (isChip(n)) out += n.getAttribute('data-raw')
-      else if (n.nodeName === 'BR') {
-        // 末尾的 br 只是浏览器撑高空行/空编辑区的占位，不算换行
-        if (!isSentinel(n) && i !== kids.length - 1) out += '\n'
-      } else {
+      // 换行一律是文本里的 \n（Enter/粘贴都被接管）；br 只会是哨兵或浏览器自己塞的占位，都不计
+      else if (n.nodeName === 'BR') continue
+      else {
         if (/^(DIV|P|LI)$/.test(n.nodeName) && out && !out.endsWith('\n')) out += '\n'
         visit(n)
       }
@@ -100,12 +99,42 @@ function rebuild(root, text, refs) {
   root.replaceChildren(frag)
 }
 
-// 浏览器留下的 div / 普通 br / 包裹元素，或空文本仍有子节点、末尾换行缺哨兵 -> 需要规整
-function isDirty(root, text) {
+// DOM 里的胶囊序列是否正是纯文本解析出的 mention 序列（纯函数）
+export function mentionsMatch(text, refs, chips) {
+  const ms = parsePromptSegments(text, refs).filter(s => s.type === 'mention')
+  return ms.length === chips.length && ms.every((m, i) => m.refId === chips[i].refId && m.raw === chips[i].raw)
+}
+
+// 胶囊后紧跟非空白（文本、另一胶囊或别的元素）就原地补一个空格，否则 @label 不再成立、胶囊会被化掉。
+// insertData(0) 让落在该文本节点内的光标自动后移
+function padChips(root) {
+  for (const chip of root.querySelectorAll('[data-raw]')) {
+    let n = chip.nextSibling
+    while (n && n.nodeType === 3 && !n.nodeValue) n = n.nextSibling
+    if (!n || isSentinel(n)) continue
+    if (n.nodeType === 3) { if (!/^\s/.test(n.nodeValue)) n.insertData(0, ' ') } else chip.after(root.ownerDocument.createTextNode(' '))
+  }
+}
+
+// 末尾哨兵原地增删，不整块重建（输入法 compositionend 里也安全）
+function fixSentinel(root, text) {
+  const sentinels = [...root.childNodes].filter(isSentinel)
+  const keep = text.endsWith('\n') && sentinels.length && root.lastChild === sentinels[sentinels.length - 1] ? sentinels.pop() : null
+  sentinels.forEach(n => n.remove())
+  if (text.endsWith('\n') && !keep) {
+    const br = root.ownerDocument.createElement('br')
+    br.setAttribute('data-sentinel', '')
+    root.appendChild(br)
+  }
+}
+
+// 结构真的偏了才整块重建：浏览器塞的 div / br / 包裹元素、空文本仍有子节点、胶囊与文本解析不一致（如撤销复活的胶囊）
+function isDirty(root, text, refs) {
   if (!text) return root.childNodes.length > 0
   const kids = [...root.childNodes]
-  const bad = kids.some((n, i) => n.nodeType === 1 && !isChip(n) && !(isSentinel(n) && i === kids.length - 1))
-  return bad || text.endsWith('\n') !== isSentinel(kids[kids.length - 1])
+  if (kids.some(n => n.nodeType === 1 && !isChip(n) && !isSentinel(n))) return true
+  const chips = kids.filter(isChip).map(n => ({ refId: n.getAttribute('data-ref-id'), raw: n.getAttribute('data-raw') }))
+  return !mentionsMatch(text, refs, chips)
 }
 
 function offsetAt(root, container, offset) {
@@ -207,9 +236,11 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
   const commit = React.useCallback(() => {
     const root = rootRef.current
     const { refs: rs } = propsRef.current
+    padChips(root)
     const text = serializeNode(root)
+    fixSentinel(root, text)
     const key = refsKey(rs)
-    if (isDirty(root, text) || key !== lastKeyRef.current) {
+    if (isDirty(root, text, rs) || key !== lastKeyRef.current) {
       const caret = readCaret(root)
       rebuild(root, text, rs)
       lastKeyRef.current = key
@@ -221,15 +252,23 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
     if (changed) propsRef.current.onChange?.(text)
   }, [reportCaret])
 
-  // 改文本 + 重建 + 放光标：换行、粘贴都走这一条路径
+  // 换行、粘贴：在选区原地插入纯文本节点，再交给 commit 规整（补空格、哨兵）
   const replaceSelection = React.useCallback(str => {
     const root = rootRef.current
-    const text = serializeNode(root)
-    const { start, end } = readCaret(root) ?? { start: text.length, end: text.length }
-    const next = text.slice(0, start) + str + text.slice(end)
-    rebuild(root, next, propsRef.current.refs)
-    lastKeyRef.current = refsKey(propsRef.current.refs)
-    placeCaret(root, start + str.length)
+    const sel = root.ownerDocument.getSelection()
+    if (!sel.rangeCount || !root.contains(sel.anchorNode)) placeCaret(root, serializeNode(root).length)
+    const range = sel.getRangeAt(0)
+    const sc = closestChip(range.startContainer)
+    const ec = closestChip(range.endContainer)
+    if (sc && root.contains(sc)) range.collapsed ? range.setStartAfter(sc) : range.setStartBefore(sc)
+    if (ec && root.contains(ec)) range.setEndAfter(ec)
+    range.deleteContents()
+    const node = root.ownerDocument.createTextNode(str)
+    range.insertNode(node)
+    range.setStartAfter(node)
+    range.collapse(true)
+    sel.removeAllRanges()
+    sel.addRange(range)
     commit()
   }, [commit])
 
@@ -244,8 +283,15 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
   React.useEffect(() => {
     const doc = rootRef.current?.ownerDocument
     if (!doc) return undefined
+    const root = rootRef.current
+    // 程序化改 DOM 会搅乱原生撤销栈，撤销可能复活已移除的胶囊：创作台禁用撤销/重做
+    const noHistory = e => { if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') e.preventDefault() }
     doc.addEventListener('selectionchange', reportCaret)
-    return () => doc.removeEventListener('selectionchange', reportCaret)
+    root.addEventListener('beforeinput', noHistory)
+    return () => {
+      doc.removeEventListener('selectionchange', reportCaret)
+      root.removeEventListener('beforeinput', noHistory)
+    }
   }, [reportCaret])
 
   React.useImperativeHandle(ref, () => ({
@@ -279,7 +325,10 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
   }
 
   const handleKeyDown = event => {
+    // 焦点在胶囊 × 按钮上：交给按钮原生激活（Enter / 空格 -> click -> 移除）
+    if (event.target !== rootRef.current) return
     if (composingRef.current || event.nativeEvent?.isComposing || event.keyCode === 229) return
+    if ((event.metaKey || event.ctrlKey) && /^[zy]$/i.test(event.key)) { event.preventDefault(); return }
     if (onKeyDown?.(event) === true) return
     if (event.key === 'Enter') {
       event.preventDefault()
@@ -336,7 +385,10 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
     const root = rootRef.current
     root.focus({ preventScroll: true })
     const range = root.ownerDocument.createRange()
-    range.setStartAfter(chip)
+    const next = chip.nextSibling
+    // 放到胶囊后那个空格之后，接着打字不会贴住胶囊
+    if (next?.nodeType === 3 && next.nodeValue[0] === ' ') range.setStart(next, 1)
+    else range.setStartAfter(chip)
     range.collapse(true)
     const sel = root.ownerDocument.getSelection()
     sel.removeAllRanges()
