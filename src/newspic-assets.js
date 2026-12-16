@@ -258,6 +258,10 @@ export async function readNewspicAsset(root, hash) {
     if (err?.code === 'ENOENT') throw bad('素材文件不存在', 404)
     throw err
   }
+  // 内容寻址：内容摘要必须等于路径里的哈希，否则是本地位腐坏 / 被改写，不能当图片用
+  if (await sha256Hex(buffer) !== hash) {
+    throw Object.assign(bad('素材文件已损坏（内容与摘要不符），请从云端同步或重新上传', 409), { code: 'NEWSPIC_ASSET_CORRUPT' })
+  }
   const manifest = await assetManifestStore(root).read()
   const record = manifest?.assets?.[hash] ?? null
   let mimeType = record?.mimeType || null

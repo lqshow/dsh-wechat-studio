@@ -1792,15 +1792,17 @@ async function resolveNewspicEntities({
   collect(localFiles)
   collect(remoteFiles)
 
+  // 只认内容摘要等于路径哈希的那一端：坏的不上传、不下拉，完好的一端覆盖损坏或缺失的一端
   for (const p of [...assetPaths].sort()) {
     handledPaths.add(p)
-    const lHas = localFiles.has(p)
+    const hash = p.slice(p.lastIndexOf('/') + 1)
+    const lOk = localFiles.get(p)?.sha256 === hash
     const rMeta = remoteFiles.get(p) ?? null
-    const rHas = Boolean(rMeta)
-    if (lHas && !rHas) {
+    const rOk = rMeta?.sha256 === hash
+    if (lOk && !rOk) {
       pushSet.add(p)
       if (remoteTombstones.has(p)) revivedSet.add(p)
-    } else if (!lHas && rHas) {
+    } else if (!lOk && rOk) {
       pullMap.set(p, { path: p, sha256: rMeta.sha256, size: rMeta.size })
     }
   }
