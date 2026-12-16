@@ -38,12 +38,17 @@ import {
   withErrorToast,
 } from './state.js'
 import {
+  createHistory,
   filterAndSortWorks,
   hasInput,
   hasRunningWorkJobs,
   mergeSaveResponse,
+  recordHistory,
+  redoHistory,
   restorableDraft,
   shouldCollapseComposer,
+  shouldRestore,
+  undoHistory,
   workResumeTarget,
 } from './newspic-home-model.js'
 import { openArticleInPaper } from './prep-shared.jsx'
@@ -210,14 +215,26 @@ export function NewspicHomeView({ data }) {
     return () => clearTimeout(timer)
   }, [prompt, refs, style, pageCount, templateSelection, selectedBrandId, useBrand, flushSave])
 
+  // 撤销 / 重做：每次 prompt / refs 变化记一步；编辑器交来的连续打字标 'typing' 合并，其余（胶囊、托盘 ×、粘贴）各占一步
+  const historyRef = React.useRef(createHistory({ prompt: '', refs: [], caret: 0 }))
+  const historyKindRef = React.useRef('edit')
+  React.useEffect(() => {
+    const typing = historyKindRef.current === 'typing'
+    historyKindRef.current = 'edit'
+    const caret = editorRef.current?.getCaret()?.start ?? prompt.length
+    historyRef.current = recordHistory(historyRef.current, { prompt, refs, caret }, { now: Date.now(), typing })
+  }, [prompt, refs])
+
   // 输入框与作品解绑，开一份新草稿（已进入策划的作品不再被自动保存改写）
   const resetDraft = () => {
     localSeqRef.current += 1
     draftIdRef.current = null
     draftRevRef.current = 1
     setDraftWorkId(null)
+    const empty = []
+    historyRef.current = createHistory({ prompt: '', refs: empty, caret: 0 })
     setPrompt('')
-    setRefs([])
+    setRefs(empty)
     setSaveState('idle')
     setSaveError('')
   }
@@ -240,6 +257,8 @@ export function NewspicHomeView({ data }) {
       toast(lastSaveErrorRef.current || '自动保存失败，请重试', true)
       return
     }
+    // 同步写下草稿 id：同一篇文章的同步模块切换等不到 draftWorkId effect
+    setState({ newspicComposerDraftId: draftIdRef.current })
     const opened = await openArticleInPaper(ref.id)
     if (!opened) toast('这篇文章打不开了', true)
   }
@@ -278,8 +297,11 @@ export function NewspicHomeView({ data }) {
     draftRevRef.current = work.rev
     setDraftWorkId(work.id)
     const input = work.input ?? {}
-    setPrompt(input.prompt ?? '')
-    setRefs(input.refs ?? [])
+    const nextPrompt = input.prompt ?? ''
+    const nextRefs = input.refs ?? []
+    historyRef.current = createHistory({ prompt: nextPrompt, refs: nextRefs, caret: nextPrompt.length })
+    setPrompt(nextPrompt)
+    setRefs(nextRefs)
     setStyle(input.style ?? 'auto')
     setPageCount(input.pageCount ?? 'auto')
     setTemplateSelection({ kit: input.kit ?? null, templateId: input.templateId ?? null, templateRevision: input.templateRevision ?? null })
@@ -406,18 +428,23 @@ export function NewspicHomeView({ data }) {
 
   // 挂载时若有没发出的草稿记录，且输入框还空着，从服务端取回放进输入框
   // 新建草稿时 activeWorkId 就是草稿自己，不算「别的作品开着」
-  const otherWorkOpen = id => { const open = getState().activeWorkId; return Boolean(open && open !== id) }
+  const canRestore = id => shouldRestore({
+    savedId: id,
+    activeWorkId: getState().activeWorkId,
+    draftId: draftIdRef.current,
+    hasInput: hasInput({ text: promptRef.current, refs: refsRef.current }),
+  })
   const restoreTriedRef = React.useRef(false)
   const mountedRef = React.useRef(true)
   React.useEffect(() => {
     if (restoreTriedRef.current) return
     restoreTriedRef.current = true
     const id = getState().newspicComposerDraftId
-    if (!id || otherWorkOpen(id) || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+    if (!canRestore(id)) return
     mountedRef.current = true
     void fetchNewspicWorkDetail(id).then(res => {
       if (!mountedRef.current) return
-      if (otherWorkOpen(id) || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+      if (!canRestore(id)) return
       if (restorableDraft(res?.work)) loadDraftIntoComposer(res.work)
       else setState({ newspicComposerDraftId: null })
     }).catch(() => {
@@ -673,11 +700,23 @@ export function NewspicHomeView({ data }) {
     return true
   }
 
-  // 托盘 × 与胶囊 × 共用：移除引用并删掉正文里它的 @标题
+  // 托盘 ×：移除引用并删掉正文里它的全部 @标题（胶囊 × 只删那一个胶囊，由编辑器自己处理）
   const removeRef = id => {
     const next = removeRefAndMention(prompt, refs, id)
     setPrompt(next.prompt)
     setRefs(next.refs)
+  }
+
+  // 套用历史快照：编辑器按外部值重建，光标等重建后再放
+  const applyHistory = step => {
+    const res = step(historyRef.current)
+    if (!res) return
+    historyRef.current = res.history
+    const snap = res.snapshot
+    setMentionDismissed(true)
+    setPrompt(snap.prompt)
+    setRefs(snap.refs)
+    pendingCaretRef.current = { text: snap.prompt, offset: snap.caret }
   }
 
   const showFloatingBar = composerOutOfView && shouldCollapseComposer({
@@ -746,7 +785,8 @@ export function NewspicHomeView({ data }) {
         <div ref={composerSlotRef} className="ws-newspic-composer-slot">
           <NewspicComposer
             prompt={prompt}
-            onPromptChange={(val, chipIds, prevChipIds) => {
+            onPromptChange={(val, chipIds, prevChipIds, kind) => {
+              historyKindRef.current = kind === 'typing' ? 'typing' : 'edit'
               setMentionDismissed(false)
               pendingCaretRef.current = null
               // 以编辑器里真实的胶囊为准：某引用的胶囊删光了才移除它（手打的 @标题 没有胶囊，不受影响）
@@ -756,7 +796,8 @@ export function NewspicHomeView({ data }) {
             refs={refs}
             onAddFiles={files => void handleAddFiles(files)}
             onRemoveRef={removeRef}
-            onChipRemove={removeRef}
+            onUndo={() => applyHistory(undoHistory)}
+            onRedo={() => applyHistory(redoHistory)}
             onChipOpen={handleChipOpen}
             onEditorKeyDown={handleEditorKeyDown}
             uploading={uploading}

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { restorableDraft } from '../client/newspic-home-model.js'
+import { restorableDraft, shouldRestore } from '../client/newspic-home-model.js'
 
 const home = readFileSync(new URL('../client/newspic-home.jsx', import.meta.url), 'utf8')
 const state = readFileSync(new URL('../client/state.js', import.meta.url), 'utf8')
@@ -26,9 +26,19 @@ test('首页：点稿面胶囊先存再跳，失败给 toast；接回走非路�
   assert.match(home, /newspicComposerDraftId/)
 })
 
-test('接回：已打开作品视图时不接回；存草稿失败要 toast 原错误', () => {
-  const guards = home.match(/otherWorkOpen\(id\)/g) || []
-  assert.ok(guards.length >= 2)
-  assert.match(home, /open !== id/)
+test('shouldRestore：别的作品开着、已有草稿或输入不空、没有记录都不接回', () => {
+  const base = { savedId: 'w1', activeWorkId: null, draftId: null, hasInput: false }
+  assert.equal(shouldRestore(base), true)
+  assert.equal(shouldRestore({ ...base, activeWorkId: 'w1' }), true)
+  assert.equal(shouldRestore({ ...base, activeWorkId: 'w2' }), false)
+  assert.equal(shouldRestore({ ...base, draftId: 'w3' }), false)
+  assert.equal(shouldRestore({ ...base, hasInput: true }), false)
+  assert.equal(shouldRestore({ ...base, savedId: null }), false)
+  assert.equal(shouldRestore(), false)
+})
+
+test('首页：挂载与取回后都用 shouldRestore 判断；存草稿失败 toast 原错误；跳文章前同步写草稿 id', () => {
+  assert.ok((home.match(/shouldRestore\(/g) || []).length >= 1)
   assert.match(home, /lastSaveErrorRef\.current[\s\S]{0,80}true\)/)
+  assert.match(home, /setState\(\{ newspicComposerDraftId: draftIdRef\.current \}\)\s*\n\s*const opened = await openArticleInPaper\(/)
 })

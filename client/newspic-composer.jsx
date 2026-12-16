@@ -66,8 +66,9 @@ export function NewspicComposer({
   onFocusChange,
   onComposingChange,
   onEditorKeyDown,
-  onChipRemove,
   onChipOpen,
+  onUndo,
+  onRedo,
   showSample = false,
   brandSlot = null,
   actionsSlot = null,
@@ -112,8 +113,9 @@ export function NewspicComposer({
           onPaste={files => onAddFiles?.(files)}
           onFocusChange={onFocusChange}
           onComposingChange={onComposingChange}
-          onChipRemove={onChipRemove}
           onChipOpen={onChipOpen}
+          onUndo={onUndo}
+          onRedo={onRedo}
         />
 
         {tray.length > 0 ? (
