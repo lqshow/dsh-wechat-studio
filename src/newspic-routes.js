@@ -10,6 +10,7 @@ import {
   setWorkSchedule,
 } from './newspic-delivery.js'
 import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
+import { startGenerateJob } from './newspic-generate.js'
 import { freezeGenerationChoices } from './newspic-choices.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
@@ -222,6 +223,25 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         freezeChoices: work => freezeGenerationChoices(newspicStore.root, work.input),
         hydrateInput: (work, sourceText) => hydrateNewspicInput({ store, work, sourceText }),
       }))
+
+    case 'newspic/generate': {
+      const { jobId, work } = await startGenerateJob({
+        root: dataRoot,
+        newspicStore,
+        workId: body.workId || body.id,
+        expectedRev: body.expectedRev,
+        requestId: body.requestId ?? null,
+        sourceText: body.sourceText ?? '',
+        callPlanner: deps.planNewspicOutline,
+        renderPage: deps.renderNewspicPage,
+        freezeChoices: w => freezeGenerationChoices(newspicStore.root, w.input),
+        hydrateInput: (w, sourceText) => hydrateNewspicInput({ store, work: w, sourceText }),
+        concurrency: body.concurrency ?? 2,
+        host: deps.hostLabel || 'dsh',
+        ownerId: deps.ownerId ?? null,
+      })
+      return helpers.json(res, 200, { jobId, work })
+    }
 
     // 旧版迁移作品：按某个版本的图卡整理出大纲，作品进入「待确认大纲」；已有大纲的作品不允许被覆盖
     case 'newspic/outline/from-run': {
