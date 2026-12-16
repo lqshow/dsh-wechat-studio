@@ -163,6 +163,63 @@ export function removeRefAndMention(prompt, refs = [], id) {
   return { prompt: labels.reduce(removeMentionToken, String(prompt ?? '')), refs: rest }
 }
 
+// 引用在正文里可能出现的标签：@ 插入时记的 mentionLabel，旧草稿兜底 originalName
+export function refMentionLabels(ref) {
+  return [...new Set([ref?.mentionLabel, ref?.originalName].filter(l => typeof l === 'string' && l))]
+}
+
+// 纯文本 prompt + refs -> 有序片段；字面量匹配，@label 后须是空白或结尾，同位置取最长标签，同标签归 refs 里第一个
+export function parsePromptSegments(text, refs = []) {
+  const src = String(text ?? '')
+  const cands = []
+  for (const ref of refs || []) {
+    for (const label of refMentionLabels(ref)) cands.push({ ref, label })
+  }
+  const segs = []
+  let buf = ''
+  let i = 0
+  while (i < src.length) {
+    if (src[i] === '@') {
+      let best = null
+      for (const c of cands) {
+        const end = i + 1 + c.label.length
+        if (!src.startsWith(c.label, i + 1)) continue
+        if (end < src.length && !/\s/.test(src[end])) continue
+        if (!best || c.label.length > best.label.length) best = c
+      }
+      if (best) {
+        if (buf) segs.push({ type: 'text', text: buf })
+        buf = ''
+        segs.push({ type: 'mention', refId: best.ref.id, kind: best.ref.kind, label: best.label, raw: `@${best.label}` })
+        i += 1 + best.label.length
+        continue
+      }
+    }
+    buf += src[i++]
+  }
+  if (buf) segs.push({ type: 'text', text: buf })
+  return segs
+}
+
+export function serializePromptSegments(segments = []) {
+  return (segments || []).map(s => (s.type === 'mention' ? s.raw : s.text)).join('')
+}
+
+// 编辑后：之前正文里有胶囊、现在一个都没了的引用从 refs 移除；没进过正文的（上传素材等）不动
+export function syncRefsAfterEdit(prevText, nextText, refs = []) {
+  const ids = segs => new Set(segs.filter(s => s.type === 'mention').map(s => s.refId))
+  const before = ids(parsePromptSegments(prevText, refs))
+  const after = ids(parsePromptSegments(nextText, refs))
+  const gone = [...before].filter(id => !after.has(id))
+  return gone.length ? refs.filter(r => !gone.includes(r.id)) : refs
+}
+
+// 素材托盘该显示的引用：图片（要缩略图）或正文里没有胶囊的
+export function trayRefs(refs = [], segments = []) {
+  const inline = new Set(segments.filter(s => s.type === 'mention').map(s => s.refId))
+  return refs.filter(r => (r.hash && String(r.mimeType || '').startsWith('image/')) || !inline.has(r.id))
+}
+
 export function affectedPagesForAsset(assetId, pages = []) {
   if (!assetId || !Array.isArray(pages)) return []
   return pages.filter(page => Array.isArray(page?.assetIds) && page.assetIds.includes(assetId))

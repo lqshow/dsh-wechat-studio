@@ -6,6 +6,10 @@ import {
   insertMentionAfterEdit,
   insertMentionToken,
   matchMentionQuery,
+  parsePromptSegments,
+  serializePromptSegments,
+  syncRefsAfterEdit,
+  trayRefs,
   refKey,
   removeMentionToken,
   removeRefAndMention,
@@ -113,4 +117,38 @@ test('removeRefAndMention：移除标签同步清理 @文本；上传素材不�
   // 另一条引用同名时保留文本
   r = removeRefAndMention('@同名 ', [{ id: 'a', originalName: '同名' }, { id: 'b', originalName: '同名' }], 'a')
   assert.equal(r.prompt, '@同名 ')
+})
+
+const R = [
+  { id: 'a1', kind: 'article', originalName: '番茄工作法', mentionLabel: '番茄工作法' },
+  { id: 'a2', kind: 'article', originalName: '番茄' },                       // 旧草稿无 mentionLabel
+  { id: 'p1', kind: 'prep', originalName: 'Note (A+B). 早安！', mentionLabel: 'Note (A+B). 早安！' },
+  { id: 'img', kind: 'asset', hash: 'h', mimeType: 'image/png', originalName: 'x.png', mentionLabel: '海报' },
+  { id: 'up', kind: 'asset', hash: 'u', mimeType: 'text/markdown', originalName: 'doc.md' },
+]
+test('parsePromptSegments：最长匹配、特殊字符、兜底 originalName、边界', () => {
+  const segs = parsePromptSegments('讲 @番茄工作法 和 @番茄 再看@Note (A+B). 早安！\n@海报 @AB', R)
+  assert.deepEqual(segs.filter(s => s.type === 'mention').map(s => s.refId), ['a1', 'a2', 'p1', 'img'])
+  assert.equal(segs.find(s => s.refId === 'p1').raw, '@Note (A+B). 早安！')
+  assert.ok(segs.every(s => s.type === 'text' || s.raw === '@' + s.label))
+  assert.deepEqual(parsePromptSegments('纯文本', R), [{ type: 'text', text: '纯文本' }])
+  assert.deepEqual(parsePromptSegments('', R), [])
+})
+test('serializePromptSegments：往返无损（行首行尾、相邻胶囊、换行、行尾空格）', () => {
+  for (const t of ['@番茄 ', '@番茄工作法 @番茄 ', '首\n@海报\n尾  ', '@海报@番茄 ', '  @番茄\n\n', '无'])
+    assert.equal(serializePromptSegments(parsePromptSegments(t, R)), t)
+})
+test('syncRefsAfterEdit：删最后一个胶囊才移除；上传素材不动', () => {
+  assert.deepEqual(syncRefsAfterEdit('@番茄 @番茄 x', '@番茄 x', R).map(r => r.id), R.map(r => r.id))
+  assert.deepEqual(syncRefsAfterEdit('@番茄 x', ' x', R).map(r => r.id), ['a1', 'p1', 'img', 'up'])
+  assert.deepEqual(syncRefsAfterEdit('@海报 ', '', R).map(r => r.id), ['a1', 'a2', 'p1', 'up'])
+  assert.deepEqual(syncRefsAfterEdit('doc.md', '', R), R)
+})
+test('trayRefs：图片与无胶囊引用留在托盘', () => {
+  const segs = parsePromptSegments('@番茄工作法 @海报 ', R)
+  assert.deepEqual(trayRefs(R, segs).map(r => r.id), ['a2', 'p1', 'img', 'up'])
+})
+test('newspic-materials.js 零 node:/DOM 依赖', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('../client/newspic-materials.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /\bnode:|\bdocument\b|\bwindow\b/)
 })
