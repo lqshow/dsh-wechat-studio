@@ -313,15 +313,13 @@ export async function retryFailedPages({ root, newspicStore, workId, renderPage,
   const work = await newspicStore.get(workId)
   const activeJob = work.jobs?.active
   const runId = activeJob?.runId ?? work.activeRunId
-  let targetPageIds
-  if (activeJob) {
-    targetPageIds = Object.entries(activeJob.pages ?? {}).filter(([, meta]) => meta.state !== 'ready').map(([id]) => id)
-  } else {
-    // 本机没有任务记录（作品从其他设备同步而来）：按目标版本里缺卡的大纲页补绘
-    const run = runId ? await newspicStore.getRun(workId, runId) : null
-    const have = new Set((run?.payload?.cards ?? []).map(c => c.id))
-    targetPageIds = (work.outline?.pages ?? []).map(p => p.id).filter(id => !have.has(id))
-  }
+  // 以这次补绘实际依据的大纲为准（版本已有快照用快照，否则用作品当前大纲，与 executeRenderPages 一致）：
+  // 补其中旧任务没成功的页和版本里缺卡的页。首轮失败后大纲增删过页、或本机没有任务记录（同步来的作品）也能一次补齐
+  const run = runId ? await newspicStore.getRun(workId, runId) : null
+  const outline = run?.outlineSnapshot?.pages?.length ? run.outlineSnapshot : work.outline
+  const have = new Set((run?.payload?.cards ?? []).map(c => c.id))
+  const unfinished = new Set(Object.entries(activeJob?.pages ?? {}).filter(([, meta]) => meta.state !== 'ready').map(([id]) => id))
+  const targetPageIds = (outline?.pages ?? []).map(p => p.id).filter(id => unfinished.has(id) || !have.has(id))
   if (!targetPageIds.length) {
     if (work.status === 'error') await settleWorkStatus(newspicStore, workId, 'completed', new Date().toISOString())
     return { status: 'completed', runId, failedPageIds: [] }
