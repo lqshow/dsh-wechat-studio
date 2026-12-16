@@ -6,6 +6,16 @@ import { planWorkOutline, prepareOutlineChannels } from './newspic-plan.js'
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status })
 
+// 策划中的租约：取消后立即放掉，不等模型返回，用户马上能再生成
+const planningLeases = new Map() // workId -> { jobId, lease }
+
+export function releaseCancelledPlanning(workId, jobId) {
+  const entry = planningLeases.get(workId)
+  if (!entry || entry.jobId !== jobId) return
+  planningLeases.delete(workId)
+  entry.lease.release()
+}
+
 export async function startGenerateJob({
   root,
   newspicStore,
@@ -83,6 +93,7 @@ export async function startGenerateJob({
     job && job.id === jobId && job.status === 'running' ? { ...job, ...patch, finishedAt: now() } : null
   )).catch(() => {})
 
+  planningLeases.set(workId, { jobId, lease })
   const settled = (async () => {
     try {
       try {
@@ -96,7 +107,11 @@ export async function startGenerateJob({
           freezeChoices: frozen ? async () => frozen : null,
           hydrateInput,
           sourceText,
-          shouldAbort: async () => (await newspicStore.readJob(workId))?.cancelled === true,
+          // 被取消或已被新任务取代（取消后租约已放，用户可能马上又点了生成）都算中止，旧策划不得写大纲
+          shouldAbort: async () => {
+            const job = await newspicStore.readJob(workId)
+            return !job || job.id !== jobId || job.cancelled === true
+          },
           now: now(),
         })
       } catch (err) {
@@ -129,6 +144,7 @@ export async function startGenerateJob({
         await failRenderJob({ newspicStore, workId, jobId, err, now })
       }
     } finally {
+      if (planningLeases.get(workId)?.jobId === jobId) planningLeases.delete(workId)
       lease.release()
     }
   })()

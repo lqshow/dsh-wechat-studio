@@ -139,8 +139,9 @@ async function executeRenderPages({
 
     const countReady = pagesObj => Object.values(pagesObj).filter(p => p.state === 'ready').length
     // 任务状态只写本机 .jobs 文件，不碰 work.json：不推进修订号，也不随同步漂到其他设备
-    // 策划阶段写下的同 id 任务若已被取消：不改写、不出图
-    const written = await newspicStore.updateJob(workId, prev => (prev?.id === jobId && prev.cancelled ? null : ({
+    // 策划阶段写下的同 id 任务若已被取消、或已被新任务取代（取消时租约已放）：不改写、不出图
+    const stale = prev => Boolean(prev && (givenLease ? prev.id !== jobId || prev.cancelled : prev.id === jobId && prev.cancelled))
+    const written = await newspicStore.updateJob(workId, prev => (stale(prev) ? null : ({
       id: jobId,
       workId,
       runId: resolvedRunId,
@@ -155,7 +156,7 @@ async function executeRenderPages({
       startedAt: now(),
       ...(planStartedAt ? { planStartedAt } : {}),
     })))
-    if (written?.id === jobId && written.cancelled) {
+    if (written?.id !== jobId || written.cancelled) {
       return { jobId, runId: null, status: 'cancelled', failedPageIds: [] }
     }
     const isCurrentJob = (job, pageId, hash) => canApply(

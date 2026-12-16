@@ -10,7 +10,7 @@ import {
   setWorkSchedule,
 } from './newspic-delivery.js'
 import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
-import { startGenerateJob } from './newspic-generate.js'
+import { releaseCancelledPlanning, startGenerateJob } from './newspic-generate.js'
 import { freezeGenerationChoices } from './newspic-choices.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
@@ -325,11 +325,14 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         background: body.wait !== true,
       }))
 
-    case 'newspic/cancel':
-      return helpers.json(res, 200, await cancelRenderJob({
-        newspicStore,
-        workId: body.workId || body.id,
-      }))
+    case 'newspic/cancel': {
+      const workId = body.workId || body.id
+      const result = await cancelRenderJob({ newspicStore, workId })
+      // 策划中取消：租约立即放掉，不等模型返回（旧流程已按任务 id 自查中止）
+      const job = result.cancelled ? await newspicStore.readJob(workId) : null
+      if (job?.phase === 'planning') releaseCancelledPlanning(workId, job.id)
+      return helpers.json(res, 200, result)
+    }
 
     case 'newspic/brands/save': {
       const brandStore = new BrandStore(dataRoot)

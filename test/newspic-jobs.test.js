@@ -153,6 +153,20 @@ test('出图接收既有租约且记 phase 与 planStartedAt', async () => {
   assert.equal(readActiveJobLeaseSync(root, work.id, NEWSPIC_JOB_SCOPE), null)
 })
 
+test('交接时任务已被新任务取代则不出图、不改写新任务', async () => {
+  const root = tmp('ws-newspic-handoff-stale-')
+  const store = new NewspicStore(root)
+  const work = await store.create({ title: '取代', outline: sampleOutline() })
+  const lease = acquireJobLeaseSync(root, work.id, NEWSPIC_JOB_SCOPE, leaseOpts)
+  const fresh = { id: 'job-new', phase: 'planning', status: 'running', cancelled: false }
+  await store.updateJob(work.id, () => fresh)
+  let renders = 0
+  const out = await startRenderJob({ root, newspicStore: store, workId: work.id, lease, renderPage: async args => { renders += 1; return okRender(args) } })
+  assert.equal(out.status, 'cancelled')
+  assert.equal(renders, 0)
+  assert.deepEqual(await store.readJob(work.id), fresh)
+})
+
 test('交接时任务已取消则不出图', async () => {
   const root = tmp('ws-newspic-handoff-cancel-')
   const store = new NewspicStore(root)

@@ -51,7 +51,7 @@ test('planWorkOutline shouldAbort 在模型返回后才变真：不写盘', asyn
 // ---- startGenerateJob ----
 import { readFileSync } from 'node:fs'
 import { readActiveJobLeaseSync } from '../src/job-lease.js'
-import { startGenerateJob } from '../src/newspic-generate.js'
+import { releaseCancelledPlanning, startGenerateJob } from '../src/newspic-generate.js'
 import { NEWSPIC_JOB_SCOPE, cancelRenderJob, retryFailedPages } from '../src/newspic-jobs.js'
 
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
@@ -215,4 +215,82 @@ test('generate：路由 newspic/generate 已挂载且只回 jobId 与 work', () 
   const src = readFileSync(new URL('../src/newspic-routes.js', import.meta.url), 'utf8')
   assert.match(src, /case 'newspic\/generate'/)
   assert.match(src, /helpers\.json\(res, 200, \{ jobId, work \}\)/)
+})
+
+test('generate：策划中取消立即放租约，马上再生成不 409；旧策划返回后不写大纲、不扰新任务', async () => {
+  const { root, store, work } = await setup('ws-gen9-')
+  const gateA = deferred()
+  const plannerA = async () => { await gateA.promise; return { ...threePages(), title: '旧策划' } }
+  const a = await startGenerateJob({ root, newspicStore: store, workId: work.id, requestId: 'rA', callPlanner: plannerA, renderPage: okRender })
+  await cancelRenderJob({ newspicStore: store, workId: work.id })
+  releaseCancelledPlanning(work.id, a.jobId)
+  assert.equal(leaseHeld(root, work.id), false)
+  const gateB = deferred()
+  const b = await startGenerateJob({
+    root, newspicStore: store, workId: work.id, requestId: 'rB',
+    callPlanner: async () => { await gateB.promise; return { ...threePages(), title: '新策划' } },
+    renderPage: okRender,
+  })
+  assert.notEqual(b.jobId, a.jobId)
+  gateA.resolve()
+  await a.settled
+  assert.ok(!(await store.get(work.id)).outline?.pages?.length)
+  const midJob = await store.readJob(work.id)
+  assert.equal(midJob.id, b.jobId)
+  assert.equal(midJob.status, 'running')
+  assert.equal(leaseHeld(root, work.id), true)
+  gateB.resolve()
+  await b.settled
+  const after = await store.get(work.id)
+  assert.equal(after.outline.title, '新策划')
+  assert.equal(after.status, 'editing')
+  const job = await store.readJob(work.id)
+  assert.equal(job.id, b.jobId)
+  assert.equal(job.status, 'completed')
+  assert.equal(leaseHeld(root, work.id), false)
+})
+
+test('generate：取消路由在策划中立即放租约，马上再「直接生成」不 409', async () => {
+  const { createHandler } = await import('../src/host.js')
+  const { Store } = await import('../src/store.js')
+  const root = tmp('ws-gen-route-')
+  const store = new Store(root)
+  const newspicStore = new NewspicStore(root)
+  const gates = []
+  const fakeModel = async (_ctx, req) => {
+    if (req.task === 'newspic-plan') {
+      const gate = deferred()
+      gates.push(gate)
+      await gate.promise
+      return JSON.stringify({ title: `第${gates.length}次`, pages: [{ kind: 'cover', heading: '封面', body: 'a' }, { kind: 'end', heading: '收尾', body: 'b' }] })
+    }
+    const { page, targetCard } = JSON.parse(req.user)
+    return `<xhs-card page="${page}" kind="${targetCard.kind}"><div><h2>${targetCard.heading}</h2></div></xhs-card>`
+  }
+  const handler = createHandler({ get: name => (name === 'connection' ? { requestRejection: () => null } : null) }, { store, newspicStore, callModelFn: fakeModel })
+  const call = async (path, body) => {
+    const raw = Buffer.from(JSON.stringify(body))
+    const chunks = []
+    const res = {
+      statusCode: 200, headersSent: false, setHeader() {},
+      writeHead(s) { res.statusCode = s; res.headersSent = true },
+      write(c) { chunks.push(Buffer.from(c)) },
+      end(c) { if (c != null) chunks.push(Buffer.from(c)) },
+    }
+    await handler({
+      method: 'POST', url: `/wechat-studio/${path}`,
+      headers: { 'content-type': 'application/json', 'content-length': String(raw.length) },
+      async *[Symbol.asyncIterator]() { yield raw },
+    }, res)
+    return { status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null') }
+  }
+  const work = await newspicStore.create({ input: { prompt: '番茄工作法', refs: [] } })
+  const a = await call('newspic/generate', { workId: work.id, expectedRev: work.rev, requestId: 'rA' })
+  assert.equal(a.status, 200)
+  const cancel = await call('newspic/cancel', { workId: work.id })
+  assert.equal(cancel.body.cancelled, true)
+  assert.equal(leaseHeld(root, work.id), false)
+  const b = await call('newspic/generate', { workId: work.id, expectedRev: cancel.body.work.rev, requestId: 'rB' })
+  assert.equal(b.status, 200, JSON.stringify(b.body))
+  assert.notEqual(b.body.jobId, a.body.jobId)
 })
