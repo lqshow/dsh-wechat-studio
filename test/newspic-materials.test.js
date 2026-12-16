@@ -9,6 +9,7 @@ import {
   parsePromptSegments,
   serializePromptSegments,
   syncRefsAfterEdit,
+  refsAfterChipChange,
   trayRefs,
   refKey,
   removeMentionToken,
@@ -144,6 +145,17 @@ test('syncRefsAfterEdit：删最后一个胶囊才移除；上传素材不动', 
   assert.deepEqual(syncRefsAfterEdit('@海报 ', '', R).map(r => r.id), ['a1', 'a2', 'p1', 'up'])
   assert.deepEqual(syncRefsAfterEdit('doc.md', '', R), R)
 })
+test('refsAfterChipChange：只移除之前有胶囊、现在一个都没了的引用', () => {
+  const refs = [{ id: 'a1' }, { id: 'a2' }, { id: 'up' }]
+  assert.deepEqual(refsAfterChipChange(refs, ['a1', 'a2', 'a1'], ['a1', 'a2']), refs)
+  assert.equal(refsAfterChipChange(refs, ['a1', 'a2'], ['a1', 'a2']), refs)
+  assert.deepEqual(refsAfterChipChange(refs, ['a1', 'a2', 'a1'], ['a1']).map(r => r.id), ['a1', 'up'])
+  assert.deepEqual(refsAfterChipChange(refs, ['a1', 'a2'], []).map(r => r.id), ['up'])
+  // 之前没有胶囊（如手打的 @标签、上传素材）不因编辑被移除；新出现的胶囊不影响
+  assert.equal(refsAfterChipChange(refs, [], ['a1']), refs)
+  assert.deepEqual(refsAfterChipChange(refs, undefined, undefined), refs)
+})
+
 test('trayRefs：图片与无胶囊引用留在托盘', () => {
   const segs = parsePromptSegments('@番茄工作法 @海报 ', R)
   assert.deepEqual(trayRefs(R, segs).map(r => r.id), ['a2', 'p1', 'img', 'up'])

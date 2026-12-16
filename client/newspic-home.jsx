@@ -44,7 +44,7 @@ import {
   workResumeTarget,
 } from './newspic-home-model.js'
 import { libraryMentionSource } from './library-model.js'
-import { insertMentionAfterEdit, insertMentionToken, matchMentionQuery, removeRefAndMention, searchMentionCandidates } from './newspic-materials.js'
+import { insertMentionAfterEdit, insertMentionToken, matchMentionQuery, refsAfterChipChange, removeRefAndMention, searchMentionCandidates } from './newspic-materials.js'
 
 // 按钮直接触发的作品操作：失败时弹出服务端给的原因（如正在推送时补绘返回的 409），不再静默
 const cancelWork = withErrorToast(cancelNewspicWorkAction, '取消生成失败，请重试')
@@ -71,6 +71,8 @@ export function NewspicHomeView({ data }) {
   React.useEffect(() => { loadLibrary({ quiet: true }) }, [])
 
   const [prompt, setPrompt] = React.useState('')
+  const promptRef = React.useRef('')
+  promptRef.current = prompt
   const [refs, setRefs] = React.useState([])
   const refsRef = React.useRef([])
   refsRef.current = refs
@@ -105,11 +107,13 @@ export function NewspicHomeView({ data }) {
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [sortBy, setSortBy] = React.useState('updatedAt')
   const [mentionDismissed, setMentionDismissed] = React.useState(false)
+  // 候选键盘高亮：记下当时那组候选，候选一变就回到第一项
+  const [mentionNav, setMentionNav] = React.useState({ key: '', index: 0 })
 
   const homeRef = React.useRef(null)
   const composerSlotRef = React.useRef(null)
   const dragDepthRef = React.useRef(0)
-  const textareaRef = React.useRef(null)
+  const editorRef = React.useRef(null)
   const selectionRef = React.useRef({ start: 0, end: 0 })
   const saveChainRef = React.useRef(Promise.resolve())
   const localSeqRef = React.useRef(0)
@@ -206,7 +210,7 @@ export function NewspicHomeView({ data }) {
       if (!ok) return
     }
     resetDraft()
-    textareaRef.current?.focus()
+    editorRef.current?.focus()
   }
 
   // 上传进素材池拿到摘要：图片默认作原图原样排入，文档带上服务端提取的文字作事实资料
@@ -252,7 +256,7 @@ export function NewspicHomeView({ data }) {
     setUseBrand(input.useBrand !== false)
     setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
     homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-    textareaRef.current?.focus()
+    editorRef.current?.focus()
   }
 
   const handleOpenWork = withErrorToast(async item => {
@@ -264,12 +268,7 @@ export function NewspicHomeView({ data }) {
   const expandComposer = () => {
     homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
     setScrollTop(0)
-    requestAnimationFrame(() => {
-      const el = textareaRef.current
-      if (!el) return
-      el.focus({ preventScroll: true })
-      el.setSelectionRange(selectionRef.current.start, selectionRef.current.end)
-    })
+    requestAnimationFrame(() => editorRef.current?.setCaret(selectionRef.current.start))
   }
 
   const handleStartGenerate = async mode => {
@@ -524,7 +523,15 @@ export function NewspicHomeView({ data }) {
       const { asset } = await importLibraryImageAction(item.id)
       const existing = refsRef.current.find(r => r.hash === asset.hash)
       const mention = existing ? { ...item, label: existing.originalName || item.label } : item
-      setPrompt(cur => insertMentionAfterEdit(cur, promptAtPick, trigger, mention))
+      const next = insertMentionAfterEdit(promptRef.current, promptAtPick, trigger, mention)
+      setPrompt(next)
+      // 光标放到插入的 @标题 + 空格之后：同一标题出现多次时取离 @ 触发处最近的那个
+      const tok = `@${mention.label} `
+      let at = -1
+      for (let i = next.indexOf(tok); i !== -1; i = next.indexOf(tok, i + 1)) {
+        if (at === -1 || Math.abs(i - trigger.start) < Math.abs(at - trigger.start)) at = i
+      }
+      if (at !== -1) requestAnimationFrame(() => editorRef.current?.setCaret(at + tok.length))
       setRefs(prev => (prev.some(r => r.hash === asset.hash) ? prev : [...prev, {
         id: `ref_${asset.hash.slice(0, 12)}`,
         kind: 'asset',
@@ -552,6 +559,47 @@ export function NewspicHomeView({ data }) {
       library: libraryMentionSource(library),
     }).slice(0, 8)
     : []
+
+  const mentionOpen = Boolean(mentionTrigger && mentionCandidates.length)
+  const mentionKey = mentionOpen ? `${mentionTrigger.start}:${mentionCandidates.map(c => c.key).join('|')}` : ''
+  const mentionActive = mentionNav.key === mentionKey ? Math.min(mentionNav.index, mentionCandidates.length - 1) : 0
+
+  const selectMention = item => {
+    if (item.kind === 'library') {
+      selectLibraryMention(item, mentionTrigger)
+      return
+    }
+    const inserted = insertMentionToken(prompt, mentionTrigger, item)
+    setPrompt(inserted.text)
+    setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, mentionLabel: inserted.token.label, roles: ['content'] }]))
+    setMentionDismissed(true)
+    requestAnimationFrame(() => editorRef.current?.setCaret(inserted.cursor))
+  }
+
+  // 候选菜单打开时接管 ↑↓ Enter Esc；返回 true 表示已处理（编辑器在输入法组合中不会调用）
+  const handleEditorKeyDown = event => {
+    if (!mentionOpen || composing) return false
+    const n = mentionCandidates.length
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const step = event.key === 'ArrowDown' ? 1 : n - 1
+      setMentionNav({ key: mentionKey, index: (mentionActive + step) % n })
+    } else if (event.key === 'Enter') {
+      selectMention(mentionCandidates[mentionActive])
+    } else if (event.key === 'Escape') {
+      setMentionDismissed(true)
+    } else {
+      return false
+    }
+    event.preventDefault()
+    return true
+  }
+
+  // 托盘 × 与胶囊 × 共用：移除引用并删掉正文里它的 @标题
+  const removeRef = id => {
+    const next = removeRefAndMention(prompt, refs, id)
+    setPrompt(next.prompt)
+    setRefs(next.refs)
+  }
 
   const showFloatingBar = composerOutOfView && shouldCollapseComposer({
     scrollTop,
@@ -619,14 +667,18 @@ export function NewspicHomeView({ data }) {
         <div ref={composerSlotRef} className="ws-newspic-composer-slot">
           <NewspicComposer
             prompt={prompt}
-            onPromptChange={val => { setMentionDismissed(false); setPrompt(val) }}
+            onPromptChange={(val, chipIds, prevChipIds) => {
+              setMentionDismissed(false)
+              // 以编辑器里真实的胶囊为准：某引用的胶囊删光了才移除它（手打的 @标题 没有胶囊，不受影响）
+              if (chipIds) setRefs(prev => refsAfterChipChange(prev, prevChipIds, chipIds))
+              setPrompt(val)
+            }}
             refs={refs}
             onAddFiles={files => void handleAddFiles(files)}
-            onRemoveRef={id => {
-              const next = removeRefAndMention(prompt, refs, id)
-              setPrompt(next.prompt)
-              setRefs(next.refs)
-            }}
+            onRemoveRef={removeRef}
+            onChipRemove={removeRef}
+            onChipOpen={() => {}}
+            onEditorKeyDown={handleEditorKeyDown}
             uploading={uploading}
             dragging={dragging}
             pageCount={pageCount}
@@ -636,8 +688,9 @@ export function NewspicHomeView({ data }) {
             saveState={saveState}
             saveError={saveError}
             onRetrySave={() => void flushSave(prompt, refs, style, pageCount)}
-            textareaRef={textareaRef}
+            editorRef={editorRef}
             selectionRef={selectionRef}
+            composing={composing}
             onFocusChange={setFocused}
             onComposingChange={setComposing}
             showSample={works.length === 0}
@@ -653,19 +706,11 @@ export function NewspicHomeView({ data }) {
             extraSlot={(
               <>
                 <MaterialMentionsMenu
-                  open={Boolean(mentionTrigger && mentionCandidates.length)}
+                  open={mentionOpen}
                   candidates={mentionCandidates}
+                  activeIndex={mentionActive}
                   onClose={() => setMentionDismissed(true)}
-                  onSelect={item => {
-                    if (item.kind === 'library') {
-                      selectLibraryMention(item, mentionTrigger)
-                      return
-                    }
-                    const inserted = insertMentionToken(prompt, mentionTrigger, item)
-                    setPrompt(inserted.text)
-                    setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, mentionLabel: inserted.token.label, roles: ['content'] }]))
-                    setMentionDismissed(true)
-                  }}
+                  onSelect={selectMention}
                 />
                 <NewspicTemplatesStrip
                   builtInKits={BUILTIN_TEMPLATE_KITS}

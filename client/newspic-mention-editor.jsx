@@ -34,6 +34,7 @@ export function chipView(ref, segment) {
 
 const isChip = n => n?.nodeType === 1 && n.hasAttribute('data-raw')
 const isSentinel = n => n?.nodeName === 'BR' && n.hasAttribute('data-sentinel')
+const chipIdsOf = root => [...root.querySelectorAll('[data-raw]')].map(n => n.getAttribute('data-ref-id'))
 const closestChip = n => (n?.nodeType === 1 ? n : n?.parentElement)?.closest?.('[data-raw]') ?? null
 
 // DOM -> 纯文本：文本取原文、胶囊取 data-raw、哨兵 br 忽略、浏览器插的 br / div 计换行
@@ -116,8 +117,9 @@ export function mentionsMatch(text, refs, chips) {
 function padChips(root) {
   for (const chip of root.querySelectorAll('[data-raw]')) {
     let n = chip.nextSibling
-    while (n && n.nodeType === 3 && !n.nodeValue) n = n.nextSibling
-    if (!n || isSentinel(n)) continue
+    // br 不计入纯文本（哨兵或浏览器删字后自己塞的占位），跳过它看真正跟在后面的内容
+    while (n && ((n.nodeType === 3 && !n.nodeValue) || n.nodeName === 'BR')) n = n.nextSibling
+    if (!n) continue
     if (n.nodeType === 3) { if (!/^\s/.test(n.nodeValue)) n.insertData(0, ' ') } else chip.after(root.ownerDocument.createTextNode(' '))
   }
 }
@@ -214,6 +216,8 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
   const rootRef = React.useRef(null)
   const lastTextRef = React.useRef(null)
   const lastKeyRef = React.useRef(null)
+  // 上一次提交 / 外部重建后 DOM 里的胶囊 refId，随 onChange 一起交出，供上层算出哪些引用的胶囊被删光
+  const chipIdsRef = React.useRef([])
   const composingRef = React.useRef(false)
   const pendingRef = React.useRef(false)
   const caretRef = React.useRef({ start: 0, end: 0 })
@@ -235,6 +239,7 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
     rebuild(root, text, rs)
     lastTextRef.current = text
     lastKeyRef.current = refsKey(rs)
+    chipIdsRef.current = chipIdsOf(root)
     if (caret) placeCaret(root, Math.min(caret.start, text.length))
   }, [])
 
@@ -254,8 +259,11 @@ export const NewspicMentionEditor = React.forwardRef(function NewspicMentionEdit
     }
     const changed = text !== lastTextRef.current
     lastTextRef.current = text
+    const prevChipIds = chipIdsRef.current
+    const chipIds = chipIdsOf(root)
+    chipIdsRef.current = chipIds
     reportCaret()
-    if (changed) propsRef.current.onChange?.(text)
+    if (changed) propsRef.current.onChange?.(text, chipIds, prevChipIds)
   }, [reportCaret])
 
   // 换行、粘贴：在选区原地插入纯文本节点，再交给 commit 规整（补空格、哨兵）

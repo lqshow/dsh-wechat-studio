@@ -26487,26 +26487,6 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
   flex-direction: column;
   gap: 10px;
 }
-.ws-newspic-textarea {
-  width: 100%;
-  min-height: 62px;
-  max-height: 240px;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: 15.5px;
-  line-height: 1.72;
-  letter-spacing: .005em;
-  resize: none;
-  outline: none;
-}
-/* 外层纸卡已有聚焦高亮，去掉全局 :focus-visible 给的内层直角框 */
-.ws-root .ws-newspic-textarea:focus-visible { outline: 0; }
-.ws-newspic-textarea::placeholder {
-  color: var(--ink3);
-}
-
 /* 行内 @ 胶囊编辑器（contenteditable） */
 .ws-newspic-editor {
   width: 100%;

@@ -1,7 +1,10 @@
 import React from 'react'
 import { apiUrl } from './runtime.js'
 import { hasInput } from './newspic-home-model.js'
+import { parsePromptSegments, trayRefs } from './newspic-materials.js'
+import { NewspicMentionEditor } from './newspic-mention-editor.jsx'
 
+const PLACEHOLDER = '输入一句想法、粘贴截图，或输入 @ 引用备稿与文章…'
 const SAMPLE_PROMPT = '把「新手 3 步跑通 n8n 自动化」拆成 6 页公众号贴图，每页一个核心动作'
 const ROLE_LABELS = { content: '资料', original: '原图', style: '风格', fixed: '固定' }
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,.md,.markdown,.txt,.pdf,.docx'
@@ -56,26 +59,24 @@ export function NewspicComposer({
   saveState,
   saveError,
   onRetrySave,
-  textareaRef,
+  editorRef,
   selectionRef,
+  composing = false,
   onFocusChange,
   onComposingChange,
+  onEditorKeyDown,
+  onChipRemove,
+  onChipOpen,
   showSample = false,
   brandSlot = null,
   actionsSlot = null,
   extraSlot = null,
 }) {
-  React.useLayoutEffect(() => {
-    const el = textareaRef?.current
-    if (!el) return
-    el.style.height = 'auto'
-    const nextHeight = Math.min(Math.max(el.scrollHeight, 62), 240)
-    el.style.height = `${nextHeight}px`
-  }, [prompt, textareaRef])
-
   if (collapsed) {
     return <NewspicQuickbar prompt={prompt} refsCount={refs.length} onExpand={onExpand} />
   }
+  // 正文里已有胶囊的稿面 / 备稿不在托盘重复；图片要缩略图、上传文件没有胶囊，照旧显示
+  const tray = trayRefs(refs, parsePromptSegments(prompt, refs))
 
   return (
     <section
@@ -95,44 +96,25 @@ export function NewspicComposer({
       ) : null}
 
       <div className="ws-newspic-editor-zone">
-        <textarea
-          ref={textareaRef}
-          className="ws-newspic-textarea"
-          rows={2}
+        <NewspicMentionEditor
+          ref={editorRef}
           value={prompt}
-          placeholder="输入一句想法、粘贴截图，或输入 @ 引用备稿与文章…"
-          onFocus={() => onFocusChange?.(true)}
-          onBlur={event => {
-            if (selectionRef) {
-              selectionRef.current = {
-                start: event.currentTarget.selectionStart ?? 0,
-                end: event.currentTarget.selectionEnd ?? 0,
-              }
-            }
-            onFocusChange?.(false)
-          }}
-          onPaste={event => {
-            const files = [...(event.clipboardData?.files ?? [])]
-            if (!files.length || !onAddFiles) return
-            event.preventDefault()
-            onAddFiles(files)
-          }}
-          onCompositionStart={() => onComposingChange?.(true)}
-          onCompositionEnd={() => onComposingChange?.(false)}
-          onChange={event => {
-            if (selectionRef) {
-              selectionRef.current = {
-                start: event.currentTarget.selectionStart ?? 0,
-                end: event.currentTarget.selectionEnd ?? 0,
-              }
-            }
-            onPromptChange(event.target.value)
-          }}
+          refs={refs}
+          placeholder={PLACEHOLDER}
+          composing={composing}
+          onChange={onPromptChange}
+          onSelectionChange={caret => { if (selectionRef) selectionRef.current = caret }}
+          onKeyDown={onEditorKeyDown}
+          onPaste={files => onAddFiles?.(files)}
+          onFocusChange={onFocusChange}
+          onComposingChange={onComposingChange}
+          onChipRemove={onChipRemove}
+          onChipOpen={onChipOpen}
         />
 
-        {refs.length > 0 ? (
+        {tray.length > 0 ? (
           <div className="ws-newspic-refs" aria-label="已添加素材">
-            {refs.map(ref => {
+            {tray.map(ref => {
               const thumbSrc = isImageRef(ref) ? apiUrl(`newspic/assets?hash=${encodeURIComponent(ref.hash)}`) : ''
               return (
                 <span

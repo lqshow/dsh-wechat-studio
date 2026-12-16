@@ -214,6 +214,13 @@ export function syncRefsAfterEdit(prevText, nextText, refs = []) {
   return gone.length ? refs.filter(r => !gone.includes(r.id)) : refs
 }
 
+// 编辑器提交后：之前 DOM 里有胶囊、现在一个都没了的引用从 refs 移除（以真实胶囊为准，不看文本 diff）
+export function refsAfterChipChange(refs = [], prevChipIds = [], nextChipIds = []) {
+  const next = new Set(nextChipIds || [])
+  const gone = new Set((prevChipIds || []).filter(id => !next.has(id)))
+  return gone.size ? refs.filter(r => !gone.has(r.id)) : refs
+}
+
 // 素材托盘该显示的引用：图片（要缩略图）或正文里没有胶囊的
 export function trayRefs(refs = [], segments = []) {
   const inline = new Set(segments.filter(s => s.type === 'mention').map(s => s.refId))

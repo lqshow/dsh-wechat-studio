@@ -7,9 +7,14 @@ export function MaterialMentionsMenu({
   onSelect,
   onClose,
 }) {
+  const listRef = React.useRef(null)
+  // 键盘移动高亮时把当前项滚进可视区
+  React.useEffect(() => {
+    listRef.current?.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeIndex, open])
   if (!open || !candidates.length) return null
   return (
-    <div className="ws-newspic-mentions" role="listbox" aria-label="引用素材候选">
+    <div ref={listRef} className="ws-newspic-mentions" role="listbox" aria-label="引用素材候选">
       {candidates.map((item, idx) => (
         <button
           key={item.key}
