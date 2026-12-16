@@ -10,6 +10,7 @@ import {
   assertWorkDeliverable,
   canApply,
   cancelRenderJob,
+  failRenderJob,
   reconcileInterruptedWorkJobs,
   retryFailedPages,
   startRenderJob,
@@ -183,4 +184,16 @@ test('策划阶段任务：摘要带 jobPhase，中断不把作品改成 error',
   assert.equal(job.phase, 'planning')
   const raw = await store.get(work.id)
   assert.equal(raw.status, 'draft')
+})
+
+test('failRenderJob：策划阶段任务失败只标 interrupted，作品仍是草稿', async () => {
+  const root = tmp('ws-newspic-planfail-')
+  const store = new NewspicStore(root)
+  const work = await store.create({ title: '', input: { prompt: '想法' } })
+  await store.updateJob(work.id, () => ({ id: 'j2', phase: 'planning', status: 'running' }))
+  await failRenderJob({ newspicStore: store, workId: work.id, jobId: 'j2', err: new Error('boom'), now: () => new Date().toISOString() })
+  const job = await store.readJob(work.id)
+  assert.equal(job.status, 'interrupted')
+  assert.equal(job.phase, 'planning')
+  assert.equal((await store.get(work.id)).status, 'draft')
 })

@@ -297,7 +297,7 @@ async function executeRenderPages({
 }
 
 // 后台任务意外中断：任务记为 interrupted 并把作品落成 error，补绘入口可接着补
-async function failRenderJob({ newspicStore, workId, jobId, err, now }) {
+export async function failRenderJob({ newspicStore, workId, jobId, err, now }) {
   let mine = false
   let planning = false
   await newspicStore.updateJob(workId, job => {
@@ -306,7 +306,8 @@ async function failRenderJob({ newspicStore, workId, jobId, err, now }) {
     planning = job.phase === 'planning'
     return { ...job, status: 'interrupted', error: err?.message || '生成任务中断', finishedAt: now() }
   }).catch(() => {})
-  if (mine) await settleWorkStatus(newspicStore, workId, 'interrupted', now()).catch(() => {})
+  // 策划阶段中断：作品还是草稿，输入都在，不落成 error
+  if (mine && !planning) await settleWorkStatus(newspicStore, workId, 'interrupted', now()).catch(() => {})
 }
 
 // 任务结束后作品落盘状态：部分失败/中断为 error，其余回到可编辑或待确认（覆盖策划阶段写下的 generating）
