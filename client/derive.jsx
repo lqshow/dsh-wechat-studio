@@ -1481,7 +1481,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const selectedCard = cards[safeSelected] ?? null
   // 独立贴图的图片页：按卡片 id 查本版大纲快照（文章衍生画布没有这些入口）
   const runPages = article.isStandaloneWork ? activeRun?.outlineSnapshot?.pages ?? [] : []
-  const isImageCardAt = index => isImagePage(runPages.find(p => p.id === cards[index]?.id))
+  const isImagePageId = id => isImagePage(runPages.find(p => p.id === id))
+  const isImageCardAt = index => isImagePageId(cards[index]?.id)
   const selectedIsImagePage = isImageCardAt(safeSelected)
   const selectedReplacedFrom = selectedIsImagePage ? runPages.find(p => p.id === selectedCard?.id)?.replacedFrom ?? null : null
   const pageOpsReady = article.isStandaloneWork && canEditPages({ outlineSnapshot: activeRun?.outlineSnapshot, payload: { cards } })
@@ -1900,7 +1901,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     if (!cards.length) return
     updateDraft(prev => ({
       ...prev,
-      cards: prev.cards.map((card, idx) => ({
+      // 图片页是用户整页图，重排整套时原样保留
+      cards: prev.cards.map((card, idx) => (isImagePageId(card?.id) ? card : {
         ...card,
         visualMatch:undefined,
         html: synthesizeCardHtml(card, {
@@ -1998,7 +2000,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     if (!rootEl) return
     const realTarget = resolveShadowTarget(event, rootEl)
     const imgEl = realTarget?.tagName === 'IMG' ? realTarget : null
-    if (!imgEl) return
+    if (!imgEl || isImageCardAt(index)) return
 
     event.preventDefault()
     if (index !== safeSelected) {
@@ -4871,9 +4873,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             if (selectedIsImagePage) {
               return (
                 <section className="ws-xe-panel-sec" aria-label="整页图片">
-                  <span className="ws-xe-panel-label">整页图片</span>
+                  <span className="ws-xe-panel-label">放一张图进去</span>
                   {pageOpsReady ? <div className="ws-xe-img-grid">{libraryTile}</div> : null}
-                  <span className="ws-xe-panel-hint">这一页是整张图，换图会铺满整页；图片页不需要 AI 出图</span>
+                  <span className="ws-xe-panel-hint">这是一张图片页，可换图或恢复原页</span>
                   {selectedReplacedFrom && pageOpsReady ? (
                     <div className="ws-xe-row">
                       <button type="button" className="ws-xe-btn is-outline" disabled={busy || archived} onClick={() => void restoreImagePage(safeSelected)}>
@@ -5511,7 +5513,15 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
               </div>
 
               <div className="ws-cd-inspector-body ws-view-enter" key={panelMode}>
-                {isNotes ? notesBody : selectedCard ? (
+                {isNotes ? notesBody : selectedCard && selectedIsImagePage ? (
+                  <>
+                    {renderImageBlock()}
+                    <section className="ws-xe-panel-sec" aria-label="重做这页">
+                      <span className="ws-xe-panel-label">重做这页</span>
+                      {imagePageRedesignHint}
+                    </section>
+                  </>
+                ) : selectedCard ? (
                   <>
                     {mode === 'text' ? renderTextBlock()
                       : mode === 'image' ? renderImageBlock()
@@ -5530,11 +5540,11 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                     ) : (
                       <section className="ws-xe-panel-sec" aria-label="重做这页">
                         <span className="ws-xe-panel-label">重做这页</span>
-                        {selectedIsImagePage ? imagePageRedesignHint : redesignBody}
+                        {redesignBody}
                       </section>
                     )}
                     <nav className="ws-xe-folds" aria-label="更多">
-                      {mode === 'image' ? fold('重做这页', selectedIsImagePage ? imagePageRedesignHint : redesignBody) : null}
+                      {mode === 'image' ? fold('重做这页', redesignBody) : null}
                       {fold('图层和添加元素（文本、胶囊、截图位、结论框）', layersBody)}
                       {fold('换一种页面版式', layoutBody, { aside: kindLabel })}
                       {mode === 'page' && st ? fold('整页样式', renderRows(['fill', 'padding', 'gap', 'width', 'height', 'grow', 'radius', 'opacity', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align'])) : null}
