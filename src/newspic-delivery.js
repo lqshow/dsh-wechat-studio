@@ -119,6 +119,8 @@ export async function recordWorkDelivery({
         // 失败或结果不明时保留上一份成功回执（mediaId 与 cardReceipts 不丢失）
         draft.deliveries[key] = {
           ...(prev ?? { workId, runId, appId: appId.trim(), mediaId: null, cardReceipts: {} }),
+          // 显式传入时覆盖（如复用素材失效时清空逐卡回执）
+          ...(cardReceipts ? { cardReceipts: structuredClone(cardReceipts) } : {}),
           lastAttemptAt: now,
           lastAttemptStatus: status,
           lastError: error || '推送失败',

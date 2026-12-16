@@ -1143,6 +1143,9 @@ async function startWechatNewspicJob(deps, {
     job.warnings = [...clientWarnings, ...(Array.isArray(result.warnings) ? result.warnings : [])]
   }).catch(async err => {
     await flushCache()
+    const reusedExpired = err?.code === 'NEWSPIC_REUSED_MEDIA_EXPIRED'
+    // 复用素材已失效：前端据此自动全量重新上传；旧回执清掉，免得下次又拿失效素材复用
+    if (reusedExpired) job.reusedMediaExpired = true
     if (workId) {
       const ns = getNewspicStore(deps)
       await recordWorkDelivery({
@@ -1152,11 +1155,11 @@ async function startWechatNewspicJob(deps, {
         runId: cleanRunId,
         appId,
         status: 'failed',
+        ...(reusedExpired ? { cardReceipts: [] } : {}),
         error: err?.message || '推送公众号贴图草稿失败',
         now: new Date().toISOString(),
       }).catch(() => {})
-    } else if (err?.code === 'NEWSPIC_REUSED_MEDIA_EXPIRED') {
-      job.reusedMediaExpired = true
+    } else if (reusedExpired) {
       await clearXhsNewspicCardReceipts(store, { id: article.id, runId: cleanRunId }).catch(() => {})
     }
     const finishedAt = Date.now()
@@ -2565,6 +2568,11 @@ export async function route(deps, req, res) {
         : { existingMediaId: null, mode: 'create' }
       if (pushPlan.mode === 'create' && parsed.images.some(item => item.reused)) {
         return json(res, 400, { error: '当前账号尚无有效历史回执或已切换账号，请重新上传卡片素材后再推送。' })
+      }
+      // 复用的素材必须是本账号这一版本推送回执里的，不能拿任意 media_id 拼进草稿
+      const ownedMediaIds = new Set(Object.values(detail.deliveries?.[pushPlan.key]?.cardReceipts ?? {}).map(r => r?.mediaId).filter(Boolean))
+      if (parsed.images.some(item => item.reused && !ownedMediaIds.has(item.mediaId))) {
+        return json(res, 400, { error: '复用的贴图素材不在当前账号的推送回执里，请重新上传卡片素材后再推送。' })
       }
       const job = await startWechatNewspicJob(deps, {
         article: { id: detail.id, title: detail.title || resolvedTitle },

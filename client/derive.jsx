@@ -8,7 +8,7 @@ import { balanceXhsArtboard } from './xhs-card-balance.js'
 import { DraftPushLedger, useDraftElapsedClock } from './draft-push-ledger.jsx'
 import { WorkScheduleButton } from './newspic-schedule.jsx'
 import { resolveDraftPushView } from './draft-push-model.js'
-import { fitGrid, fitPreview, newspicActionLabel, planNewspicIncrementalPush } from './xhs-editor-model.js'
+import { fitGrid, fitPreview, newspicActionLabel, planNewspicIncrementalPush, workRunNewspicReceipt } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
 import { apiUrl, getHostKind, resolveHtmlAssetUrls } from './runtime.js'
@@ -5944,6 +5944,7 @@ export function workToCanvasArticle(work, runs = [], pushJob = null) {
     platform: 'xhs',
     active: run.id === activeRun?.id,
     cardCount: run.payload?.cards?.length ?? 0,
+    wechatNewspic: workRunNewspicReceipt(work, run.id),
   }))
   return {
     id: work?.id ?? '',
