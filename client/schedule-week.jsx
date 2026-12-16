@@ -3,6 +3,7 @@ import React from 'react'
 import { cleanDisplayTitle } from '../src/article.js'
 import { countdown, pubSlot, safeDayKey } from './schedule-week-model.js'
 import { coverUrl, dateLabel, Icon, openDraft, ReadinessRing, timeLabel, weekdayName } from './schedule-shared.jsx'
+import { isWorkEntry } from './schedule-entry.js'
 
 // 点了菜单里的任一项、点菜单外、按 Esc、Tab 移出菜单，都收起菜单。窄屏时整行操作都收进一个常显的「更多」（ws-sched-row-narrow），宽屏时它隐藏。
 function CardMenu({ className = '', label = '更多', children }) {
@@ -46,8 +47,41 @@ function Row({ id, className = '', pulseId, draggable, onDragStart, onDragEnd, t
   )
 }
 
+// 贴图作品条目：没有文章的就绪度和排版，发布记录也不可撤销 / 更正，只给作品接口支持的操作
+function WorkEntryRow({ entry, day, now, draggingId, pulseId, onPublish, onPick, onUnschedule, onDragStart, onDragEnd }) {
+  const { draft, kind, overdue } = entry
+  const tag = <span className="ws-sched-kind">贴图</span>
+  if (kind === 'published') {
+    const planned = safeDayKey(draft.scheduledFor)
+    const actual = draft.publishedAt
+    const crossDay = planned && safeDayKey(actual) && planned !== safeDayKey(actual)
+    return (
+      <Row id={draft.id} className="is-published" pulseId={pulseId} time={timeLabel(pubSlot(draft))}
+        title={draft.title} muted onOpen={() => openDraft(draft)}
+        status={<>{tag}<Icon name="check" size={14} />已发{crossDay ? ` · 实际 ${dateLabel(actual)} ${timeLabel(actual)}` : ''}</>} />
+    )
+  }
+  const drag = { draggable: true, onDragStart: event => onDragStart(event, draft), onDragEnd }
+  const dragging = draggingId === draft.id ? ' is-dragging' : ''
+  const text = overdue ? '已过点，待确认' : day.isToday ? countdown(draft.scheduledFor, now) : ''
+  return (
+    <Row id={draft.id} className={`${overdue ? 'is-overdue' : `is-scheduled${day.isToday ? ' is-today' : ''}`}${dragging}`} pulseId={pulseId} {...drag}
+      time={timeLabel(draft.scheduledFor)} title={draft.title} onOpen={() => openDraft(draft)}
+      status={<>{tag}{overdue ? <span className="ws-sched-dot" aria-hidden="true" /> : null}{text}</>}
+      actions={<>
+        <button type="button" className={`ws-sched-act${overdue ? ' is-primary' : ''}`} onClick={() => onPublish(draft)}>标记已发</button>
+        <button type="button" className="ws-sched-act" onClick={() => onPick(draft)}>改期</button>
+      </>}
+      more={<button type="button" className="ws-sched-act" onClick={() => onUnschedule(draft)}>取消排期</button>} />
+  )
+}
+
 function EntryRow({ entry, day, now, reads, draggingId, pulseId, onPublish, onCorrect, onUnpublish, onPick, onUnschedule, onDragStart, onDragEnd }) {
   const { draft, kind, overdue } = entry
+  if (isWorkEntry(draft)) {
+    return <WorkEntryRow entry={entry} day={day} now={now} draggingId={draggingId} pulseId={pulseId}
+      onPublish={onPublish} onPick={onPick} onUnschedule={onUnschedule} onDragStart={onDragStart} onDragEnd={onDragEnd} />
+  }
   if (kind === 'published') {
     const planned = draft.scheduledFor
     const actual = draft.publishedAt

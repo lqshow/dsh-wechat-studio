@@ -1,6 +1,7 @@
 import React from 'react'
 import { dayKey } from '../src/schedule-time.js'
-import { act, setState } from './state.js'
+import { act, openNewspicWork, setState, toast } from './state.js'
+import { isWorkEntry } from './schedule-entry.js'
 import { apiUrl } from './runtime.js'
 
 const ICONS = {
@@ -28,6 +29,12 @@ export { pubSlot } from './schedule-week-model.js'
 export const coverUrl = draft => apiUrl(`cover/image?${new URLSearchParams({ id: draft.id, asset: draft.coverId })}`)
 
 export async function openDraft(draft, view) {
+  if (isWorkEntry(draft)) {
+    // 贴图作品条目：去贴图工作台打开作品，不能拿作品 ID 去选文章
+    setState({ module: 'newspic' })
+    await openNewspicWork(draft.workId).catch(err => toast(err?.message || '打开作品失败', true))
+    return
+  }
   if (!await act('articles/select', { id: draft.id })) return
   setState({ module: 'paper', paperHome: false, view: view ?? (draft.lastView === 'layout' ? 'layout' : 'paper'), editing: null })
 }

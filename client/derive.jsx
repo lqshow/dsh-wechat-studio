@@ -6,6 +6,7 @@ import { readXhsProofPage } from './xhs-free-layout.js'
 import { auditXhsDeck, qualityPrompt, groupXhsWarnings } from './xhs-quality.js'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
 import { DraftPushLedger, useDraftElapsedClock } from './draft-push-ledger.jsx'
+import { WorkScheduleButton } from './newspic-schedule.jsx'
 import { resolveDraftPushView } from './draft-push-model.js'
 import { fitGrid, fitPreview, newspicActionLabel, planNewspicIncrementalPush } from './xhs-editor-model.js'
 import React from 'react'
@@ -59,6 +60,7 @@ import {
   renameXhsPersonalTemplate,
   renderNewspicWorkAction,
   adoptNewspicOutlineFromRunAction,
+  openNewspicWork,
   saveDerivative,
   saveNewspicRunAction,
   selectNewspicRunAction,
@@ -5934,7 +5936,7 @@ export function DeriveView({ article, brand, newspic }) {
 }
 
 /** 将独立作品及其版本投影为共享画布（XhsPanel）可直接消费的上下文，避免复制编辑器。 */
-export function workToCanvasArticle(work, runs = []) {
+export function workToCanvasArticle(work, runs = [], pushJob = null) {
   const list = Array.isArray(runs) ? runs : []
   const activeRun = list.find(r => r.id === work?.activeRunId) ?? list.at(-1) ?? null
   const normalizedRuns = list.map(run => ({
@@ -5953,13 +5955,21 @@ export function workToCanvasArticle(work, runs = []) {
     source: work?.source ?? null,
     derivatives: activeRun ? [{ ...activeRun, platform: 'xhs', active: true }] : [],
     xhsRuns: normalizedRuns,
+    newspicJob: pushJob,
     blocks: [],
     images: [],
   }
 }
 
-export function WorkCanvasView({ work, runs = [], brand, pending = null, onGenerate, onDelete, onBack }) {
-  const canvasArticle = React.useMemo(() => workToCanvasArticle(work, runs), [work, runs])
+export function WorkCanvasView({ work, runs = [], pushJob = null, brand, pending = null, onGenerate, onDelete, onBack }) {
+  const canvasArticle = React.useMemo(() => workToCanvasArticle(work, runs, pushJob), [work, runs, pushJob])
+  // 推草稿在服务端后台跑：推送中每 1.5 秒拉一次作品详情，进度条、成功 / 失败提示才会更新
+  const pushRunning = pushJob?.status === 'running'
+  React.useEffect(() => {
+    if (!pushRunning || !work?.id) return undefined
+    const timer = setInterval(() => { void openNewspicWork(work.id).catch(() => {}) }, 1500)
+    return () => clearInterval(timer)
+  }, [pushRunning, work?.id])
   // 旧版迁移作品没有大纲：先按现有图卡整理成待确认大纲，确认后再生成新版本（旧版本原样保留）
   const adoptLegacyOutline = React.useCallback(async () => {
     await adoptNewspicOutlineFromRunAction({ workId: work.id, expectedRev: work.rev, runId: work.activeRunId })
@@ -5997,6 +6007,7 @@ export function WorkCanvasView({ work, runs = [], brand, pending = null, onGener
         <div className="ws-newspic-canvas-bar">
           <button type="button" className="ws-btn is-ghost" onClick={onBack}>← 返回贴图作品库</button>
           <span className="ws-newspic-canvas-title">{canvasArticle.title}</span>
+          <WorkScheduleButton work={work} />
         </div>
       ) : null}
       <div className="ws-derive-body ws-view-enter is-xhs-studio">

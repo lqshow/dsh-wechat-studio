@@ -234,7 +234,9 @@ export async function listAllWorkSchedules(newspicStore) {
     const work = await newspicStore.get(item.id)
     for (const sched of Object.values(work.schedules ?? {})) {
       rows.push({
-        id: work.id,
+        // 排期页按 id 定位卡片、加锁、拖拽：用排期键，不能用作品 ID（会被当成文章 ID 调文章接口）
+        id: sched.key,
+        rev: work.rev,
         entryKey: sched.key,
         entryType: 'newspic',
         workId: work.id,

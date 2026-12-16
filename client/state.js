@@ -1,5 +1,6 @@
 // 浏览器侧的状态：Host 状态的本地镜像，加上只属于界面的视图、弹窗等。
 import React from 'react'
+import { workScheduleRequest } from './schedule-entry.js'
 import { DERIVE_LIMITS, validateXhsPrompt } from '../src/derive-shared.js'
 import { isNewerRelease } from '../src/version.js'
 import { normalizeUiPalette, normalizeUiSkin } from '../src/ui-skin-shared.js'
@@ -15,7 +16,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, xhsTemplates: null, xhsTemplateCaptures: {}, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null, newspicWorks: [], newspicTotal: 0, newspicLoading: false, activeWorkId: null, activeWork: null, activeWorkRuns: [], newspicReturnFilter: null }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, xhsTemplates: null, xhsTemplateCaptures: {}, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null, newspicWorks: [], newspicTotal: 0, newspicLoading: false, activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null, newspicReturnFilter: null }
 const listeners = new Set()
 snap.uiSkin = readCachedUiSkin()
 snap.uiPalette = readCachedUiPalette()
@@ -1133,6 +1134,8 @@ export async function startWechatNewspicDraft(zipBlob, { id, workId } = {}) {
       body: zipBlob,
     })
     accept(data)
+    // 独立作品的推送进度挂在作品详情上：立刻拉一次，画布马上显示「推送中」，之后由画布轮询到结束
+    if (workId && snap.activeWorkId === workId) await openNewspicWork(workId).catch(() => {})
     return { ok: true, jobId: data?.jobId ?? null }
   } catch (err) {
     toast(err.message || '推送公众号贴图草稿失败', true)
@@ -1142,10 +1145,31 @@ export async function startWechatNewspicDraft(zipBlob, { id, workId } = {}) {
   }
 }
 
+// 排期页上的贴图作品条目：改期 / 取消 / 标记已发走作品接口，成功后重拉快照刷新排期列表
+export async function workScheduleAct(kind, entry, extra = {}) {
+  const req = workScheduleRequest(kind, entry, extra)
+  if (!req) return false
+  setState({ pending: req.path })
+  try {
+    await request(req.path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.body) })
+    await refresh()
+    return true
+  } catch (err) {
+    toast(err.message || '操作失败', true)
+    return false
+  } finally {
+    setState({ pending: null })
+  }
+}
+
 export function dismissWechatNewspicDraft({ id, jobId } = {}) {
   const targetId = id ?? snap.data?.current?.id
   if (!targetId) return Promise.resolve(null)
   return act('wechat/newspic/dismiss', { id: targetId, ...(jobId ? { jobId } : {}) }, { quiet: true })
+    .then(ok => {
+      if (snap.activeWorkId === targetId) setState({ activeWorkPushJob: null })
+      return ok
+    })
 }
 
 export async function deleteDerivative({ id, platform }) {
@@ -2738,7 +2762,7 @@ export async function loadNewspicWorks(params = {}) {
 
 export async function openNewspicWork(workId, { includeRuns = true } = {}) {
   if (!workId) {
-    setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+    setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
     return null
   }
   const q = new URLSearchParams({ id: workId, ...(includeRuns ? { includeRuns: '1' } : {}) })
@@ -2747,6 +2771,7 @@ export async function openNewspicWork(workId, { includeRuns = true } = {}) {
     activeWorkId: res.work?.id ?? workId,
     activeWork: res.work ?? null,
     activeWorkRuns: res.runs ?? [],
+    activeWorkPushJob: res.pushJob ?? null,
   })
   return res
 }
@@ -2807,7 +2832,7 @@ export async function createNewspicWorkAction(payload = {}) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
   })
-  setState({ activeWorkId: res.work.id, activeWork: res.work, activeWorkRuns: [] })
+  setState({ activeWorkId: res.work.id, activeWork: res.work, activeWorkRuns: [], activeWorkPushJob: null })
   void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }

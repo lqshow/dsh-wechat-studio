@@ -76,7 +76,7 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       const includeRuns = q.get('includeRuns') === '1' || q.get('includeRuns') === 'true'
       const runId = q.get('runId') || null
       const result = await getWork({ newspicStore, store, workId, includeRuns, runId })
-      return helpers.json(res, 200, result)
+      return helpers.json(res, 200, { ...result, pushJob: helpers.pushJobOf?.(result.work?.id ?? workId) ?? null })
     }
 
     if (path === 'newspic/assets') {

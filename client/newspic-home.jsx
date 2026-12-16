@@ -50,6 +50,7 @@ export function NewspicHomeView({ data }) {
   const activeWorkId = useStudio(s => s.activeWorkId)
   const activeWork = useStudio(s => s.activeWork)
   const activeWorkRuns = useStudio(s => s.activeWorkRuns)
+  const activeWorkPushJob = useStudio(s => s.activeWorkPushJob)
 
   const [prompt, setPrompt] = React.useState('')
   const [refs, setRefs] = React.useState([])
@@ -230,7 +231,7 @@ export function NewspicHomeView({ data }) {
       setTemplateSelection({ kit: input.kit ?? null, templateId: input.templateId ?? null, templateRevision: input.templateRevision ?? null })
       if (input.brandId) setSelectedBrandId(input.brandId)
       setUseBrand(input.useBrand !== false)
-      setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+      setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
       homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
       textareaRef.current?.focus()
     }
@@ -271,7 +272,7 @@ export function NewspicHomeView({ data }) {
         return
       }
       // 渲染请求落地前先显示进度页；它失败时重新读取真实状态（大纲页可重新开始），不会停在「生成中」
-      setState({ activeWorkId: workId, activeWork: { ...planned.work, status: 'generating' }, activeWorkRuns: [] })
+      setState({ activeWorkId: workId, activeWork: { ...planned.work, status: 'generating' }, activeWorkRuns: [], activeWorkPushJob: null })
       try {
         await renderNewspicWorkAction({ workId })
       } catch (err) {
@@ -310,7 +311,7 @@ export function NewspicHomeView({ data }) {
             type="button"
             className="ws-btn is-ghost"
             onClick={() => {
-              setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+              setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
               void loadNewspicWorks({ includeArchived: true }).catch(() => {})
             }}
           >
@@ -365,7 +366,7 @@ export function NewspicHomeView({ data }) {
             type="button"
             className="ws-btn is-ghost"
             onClick={() => {
-              setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+              setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
               void loadNewspicWorks({ includeArchived: true }).catch(() => {})
             }}
           >
@@ -413,9 +414,10 @@ export function NewspicHomeView({ data }) {
       <WorkCanvasView
         work={activeWork}
         runs={activeWorkRuns}
+        pushJob={activeWorkPushJob}
         brand={data?.brand}
         onBack={() => {
-          setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [] })
+          setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
           void loadNewspicWorks({ includeArchived: true }).catch(() => {})
         }}
       />

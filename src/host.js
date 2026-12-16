@@ -1975,6 +1975,8 @@ export async function route(deps, req, res) {
   if (isNewspicPath(path)) {
     return routeNewspic({ ...deps, prepStore }, req, res, path, url, {
       json, readBuffer, readJson,
+      // 作品推草稿的任务和文章一样记在内存表里，键是作品 ID；作品详情带上它，画布才能显示推送进度
+      pushJobOf: workId => activeNewspicJob(store, workId, ownerId),
     })
   }
 
