@@ -4464,6 +4464,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                         const holdPage = hold ? runPages.find(p => p.id === card.id) : null
                         const holdIsAiPage = Boolean(hold) && !holdPage?.heading
                         const holdHeading = hold ? card.heading || holdPage?.heading || '' : ''
+                        const cardLabel = card.heading || (isImageCardAt(index) ? '图片页' : CARD_KIND_LABELS[card.kind] || card.kind || '')
 
                         return (
                           <div
@@ -4482,8 +4483,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                               title="双击放大检视"
                             >
                               {qualityMark(index)}
-                              <span className="ws-cd-card-title" title={`${pageNo} ${card.heading || CARD_KIND_LABELS[card.kind] || card.kind}`}>
-                                <b className="ws-cd-card-no">{pageNo}</b> {card.heading || CARD_KIND_LABELS[card.kind] || card.kind}
+                              <span className="ws-cd-card-title" title={`${pageNo} ${cardLabel}`}>
+                                <b className="ws-cd-card-no">{pageNo}</b> {cardLabel}
                               </span>
                               <div className="ws-cd-card-actions">
                                 <button
