@@ -110,6 +110,19 @@ async function detachRunMedia({ root, run, article, cache }) {
   return { run: cloned, assetHashes: [...new Set(assetHashes)] }
 }
 
+const LEGACY_RUN_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
+
+/** 旧版本 ID 不合法或重复时换成按位置确定的新 ID（首次出现的合法 ID 保留），既不整篇迁移失败也不静默丢版本；确定性保证重复迁移幂等。 */
+function withUniqueRunIds(runs) {
+  const seen = new Set()
+  return runs.map((run, idx) => {
+    let id = typeof run.id === 'string' && LEGACY_RUN_ID_RE.test(run.id) && !seen.has(run.id) ? run.id : `xr_leg_${idx + 1}`
+    for (let n = 2; seen.has(id); n++) id = `xr_leg_${idx + 1}_${n}`
+    seen.add(id)
+    return id === run.id ? run : { ...run, id }
+  })
+}
+
 function buildDeliveryProjections(workId, runs) {
   const deliveries = {}
   for (const run of runs) {
@@ -143,7 +156,7 @@ export async function migrateArticleLegacyXhs({
 } = {}) {
   if (!article?.id) return { migrated: false, work: null, committed: false }
   const ns = newspicStore ?? new NewspicStore(root)
-  const runs = xhsRunsOf(article)
+  const runs = withUniqueRunIds(xhsRunsOf(article))
   if (!runs.length) return { migrated: false, work: null, committed: false }
 
   const key = legacyKey(article.id)
@@ -272,13 +285,21 @@ export async function ensureArticleNewspicDetached({ root, newspicStore, article
   const linked = await ns.listAll({ sourceId: article.id, includeArchived: true })
   for (const summary of linked) {
     const detail = await ns.get(summary.id, { includeRuns: true })
+    const dependsOnArticle = run => (run?.payload?.cards ?? []).some(card =>
+      LOCAL_MEDIA_URL_TEST_RE.test(String(card?.html ?? '')) || LOCAL_MEDIA_URL_TEST_RE.test(String(card?.imageSrc ?? '')))
+    // 迁移后旧文章路由镜像进来的版本仍引用文章本地素材：文章还在，趁删除前收拢进素材池（读不到的素材照样 409 拦下）
+    const cache = new Map()
     for (const run of detail.runs ?? []) {
-      for (const card of run?.payload?.cards ?? []) {
-        const html = String(card?.html ?? '')
-        const imageSrc = String(card?.imageSrc ?? '')
-        if (LOCAL_MEDIA_URL_TEST_RE.test(html) || LOCAL_MEDIA_URL_TEST_RE.test(imageSrc)) {
-          throw bad(`作品「${summary.title}」仍依赖原文章本地素材，请先完成素材独立化后再删除文章`, 409)
-        }
+      if (!dependsOnArticle(run)) continue
+      try {
+        await ns.saveRunAndMutateWork(summary.id, {
+          allowUnchecked: true,
+          runId: run.id,
+          setActive: false,
+          run: async latest => (await detachRunMedia({ root, run: latest ?? run, article, cache })).run,
+        })
+      } catch (err) {
+        throw bad(`作品「${summary.title}」仍依赖原文章本地素材，收拢失败：${err.message}`, 409)
       }
     }
     // 核对引用的独立素材均可读
