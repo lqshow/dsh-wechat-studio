@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   MAX_RUN_PAGES, canEditPages, imagePageCardHtml, insertImagePage, insertAiPage,
   moveRunPage, removeRunPage, replaceWithImagePage, restoreReplacedPage, newPageId,
+  lastPageHidesBrand, pageAssetChoices, liveStaleIds, placeholderState, versionGenerating,
 } from '../client/newspic-page-ops.js'
 import { sanitizeXhsCardHtml } from '../src/derive-shared.js'
 import { isImagePage } from '../src/newspic-model.js'
@@ -106,4 +107,57 @@ test('不修改入参', () => {
   removeRunPage(p, 0)
   restoreReplacedPage(replaceWithImagePage(p, 0, { hash: HASH, url: URL_ }), 0)
   assert.deepEqual(p, snap)
+})
+
+test('lastPageHidesBrand：最后一页是图片页且品牌有 last 元素（scope 缺省视为 last）', () => {
+  const img = { id: 'i', kind: 'list', imagePage: { hash: HASH, url: URL_ } }
+  const ai = { id: 'a', kind: 'list' }
+  const brand = scope => ({ elements: [{ id: 'qr', kind: 'qr', ...(scope ? { scope } : {}) }] })
+  assert.equal(lastPageHidesBrand([ai, img], brand('last')), true)
+  assert.equal(lastPageHidesBrand([ai, img], brand()), true)
+  assert.equal(lastPageHidesBrand([ai, img], brand('all')), false)
+  assert.equal(lastPageHidesBrand([img, ai], brand('last')), false)
+  assert.equal(lastPageHidesBrand([ai, img], null), false)
+  assert.equal(lastPageHidesBrand([], brand('last')), false)
+})
+
+test('pageAssetChoices：只列本作品带哈希的原图素材', () => {
+  const refs = [
+    { id: 'r1', hash: 'h1', originalName: 'a.png', roles: ['original'] },
+    { id: 'r2', hash: 'h2', originalName: 'b.pdf', roles: ['content'] },
+    { id: 'r3', originalName: 'c.png', roles: ['original'] },
+    { id: 'r4', hash: 'h4', roles: ['original', 'style'] },
+    null,
+  ]
+  assert.deepEqual(pageAssetChoices(refs), [
+    { id: 'r1', hash: 'h1', name: 'a.png' },
+    { id: 'r4', hash: 'h4', name: 'r4' },
+  ])
+  assert.deepEqual(pageAssetChoices(undefined), [])
+})
+
+test('liveStaleIds：只留当前卡片里还在的页', () => {
+  const cards = [{ id: 'a' }, { id: 'b' }]
+  assert.deepEqual(liveStaleIds(['b', 'gone', 'a'], cards), ['a', 'b'])
+  assert.deepEqual(liveStaleIds(undefined, cards), [])
+})
+
+test('placeholderState：本版任务在跑且包含该页为出图中，否则出图失败', () => {
+  const job = { status: 'running', runId: 'r1', targetPageIds: ['a'], pages: { a: { state: 'running' } } }
+  assert.equal(placeholderState({ job, runId: 'r1', pageId: 'a' }), 'drawing')
+  assert.equal(placeholderState({ job, runId: 'r2', pageId: 'a' }), 'failed')
+  assert.equal(placeholderState({ job, runId: 'r1', pageId: 'b' }), 'failed')
+  assert.equal(placeholderState({ job: { ...job, cancelled: true }, runId: 'r1', pageId: 'a' }), 'failed')
+  assert.equal(placeholderState({ job: { ...job, pages: { a: { state: 'failed' } } }, runId: 'r1', pageId: 'a' }), 'failed')
+  assert.equal(placeholderState({ job: { status: 'running', runId: 'r1' }, runId: 'r1', pageId: 'z' }), 'drawing')
+  assert.equal(placeholderState({ job: null, runId: 'r1', pageId: 'a', drawingIds: ['a'] }), 'drawing')
+  assert.equal(placeholderState({ job: { ...job, status: 'succeeded' }, runId: 'r1', pageId: 'a' }), 'failed')
+})
+
+test('versionGenerating：只有本版本未取消的运行中任务算', () => {
+  assert.equal(versionGenerating({ status: 'running', runId: 'r1' }, 'r1'), true)
+  assert.equal(versionGenerating({ status: 'running', runId: 'r1', cancelled: true }, 'r1'), false)
+  assert.equal(versionGenerating({ status: 'running', runId: 'r2' }, 'r1'), false)
+  assert.equal(versionGenerating({ status: 'failed', runId: 'r1' }, 'r1'), false)
+  assert.equal(versionGenerating(null, 'r1'), false)
 })

@@ -103,3 +103,34 @@ export function restoreReplacedPage(pair, index) {
   if (!from?.page || !from?.card) throw new Error('这一页没有可恢复的原页')
   return swapAt(pair, index, clone(from.page), clone(from.card))
 }
+
+// 最后一页是图片页时，scope 为 last（缺省即 last）的品牌元素（二维码等）不会出现
+export function lastPageHidesBrand(pages, brandSnapshot) {
+  if (!Array.isArray(pages) || !isImagePage(pages.at(-1))) return false
+  const elements = Array.isArray(brandSnapshot?.elements) ? brandSnapshot.elements : []
+  return elements.some(el => (el?.scope ?? 'last') === 'last')
+}
+
+// AI 新页可 @ 的素材：只列本作品已有的原图素材，写进大纲页 assetIds
+export function pageAssetChoices(refs) {
+  return (Array.isArray(refs) ? refs : [])
+    .filter(r => r?.id && r.hash && Array.isArray(r.roles) && r.roles.includes('original'))
+    .map(r => ({ id: r.id, hash: r.hash, name: r.originalName || r.id }))
+}
+
+export function liveStaleIds(stalePageIds, cards) {
+  const stale = new Set(Array.isArray(stalePageIds) ? stalePageIds : [])
+  return (cards ?? []).map(c => c?.id).filter(id => id && stale.has(id))
+}
+
+export const versionGenerating = (job, runId) =>
+  Boolean(job && job.status === 'running' && !job.cancelled && job.runId === runId)
+
+// 没有 HTML 的占位页：本版任务正在画它为「出图中」，否则「出图失败」
+export function placeholderState({ job, runId, pageId, drawingIds = [] }) {
+  if (drawingIds.includes(pageId)) return 'drawing'
+  if (!versionGenerating(job, runId)) return 'failed'
+  if (job.pages?.[pageId]?.state === 'failed') return 'failed'
+  const targets = job.targetPageIds
+  return !Array.isArray(targets) || targets.includes(pageId) ? 'drawing' : 'failed'
+}
