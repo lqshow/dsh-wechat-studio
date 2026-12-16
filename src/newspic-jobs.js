@@ -4,7 +4,7 @@ import { newspicDeckStyle, renderNewspicCardWithModel } from './derive.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { newspicAssetUrl, SHA256_RE } from './newspic-assets.js'
 import { computePageFingerprints } from './newspic-diff.js'
-import { resolveBrandElementsForPage } from './newspic-brand.js'
+import { qrcodeSlotStyles, resolveBrandElementsForPage } from './newspic-brand.js'
 import { resolveTrustedOriginalSlot } from './newspic-input.js'
 import { canDeliver } from './newspic-service.js'
 
@@ -383,17 +383,21 @@ export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn
     const pageIds = (outline?.pages ?? []).map(p => p.id)
     const brandEls = resolveBrandElementsForPage(outline?.brandSnapshot, page.id, pageIds)
     // 品牌快照可能来自旧数据或其他设备：坏摘要的元素跳过，不能让这一页整页渲染失败
-    const brandTags = brandEls
-      .filter(el => typeof el?.hash === 'string' && SHA256_RE.test(el.hash))
-      .map(el => {
-        const src = newspicAssetUrl(el.hash)
-        return `<figure class="ws-fixed-brand" data-kind="${escapeAttr(el.kind || 'logo')}"><img data-fixed-brand="1" data-page-id="${escapeAttr(page.id)}" data-asset-id="${escapeAttr(el.id || el.hash)}" src="${escapeAttr(src)}" alt="${escapeAttr(el.label || el.kind || '品牌元素')}" /></figure>`
-      })
+    const brandFigure = (el, style = null) => {
+      const src = newspicAssetUrl(el.hash)
+      const figStyle = style ? ` style="${style.figure}"` : ''
+      const imgStyle = style ? ` style="${style.img}"` : ''
+      return `<figure class="ws-fixed-brand" data-kind="${escapeAttr(el.kind || 'logo')}"${figStyle}><img data-fixed-brand="1" data-page-id="${escapeAttr(page.id)}" data-asset-id="${escapeAttr(el.id || el.hash)}" src="${escapeAttr(src)}" alt="${escapeAttr(el.label || el.kind || '品牌元素')}"${imgStyle} /></figure>`
+    }
+    const validEls = brandEls.filter(el => typeof el?.hash === 'string' && SHA256_RE.test(el.hash))
+    const brandTags = validEls.filter(el => el.kind !== 'qrcode').map(el => brandFigure(el))
+    // 二维码固定版位：放在模型根容器之外、直接挂在画板上，按画板右下角定位，不随模型布局漂移或被裁切
+    const qrTags = validEls.filter(el => el.kind === 'qrcode').map(el => brandFigure(el, qrcodeSlotStyles()))
 
     const injected = [...originalTags, ...brandTags].join('')
-    const html = injected
+    const html = (injected
       ? (baseHtml.includes('</div>') ? baseHtml.replace(/<\/div>\s*$/, `${injected}</div>`) : `${baseHtml}${injected}`)
-      : baseHtml
+      : baseHtml) + qrTags.join('')
 
     return {
       ...cardModel,

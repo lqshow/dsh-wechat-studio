@@ -48,6 +48,20 @@ export function applies(scope, id, ids = []) {
     || (scope === 'last' && ids.at(-1) === id)
 }
 
+// 品牌二维码固定版位（画板 1080×1440 坐标）：码图 200px 见方，四周 24px 白色静区
+// （常见公众号码 29~37 模块时约合 4 模块以上），整块钉在右下角、距边 48px，与画板底部内边距对齐
+export const QRCODE_SLOT = { side: 200, quiet: 24, inset: 48 }
+export const QRCODE_RESERVE_PX = QRCODE_SLOT.side + QRCODE_SLOT.quiet * 2 + 12
+
+export function qrcodeSlotStyles() {
+  const { side, quiet, inset } = QRCODE_SLOT
+  const box = side + quiet * 2
+  return {
+    figure: `position:absolute;right:${inset}px;bottom:${inset}px;width:${box}px;height:${box}px;padding:${quiet}px;margin:0;background:#fff;border-radius:12px;box-sizing:border-box;z-index:5`,
+    img: `display:block;width:${side}px;height:${side}px;object-fit:contain`,
+  }
+}
+
 export function resolveBrandElementsForPage(brand, pageId, pageIds = []) {
   if (!brand || !Array.isArray(brand.elements)) return []
   return brand.elements.filter(el => applies(el?.scope ?? 'last', pageId, pageIds))

@@ -29,6 +29,7 @@ import {
   validateXhsPrompt,
 } from './derive-shared.js'
 import { feishuImageUrls, markdownImageDestinations } from './markdown-images.js'
+import { QRCODE_RESERVE_PX, resolveBrandElementsForPage } from './newspic-brand.js'
 import { readSettings } from './settings.js'
 import { readStyleState } from './writing-style.js'
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
@@ -942,9 +943,11 @@ export function newspicDeckStyle(outline) {
   }
 }
 
-function newspicBrandPrompt(brand, isLast) {
-  if (!brand?.name) return ''
-  return [
+function newspicBrandPrompt(brand, isLast, pageId = null, pageIds = []) {
+  const hasQr = resolveBrandElementsForPage(brand, pageId, pageIds).some(el => el?.kind === 'qrcode')
+  const qrReserve = hasQr ? `本页右下角约 ${QRCODE_RESERVE_PX}×${QRCODE_RESERVE_PX}px 区域由系统放品牌二维码，不要在那里放文字、图片或重要内容。` : ''
+  if (!brand?.name) return qrReserve
+  return qrReserve + [
     `品牌：${brand.name}`,
     brand.signature ? `署名 ${brand.signature}` : '',
     brand.colorMode && brand.colorMode !== 'follow-template' && brand.primaryColor ? `品牌主色 ${brand.primaryColor}${brand.accentColor ? `、辅色 ${brand.accentColor}` : ''}` : '',
@@ -986,7 +989,7 @@ export async function buildNewspicCardPrompt({ work, outline, index, root = null
     userCardPrompt ? `用户对这一页的想法（优先落实）：${userCardPrompt}` : '',
     page.designIntent,
     page.emphasis ? `本页强调：${page.emphasis}` : '',
-    newspicBrandPrompt(outline?.brandSnapshot, index === pages.length - 1),
+    newspicBrandPrompt(outline?.brandSnapshot, index === pages.length - 1, page.id, pages.map(p => p.id)),
   ].filter(Boolean).join('\n')
   const skill = await loadSkill('repurpose-xhs', root ? join(root, 'skills') : undefined).catch(() => '')
   return buildSingleCardRedesignPrompt({
