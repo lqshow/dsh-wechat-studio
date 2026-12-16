@@ -73,8 +73,7 @@ export async function resolveMigratedWorkForArticle({ store, newspicStore, artic
 }
 
 async function legacyOwnerWorkId(ns, articleId) {
-  const idx = await ns.readIndex()
-  return idx?.legacyMap?.[legacyKey(articleId)]?.workId ?? null
+  return (await ns.readLegacyMap())[legacyKey(articleId)]?.workId ?? null
 }
 
 export async function syncRunToArticleProjection({ store, newspicStore = null, work, run, runs = null } = {}) {

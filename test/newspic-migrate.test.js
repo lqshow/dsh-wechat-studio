@@ -184,3 +184,88 @@ test('删文前校验依赖已独立；首次进作品库可批量幂等迁移�
   const detached = await ensureArticleNewspicDetached({ root, newspicStore: store, article: goodArticle })
   assert.equal(detached.ok, true)
 })
+
+test('索引损坏重建后，已删除的迁移作品不会被旧文章数据重新导入（墓碑单独存于 legacy-map.json）', async () => {
+  const root = tmp('ws-newspic-tombstone-rebuild-')
+  const store = new NewspicStore(root)
+  const article = makeLegacyArticle('a_del_rebuild')
+
+  const first = await migrateArticleLegacyXhs({ root, newspicStore: store, article })
+  await store.remove(first.work.id)
+
+  // index.json 主文件和备份都坏了：JsonStore 改名保留后按空索引重建
+  const { writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  writeFileSync(join(root, 'newspic', 'index.json'), '{ broken')
+  writeFileSync(join(root, 'newspic', 'index.json.bak'), '{ broken')
+
+  const fresh = new NewspicStore(root)
+  const again = await migrateArticleLegacyXhs({ root, newspicStore: fresh, article })
+  assert.equal(again.skippedDeleted, true)
+  assert.equal((await fresh.list({ includeArchived: true })).items.length, 0)
+  // 重建后的索引也带回了映射
+  assert.equal((await fresh.readIndex()).legacyMap[legacyKey(article.id)]?.workId, first.work.id)
+})
+
+test('老数据只有 index.json 里的 legacyMap：读取时补写到 legacy-map.json，之后索引丢失也不复活', async () => {
+  const root = tmp('ws-newspic-tombstone-backfill-')
+  const store = new NewspicStore(root)
+  const article = makeLegacyArticle('a_del_backfill')
+  const first = await migrateArticleLegacyXhs({ root, newspicStore: store, article })
+  await store.remove(first.work.id)
+
+  // 模拟升级前的数据：没有 legacy-map.json
+  const { rmSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  rmSync(join(root, 'newspic', 'legacy-map.json'), { force: true })
+  rmSync(join(root, 'newspic', 'legacy-map.json.bak'), { force: true })
+
+  const upgraded = new NewspicStore(root)
+  assert.equal((await migrateArticleLegacyXhs({ root, newspicStore: upgraded, article })).skippedDeleted, true)
+
+  writeFileSync(join(root, 'newspic', 'index.json'), '{ broken')
+  writeFileSync(join(root, 'newspic', 'index.json.bak'), '{ broken')
+  const fresh = new NewspicStore(root)
+  assert.equal((await migrateArticleLegacyXhs({ root, newspicStore: fresh, article })).skippedDeleted, true)
+  assert.equal((await fresh.list({ includeArchived: true })).items.length, 0)
+})
+
+test('云同步：legacy-map.json 两端都改取并集，任何一端缺失都不传播删除', async () => {
+  const { planThreeWayMerge } = await import('../src/cloud-merge.js')
+  const rel = 'newspic/legacy-map.json'
+  const entry = id => ({ workId: `nw_leg_${id}`, articleId: id, migratedAt: '2026-12-01T00:00:00.000Z' })
+  const base = { v: 1, entries: { a: entry('a') } }
+  const local = { v: 1, entries: { a: entry('a'), b: entry('b') } }
+  const remote = { v: 1, entries: { a: entry('a'), c: entry('c') } }
+  const sha = n => String(n).repeat(64)
+  const read = doc => async () => doc
+
+  const both = await planThreeWayMerge({
+    baseFiles: { [rel]: { sha256: sha(1), size: 10 } },
+    localFiles: { [rel]: { sha256: sha(2), size: 10 } },
+    remoteFiles: { [rel]: { sha256: sha(3), size: 10 } },
+    readBaseJson: read(base), readLocalJson: read(local), readRemoteJson: read(remote),
+  })
+  assert.deepEqual(Object.keys(both.mergedJson.get(rel).entries).sort(), ['a', 'b', 'c'])
+  assert.equal(both.pendingConflicts.length, 0)
+
+  // 本机丢了这个文件、远端未变：不能把远端那份删掉，而是拉回来
+  const lostLocal = await planThreeWayMerge({
+    baseFiles: { [rel]: { sha256: sha(1), size: 10 } },
+    localFiles: {},
+    remoteFiles: { [rel]: { sha256: sha(1), size: 10 } },
+    readBaseJson: read(base), readLocalJson: read(null), readRemoteJson: read(base),
+  })
+  assert.deepEqual(lostLocal.pushDelete, [])
+  assert.deepEqual(lostLocal.pull.map(p => p.path), [rel])
+
+  // 远端丢了、本机未变：推回去，不删本机
+  const lostRemote = await planThreeWayMerge({
+    baseFiles: { [rel]: { sha256: sha(1), size: 10 } },
+    localFiles: { [rel]: { sha256: sha(1), size: 10 } },
+    remoteFiles: {},
+    readBaseJson: read(base), readLocalJson: read(base), readRemoteJson: read(null),
+  })
+  assert.deepEqual(lostRemote.pullDelete, [])
+  assert.ok(lostRemote.push.some(p => (p.path ?? p) === rel))
+})

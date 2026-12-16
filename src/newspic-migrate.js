@@ -151,8 +151,7 @@ export async function migrateArticleLegacyXhs({
   const lockFile = join(root, 'newspic', `.migrate-${workId}.lock`)
 
   return withFileLock(lockFile, async () => {
-    const idx = await ns.readIndex()
-    const mapped = idx?.legacyMap?.[key]
+    const mapped = (await ns.readLegacyMap())[key]
     if (mapped?.workId) {
       try {
         const existing = await ns.get(mapped.workId)
@@ -177,10 +176,7 @@ export async function migrateArticleLegacyXhs({
     if (recoveredWork) {
       if (!stopBeforeMapping) {
         await ns.syncIndexForWork(recoveredWork)
-        await ns.indexStore.update(index => {
-          index.legacyMap ||= {}
-          index.legacyMap[key] = { workId, articleId: article.id, migratedAt: now }
-        })
+        await ns.recordLegacyMapping({ [key]: { workId, articleId: article.id, migratedAt: now } })
       }
       return { migrated: true, work: recoveredWork, committed: !stopBeforeMapping, recovered: true }
     }
@@ -241,10 +237,7 @@ export async function migrateArticleLegacyXhs({
 
     // 4. 原子更新索引和映射
     await ns.syncIndexForWork(work)
-    await ns.indexStore.update(index => {
-      index.legacyMap ||= {}
-      index.legacyMap[key] = { workId, articleId: article.id, migratedAt: now }
-    })
+    await ns.recordLegacyMapping({ [key]: { workId, articleId: article.id, migratedAt: now } })
 
     return { migrated: true, work, committed: true }
   })

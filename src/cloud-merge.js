@@ -1737,9 +1737,40 @@ async function resolveNewspicEntities({
     if (remoteTombstones.has(rel)) revivedSet.add(rel)
   }
 
+  // 迁移映射 / 删除墓碑：只增不删。两端都改取并集；任一端缺文件都视为丢失而非删除，不传播删除
+  const mergeLegacyMapFile = async () => {
+    const rel = 'newspic/legacy-map.json'
+    const bSha = baseFiles.get(rel)?.sha256 ?? null
+    const lSha = localFiles.get(rel)?.sha256 ?? null
+    const rSha = remoteFiles.get(rel)?.sha256 ?? null
+    if (!bSha && !lSha && !rSha) return
+    handledPaths.add(rel)
+    if (lSha === rSha) {
+      if (lSha && remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    if (rSha && (!lSha || lSha === bSha)) {
+      const meta = remoteFiles.get(rel)
+      pullMap.set(rel, { path: rel, sha256: meta.sha256, size: meta.size })
+      return
+    }
+    if (lSha && (!rSha || rSha === bSha)) {
+      pushSet.add(rel)
+      if (remoteTombstones.has(rel)) revivedSet.add(rel)
+      return
+    }
+    const localDoc = await readLocalJson(rel)
+    const remoteDoc = await readRemoteJson(rel)
+    const entriesOf = doc => (isPlainObject(doc?.entries) ? cloneValue(doc.entries) : {})
+    mergedJson.set(rel, { v: 1, entries: { ...entriesOf(remoteDoc), ...entriesOf(localDoc) } })
+    pushSet.add(rel)
+    if (remoteTombstones.has(rel)) revivedSet.add(rel)
+  }
+
   await mergeBrandsFile()
   await mergeAssetManifestFile()
   await mergeNewspicIndexFile()
+  await mergeLegacyMapFile()
 
   // 1. 内容寻址不可变素材 newspic/assets/<sha256>：永不冲突改名
   const assetPaths = new Set()

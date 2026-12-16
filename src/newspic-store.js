@@ -17,6 +17,10 @@ import { JsonStore, withFileLock } from './store.js'
 
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
 const INDEX_EMPTY = { schemaVersion: NEWSPIC_SCHEMA_VERSION, items: {}, sourceIndex: {}, legacyMap: {} }
+// 旧文章 → 迁移作品的映射（作品删除后即墓碑）。index.json 可按作品目录重建，删掉的作品却没有目录可依，
+// 所以映射另存一份只增不删的文件；index.legacyMap 继续保留，兼容老数据与云同步。
+const LEGACY_MAP_EMPTY = { v: 1, entries: {} }
+const plainEntries = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
 const WORK_PATCH_ALLOWLIST = new Set([
   'title',
   'status',
@@ -136,6 +140,7 @@ export class NewspicStore {
     this.baseDir = join(root, 'newspic')
     this.worksDir = join(this.baseDir, 'works')
     this.indexStore = new JsonStore(root, { file: 'newspic/index.json', empty: INDEX_EMPTY })
+    this.legacyMapStore = new JsonStore(root, { file: 'newspic/legacy-map.json', empty: LEGACY_MAP_EMPTY })
     this.workStores = new Map()
     this.problems = []
   }
@@ -298,6 +303,34 @@ export class NewspicStore {
     })
   }
 
+  /** 登记迁移映射：先写只增不删的 legacy-map.json，再写索引。已有的键不覆盖。 */
+  async recordLegacyMapping(entries) {
+    await this.legacyMapStore.update(doc => {
+      doc.v = 1
+      doc.entries = plainEntries(doc.entries)
+      for (const [key, value] of Object.entries(entries)) {
+        if (!doc.entries[key]) doc.entries[key] = structuredClone(value)
+      }
+    })
+    await this.indexStore.update(index => {
+      index.legacyMap = plainEntries(index.legacyMap)
+      for (const [key, value] of Object.entries(entries)) {
+        if (!index.legacyMap[key]) index.legacyMap[key] = structuredClone(value)
+      }
+    })
+  }
+
+  /** 迁移映射（含墓碑）= 索引 ∪ legacy-map.json，任一侧缺键就互相补齐（老数据只在索引里；索引坏了只剩文件）。 */
+  async readLegacyMap() {
+    const index = await this.readIndex()
+    const fromIndex = plainEntries(index?.legacyMap)
+    const fromFile = plainEntries((await this.legacyMapStore.read())?.entries)
+    const merged = { ...fromIndex, ...fromFile }
+    const keys = Object.keys(merged)
+    if (keys.some(key => !fromIndex[key] || !fromFile[key])) await this.recordLegacyMapping(merged)
+    return merged
+  }
+
   async rebuildIndex() {
     const dirEntries = await readdir(this.worksDir).catch(err => {
       if (err.code === 'ENOENT') return []
@@ -306,6 +339,7 @@ export class NewspicStore {
     const items = {}
     const sourceIndex = {}
     const problems = []
+    const legacyFile = await this.legacyMapStore.read()
     for (const id of dirEntries) {
       if (!isValidWorkId(id)) continue
       try {
@@ -324,7 +358,7 @@ export class NewspicStore {
       index.schemaVersion = NEWSPIC_SCHEMA_VERSION
       index.items = items
       index.sourceIndex = sourceIndex
-      index.legacyMap ||= {}
+      index.legacyMap = { ...plainEntries(index.legacyMap), ...plainEntries(legacyFile?.entries) }
     })
     const list = Object.values(items).sort((a, b) => (
       String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')) || a.id.localeCompare(b.id)
