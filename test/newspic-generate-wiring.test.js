@@ -50,3 +50,22 @@ test('策划失败卡的三个出路共用进行中守卫，并把 busy 传给�
   assert.ok(/if \(planfailBusyRef\.current\) return/.test(guard))
   assert.ok(src.includes('busy={planfailBusy}'))
 })
+
+test('取消只认服务端真取消，且防双击', () => {
+  const src = read('client/newspic-home.jsx')
+  const body = src.slice(src.indexOf('onCancel={'), src.indexOf('onRetry={'))
+  assert.ok(/if \(cancelBusyRef\.current\) return/.test(body))
+  assert.ok(/if \(!res\?\.cancelled\) return/.test(body))
+  assert.ok(body.indexOf('if (!res?.cancelled) return') < body.indexOf("setLocal('cancelled')"))
+})
+
+test('接住的生成中画面遇到策划阶段结局按 heldPlanExit 放行', () => {
+  const src = read('client/newspic-home.jsx')
+  assert.ok(src.includes('heldPlanExit(activeWork)'))
+})
+
+test('生成中画面的版本内容按值记忆，轮询换新对象不重算画板', () => {
+  const src = read('client/newspic-generating.jsx')
+  assert.ok(!src.includes('parseRunPayload(run), [run])'))
+  assert.ok(src.includes('parseRunPayload(run), [payloadKey])'))
+})

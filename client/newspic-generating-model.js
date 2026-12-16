@@ -43,13 +43,22 @@ function stageOf(work, job, local) {
   if (local === 'done') return 'done'
   if (local === 'cancelled') return 'cancelled'
   if (job) {
-    if (job.phase === 'planning') return job.status === 'running' ? 'plan' : 'planfail'
+    // 策划中被取消不是失败：画面随即交回输入框或大纲（见 heldPlanExit）
+    if (job.phase === 'planning') return job.status === 'running' || job.status === 'cancelled' ? 'plan' : 'planfail'
     if (job.status === 'running') return 'draw'
     if (job.status === 'completed') return 'done'
     if (job.status === 'cancelled') return 'cancelled'
     return 'fail'
   }
   return work?.status === 'error' ? 'fail' : 'plan'
+}
+
+// 接住的生成中画面遇到策划阶段结局：大纲已写就回大纲页（「重新策划」会 409），取消且无大纲回输入框
+export function heldPlanExit(work) {
+  const job = work?.jobs?.active
+  if (job?.phase !== 'planning' || job.status === 'running') return null
+  if (work?.outline?.pages?.length) return 'outline'
+  return job.status === 'cancelled' ? 'composer' : null
 }
 
 export function generatingView({ work, runs = [], nowMs = Date.now(), local = null, templateName = '' } = {}) {

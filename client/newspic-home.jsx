@@ -7,6 +7,7 @@ import { NewspicBrandSelector } from './newspic-brand.jsx'
 import { NewspicComposer, NewspicQuickbar } from './newspic-composer.jsx'
 import { NewspicGallery } from './newspic-gallery.jsx'
 import { NewspicGenerating } from './newspic-generating.jsx'
+import { heldPlanExit } from './newspic-generating-model.js'
 import { NewspicOutlineEditor } from './newspic-outline.jsx'
 import { NewspicTemplatesStrip } from './newspic-templates.jsx'
 import {
@@ -323,6 +324,7 @@ export function NewspicHomeView({ data }) {
   const planfailBusyRef = React.useRef(false)
   const seenRunningRef = React.useRef(null)
   const handoffRef = React.useRef(null)
+  const cancelBusyRef = React.useRef(false)
   // 从作品库打开生成中作品、大纲确认后开始出图：都在这里接住，看着完成时才播完成动画
   React.useEffect(() => {
     if (activeTarget === 'progress') setHoldId(activeWorkId)
@@ -354,6 +356,13 @@ export function NewspicHomeView({ data }) {
     }, 1600)
     return () => clearTimeout(timer)
   }, [watchedJobKey, holdId, activeWorkId])
+
+  const heldExit = holdId && holdId === activeWorkId && !local ? heldPlanExit(activeWork) : null
+  React.useEffect(() => {
+    if (!heldExit) return
+    if (heldExit === 'composer') loadDraftIntoComposer(activeWork)
+    setHoldId(null)
+  }, [heldExit])
 
   if (activeWorkId && activeWork && (
     activeTarget === 'progress'
@@ -389,9 +398,12 @@ export function NewspicHomeView({ data }) {
         busy={planfailBusy}
         onBack={leave}
         onCancel={async () => {
+          if (cancelBusyRef.current) return
+          cancelBusyRef.current = true
           const planning = activeWork.jobs?.active?.phase === 'planning'
-          const res = await cancelWork({ workId })
-          if (!res) return
+          const res = await cancelWork({ workId }).finally(() => { cancelBusyRef.current = false })
+          // 没取消成（刚好跑完或已结束）：动作已刷新作品，画面跟着真实状态走
+          if (!res?.cancelled) return
           if (!planning) {
             setLocal('cancelled')
             return

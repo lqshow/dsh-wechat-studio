@@ -102,7 +102,9 @@ export function NewspicGenerating({
 
   const runId = work?.jobs?.active?.runId || work?.activeRunId
   const run = (Array.isArray(runs) ? runs : []).find(r => r?.id === runId) || null
-  const payload = React.useMemo(() => parseRunPayload(run), [run])
+  // 每次轮询都是新对象：按版本 id 与内容记忆，内容没变就不重算画板、不闪兜底卡
+  const payloadKey = run ? `${run.id}:${typeof run.payload === 'string' ? run.payload : JSON.stringify(run.payload ?? null)}` : ''
+  const payload = React.useMemo(() => parseRunPayload(run), [payloadKey])
   const payloadCards = Array.isArray(payload?.cards) ? payload.cards : []
 
   const planning = stage === 'plan' || stage === 'planfail'

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatElapsed, plannerSummary, generatingView, KIND_LABELS } from '../client/newspic-generating-model.js'
+import { formatElapsed, plannerSummary, generatingView, heldPlanExit, KIND_LABELS } from '../client/newspic-generating-model.js'
 
 const T0 = 1_000_000
 const states = v => v.slots.map(s => s.state)
@@ -115,4 +115,17 @@ test('服务端时间戳是 ISO 字符串：用时照样走', () => {
   assert.equal(v.elapsedSec, 17)
   v = generatingView({ work: { jobs: { active: { phase: 'rendering', status: 'completed', startedAt: iso(T), planStartedAt: iso(T - 30000), finishedAt: iso(T + 54000) } } }, nowMs: T + 999999 })
   assert.equal(v.elapsedSec, 84)
+})
+
+test('策划阶段结局：取消不算策划失败；大纲已写就回大纲，取消且无大纲回输入框', () => {
+  const plan = (status, outline) => ({ input: {}, ...(outline ? { outline: { pages: pages6.slice(0, 2) } } : {}), jobs: { active: { phase: 'planning', status, startedAt: T0, cancelledAt: T0 + 5000 } } })
+  assert.notEqual(generatingView({ work: plan('cancelled'), nowMs: T0 }).stage, 'planfail')
+  assert.equal(heldPlanExit(plan('cancelled')), 'composer')
+  assert.equal(heldPlanExit(plan('cancelled', true)), 'outline')
+  assert.equal(heldPlanExit(plan('interrupted', true)), 'outline')
+  assert.equal(heldPlanExit(plan('failed', true)), 'outline')
+  assert.equal(heldPlanExit(plan('failed')), null)
+  assert.equal(heldPlanExit(plan('running', true)), null)
+  assert.equal(heldPlanExit({ outline: { pages: pages6 }, jobs: { active: { phase: 'rendering', status: 'cancelled' } } }), null)
+  assert.equal(heldPlanExit({ input: {} }), null)
 })
