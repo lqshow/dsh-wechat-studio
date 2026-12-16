@@ -110,3 +110,13 @@ export function pickableLibraryImages(view) {
     .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
     .map(item => ({ id: item.ref.assetId, title: item.title ?? '', url: item.url, width: item.width ?? 0, height: item.height ?? 0 }))
 }
+
+// 图库「绑定」弹窗的贴图目标：只列已有版本的未归档作品，生成中的置灰
+export function bindableNewspicWorks(works) {
+  return (works ?? [])
+    .filter(w => !w.archivedAt && w.activeRunId)
+    .map(w => {
+      const generating = w.status === 'generating'
+      return { id: w.id, title: w.title || '未命名贴图', disabled: generating, reason: generating ? '生成中' : '' }
+    })
+}

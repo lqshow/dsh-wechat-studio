@@ -1,7 +1,7 @@
 // test/library-model.test.js
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildLibrarySections, cardKind, groupByChain, matchesQuery, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
+import { bindableNewspicWorks, buildLibrarySections, cardKind, groupByChain, matchesQuery, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
 
 const cover = (id, inUse, createdAt, articleId = 'a1') => ({
   key: `cover:${articleId}:${id}`, chainKey: `cover:${articleId}:${id}`, kind: 'cover', inUse, createdAt,
@@ -117,4 +117,18 @@ test('pickableLibraryImages 只取图库自有图、按创建时间倒序；空 
   ])
   assert.deepEqual(pickableLibraryImages(null), [])
   assert.deepEqual(pickableLibraryImages({}), [])
+})
+
+test('bindableNewspicWorks 排除归档与无版本作品，生成中的置灰', () => {
+  const works = [
+    { id: 'a', title: '甲', status: 'ready', activeRunId: 'r1' },
+    { id: 'b', title: '乙', status: 'generating', activeRunId: 'r2' },
+    { id: 'c', title: '丙', status: 'ready', activeRunId: 'r3', archivedAt: '2026-12-01' },
+    { id: 'd', title: '丁', status: 'draft', activeRunId: null },
+  ]
+  assert.deepEqual(bindableNewspicWorks(works), [
+    { id: 'a', title: '甲', disabled: false, reason: '' },
+    { id: 'b', title: '乙', disabled: true, reason: '生成中' },
+  ])
+  assert.deepEqual(bindableNewspicWorks(null), [])
 })

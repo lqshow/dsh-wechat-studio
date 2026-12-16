@@ -54,6 +54,7 @@ import {
   generateDerivative,
   getState,
   importLibraryImageAction,
+  takePendingNewspicImage,
   loadPortableMarkdown,
   loadXhsTemplateDetail,
   loadXhsTemplates,
@@ -1127,6 +1128,14 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   // false | 'card'（配图位 / 换整页图）| 'insert'（加一页）
   const [libraryPickerOpen, setLibraryPickerOpen] = React.useState(false)
   const [libraryChoice, setLibraryChoice] = React.useState(null)
+  // 图库「绑定 → 贴图」带来的待放图（已导入素材池），打开作品时取走一次
+  const [pendingAsset, setPendingAsset] = React.useState(null)
+  const pendingWorkId = article.isStandaloneWork ? article.workId || article.id : null
+  React.useEffect(() => {
+    if (!pendingWorkId) return
+    const asset = takePendingNewspicImage(pendingWorkId)
+    if (asset) setPendingAsset(asset)
+  }, [pendingWorkId])
   const [pageCrop, setPageCrop] = React.useState(null)
   const [pageOpBusy, setPageOpBusy] = React.useState(false)
   const pageOpBusyRef = React.useRef(false)
@@ -5042,12 +5051,32 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                 <span>从图库选</span>
               </button>
             ) : null
+            const usePendingAsset = () => {
+              const asset = pendingAsset
+              setPendingAsset(null)
+              if (selectedIsImagePage) void fillPageWithImage(safeSelected, asset)
+              else if (pageOpsReady) setLibraryChoice({ runId: activeRunId, index: safeSelected, asset })
+              else applyImageToCard(asset.url)
+            }
+            const pendingTile = pendingAsset ? (
+              <button
+                type="button"
+                className="ws-xe-img-tile is-on"
+                aria-label="待放：从图库带来的图"
+                title="待放：从图库带来的图"
+                disabled={selectedIsImagePage ? pageOpsLocked : busy || archived}
+                onClick={usePendingAsset}
+              >
+                <img src={apiUrl(pendingAsset.url)} alt="" />
+                <span>待放</span>
+              </button>
+            ) : null
             const choice = libraryChoice?.runId === activeRunId && libraryChoice.index === safeSelected ? libraryChoice : null
             if (selectedIsImagePage) {
               return (
                 <section className="ws-xe-panel-sec" aria-label="整页图片">
                   <span className="ws-xe-panel-label">放一张图进去</span>
-                  {pageOpsReady ? <div className="ws-xe-img-grid">{libraryTile}</div> : null}
+                  {pageOpsReady ? <div className="ws-xe-img-grid">{pendingTile}{libraryTile}</div> : null}
                   {pageOpsReady ? <span className="ws-xe-panel-hint">这是一张图片页，可换图或恢复原页</span> : null}
                   {selectedReplacedFrom && pageOpsReady ? (
                     <div className="ws-xe-row">
@@ -5064,6 +5093,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                 <section className="ws-xe-panel-sec" aria-label="配图">
                   <span className="ws-xe-panel-label">放一张图进去</span>
                   <div className="ws-xe-img-grid" role="radiogroup" aria-label="选一张文章里的图">
+                    {pendingTile}
                     {articleImages.map((img, idx) => {
                       const active = selectedCard.imageUrl === img.url || inspector?.imageSrc === img.url
                       const name = img.caption || (img.kind === 'cover' ? '文章封面' : '文内配图')

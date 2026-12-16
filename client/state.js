@@ -2953,6 +2953,18 @@ export async function importLibraryImageAction(assetId) {
   return postJson('newspic/assets/from-library', { assetId })
 }
 
+// 图库「绑定到贴图」带过来的待放图：只放内存，打开作品时取走一次
+let pendingNewspicImage = null
+export function setPendingNewspicImage({ workId, asset }) {
+  pendingNewspicImage = workId && asset ? { workId, asset } : null
+}
+export function takePendingNewspicImage(workId) {
+  if (!pendingNewspicImage || pendingNewspicImage.workId !== workId) return null
+  const { asset } = pendingNewspicImage
+  pendingNewspicImage = null
+  return asset
+}
+
 const isZeroKeyAntigravity = () => getHostKind() === 'antigravity' && !snap.data?.model
 
 // Antigravity 未配模型：交给对话里的账户模型按 newspic_* 协作任务完成，结果由写回工具落盘
