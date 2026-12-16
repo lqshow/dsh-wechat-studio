@@ -69,7 +69,7 @@ import { NewspicStore } from './newspic-store.js'
 import { ensureArticleNewspicDetached } from './newspic-migrate.js'
 import { isNewspicPath, routeNewspic } from './newspic-routes.js'
 import { deleteNewspicRun, getNewspicStore, resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
-import { listAllWorkPublications, listAllWorkSchedules, planWorkAccountPush, recordWorkDelivery } from './newspic-delivery.js'
+import { listAllWorkSchedules, planWorkAccountPush, recordWorkDelivery, workPublicationsOf } from './newspic-delivery.js'
 import { parseTargetRef } from './newspic-insights.js'
 import { assertWorkDeliverable, createDefaultPageRenderer, reconcileInterruptedWorkJobs } from './newspic-jobs.js'
 import { createDefaultOutlinePlanner } from './newspic-plan.js'
@@ -213,8 +213,7 @@ function bannerView(article) {
 }
 
 async function loadWorkPublications(deps) {
-  if (!deps?.newspicStore) return []
-  return listAllWorkPublications(deps.newspicStore).catch(() => [])
+  return workPublicationsOf(deps?.newspicStore)
 }
 
 async function syncDetailDraftTopics(store, state, targetDetailKeys = null, { workPublications = [] } = {}) {
@@ -251,7 +250,7 @@ async function insightsView(deps, range = 'all') {
     deps.insightsStore.read(),
     deps.store.read(),
     readAppliedPrinciplesMap(join(deps.store.root, 'skills')),
-    deps.newspicStore ? listAllWorkPublications(deps.newspicStore).catch(() => []) : Promise.resolve([]),
+    workPublicationsOf(deps.newspicStore),
   ])
   return {
     ...buildInsights(insights, state.articles, ['7', '30', 'all'].includes(range) ? range : 'all', { workPublications }),

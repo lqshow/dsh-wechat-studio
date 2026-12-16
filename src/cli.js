@@ -15,6 +15,7 @@ import { listCoverStyles, resolveCoverReferenceImage, resolveCoverStyle } from '
 import { coverPrompt, generateCoverImage, readCover, saveCover } from './cover.js'
 import { applyXhsDerivative, articleSourceHash, extractArticleImages, generateDerivative, prepareDerivePrompt, recordXhsNewspicPush, selectXhsRun, syncActiveXhsRun, xhsRunsView } from './derive.js'
 import { resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
+import { workPublicationsOf } from './newspic-delivery.js'
 import { NewspicStore } from './newspic-store.js'
 import { toPortableMarkdown } from './derive-markdown.js'
 import { DERIVE_LIMITS, MARKDOWN_TARGETS, THREAD_VARIANTS, computeNewspicCardKey, normalizeXhsTweaks, threadClipboardText, xhsClipboardText, xhsNewspicContent } from './derive-shared.js'
@@ -620,8 +621,8 @@ async function handleInsights(argv, io) {
     const dataDir = resolveDataDir(values, io.env)
     const store = new Store(dataDir)
     const insightsStore = new JsonStore(dataDir, { file: 'insights.json', empty: INSIGHTS_EMPTY })
-    const [insights, state] = await Promise.all([insightsStore.read(), store.read()])
-    const summary = buildInsights(insights, state.articles, range)
+    const [insights, state, workPublications] = await Promise.all([insightsStore.read(), store.read(), workPublicationsOf(new NewspicStore(dataDir))])
+    const summary = buildInsights(insights, state.articles, range, { workPublications })
     const hasData = Boolean(summary.hasData)
     return emitSuccess(io, values.json, { range, hasData, summary }, hasData ? JSON.stringify(summary, null, 2) : '还没有导入公众号后台数据。')
   }
@@ -654,8 +655,8 @@ async function handleInsights(argv, io) {
       if (existing?.topic) parsed.topic = existing.topic
       state.details = [...(state.details ?? []).filter(detail => detail.key !== parsed.key), parsed]
     })
-    const [insights, state] = await Promise.all([insightsStore.read(), store.read()])
-    const summary = buildInsights(insights, state.articles, range)
+    const [insights, state, workPublications] = await Promise.all([insightsStore.read(), store.read(), workPublicationsOf(new NewspicStore(dataDir))])
+    const summary = buildInsights(insights, state.articles, range, { workPublications })
     return emitSuccess(io, values.json, { importedKind: parsed.kind, range, summary }, `已导入复盘数据（类型：${parsed.kind}）。`)
   }
   throw new UsageError(`未知的 insights 子命令：${action}（支持 import、summary）`)

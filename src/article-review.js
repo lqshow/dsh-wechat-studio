@@ -3,6 +3,7 @@ import { callModel, extractJson } from './ai.js'
 import { SVG_CARD_KINDS } from './svg-card-catalog.js'
 import { blockKind, plainOf } from './article.js'
 import { buildInsights } from './insights.js'
+import { workPublicationsOf } from './newspic-delivery.js'
 import { MAX_EXCERPT_LENGTH, selectArticleReport, uniqueEvidence } from './review-growth/evidence.js'
 import {
   MAX_GROUPING_ITEMS,
@@ -139,9 +140,9 @@ function verifiedQuote(source, quote) {
   return needle && visible.includes(needle) ? needle : null
 }
 
-async function sourceFor({ insightsStore, store }, { key, articleId, mode = 'draft', text }) {
-  const [data, state] = await Promise.all([insightsStore.read(), store.read()])
-  const view = buildInsights(data, state.articles)
+async function sourceFor({ insightsStore, store, newspicStore }, { key, articleId, mode = 'draft', text }) {
+  const [data, state, workPublications] = await Promise.all([insightsStore.read(), store.read(), workPublicationsOf(newspicStore)])
+  const view = buildInsights(data, state.articles, 'all', { workPublications })
   const row = view.articles.find(r => r.key === key)
   if (!row) throw changed()
   let blocks = []
@@ -349,12 +350,13 @@ function currentDraftSourceId(row, draft) {
 
 export async function listGrowthCandidates(deps, { preferredVersions = {} } = {}) {
   const { insightsStore, store } = deps
-  const [data, state, cacheData] = await Promise.all([
+  const [data, state, cacheData, workPublications] = await Promise.all([
     insightsStore.read(),
     store.read(),
     getReviewCache(store).read(),
+    workPublicationsOf(deps.newspicStore),
   ])
-  const view = buildInsights(data, state.articles)
+  const view = buildInsights(data, state.articles, 'all', { workPublications })
   const articles = view.articles ?? []
   const articleByKey = new Map(articles.map(r => [r.key, r]))
   const draftById = new Map(state.articles.map(d => [d.id, d]))
@@ -457,12 +459,13 @@ export async function listGrowthCandidates(deps, { preferredVersions = {} } = {}
 
 export async function resolveReviewNoteExcerpt(deps, { articleKey, version, noteIndex, excerpt = null }) {
   const { insightsStore, store } = deps
-  const [data, state, cacheData] = await Promise.all([
+  const [data, state, cacheData, workPublications] = await Promise.all([
     insightsStore.read(),
     store.read(),
     getReviewCache(store).read(),
+    workPublicationsOf(deps.newspicStore),
   ])
-  const view = buildInsights(data, state.articles)
+  const view = buildInsights(data, state.articles, 'all', { workPublications })
   const articles = view.articles ?? []
   const row = articles.find(r => r.key === articleKey) ?? null
   const draft = row?.articleId ? state.articles.find(d => d.id === row.articleId) : null

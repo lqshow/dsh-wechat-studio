@@ -252,6 +252,11 @@ export async function listAllWorkSchedules(newspicStore) {
   return rows
 }
 
+// 复盘绑定贴图用：没有作品存储或读取失败时按无贴图发表处理，不拖垮复盘本身
+export async function workPublicationsOf(newspicStore) {
+  return newspicStore ? listAllWorkPublications(newspicStore).catch(() => []) : []
+}
+
 export async function listAllWorkPublications(newspicStore) {
   const items = await newspicStore.listAll({ includeArchived: true })
   const pubs = []
