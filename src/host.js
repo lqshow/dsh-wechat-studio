@@ -821,7 +821,10 @@ function isDraftJobRunning(store, articleId, ownerId = null) {
   return activeDraftJob(store, articleId, ownerId)?.status === 'running'
 }
 
-function activeNewspicJob(store, articleId, ownerId = null) {
+// 独立作品推草稿与渲染共用作品级租约（newspic-work），两者原子互斥；文章推送仍用 newspic
+const NEWSPIC_WORK_LEASE = 'newspic-work'
+
+function activeNewspicJob(store, articleId, ownerId = null, scope = 'newspic') {
   const map = newspicJobMap(store)
   const local = map.get(articleId)
   if (local) {
@@ -831,8 +834,9 @@ function activeNewspicJob(store, articleId, ownerId = null) {
       return publicDraftJob(local)
     }
   }
-  const remote = readActiveJobLeaseSync(store?.root, articleId, 'newspic', ownerId)
-  if (!remote) return null
+  const remote = readActiveJobLeaseSync(store?.root, articleId, scope, ownerId)
+  // 作品级租约也可能是渲染任务持有：只把推送当成推送进度
+  if (!remote || remote.kind !== 'newspic') return null
   return {
     id: remote.jobId,
     kind: 'newspic',
@@ -939,7 +943,8 @@ async function startWechatNewspicJob(deps, {
   const map = newspicJobMap(store)
   const existing = map.get(article.id)
   if (existing?.status === 'running') return existing
-  const remote = readActiveJobLeaseSync(store?.root, article.id, 'newspic', ownerId)
+  const leaseScope = workId ? NEWSPIC_WORK_LEASE : 'newspic'
+  const remote = readActiveJobLeaseSync(store?.root, article.id, leaseScope, ownerId)
   if (remote) {
     throw Object.assign(new Error(busyLeaseMessage(remote, '推送公众号贴图')), { status: 409 })
   }
@@ -959,7 +964,7 @@ async function startWechatNewspicJob(deps, {
   const jobId = randomUUID()
   const now = Date.now()
   const leaseHandle = store?.root
-    ? acquireJobLeaseSync(store.root, article.id, 'newspic', {
+    ? acquireJobLeaseSync(store.root, article.id, leaseScope, {
       ownerId,
       host: hostLabel,
       label: '推送公众号贴图',
@@ -1976,7 +1981,7 @@ export async function route(deps, req, res) {
     return routeNewspic({ ...deps, prepStore }, req, res, path, url, {
       json, readBuffer, readJson,
       // 作品推草稿的任务和文章一样记在内存表里，键是作品 ID；作品详情带上它，画布才能显示推送进度
-      pushJobOf: workId => activeNewspicJob(store, workId, ownerId),
+      pushJobOf: workId => activeNewspicJob(store, workId, ownerId, NEWSPIC_WORK_LEASE),
     })
   }
 
