@@ -26501,6 +26501,8 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
   resize: none;
   outline: none;
 }
+/* 外层纸卡已有聚焦高亮，去掉全局 :focus-visible 给的内层直角框 */
+.ws-root .ws-newspic-textarea:focus-visible { outline: 0; }
 .ws-newspic-textarea::placeholder {
   color: var(--ink3);
 }

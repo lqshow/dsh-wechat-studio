@@ -7,6 +7,8 @@ import {
   insertMentionToken,
   matchMentionQuery,
   refKey,
+  removeMentionToken,
+  removeRefAndMention,
   roles,
   searchMentionCandidates,
 } from '../client/newspic-materials.js'
@@ -71,4 +73,44 @@ test('insertMentionAfterEdit：未改动按原区间；别处改动找回 @query
   assert.equal(insertMentionAfterEdit('先写点 做图 @海 再补', '做图 @海', range, cand), '先写点 做图 @海报  再补')
   assert.equal(insertMentionAfterEdit('全改了', '做图 @海', range, cand), '全改了 @海报 ')
   assert.equal(insertMentionAfterEdit('', '做图 @海', range, cand), '@海报 ')
+})
+
+test('removeMentionToken：字面量匹配、收拢空格、多次出现全清、不误删正文', () => {
+  assert.equal(removeMentionToken('看 @番茄 (A+B).md 和正文', '番茄 (A+B).md'), '看 和正文')
+  assert.equal(removeMentionToken('@早安！. ', '早安！.'), '')
+  assert.equal(removeMentionToken('@A @B 正文', 'A'), '@B 正文')
+  assert.equal(removeMentionToken('@A @B ', 'B'), '@A')
+  assert.equal(removeMentionToken('@A 中间 @A 结尾', 'A'), '中间 结尾')
+  assert.equal(removeMentionToken('第一行\n@A \n第二行', 'A'), '第一行\n\n第二行')
+  assert.equal(removeMentionToken('@AB 留着', 'A'), '@AB 留着')
+  assert.equal(removeMentionToken('邮箱 x@A.com', 'A'), '邮箱 x@A.com')
+  assert.equal(removeMentionToken('无引用', ''), '无引用')
+  assert.equal(removeMentionToken('a.b 正文', '.'), 'a.b 正文')
+})
+
+test('removeRefAndMention：移除标签同步清理 @文本；上传素材不动正文；旧数据按 originalName 兜底', () => {
+  const refs = [
+    { id: 'd1', kind: 'draft', originalName: '稿一', mentionLabel: '稿一', roles: ['content'] },
+    { id: 'ref_x', kind: 'asset', originalName: 'IMG_01.png', mentionLabel: '海报 v2', roles: ['original'] },
+    { id: 'old', kind: 'draft', originalName: '旧稿', roles: ['content'] },
+    { id: 'up', kind: 'asset', originalName: 'photo.png', roles: ['original'] },
+  ]
+  const prompt = '@稿一 @海报 v2 @旧稿 讲讲 photo.png'
+  let r = removeRefAndMention(prompt, refs, 'd1')
+  assert.equal(r.prompt, '@海报 v2 @旧稿 讲讲 photo.png')
+  assert.deepEqual(r.refs.map(x => x.id), ['ref_x', 'old', 'up'])
+  r = removeRefAndMention(r.prompt, r.refs, 'ref_x')
+  assert.equal(r.prompt, '@旧稿 讲讲 photo.png')
+  r = removeRefAndMention(r.prompt, r.refs, 'old')
+  assert.equal(r.prompt, '讲讲 photo.png')
+  r = removeRefAndMention(r.prompt, r.refs, 'up')
+  assert.equal(r.prompt, '讲讲 photo.png')
+  assert.deepEqual(r.refs, [])
+  // 删完只剩 @ 时输入清空
+  r = removeRefAndMention('@稿一 ', [refs[0]], 'd1')
+  assert.equal(r.prompt, '')
+  assert.deepEqual(r.refs, [])
+  // 另一条引用同名时保留文本
+  r = removeRefAndMention('@同名 ', [{ id: 'a', originalName: '同名' }, { id: 'b', originalName: '同名' }], 'a')
+  assert.equal(r.prompt, '@同名 ')
 })

@@ -128,6 +128,41 @@ export function insertMentionAfterEdit(current, atPick, range, candidate) {
   return cur && !/\s$/.test(cur) ? `${cur} ${token}` : cur + token
 }
 
+// 删掉文本里的 @label（字面量匹配，后面须是空白或结尾），并收拢它后面的空格；同一引用出现多次全部删掉
+export function removeMentionToken(text, label) {
+  const src = String(text ?? '')
+  const needle = `@${label ?? ''}`
+  if (needle === '@') return src
+  let out = ''
+  let i = 0
+  for (;;) {
+    const at = src.indexOf(needle, i)
+    if (at === -1) return out + src.slice(i)
+    const after = at + needle.length
+    if (after < src.length && !/\s/.test(src[after])) {
+      out += src.slice(i, after)
+      i = after
+      continue
+    }
+    let end = after
+    while (end < src.length && /[ \t\u3000]/.test(src[end])) end++
+    let head = src.slice(i, at)
+    if (end >= src.length || src[end] === '\n' || src[end] === '\r') head = head.replace(/[ \t\u3000]+$/, '')
+    out += head
+    i = end
+  }
+}
+
+// 移除一条引用，并删掉它插进 prompt 的 @文本；剩下的引用还用着同名文本时不删
+export function removeRefAndMention(prompt, refs = [], id) {
+  const target = refs.find(r => r.id === id)
+  const rest = refs.filter(r => r.id !== id)
+  if (!target) return { prompt, refs: rest }
+  const inUse = new Set(rest.flatMap(r => [r.mentionLabel, r.originalName]).filter(Boolean))
+  const labels = [...new Set([target.mentionLabel, target.originalName].filter(Boolean))].filter(l => !inUse.has(l))
+  return { prompt: labels.reduce(removeMentionToken, String(prompt ?? '')), refs: rest }
+}
+
 export function affectedPagesForAsset(assetId, pages = []) {
   if (!assetId || !Array.isArray(pages)) return []
   return pages.filter(page => Array.isArray(page?.assetIds) && page.assetIds.includes(assetId))

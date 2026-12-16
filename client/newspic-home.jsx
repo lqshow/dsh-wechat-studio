@@ -44,7 +44,7 @@ import {
   workResumeTarget,
 } from './newspic-home-model.js'
 import { libraryMentionSource } from './library-model.js'
-import { insertMentionAfterEdit, insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
+import { insertMentionAfterEdit, insertMentionToken, matchMentionQuery, removeRefAndMention, searchMentionCandidates } from './newspic-materials.js'
 
 // 按钮直接触发的作品操作：失败时弹出服务端给的原因（如正在推送时补绘返回的 409），不再静默
 const cancelWork = withErrorToast(cancelNewspicWorkAction, '取消生成失败，请重试')
@@ -137,7 +137,8 @@ export function NewspicHomeView({ data }) {
   }, [works, watchingActive, activeWorkId])
 
   const flushSave = React.useCallback(async (nextPrompt, nextRefs, nextStyle, nextPageCount) => {
-    if (!hasInput({ text: nextPrompt, refs: nextRefs })) return true
+    // 还没建草稿时空输入不建；已有草稿时删空也要存，免得重开又冒出删掉的引用
+    if (!hasInput({ text: nextPrompt, refs: nextRefs }) && !draftIdRef.current) return true
     const seq = ++localSeqRef.current
     setSaveState('saving')
     setSaveError('')
@@ -180,7 +181,7 @@ export function NewspicHomeView({ data }) {
   }, [])
 
   React.useEffect(() => {
-    if (!hasInput({ text: prompt, refs })) return undefined
+    if (!hasInput({ text: prompt, refs }) && !draftIdRef.current) return undefined
     const timer = setTimeout(() => {
       void flushSave(prompt, refs, style, pageCount)
     }, 600)
@@ -529,6 +530,7 @@ export function NewspicHomeView({ data }) {
         kind: 'asset',
         hash: asset.hash,
         originalName: asset.originalName || item.label,
+        mentionLabel: mention.label,
         mimeType: asset.mimeType,
         roles: ['original'],
       }]))
@@ -620,7 +622,11 @@ export function NewspicHomeView({ data }) {
             onPromptChange={val => { setMentionDismissed(false); setPrompt(val) }}
             refs={refs}
             onAddFiles={files => void handleAddFiles(files)}
-            onRemoveRef={id => setRefs(prev => prev.filter(r => r.id !== id))}
+            onRemoveRef={id => {
+              const next = removeRefAndMention(prompt, refs, id)
+              setPrompt(next.prompt)
+              setRefs(next.refs)
+            }}
             uploading={uploading}
             dragging={dragging}
             pageCount={pageCount}
@@ -657,7 +663,7 @@ export function NewspicHomeView({ data }) {
                     }
                     const inserted = insertMentionToken(prompt, mentionTrigger, item)
                     setPrompt(inserted.text)
-                    setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, roles: ['content'] }]))
+                    setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, mentionLabel: inserted.token.label, roles: ['content'] }]))
                     setMentionDismissed(true)
                   }}
                 />
