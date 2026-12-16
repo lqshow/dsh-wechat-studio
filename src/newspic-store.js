@@ -129,6 +129,7 @@ function overlayJobSummary(summary, job) {
     ...summary,
     status: visibleStatus(summary.status, job, { hasRuns: Boolean(summary.activeRunId || summary.runCount), hasOutline: Boolean(summary.hasOutline) }),
     jobStatus: job?.status ?? null,
+    jobPhase: job?.phase ?? null,
     completedPages: Number(job?.completedPages ?? 0),
     totalPages: Number(job?.totalPages ?? 0),
   }

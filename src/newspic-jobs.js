@@ -9,7 +9,7 @@ import { qrcodeSlotStyles, resolveBrandElementsForPage } from './newspic-brand.j
 import { resolveTrustedOriginalSlot } from './newspic-input.js'
 import { canDeliver } from './newspic-service.js'
 
-const NEWSPIC_JOB_SCOPE = 'newspic-work'
+export const NEWSPIC_JOB_SCOPE = 'newspic-work'
 
 function bad(message, status = 400, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra })
@@ -73,10 +73,16 @@ async function executeRenderPages({
   host = 'dsh',
   ownerId = null,
   background = false,
+  lease: givenLease = null,
+  planStartedAt = null,
   now = () => new Date().toISOString(),
 }) {
-  if (typeof renderPage !== 'function') throw bad('缺少页面渲染执行器', 503)
-  const lease = acquireJobLeaseSync(root, workId, NEWSPIC_JOB_SCOPE, {
+  if (typeof renderPage !== 'function') {
+    givenLease?.release()
+    throw bad('缺少页面渲染执行器', 503)
+  }
+  // 传入的租约（两阶段生成里策划阶段已取）由本函数接手并负责释放
+  const lease = givenLease ?? acquireJobLeaseSync(root, workId, NEWSPIC_JOB_SCOPE, {
     ownerId,
     host,
     label: '生成贴图页面',
@@ -133,19 +139,25 @@ async function executeRenderPages({
 
     const countReady = pagesObj => Object.values(pagesObj).filter(p => p.state === 'ready').length
     // 任务状态只写本机 .jobs 文件，不碰 work.json：不推进修订号，也不随同步漂到其他设备
-    await newspicStore.updateJob(workId, () => ({
+    // 策划阶段写下的同 id 任务若已被取消：不改写、不出图
+    const written = await newspicStore.updateJob(workId, prev => (prev?.id === jobId && prev.cancelled ? null : ({
       id: jobId,
       workId,
       runId: resolvedRunId,
       // 按页重绘/补绘的任务：画布照常停留在该版本上，不切进度页
       targetPageIds: targetPageIds ? [...targetPageIds] : null,
       status: 'running',
+      phase: 'rendering',
       cancelled: false,
       pages: pageMeta,
       completedPages: countReady(pageMeta),
       totalPages: total,
       startedAt: now(),
-    }))
+      ...(planStartedAt ? { planStartedAt } : {}),
+    })))
+    if (written?.id === jobId && written.cancelled) {
+      return { jobId, runId: null, status: 'cancelled', failedPageIds: [] }
+    }
     const isCurrentJob = (job, pageId, hash) => canApply(
       job ? { id: job.id, cancelled: Boolean(job.cancelled), hash: job.pages?.[pageId]?.hash } : null,
       { id: jobId, hash },
@@ -287,9 +299,11 @@ async function executeRenderPages({
 // 后台任务意外中断：任务记为 interrupted 并把作品落成 error，补绘入口可接着补
 async function failRenderJob({ newspicStore, workId, jobId, err, now }) {
   let mine = false
+  let planning = false
   await newspicStore.updateJob(workId, job => {
     if (!job || job.id !== jobId || job.status !== 'running') return null
     mine = true
+    planning = job.phase === 'planning'
     return { ...job, status: 'interrupted', error: err?.message || '生成任务中断', finishedAt: now() }
   }).catch(() => {})
   if (mine) await settleWorkStatus(newspicStore, workId, 'interrupted', now()).catch(() => {})
@@ -427,13 +441,15 @@ export async function reconcileInterruptedWorkJobs({ root, newspicStore, now = n
     if (readActiveJobLeaseSync(root, workId, NEWSPIC_JOB_SCOPE)) continue
     try {
       let marked = false
+      let planning = false
       await newspicStore.updateJob(workId, job => {
         if (job?.status !== 'running') return null
         marked = true
+        planning = job.phase === 'planning'
         return { ...job, status: 'interrupted', interruptedAt: now }
       })
       if (!marked) continue
-      await settleWorkStatus(newspicStore, workId, 'interrupted', now)
+      if (!planning) await settleWorkStatus(newspicStore, workId, 'interrupted', now)
       interruptedCount += 1
     } catch {}
   }

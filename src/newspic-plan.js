@@ -159,8 +159,14 @@ export async function planWorkOutline({
   freezeChoices = null,
   hydrateInput = null,
   sourceText = '',
+  shouldAbort = null,
   now = new Date().toISOString(),
 } = {}) {
+  const checkAbort = async () => {
+    if (typeof shouldAbort === 'function' && await shouldAbort()) {
+      throw Object.assign(new Error('策划已取消'), { status: 409, code: 'NEWSPIC_PLAN_ABORTED' })
+    }
+  }
   const nextState = afterPlan(mode)
   const current = await newspicStore.get(workId)
 
@@ -181,6 +187,7 @@ export async function planWorkOutline({
 
   // 先冻结模板/风格/品牌（已删除或版本冲突直接报错，不浪费模型调用），再在文件锁外执行耗时的模型策划请求
   const frozen = typeof freezeChoices === 'function' ? await freezeChoices(current) : {}
+  await checkAbort()
   const rawOutline = await callPlanner({ work: current, channels, mode })
   const allowedAssetIds = new Set(refs.map(r => r.id).filter(Boolean))
   const outline = validateAndNormalizeOutline(
@@ -194,6 +201,7 @@ export async function planWorkOutline({
 
   // 不在这里写 generating：渲染是另一个请求，它没跑起来时作品不能卡在「生成中」（生成中只由本机运行中的任务呈现）
   const nextWorkStatus = 'awaiting-review'
+  await checkAbort()
   const saved = await newspicStore.save(workId, {
     expectedRev: expectedRev ?? current.rev,
     mutate(draft) {
