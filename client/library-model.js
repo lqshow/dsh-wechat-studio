@@ -113,13 +113,13 @@ export function pickableLibraryImages(view) {
 
 // 贴图首页 @ 候选源
 export function libraryMentionSource(view) {
-  return pickableLibraryImages(view).map(({ id, title, url }) => ({ id, title, thumbnail: url }))
+  return pickableLibraryImages(view).map(({ id, title, url }) => ({ id, title: title || '未命名素材', thumbnail: url }))
 }
 
-// 图库「绑定」弹窗的贴图目标：只列已有版本的未归档作品，生成中的置灰
+// 图库「绑定」弹窗的贴图目标：只列已有版本的未归档作品（草稿、待确认大纲的不列），生成中的置灰
 export function bindableNewspicWorks(works) {
   return (works ?? [])
-    .filter(w => !w.archivedAt && w.activeRunId)
+    .filter(w => !w.archivedAt && w.activeRunId && w.status !== 'draft' && w.status !== 'awaiting-review')
     .map(w => {
       const generating = w.status === 'generating'
       return { id: w.id, title: w.title || '未命名贴图', disabled: generating, reason: generating ? '生成中' : '' }

@@ -119,12 +119,14 @@ test('pickableLibraryImages 只取图库自有图、按创建时间倒序；空 
   assert.deepEqual(pickableLibraryImages({}), [])
 })
 
-test('bindableNewspicWorks 排除归档与无版本作品，生成中的置灰', () => {
+test('bindableNewspicWorks 排除归档、无版本、草稿与待确认大纲的作品，生成中的置灰', () => {
   const works = [
     { id: 'a', title: '甲', status: 'ready', activeRunId: 'r1' },
     { id: 'b', title: '乙', status: 'generating', activeRunId: 'r2' },
     { id: 'c', title: '丙', status: 'ready', activeRunId: 'r3', archivedAt: '2026-12-01' },
     { id: 'd', title: '丁', status: 'draft', activeRunId: null },
+    { id: 'e', title: '戊', status: 'awaiting-review', activeRunId: 'r5' },
+    { id: 'f', title: '己', status: 'draft', activeRunId: 'r6' },
   ]
   assert.deepEqual(bindableNewspicWorks(works), [
     { id: 'a', title: '甲', disabled: false, reason: '' },
@@ -136,5 +138,7 @@ test('bindableNewspicWorks 排除归档与无版本作品，生成中的置灰',
 test('libraryMentionSource 映射为 @ 候选源：id/title/thumbnail', () => {
   const view = { items: [{ ref: { kind: 'asset', assetId: 'x' }, kind: 'asset', url: 'lib/x', width: 1, height: 1, createdAt: '2026-12-01', title: '海报' }] }
   assert.deepEqual(libraryMentionSource(view), [{ id: 'x', title: '海报', thumbnail: 'lib/x' }])
+  const untitled = { items: [{ ref: { kind: 'asset', assetId: 'u-1' }, kind: 'asset', url: 'lib/u', createdAt: '2026-12-01', title: '' }] }
+  assert.deepEqual(libraryMentionSource(untitled), [{ id: 'u-1', title: '未命名素材', thumbnail: 'lib/u' }])
   assert.deepEqual(libraryMentionSource(null), [])
 })
