@@ -100,3 +100,37 @@ export function workResumeTarget(work) {
 export function restorableDraft(work) {
   return work?.status === 'draft' && !work?.archivedAt
 }
+
+// 回到贴图时能否把记着的草稿接回输入框：别的作品开着、已有草稿或输入不空都不接
+export function shouldRestore({ savedId = null, activeWorkId = null, draftId = null, hasInput = false } = {}) {
+  if (!savedId) return false
+  if (activeWorkId && activeWorkId !== savedId) return false
+  return !draftId && !hasInput
+}
+
+// 创作台撤销 / 重做：快照 { prompt, refs, caret }；连续打字在 gapMs 毫秒内并成一步，其余改动各占一步
+export function createHistory(snapshot) {
+  return { entries: [snapshot], index: 0, typingAt: 0 }
+}
+
+export function recordHistory(history, snapshot, { now = 0, typing = false, cap = 30, gapMs = 500 } = {}) {
+  const cur = history.entries[history.index]
+  if (cur && cur.prompt === snapshot.prompt && cur.refs === snapshot.refs) return history
+  const entries = history.entries.slice(0, history.index + 1)
+  if (typing && history.typingAt && now - history.typingAt <= gapMs && entries.length > 1) entries[entries.length - 1] = snapshot
+  else entries.push(snapshot)
+  const kept = entries.slice(-cap)
+  return { entries: kept, index: kept.length - 1, typingAt: typing ? now : 0 }
+}
+
+export function undoHistory(history) {
+  if (history.index <= 0) return null
+  const index = history.index - 1
+  return { history: { ...history, index, typingAt: 0 }, snapshot: history.entries[index] }
+}
+
+export function redoHistory(history) {
+  if (history.index >= history.entries.length - 1) return null
+  const index = history.index + 1
+  return { history: { ...history, index, typingAt: 0 }, snapshot: history.entries[index] }
+}

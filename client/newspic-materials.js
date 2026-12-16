@@ -205,20 +205,13 @@ export function serializePromptSegments(segments = []) {
   return (segments || []).map(s => (s.type === 'mention' ? s.raw : s.text)).join('')
 }
 
-// 编辑后：之前正文里有胶囊、现在一个都没了的引用从 refs 移除；没进过正文的（上传素材等）不动
-export function syncRefsAfterEdit(prevText, nextText, refs = []) {
-  const ids = segs => new Set(segs.filter(s => s.type === 'mention').map(s => s.refId))
-  const before = ids(parsePromptSegments(prevText, refs))
-  const after = ids(parsePromptSegments(nextText, refs))
-  const gone = [...before].filter(id => !after.has(id))
-  return gone.length ? refs.filter(r => !gone.includes(r.id)) : refs
-}
-
-// 编辑器提交后：之前 DOM 里有胶囊、现在一个都没了的引用从 refs 移除（以真实胶囊为准，不看文本 diff）
+// 编辑器提交后：之前 DOM 里有胶囊、现在一个都没了的引用从 refs 移除（以真实胶囊为准，不看文本 diff）。
+// 只移除 @ 插入的（有 mentionLabel）；上传素材删了胶囊仍留在托盘
 export function refsAfterChipChange(refs = [], prevChipIds = [], nextChipIds = []) {
   const next = new Set(nextChipIds || [])
   const gone = new Set((prevChipIds || []).filter(id => !next.has(id)))
-  return gone.size ? refs.filter(r => !gone.has(r.id)) : refs
+  if (!refs.some(r => gone.has(r.id) && r.mentionLabel)) return refs
+  return refs.filter(r => !(gone.has(r.id) && r.mentionLabel))
 }
 
 // 素材托盘该显示的引用：图片（要缩略图）或正文里没有胶囊的

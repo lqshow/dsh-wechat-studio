@@ -8,7 +8,6 @@ import {
   matchMentionQuery,
   parsePromptSegments,
   serializePromptSegments,
-  syncRefsAfterEdit,
   refsAfterChipChange,
   trayRefs,
   refKey,
@@ -139,19 +138,16 @@ test('serializePromptSegments：往返无损（行首行尾、相邻胶囊、换
   for (const t of ['@番茄 ', '@番茄工作法 @番茄 ', '首\n@海报\n尾  ', '@海报@番茄 ', '  @番茄\n\n', '无'])
     assert.equal(serializePromptSegments(parsePromptSegments(t, R)), t)
 })
-test('syncRefsAfterEdit：删最后一个胶囊才移除；上传素材不动', () => {
-  assert.deepEqual(syncRefsAfterEdit('@番茄 @番茄 x', '@番茄 x', R).map(r => r.id), R.map(r => r.id))
-  assert.deepEqual(syncRefsAfterEdit('@番茄 x', ' x', R).map(r => r.id), ['a1', 'p1', 'img', 'up'])
-  assert.deepEqual(syncRefsAfterEdit('@海报 ', '', R).map(r => r.id), ['a1', 'a2', 'p1', 'up'])
-  assert.deepEqual(syncRefsAfterEdit('doc.md', '', R), R)
-})
-test('refsAfterChipChange：只移除之前有胶囊、现在一个都没了的引用', () => {
-  const refs = [{ id: 'a1' }, { id: 'a2' }, { id: 'up' }]
+test('refsAfterChipChange：只移除 @ 插入的、之前有胶囊现在一个都没了的引用；上传素材删胶囊仍留着', () => {
+  const refs = [{ id: 'a1', mentionLabel: 'A' }, { id: 'a2', mentionLabel: 'B' }, { id: 'up', originalName: 'doc.md' }]
   assert.deepEqual(refsAfterChipChange(refs, ['a1', 'a2', 'a1'], ['a1', 'a2']), refs)
   assert.equal(refsAfterChipChange(refs, ['a1', 'a2'], ['a1', 'a2']), refs)
   assert.deepEqual(refsAfterChipChange(refs, ['a1', 'a2', 'a1'], ['a1']).map(r => r.id), ['a1', 'up'])
   assert.deepEqual(refsAfterChipChange(refs, ['a1', 'a2'], []).map(r => r.id), ['up'])
-  // 之前没有胶囊（如手打的 @标签、上传素材）不因编辑被移除；新出现的胶囊不影响
+  // 上传素材没有 mentionLabel：它的胶囊删光了也留在 refs / 托盘
+  assert.equal(refsAfterChipChange(refs, ['up', 'a1'], ['a1']), refs)
+  assert.deepEqual(refsAfterChipChange(refs, ['up', 'a1'], []).map(r => r.id), ['a2', 'up'])
+  // 之前没有胶囊（如手打的 @标签）不因编辑被移除；新出现的胶囊不影响
   assert.equal(refsAfterChipChange(refs, [], ['a1']), refs)
   assert.deepEqual(refsAfterChipChange(refs, undefined, undefined), refs)
 })

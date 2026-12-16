@@ -2,12 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  createHistory,
   filterAndSortWorks,
   hasInput,
   hasRunningWorkJobs,
   homeTarget,
   mergeSaveResponse,
   previewIndex,
+  recordHistory,
+  redoHistory,
+  undoHistory,
   resolveStudioReturn,
   shouldCollapseComposer,
   workResumeTarget,
@@ -90,4 +94,40 @@ test('newspic-home-model.js 零 node: / DOM 依赖', () => {
 test('策划中的作品从作品库打开进入生成中画面', () => {
   assert.equal(workResumeTarget({ status: 'generating', jobStatus: 'running', jobPhase: 'planning', runCount: 0 }), 'progress')
   assert.equal(hasRunningWorkJobs([{ status: 'generating', jobStatus: 'running', jobPhase: 'planning' }]), true)
+})
+
+test('创作台历史：连续打字 500ms 内合并，其他改动各占一步，撤销 / 重做带回光标', () => {
+  const r0 = [], r1 = [{ id: 'a' }]
+  let h = createHistory({ prompt: '', refs: r0, caret: 0 })
+  h = recordHistory(h, { prompt: 'a', refs: r0, caret: 1 }, { now: 1000, typing: true })
+  h = recordHistory(h, { prompt: 'ab', refs: r0, caret: 2 }, { now: 1400, typing: true })
+  assert.equal(h.entries.length, 2)
+  h = recordHistory(h, { prompt: 'abc', refs: r0, caret: 3 }, { now: 2000, typing: true })
+  assert.equal(h.entries.length, 3)
+  // 插胶囊：单独一步，紧跟的打字不并进去
+  h = recordHistory(h, { prompt: 'abc@A ', refs: r1, caret: 6 }, { now: 2100 })
+  h = recordHistory(h, { prompt: 'abc@A x', refs: r1, caret: 7 }, { now: 2200, typing: true })
+  assert.equal(h.entries.length, 5)
+  // 没变（同文本同引用数组）不记
+  assert.equal(recordHistory(h, { prompt: 'abc@A x', refs: r1, caret: 7 }, { now: 2300 }), h)
+  let u = undoHistory(h)
+  assert.deepEqual(u.snapshot, { prompt: 'abc@A ', refs: r1, caret: 6 })
+  u = undoHistory(u.history)
+  assert.deepEqual(u.snapshot, { prompt: 'abc', refs: r0, caret: 3 })
+  const back = redoHistory(u.history)
+  assert.deepEqual(back.snapshot, { prompt: 'abc@A ', refs: r1, caret: 6 })
+  // 撤销后打字：丢掉重做分支，且不和撤销前的打字合并
+  const branched = recordHistory(u.history, { prompt: 'abcd', refs: r0, caret: 4 }, { now: 2250, typing: true })
+  assert.equal(redoHistory(branched), null)
+  assert.deepEqual(undoHistory(branched).snapshot.prompt, 'abc')
+  assert.equal(undoHistory(createHistory({ prompt: '', refs: r0, caret: 0 })), null)
+})
+
+test('创作台历史：最多留 30 步', () => {
+  let h = createHistory({ prompt: '', refs: [], caret: 0 })
+  for (let i = 1; i <= 40; i++) h = recordHistory(h, { prompt: String(i), refs: [], caret: 1 }, { now: i * 1000 })
+  assert.equal(h.entries.length, 30)
+  let steps = 0
+  for (let u = undoHistory(h); u; u = undoHistory(u.history)) steps++
+  assert.equal(steps, 29)
 })
