@@ -1687,6 +1687,7 @@ async function handleDeriveXhs(rest, io, secrets) {
         author: settings.author || '',
         tweaks: record.payload.tweaks || {},
         outDir: values['out-dir'],
+        root: dataDir,
         renderPng: !values['no-png'],
         env: io.env,
       })
@@ -1981,6 +1982,7 @@ async function handleDeriveXhs(rest, io, secrets) {
         author: deckAuthor,
         tweaks: nextPayload.tweaks || {},
         outDir: targetOutDir,
+        root: dataDir,
         renderPng: true,
         env: io.env,
       })
@@ -2316,6 +2318,7 @@ async function handleDeriveXhs(rest, io, secrets) {
       author: settings.author || '',
       tweaks: finalPayload.tweaks || {},
       outDir: values['out-dir'],
+      root: dataDir,
       renderPng: !values['no-png'],
       env: io.env,
     })

@@ -489,7 +489,8 @@ export async function exportXhsDeckToDir({
     if (typeof card?.html !== 'string') return card
     const pageId = card?.id || `page_${idx + 1}`
     assertNoBrokenTrustedMediaInHtml(card.html, pageId)
-    if (root && card.html.includes('wechat-studio/newspic/assets')) {
+    // 没有工作区路径时由 inlineNewspicAssetsInHtml 报错，不再静默导出缺图卡片
+    if (card.html.includes('wechat-studio/newspic/assets')) {
       return { ...card, html: await inlineNewspicAssetsInHtml(card.html, root, { pageId }) }
     }
     return card
