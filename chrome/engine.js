@@ -97,6 +97,8 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
     reconcileInterruptedWorkJobs({ root: ROOT, newspicStore }),
   ]).catch(() => {})
 
+  // 同步/恢复后作品索引按作品文件重建（与 DSH 的 onRestored 一致）：合并出的 index.json 可能漏掉留下的作品
+  let indexRebuild = Promise.resolve()
   const invalidateCaches = detail => {
     const fullReset = Boolean(detail?.restored || detail?.synced || detail?.reset)
     if (fullReset) handler.resetReview()
@@ -105,11 +107,14 @@ export function createChromeEngine({ vfs, providerStore, fetchImpl, permsApi, tr
       else if (typeof s.reset === 'function' && !('cache' in s)) s.reset()
       else s.cache = null
     }
+    if (fullReset) indexRebuild = indexRebuild.then(() => newspicStore.rebuildIndex()).catch(() => {})
+    return indexRebuild
   }
   vfs?.subscribeChanges?.(invalidateCaches)
 
   async function transport(path, options = {}) {
     await started
+    await indexRebuild
     const chunks = await bodyChunks(options.body)
     const headers = Object.fromEntries(new Headers(options.headers ?? {}))
     if (chunks.length) headers['content-length'] = String(chunks[0].byteLength)
