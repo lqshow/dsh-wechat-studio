@@ -113,3 +113,19 @@ test('完成：顶部轻提示用时，胶囊进度可读，每页有无障碍�
   assert.ok(html.includes('aria-live="polite"'))
   assert.ok(html.includes('aria-label="第 1 页 · 封面 · 已完成"'))
 })
+
+test('策划失败卡在处理中：三个出路全部禁用，防止并发策划', async () => {
+  const render = await loadGenerating()
+  const work = {
+    id: 'w1', title: '', status: 'draft',
+    input: { prompt: '用番茄工作法讲三点', pageCount: 'auto' },
+    jobs: { active: { status: 'failed', phase: 'planning', startedAt: T0, finishedAt: T0 + 41000, error: 'X' } },
+  }
+  const btns = html => ['重新策划', '先看大纲再生成', '回去改输入'].map(label => {
+    const m = html.match(new RegExp(`<button[^>]*>${label}</button>`))
+    assert.ok(m, label)
+    return /\sdisabled=""/.test(m[0])
+  })
+  assert.deepEqual(btns(render(props({ work, busy: true }))), [true, true, true])
+  assert.deepEqual(btns(render(props({ work }))), [false, false, false])
+})

@@ -318,6 +318,9 @@ export function NewspicHomeView({ data }) {
   const [holdId, setHoldId] = React.useState(null)
   const [local, setLocal] = React.useState(null)
   const [canvasOverrideId, setCanvasOverrideId] = React.useState(null)
+  // 策划失败卡的三个出路互斥：先看大纲要等整段策划，期间不能再点出第二个策划
+  const [planfailBusy, setPlanfailBusy] = React.useState(false)
+  const planfailBusyRef = React.useRef(false)
   const seenRunningRef = React.useRef(null)
   const handoffRef = React.useRef(null)
   // 从作品库打开生成中作品、大纲确认后开始出图：都在这里接住，看着完成时才播完成动画
@@ -358,6 +361,17 @@ export function NewspicHomeView({ data }) {
     || holdId === activeWorkId
   )) {
     const workId = activeWork.id
+    const guardPlanfail = fn => async () => {
+      if (planfailBusyRef.current) return
+      planfailBusyRef.current = true
+      setPlanfailBusy(true)
+      try {
+        await fn()
+      } finally {
+        planfailBusyRef.current = false
+        setPlanfailBusy(false)
+      }
+    }
     const leave = () => {
       setHoldId(null)
       setLocal(null)
@@ -372,6 +386,7 @@ export function NewspicHomeView({ data }) {
           || BUILTIN_TEMPLATE_KITS.find(k => k.id === activeWork.input?.kit)?.label || ''}
         brand={data?.brand}
         local={local}
+        busy={planfailBusy}
         onBack={leave}
         onCancel={async () => {
           const planning = activeWork.jobs?.active?.phase === 'planning'
@@ -399,23 +414,23 @@ export function NewspicHomeView({ data }) {
           setHoldId(null)
           setLocal(null)
         }}
-        onReplan={withErrorToast(async () => {
+        onReplan={guardPlanfail(withErrorToast(async () => {
           const detail = await openNewspicWork(workId, { includeRuns: true })
           const rev = detail?.work?.rev ?? activeWork.rev
           const res = await generateNewspicWorkAction({ workId, expectedRev: rev, requestId: `${workId}:${rev}:direct:${Date.now()}` })
           if (res?.work) setState({ activeWork: res.work, activeWorkRuns: [] })
           setLocal(null)
-        }, '重新策划失败，请重试')}
-        onOutlineFirst={withErrorToast(async () => {
+        }, '重新策划失败，请重试'))}
+        onOutlineFirst={guardPlanfail(withErrorToast(async () => {
           const rev = activeWork.rev
           await planNewspicWorkAction({ workId, expectedRev: rev, mode: 'review', requestId: `${workId}:${rev}:review` })
           await openNewspicWork(workId, { includeRuns: true })
           setHoldId(null)
-        }, '策划大纲失败，请重试')}
-        onEditInput={() => {
+        }, '策划大纲失败，请重试'))}
+        onEditInput={guardPlanfail(() => {
           loadDraftIntoComposer(activeWork)
           setHoldId(null)
-        }}
+        })}
       />
     )
   }

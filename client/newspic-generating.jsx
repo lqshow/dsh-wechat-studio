@@ -72,7 +72,7 @@ function Sheet({ slot, index, stage, payload, cardIndex, brand, scale }) {
 
 export function NewspicGenerating({
   work, runs = [], templateName = '', brand = null,
-  local = null,
+  local = null, busy = false,
   onBack, onCancel, onRetry, onOpenCanvas, onReplan, onOutlineFirst, onEditInput,
 }) {
   const [nowMs, setNowMs] = React.useState(() => Date.now())
@@ -173,7 +173,7 @@ export function NewspicGenerating({
         </div>
 
         <div
-          className={`ws-ng-planner${plannerShown ? '' : ' is-gone'}`}
+          className={`ws-ng-planner${plannerShown ? '' : ' is-gone'}${busy ? ' is-busy' : ''}`}
           aria-hidden={plannerShown ? undefined : true}
           inert={plannerShown ? undefined : ''}
         >
@@ -187,9 +187,9 @@ export function NewspicGenerating({
               {view.error && <p className="ws-ng-planner-why">{view.error}</p>}
               <p>输入都还在，不会丢。</p>
               <div className="ws-ng-planner-acts">
-                <button type="button" className="ws-ng-pill-btn is-primary" onClick={() => onReplan?.()}>重新策划</button>
-                <button type="button" className="ws-ng-pill-btn" onClick={() => onOutlineFirst?.()}>先看大纲再生成</button>
-                <button type="button" className="ws-ng-pill-btn" onClick={() => onEditInput?.()}>回去改输入</button>
+                <button type="button" className="ws-ng-pill-btn is-primary" disabled={busy} onClick={() => onReplan?.()}>重新策划</button>
+                <button type="button" className="ws-ng-pill-btn" disabled={busy} onClick={() => onOutlineFirst?.()}>先看大纲再生成</button>
+                <button type="button" className="ws-ng-pill-btn" disabled={busy} onClick={() => onEditInput?.()}>回去改输入</button>
               </div>
             </div>
           ) : (

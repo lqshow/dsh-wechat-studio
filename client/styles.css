@@ -28193,6 +28193,9 @@ body[data-ds-dark-theme] .ws-root .ws-ng {
 .ws-ng-planner-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .ws-ng[data-stage="planfail"] .ws-ng-planner-label { color: var(--ng-bad); }
 .ws-ng[data-stage="planfail"] .ws-ng-planner-label .ws-ng-ink { animation: none; }
+/* 失败卡上的出路处理中：按钮禁用，墨点重新脉动 */
+.ws-ng[data-stage="planfail"] .ws-ng-planner.is-busy .ws-ng-ink { animation: ws-ng-ink 1.6s ease-in-out infinite; }
+.ws-ng-pill-btn:disabled { opacity: .45; cursor: default; pointer-events: none; }
 
 /* 进度胶囊：磨砂纸，底部居中；上方一行「可以离开」 */
 .ws-ng-leave {
@@ -28237,7 +28240,8 @@ body[data-ds-dark-theme] .ws-root .ws-ng {
 @keyframes ws-ng-toast { from { opacity: 0; transform: translate(-50%, -8px); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .ws-ng[data-stage] .ws-ng-sheet, .ws-ng .ws-ng-ink, .ws-ng .ws-ng-slot.is-drawing .ws-ng-haze { animation: none; }
+  .ws-ng[data-stage] .ws-ng-sheet, .ws-ng .ws-ng-ink, .ws-ng .ws-ng-slot.is-drawing .ws-ng-haze,
+  .ws-ng[data-stage="planfail"] .ws-ng-planner.is-busy .ws-ng-ink { animation: none; }
   .ws-ng .ws-ng-slot, .ws-ng .ws-ng-face, .ws-ng .ws-ng-fail, .ws-ng .ws-ng-toast, .ws-ng .ws-ng-planner:not(.is-gone) {
     animation: ws-ng-fade 200ms linear backwards;
   }

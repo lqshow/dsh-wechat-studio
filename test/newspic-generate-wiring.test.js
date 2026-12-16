@@ -40,3 +40,13 @@ test('开发环境可模拟策划延迟与失败', () => {
 test('旧进度页样式已删除', () => {
   assert.ok(!/\.ws-newspic-progress[\s{-]/.test(read('client/styles.css')))
 })
+
+test('策划失败卡的三个出路共用进行中守卫，并把 busy 传给生成中画面', () => {
+  const src = read('client/newspic-home.jsx')
+  for (const name of ['onReplan', 'onOutlineFirst', 'onEditInput']) {
+    assert.ok(src.includes(`${name}={guardPlanfail(`), name)
+  }
+  const guard = src.slice(src.indexOf('const guardPlanfail'), src.indexOf('const guardPlanfail') + 400)
+  assert.ok(/if \(planfailBusyRef\.current\) return/.test(guard))
+  assert.ok(src.includes('busy={planfailBusy}'))
+})
