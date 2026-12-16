@@ -9,7 +9,6 @@ import {
   applies,
   brandSnapshot,
   defaultBrandDraftFromSettings,
-  validateFixedElementPlacement,
 } from '../src/newspic-brand.js'
 
 const tmp = prefix => mkdtempSync(join(tmpdir(), prefix))
@@ -57,34 +56,6 @@ test('固定元素适用范围、二维码几何/静区/越界校验与仅尾页
   assert.equal(applies('all', 'b', ['a', 'b']), true)
   assert.equal(applies(['a'], 'b', ['a', 'b']), false)
   assert.equal(applies(['b'], 'b', ['a', 'b']), true)
-
-  // 二维码校验：尺寸过小、非 1:1 变形、缺静区、越界均报错；合规通过
-  assert.equal(validateFixedElementPlacement({
-    kind: 'qrcode',
-    rect: { x: 860, y: 1220, width: 180, height: 180 },
-    quietZonePx: 16,
-    canvasWidth: 1080,
-    canvasHeight: 1440,
-    occluded: false,
-  }).ok, true)
-
-  const distorted = validateFixedElementPlacement({
-    kind: 'qrcode',
-    rect: { x: 860, y: 1220, width: 180, height: 120 },
-    quietZonePx: 16,
-    canvasWidth: 1080,
-    canvasHeight: 1440,
-  })
-  assert.equal(distorted.ok, false)
-
-  const tiny = validateFixedElementPlacement({
-    kind: 'qrcode',
-    rect: { x: 860, y: 1220, width: 90, height: 90 },
-    quietZonePx: 2,
-    canvasWidth: 1080,
-    canvasHeight: 1440,
-  })
-  assert.equal(tiny.ok, false)
 
   // 仅尾页换二维码时，通过 diff 引擎确认只失效尾页
   const outline1 = {

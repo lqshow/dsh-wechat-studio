@@ -1,4 +1,4 @@
-// 工作区公共多品牌档案、白名单快照与固定元素占位校验。
+// 工作区公共多品牌档案、白名单快照与固定元素校验。
 import { JsonStore } from './store.js'
 
 const BRANDS_EMPTY = { v: 1, defaultBrandId: null, profiles: [] }
@@ -53,37 +53,24 @@ export function resolveBrandElementsForPage(brand, pageId, pageIds = []) {
   return brand.elements.filter(el => applies(el?.scope ?? 'last', pageId, pageIds))
 }
 
-/** 保持零运行时依赖：校验固定元素越界、遮挡、等比缩放，以及二维码最小导出边长与静区。 */
-export function validateFixedElementPlacement({
-  kind = 'logo',
-  rect = { x: 0, y: 0, width: 0, height: 0 },
-  quietZonePx = 0,
-  canvasWidth = 1080,
-  canvasHeight = 1440,
-  occluded = false,
-  minQrSidePx = 140,
-  minQrQuietZonePx = 12,
-} = {}) {
-  const issues = []
-  const { x = 0, y = 0, width = 0, height = 0 } = rect ?? {}
-  if (width <= 0 || height <= 0) issues.push('固定元素尺寸无效')
-  if (x < 0 || y < 0 || x + width > canvasWidth || y + height > canvasHeight) {
-    issues.push('固定元素超出画布边界')
+const HASH_RE = /^[a-f0-9]{64}$/
+const ELEMENT_SCOPES = new Set(['all', 'first', 'last'])
+
+// 保存前校验：固定元素渲染时按摘要取素材，非法摘要会让用到它的每一页都渲染失败
+function assertValidBrandInput(input) {
+  for (const key of ['avatarHash', 'logoHash', 'qrHash']) {
+    const v = input[key]
+    if (v != null && !(typeof v === 'string' && HASH_RE.test(v))) throw bad(`品牌素材摘要无效：${key}`, 400)
   }
-  if (occluded) issues.push('固定元素被其他图层遮挡')
-  if (kind === 'qrcode') {
-    if (Math.min(width, height) < minQrSidePx) {
-      issues.push(`二维码边长过小（${Math.round(Math.min(width, height))}px < ${minQrSidePx}px），导出后可能无法扫码`)
-    }
-    const ratio = height ? width / height : 0
-    if (Math.abs(ratio - 1) > 0.02) {
-      issues.push('二维码禁止裁切或非等比变形，必须保持 1:1 比例')
-    }
-    if (Number(quietZonePx) < minQrQuietZonePx) {
-      issues.push(`二维码静区留白不足（${quietZonePx}px < ${minQrQuietZonePx}px）`)
-    }
+  if (input.elements === undefined) return
+  if (!Array.isArray(input.elements)) throw bad('固定元素必须是列表', 400)
+  for (const el of input.elements) {
+    if (!el || typeof el !== 'object') throw bad('固定元素格式无效', 400)
+    if (typeof el.hash !== 'string' || !HASH_RE.test(el.hash)) throw bad(`固定元素「${el.label || el.id || el.kind || '未命名'}」的素材摘要无效`, 400)
+    const scope = el.scope ?? 'last'
+    const scopeOk = Array.isArray(scope) ? scope.every(id => typeof id === 'string' && id) : ELEMENT_SCOPES.has(scope)
+    if (!scopeOk) throw bad(`固定元素「${el.label || el.id || el.kind || '未命名'}」的出现范围无效`, 400)
   }
-  return { ok: issues.length === 0, issues }
 }
 
 export class BrandStore {
@@ -112,6 +99,7 @@ export class BrandStore {
   async saveProfile(input = {}, { now = new Date().toISOString() } = {}) {
     const name = String(input.name ?? '').trim()
     if (!name) throw bad('品牌名称不能为空', 400)
+    assertValidBrandInput(input)
     return this.store.update(state => {
       state.v = 1
       state.profiles ||= []

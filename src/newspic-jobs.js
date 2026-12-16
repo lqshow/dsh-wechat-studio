@@ -2,7 +2,7 @@
 import { callModel } from './ai.js'
 import { newspicDeckStyle, renderNewspicCardWithModel } from './derive.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
-import { newspicAssetUrl } from './newspic-assets.js'
+import { newspicAssetUrl, SHA256_RE } from './newspic-assets.js'
 import { computePageFingerprints } from './newspic-diff.js'
 import { resolveBrandElementsForPage } from './newspic-brand.js'
 import { resolveTrustedOriginalSlot } from './newspic-input.js'
@@ -382,8 +382,9 @@ export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn
 
     const pageIds = (outline?.pages ?? []).map(p => p.id)
     const brandEls = resolveBrandElementsForPage(outline?.brandSnapshot, page.id, pageIds)
+    // 品牌快照可能来自旧数据或其他设备：坏摘要的元素跳过，不能让这一页整页渲染失败
     const brandTags = brandEls
-      .filter(el => el?.hash)
+      .filter(el => typeof el?.hash === 'string' && SHA256_RE.test(el.hash))
       .map(el => {
         const src = newspicAssetUrl(el.hash)
         return `<figure class="ws-fixed-brand" data-kind="${escapeAttr(el.kind || 'logo')}"><img data-fixed-brand="1" data-page-id="${escapeAttr(page.id)}" data-asset-id="${escapeAttr(el.id || el.hash)}" src="${escapeAttr(src)}" alt="${escapeAttr(el.label || el.kind || '品牌元素')}" /></figure>`
