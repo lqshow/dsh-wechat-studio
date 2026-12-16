@@ -63,12 +63,13 @@ test('P0-6: 复制迁移作品不继承迁移标记，副本删版本不得改�
   assert.equal(article.derivatives.xhs.id, 'xr_2')
 })
 
-test('P0-6: 原始迁移作品仍正常回写母稿投影', async () => {
+test('P0-6: 迁移后作品是唯一数据源，原始迁移作品删版本也不再回写母稿', async () => {
   const root = tmp('ws-np-loss-owner-')
   const { store, ns, work } = await seedMigratedArticle(root)
   await deleteNewspicRun({ newspicStore: ns, store, workId: work.id, allowUnchecked: true, runId: 'xr_1' })
   const article = (await store.read()).articles.find(a => a.id === 'art_1')
-  assert.deepEqual(article.xhsRuns.map(r => r.id), ['xr_2'])
+  assert.deepEqual(article.xhsRuns.map(r => r.id), ['xr_1', 'xr_2'])
+  assert.deepEqual((await ns.get(work.id)).runSummaries.map(r => r.id), ['xr_2'])
 })
 
 test('P0-6: 外部创建作品不能自称迁移作品', async () => {
