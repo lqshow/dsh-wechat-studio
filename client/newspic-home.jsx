@@ -10,6 +10,8 @@ import { NewspicOutlineEditor } from './newspic-outline.jsx'
 import { NewspicTemplatesStrip } from './newspic-templates.jsx'
 import {
   archiveNewspicWorkAction,
+  importLibraryImageAction,
+  loadLibrary,
   cancelNewspicWorkAction,
   copyNewspicWorkAction,
   createNewspicWorkAction,
@@ -38,6 +40,7 @@ import {
   shouldCollapseComposer,
   workResumeTarget,
 } from './newspic-home-model.js'
+import { libraryMentionSource } from './library-model.js'
 import { insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
 
 // 按钮直接触发的作品操作：失败时弹出服务端给的原因（如正在推送时补绘返回的 409），不再静默
@@ -59,6 +62,10 @@ export function NewspicHomeView({ data }) {
   const activeWork = useStudio(s => s.activeWork)
   const activeWorkRuns = useStudio(s => s.activeWorkRuns)
   const activeWorkPushJob = useStudio(s => s.activeWorkPushJob)
+  const library = useStudio(s => s.library)
+  const importingLibraryRef = React.useRef(new Set())
+
+  React.useEffect(() => { loadLibrary({ quiet: true }) }, [])
 
   const [prompt, setPrompt] = React.useState('')
   const [refs, setRefs] = React.useState([])
@@ -432,6 +439,30 @@ export function NewspicHomeView({ data }) {
     )
   }
 
+  // 图库图先复制进素材池，作原图附件，再插入 @标题；失败不插入
+  const selectLibraryMention = async (item, trigger) => {
+    if (importingLibraryRef.current.has(item.id)) return
+    importingLibraryRef.current.add(item.id)
+    setMentionDismissed(true)
+    try {
+      const { asset } = await importLibraryImageAction(item.id)
+      const inserted = insertMentionToken(prompt, trigger, item)
+      setPrompt(inserted.text)
+      setRefs(prev => (prev.some(r => r.hash === asset.hash) ? prev : [...prev, {
+        id: `ref_${asset.hash.slice(0, 12)}`,
+        kind: 'asset',
+        hash: asset.hash,
+        originalName: asset.originalName || item.label,
+        mimeType: asset.mimeType,
+        roles: ['original'],
+      }]))
+    } catch (err) {
+      toast(err?.message || '加入图库图失败，请重试', true)
+    } finally {
+      importingLibraryRef.current.delete(item.id)
+    }
+  }
+
   const mentionTrigger = !mentionDismissed
     ? matchMentionQuery(prompt, selectionRef.current?.start ?? prompt.length, { composing })
     : null
@@ -440,6 +471,7 @@ export function NewspicHomeView({ data }) {
       query: mentionTrigger.query,
       attachments: refs,
       articles: (data?.articles ?? []).filter(a => !a.archivedAt),
+      library: libraryMentionSource(library),
     }).slice(0, 8)
     : []
 
@@ -543,6 +575,10 @@ export function NewspicHomeView({ data }) {
                   candidates={mentionCandidates}
                   onClose={() => setMentionDismissed(true)}
                   onSelect={item => {
+                    if (item.kind === 'library') {
+                      selectLibraryMention(item, mentionTrigger)
+                      return
+                    }
                     const inserted = insertMentionToken(prompt, mentionTrigger, item)
                     setPrompt(inserted.text)
                     setRefs(prev => (prev.some(r => r.id === item.id) ? prev : [...prev, { id: item.id, kind: item.kind, originalName: item.label, roles: ['content'] }]))

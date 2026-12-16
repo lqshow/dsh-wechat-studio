@@ -111,6 +111,11 @@ export function pickableLibraryImages(view) {
     .map(item => ({ id: item.ref.assetId, title: item.title ?? '', url: item.url, width: item.width ?? 0, height: item.height ?? 0 }))
 }
 
+// 贴图首页 @ 候选源
+export function libraryMentionSource(view) {
+  return pickableLibraryImages(view).map(({ id, title, url }) => ({ id, title, thumbnail: url }))
+}
+
 // 图库「绑定」弹窗的贴图目标：只列已有版本的未归档作品，生成中的置灰
 export function bindableNewspicWorks(works) {
   return (works ?? [])

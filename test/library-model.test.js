@@ -1,7 +1,7 @@
 // test/library-model.test.js
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bindableNewspicWorks, buildLibrarySections, cardKind, groupByChain, matchesQuery, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
+import { bindableNewspicWorks, buildLibrarySections, cardKind, groupByChain, libraryMentionSource, matchesQuery, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
 
 const cover = (id, inUse, createdAt, articleId = 'a1') => ({
   key: `cover:${articleId}:${id}`, chainKey: `cover:${articleId}:${id}`, kind: 'cover', inUse, createdAt,
@@ -131,4 +131,10 @@ test('bindableNewspicWorks 排除归档与无版本作品，生成中的置灰',
     { id: 'b', title: '乙', disabled: true, reason: '生成中' },
   ])
   assert.deepEqual(bindableNewspicWorks(null), [])
+})
+
+test('libraryMentionSource 映射为 @ 候选源：id/title/thumbnail', () => {
+  const view = { items: [{ ref: { kind: 'asset', assetId: 'x' }, kind: 'asset', url: 'lib/x', width: 1, height: 1, createdAt: '2026-12-01', title: '海报' }] }
+  assert.deepEqual(libraryMentionSource(view), [{ id: 'x', title: '海报', thumbnail: 'lib/x' }])
+  assert.deepEqual(libraryMentionSource(null), [])
 })
