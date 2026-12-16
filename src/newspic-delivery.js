@@ -227,7 +227,7 @@ export async function markWorkPublished({
 }
 
 export async function listAllWorkSchedules(newspicStore) {
-  const { items } = await newspicStore.list({ includeArchived: false, limit: 500 })
+  const items = await newspicStore.listAll({ includeArchived: false })
   const rows = []
   for (const item of items) {
     if (!item.scheduleCount && !item.publicationCount) continue
@@ -253,7 +253,7 @@ export async function listAllWorkSchedules(newspicStore) {
 }
 
 export async function listAllWorkPublications(newspicStore) {
-  const { items } = await newspicStore.list({ includeArchived: true, limit: 500 })
+  const items = await newspicStore.listAll({ includeArchived: true })
   const pubs = []
   for (const item of items) {
     if (!item.publicationCount) continue

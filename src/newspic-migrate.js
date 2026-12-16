@@ -246,10 +246,14 @@ export async function migrateArticleLegacyXhs({
 export async function migrateAllLegacyArticles({ root, newspicStore, articles = [] } = {}) {
   let migratedCount = 0
   const errors = []
+  // 列表每次都会走这里：先读一次映射，已登记（已迁移或已删除的墓碑）的文章直接跳过，不再逐篇加锁读作品
+  const ns = newspicStore ?? new NewspicStore(root)
+  const mapped = await ns.readLegacyMap()
   for (const article of articles ?? []) {
     if (!xhsRunsOf(article).length) continue
+    if (mapped[legacyKey(article.id)]?.workId) continue
     try {
-      const res = await migrateArticleLegacyXhs({ root, newspicStore, article })
+      const res = await migrateArticleLegacyXhs({ root, newspicStore: ns, article })
       if (res.migrated) migratedCount += 1
     } catch (err) {
       errors.push({ articleId: article.id, message: err.message })
@@ -265,7 +269,7 @@ export async function ensureArticleNewspicDetached({ root, newspicStore, article
   if (xhsRunsOf(article).length > 0) {
     await migrateArticleLegacyXhs({ root, newspicStore: ns, article })
   }
-  const { items: linked } = await ns.list({ sourceId: article.id, includeArchived: true, limit: 500 })
+  const linked = await ns.listAll({ sourceId: article.id, includeArchived: true })
   for (const summary of linked) {
     const detail = await ns.get(summary.id, { includeRuns: true })
     for (const run of detail.runs ?? []) {

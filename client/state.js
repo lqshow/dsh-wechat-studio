@@ -2748,12 +2748,22 @@ export async function loadNewspicWorks(params = {}) {
   if (params.status) q.set('status', params.status)
   if (params.query) q.set('q', params.query)
   if (params.sortBy) q.set('sortBy', params.sortBy)
-  const qs = q.toString() ? `?${q.toString()}` : ''
+  // 接口单页最多 500 条：首页按全量在前端筛选排序，超出时分页拉全，不能悄悄截断
+  q.set('limit', '500')
   setState({ newspicLoading: true })
   try {
-    const res = await request(`newspic/list${qs}`)
-    setState({ newspicWorks: res.items ?? [], newspicTotal: res.total ?? 0, newspicLoading: false })
-    return res
+    const items = []
+    let total = 0
+    do {
+      q.set('offset', String(items.length))
+      const res = await request(`newspic/list?${q.toString()}`)
+      const page = res.items ?? []
+      total = res.total ?? 0
+      items.push(...page)
+      if (!page.length) break
+    } while (items.length < total)
+    setState({ newspicWorks: items, newspicTotal: total, newspicLoading: false })
+    return { items, total }
   } catch (err) {
     setState({ newspicLoading: false, error: err.message })
     throw err

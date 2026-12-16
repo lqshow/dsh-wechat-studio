@@ -392,6 +392,22 @@ export class NewspicStore {
     offset = 0,
     limit = 100,
   } = {}) {
+    const items = await this.listAll({ includeArchived, onlyArchived, sourceKind, sourceId, status, query, sortBy })
+    const start = Math.max(0, Number(offset) || 0)
+    const max = Math.max(1, Math.min(500, Number(limit) || 100))
+    return { items: items.slice(start, start + max), total: items.length }
+  }
+
+  // 不分页的全量摘要：服务端内部汇总（排期、发表、删文检查）用，不受接口单页上限截断
+  async listAll({
+    includeArchived = false,
+    onlyArchived = false,
+    sourceKind = null,
+    sourceId = null,
+    status = null,
+    query = '',
+    sortBy = 'updatedAt',
+  } = {}) {
     const idx = await this.readIndex()
     let items = Object.values(idx.items ?? {})
     const jobIds = new Set(await this.listJobWorkIds())
@@ -416,15 +432,11 @@ export class NewspicStore {
       }
       return String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')) || a.id.localeCompare(b.id)
     })
-    const total = items.length
-    const start = Math.max(0, Number(offset) || 0)
-    const max = Math.max(1, Math.min(500, Number(limit) || 100))
-    return { items: items.slice(start, start + max), total }
+    return items
   }
 
   async listBySource(sourceId) {
-    const { items } = await this.list({ sourceId, includeArchived: false })
-    return items
+    return this.listAll({ sourceId, includeArchived: false })
   }
 
   async get(workId, { includeRuns = false, runId = null } = {}) {
