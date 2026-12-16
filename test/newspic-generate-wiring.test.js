@@ -69,3 +69,10 @@ test('生成中画面的版本内容按值记忆，轮询换新对象不重算�
   assert.ok(!src.includes('parseRunPayload(run), [run])'))
   assert.ok(src.includes('parseRunPayload(run), [payloadKey])'))
 })
+
+test('开发环境可拖慢单页出图并按序让某页失败', () => {
+  const src = read('scripts/dev.mjs')
+  assert.ok(src.includes('DEV_CARD_DELAY'))
+  assert.ok(src.includes('DEV_CARD_FAIL'))
+  assert.ok(src.includes("task === 'derive-xhs-card'"))
+})
