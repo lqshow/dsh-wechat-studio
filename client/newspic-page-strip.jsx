@@ -1,5 +1,5 @@
 // client/newspic-page-strip.jsx
-// 独立贴图画布的页面条：缩略页拖动排序、右键前移 / 后移 / 删除、「加一页」菜单，以及 AI 新页对话框。
+// 独立贴图画布的页面条：缩略页拖动排序、右键或选中页的「⋯」前移 / 后移 / 删除、「加一页」菜单，以及 AI 新页对话框。
 import React from 'react'
 import { createPortal } from 'react-dom'
 import { isImagePage } from '../src/newspic-model.js'
@@ -54,7 +54,7 @@ export function NewspicPageStrip({
     if (locked) return
     onSelect(index)
     const box = stripRef.current?.getBoundingClientRect()
-    const at = event.currentTarget.getBoundingClientRect()
+    const at = (event.currentTarget.closest('.ws-np-strip-item') ?? event.currentTarget).getBoundingClientRect()
     setMenu({ index, x: Math.round(at.left - (box?.left ?? 0)), confirm: false })
   }
   const act = fn => { setMenu(null); setAddOpen(false); fn() }
@@ -90,6 +90,19 @@ export function NewspicPageStrip({
                 <b className="ws-np-thumb-no">{index + 1}</b>
                 {hold ? <span className={`ws-np-thumb-hold is-${hold}`}>{hold === 'drawing' ? '出图中' : '出图失败'}</span> : null}
               </button>
+              {index === selectedIndex && !locked ? (
+                <button
+                  type="button"
+                  className="ws-np-thumb-more"
+                  aria-label={`第 ${index + 1} 页的操作`}
+                  title="前移 / 后移 / 删除"
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.index === index}
+                  onClick={event => openMenu(event, index)}
+                >
+                  ⋯
+                </button>
+              ) : null}
               {isStale ? <span className="ws-np-stale">位置变了</span> : null}
             </li>
           )
