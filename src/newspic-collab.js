@@ -4,6 +4,7 @@ import { buildNewspicCardPrompt } from './derive.js'
 import { freezeGenerationChoices } from './newspic-choices.js'
 import { createDefaultPageRenderer, startRenderJob } from './newspic-jobs.js'
 import { buildOutlinePrompt, createDefaultOutlinePlanner, planWorkOutline, prepareOutlineChannels } from './newspic-plan.js'
+import { isImagePage } from './newspic-model.js'
 import { getNewspicStore, hydrateNewspicInput } from './newspic-service.js'
 
 export const NEWSPIC_COLLAB_TASKS = ['newspic_plan', 'newspic_card']
@@ -32,7 +33,8 @@ async function cardPrompt({ store, newspicStore, root, params }) {
   const outline = run?.outlineSnapshot?.pages?.length ? run.outlineSnapshot : work.outline
   if (!outline?.pages?.length) throw bad('请先完成大纲策划后再出图')
   const done = new Set((run?.payload?.cards ?? []).filter(c => c?.html).map(c => c.id))
-  const queue = pageIds ?? outline.pages.map(p => p.id).filter(id => !done.has(id))
+  const imageIds = new Set(outline.pages.filter(isImagePage).map(p => p.id))
+  const queue = (pageIds ?? outline.pages.map(p => p.id).filter(id => !done.has(id))).filter(id => !imageIds.has(id))
   if (!queue.length) throw bad('这一版没有需要绘制的页')
   const index = outline.pages.findIndex(p => p.id === queue[0])
   if (index < 0) throw bad(`要绘制的页不在该版本大纲中：${queue[0]}`)

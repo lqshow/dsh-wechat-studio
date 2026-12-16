@@ -2,6 +2,9 @@
 export const NEWSPIC_SCHEMA_VERSION = 1
 export const WORK_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 
+// 图片页：大纲页带 imagePage.hash，卡片是用户图，不走 AI 出图
+export const isImagePage = page => Boolean(page?.imagePage?.hash)
+
 export function isValidWorkId(id) {
   return typeof id === 'string' && WORK_ID_RE.test(id)
 }

@@ -4,6 +4,7 @@ import { newspicDeckStyle, renderNewspicCardWithModel } from './derive.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { newspicAssetUrl, SHA256_RE } from './newspic-assets.js'
 import { computePageFingerprints } from './newspic-diff.js'
+import { isImagePage } from './newspic-model.js'
 import { qrcodeSlotStyles, resolveBrandElementsForPage } from './newspic-brand.js'
 import { resolveTrustedOriginalSlot } from './newspic-input.js'
 import { canDeliver } from './newspic-service.js'
@@ -107,8 +108,11 @@ async function executeRenderPages({
     const outlineFromWork = outline === initialWork.outline
     const unknownPageIds = (targetPageIds ?? []).filter(id => !outline.pages.some(p => p.id === id))
     if (unknownPageIds.length) throw bad(`要重绘的页不在该版本大纲中：${unknownPageIds.join('、')}`, 400)
+    const imagePageIds = (targetPageIds ?? []).filter(id => isImagePage(outline.pages.find(p => p.id === id)))
+    if (imagePageIds.length) throw bad('图片页不需要 AI 出图', 400)
+    // 没有 HTML 的占位卡片视为缺失
     const existingCardsById = new Map(
-      (existingRun?.payload?.cards ?? []).map(card => [card.id, card]),
+      (existingRun?.payload?.cards ?? []).filter(card => card?.html).map(card => [card.id, card]),
     )
 
     const total = outline.pages.length
@@ -118,7 +122,7 @@ async function executeRenderPages({
     const pageHashes = computePageFingerprints(outline)
     outline.pages.forEach(page => {
       const hash = pageHashes[page.id]
-      const alreadyReady = !targetSet.has(page.id) && existingCardsById.has(page.id)
+      const alreadyReady = isImagePage(page) || (!targetSet.has(page.id) && existingCardsById.has(page.id))
       pageMeta[page.id] = {
         state: alreadyReady ? 'ready' : 'pending',
         hash,
@@ -149,7 +153,7 @@ async function executeRenderPages({
     const renderAll = async () => {
       const pagesToRender = outline.pages
         .map((page, index) => ({ page, index, hash: pageHashes[page.id] }))
-        .filter(item => targetSet.has(item.page.id))
+        .filter(item => targetSet.has(item.page.id) && !isImagePage(item.page))
 
       const failedPageIds = []
       let writeChain = Promise.resolve()
@@ -317,9 +321,9 @@ export async function retryFailedPages({ root, newspicStore, workId, renderPage,
   // 补其中旧任务没成功的页和版本里缺卡的页。首轮失败后大纲增删过页、或本机没有任务记录（同步来的作品）也能一次补齐
   const run = runId ? await newspicStore.getRun(workId, runId) : null
   const outline = run?.outlineSnapshot?.pages?.length ? run.outlineSnapshot : work.outline
-  const have = new Set((run?.payload?.cards ?? []).map(c => c.id))
+  const have = new Set((run?.payload?.cards ?? []).filter(c => c?.html).map(c => c.id))
   const unfinished = new Set(Object.entries(activeJob?.pages ?? {}).filter(([, meta]) => meta.state !== 'ready').map(([id]) => id))
-  const targetPageIds = (outline?.pages ?? []).map(p => p.id).filter(id => unfinished.has(id) || !have.has(id))
+  const targetPageIds = (outline?.pages ?? []).filter(p => !isImagePage(p)).map(p => p.id).filter(id => unfinished.has(id) || !have.has(id))
   if (!targetPageIds.length) {
     if (work.status === 'error') await settleWorkStatus(newspicStore, workId, 'completed', new Date().toISOString())
     return { status: 'completed', runId, failedPageIds: [] }

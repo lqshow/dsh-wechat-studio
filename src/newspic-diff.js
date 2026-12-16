@@ -69,6 +69,8 @@ export function computePageFingerprints(outline, { assetCrops = {} } = {}) {
         : null,
       crossPageDeps: page.crossPageDeps ?? null,
     }
+    // 仅图片页带这个键：没有图片页的老版本指纹必须保持不变
+    if (page.imagePage) payload.imagePage = page.imagePage.hash
     map[page.id] = simpleHash(canonicalStringify(payload))
   })
   return map
