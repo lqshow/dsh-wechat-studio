@@ -77,8 +77,12 @@ test('mentionsMatch：DOM 胶囊序列须与纯文本解析出的 mention 一致
   assert.equal(mentionsMatch('@标题@B', refs, [A, B]), false)
   // 撤销复活的胶囊：refs 里已没有该引用
   assert.equal(mentionsMatch('@B ', refs.slice(0, 1), [B]), false)
-  // 手打出了已引用的 @标签，DOM 里还是文本
-  assert.equal(mentionsMatch('@B ', refs, []), false)
+  // 手打出了已引用的 @标签（含在末尾、正在继续输入），DOM 里没有胶囊：不算脏，不打断输入
+  assert.equal(mentionsMatch('@B ', refs, []), true)
+  assert.equal(mentionsMatch('看 @标题', refs, []), true)
+  assert.equal(mentionsMatch('@B @标题 ', refs, [A]), true)
   // 顺序不同
   assert.equal(mentionsMatch('@B @标题 ', refs, [A, B]), false)
+  // 胶囊比解析出的 mention 多
+  assert.equal(mentionsMatch('@标题 ', refs, [A, A]), false)
 })

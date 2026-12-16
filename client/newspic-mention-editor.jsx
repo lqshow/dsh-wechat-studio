@@ -99,10 +99,16 @@ function rebuild(root, text, refs) {
   root.replaceChildren(frag)
 }
 
-// DOM 里的胶囊序列是否正是纯文本解析出的 mention 序列（纯函数）
+// DOM 里每个胶囊都要按顺序对得上纯文本解析出的某个 mention（子序列，纯函数）。
+// 反向不要求：手打出的已引用 @标签没有胶囊不算脏，序列化结果相同，下次外部重建时自然变胶囊
 export function mentionsMatch(text, refs, chips) {
   const ms = parsePromptSegments(text, refs).filter(s => s.type === 'mention')
-  return ms.length === chips.length && ms.every((m, i) => m.refId === chips[i].refId && m.raw === chips[i].raw)
+  let j = 0
+  for (const c of chips) {
+    while (j < ms.length && !(ms[j].refId === c.refId && ms[j].raw === c.raw)) j++
+    if (j++ >= ms.length) return false
+  }
+  return true
 }
 
 // 胶囊后紧跟非空白（文本、另一胶囊或别的元素）就原地补一个空格，否则 @label 不再成立、胶囊会被化掉。
