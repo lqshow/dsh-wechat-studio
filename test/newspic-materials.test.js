@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   applyAsyncClassification,
   affectedPagesForAsset,
+  insertMentionAfterEdit,
   insertMentionToken,
   matchMentionQuery,
   refKey,
@@ -61,4 +62,13 @@ test('@ 引用和素材来源：类型化 refKey、跨源检索、中文输入�
     { id: 'p3', heading: '实操步骤', assetIds: ['a1'] },
   ])
   assert.deepEqual(affected.map(p => p.id), ['p3'])
+})
+
+test('insertMentionAfterEdit：未改动按原区间；别处改动找回 @query；片段没了则追加', () => {
+  const cand = { kind: 'library', id: 'a', label: '海报' }
+  const range = { start: 3, end: 5 }
+  assert.equal(insertMentionAfterEdit('做图 @海', '做图 @海', range, cand), '做图 @海报 ')
+  assert.equal(insertMentionAfterEdit('先写点 做图 @海 再补', '做图 @海', range, cand), '先写点 做图 @海报  再补')
+  assert.equal(insertMentionAfterEdit('全改了', '做图 @海', range, cand), '全改了 @海报 ')
+  assert.equal(insertMentionAfterEdit('', '做图 @海', range, cand), '@海报 ')
 })

@@ -41,7 +41,7 @@ import {
   workResumeTarget,
 } from './newspic-home-model.js'
 import { libraryMentionSource } from './library-model.js'
-import { insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
+import { insertMentionAfterEdit, insertMentionToken, matchMentionQuery, searchMentionCandidates } from './newspic-materials.js'
 
 // 按钮直接触发的作品操作：失败时弹出服务端给的原因（如正在推送时补绘返回的 409），不再静默
 const cancelWork = withErrorToast(cancelNewspicWorkAction, '取消生成失败，请重试')
@@ -69,6 +69,8 @@ export function NewspicHomeView({ data }) {
 
   const [prompt, setPrompt] = React.useState('')
   const [refs, setRefs] = React.useState([])
+  const refsRef = React.useRef([])
+  refsRef.current = refs
   const [style, setStyle] = React.useState('auto')
   const [pageCount, setPageCount] = React.useState('auto')
   const [templateSelection, setTemplateSelection] = React.useState({ kit: null, templateId: null, templateRevision: null })
@@ -443,11 +445,13 @@ export function NewspicHomeView({ data }) {
   const selectLibraryMention = async (item, trigger) => {
     if (importingLibraryRef.current.has(item.id)) return
     importingLibraryRef.current.add(item.id)
+    const promptAtPick = prompt
     setMentionDismissed(true)
     try {
       const { asset } = await importLibraryImageAction(item.id)
-      const inserted = insertMentionToken(prompt, trigger, item)
-      setPrompt(inserted.text)
+      const existing = refsRef.current.find(r => r.hash === asset.hash)
+      const mention = existing ? { ...item, label: existing.originalName || item.label } : item
+      setPrompt(cur => insertMentionAfterEdit(cur, promptAtPick, trigger, mention))
       setRefs(prev => (prev.some(r => r.hash === asset.hash) ? prev : [...prev, {
         id: `ref_${asset.hash.slice(0, 12)}`,
         kind: 'asset',

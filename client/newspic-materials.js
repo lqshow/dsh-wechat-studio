@@ -117,6 +117,17 @@ export function insertMentionToken(text, range, candidate) {
   }
 }
 
+// 异步等待后插入 @token：文本没变按原区间；变了就找回原 @query 片段；找不到则追加到末尾，绝不丢用户新输入
+export function insertMentionAfterEdit(current, atPick, range, candidate) {
+  const cur = String(current ?? '')
+  if (cur === String(atPick ?? '')) return insertMentionToken(cur, range, candidate).text
+  const span = String(atPick ?? '').slice(range.start, range.end)
+  const at = span ? cur.indexOf(span) : -1
+  if (at !== -1) return insertMentionToken(cur, { start: at, end: at + span.length }, candidate).text
+  const token = insertMentionToken('', { start: 0, end: 0 }, candidate).text
+  return cur && !/\s$/.test(cur) ? `${cur} ${token}` : cur + token
+}
+
 export function affectedPagesForAsset(assetId, pages = []) {
   if (!assetId || !Array.isArray(pages)) return []
   return pages.filter(page => Array.isArray(page?.assetIds) && page.assetIds.includes(assetId))
