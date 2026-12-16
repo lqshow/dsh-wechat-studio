@@ -1,5 +1,6 @@
 // 按页依赖指纹确定最小重绘范围，分离发布文案变更与画面重绘，保护锁定页与手改页。
 import { canonicalStringify } from './cloud-manifest.js'
+import { isImagePage } from './newspic-model.js'
 
 function simpleHash(str) {
   let h1 = 0xdeadbeef ^ str.length
@@ -70,10 +71,22 @@ export function computePageFingerprints(outline, { assetCrops = {} } = {}) {
       crossPageDeps: page.crossPageDeps ?? null,
     }
     // 仅图片页带这个键：没有图片页的老版本指纹必须保持不变
-    if (page.imagePage) payload.imagePage = page.imagePage.hash
+    if (isImagePage(page)) payload.imagePage = page.imagePage.hash
     map[page.id] = simpleHash(canonicalStringify(payload))
   })
   return map
+}
+
+// 版本里因位置变化（页码 / 首末位 / 品牌 last 范围）而内容过期的 AI 页 id；图片页、无存储指纹、无 HTML 的页不算
+export function positionStalePageIds(run) {
+  const pages = run?.outlineSnapshot?.pages
+  if (!Array.isArray(pages)) return []
+  const stored = run.pageFingerprints ?? {}
+  const hasHtml = new Set((run.payload?.cards ?? []).filter(c => c?.html).map(c => c.id))
+  const current = computePageFingerprints(run.outlineSnapshot)
+  return pages
+    .filter(p => !isImagePage(p) && stored[p.id] && hasHtml.has(p.id) && stored[p.id] !== current[p.id])
+    .map(p => p.id)
 }
 
 export function planIncrementalRedraw({
