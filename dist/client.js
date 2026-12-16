@@ -27328,7 +27328,7 @@ body[data-ds-dark-theme] .ws-lp-push.is-pushing:disabled {
 }
 
 /* \u520A\u7269 \xB7 \u7EB8\u8272\u53EA\u7528\u4E8E\u516D\u4E2A\u9996\u9875\u548C\u5916\u89C2\u6837\u5F20\uFF0C\u4E0D\u6539\u52A8\u6821\u6837\u7EB8\u3001\u5BFC\u51FA\u548C\u4FA7\u680F\u3002 */
-.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page)),
+.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home)),
 .ws-look [data-look="editorial"] {
   --bg: color-mix(in srgb, var(--day-bg) 18%, #f4f1ea);
   --card: color-mix(in srgb, var(--day-bg) 18%, #fbf9f4);
@@ -27344,7 +27344,7 @@ body[data-ds-dark-theme] .ws-lp-push.is-pushing:disabled {
   background: var(--ed-fibres), var(--ws-paper-grain), var(--bg);
   color: var(--ink);
 }
-body[data-ds-dark-theme] .ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page)),
+body[data-ds-dark-theme] .ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home)),
 body[data-ds-dark-theme] .ws-look [data-look="editorial"] {
   --bg: color-mix(in srgb, var(--night-bg) 38%, #211e19);
   --card: color-mix(in srgb, var(--night-card) 38%, #302b24);
@@ -27352,8 +27352,8 @@ body[data-ds-dark-theme] .ws-look [data-look="editorial"] {
   --rule: color-mix(in srgb, var(--accent) 55%, var(--bg));
 }
 /* \u8BA9\u9876\u7AEF\u62D6\u52A8\u533A\u4E0E\u6B63\u6587\u5171\u7528\u4E00\u5F20\u7EB8\u7EB9\uFF0C\u6EDA\u52A8\u65F6\u6CA1\u6709\u62FC\u63A5\u7EBF\u3002 */
-.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page))
-  > :is(.ws-drag-strip, main, .ws-lib) { background-color: transparent; }
+.ws-root[data-ui-skin="editorial"] .ws-col:has(> :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home))
+  > :is(.ws-drag-strip, main, .ws-lib, .ws-newspic-home) { background-color: transparent; }
 .ws-root[data-ui-skin="editorial"] :is(.ws-ed-masthead, .ws-lib-mast-row) {
   border-bottom-color: transparent;
   background-image: linear-gradient(var(--rule), var(--rule)), linear-gradient(var(--line), var(--line));
@@ -27397,7 +27397,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
   --land-night: 1;
   --land-stamp: #ffb39c;
 }
-.ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page) {
+.ws-root:is([data-ui-skin="landscape"], [data-ui-skin="orbit"]) :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home) {
   background-color: var(--bg);
   background-image: var(--ws-paper-grain);
 }
@@ -27651,7 +27651,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
   --land-shadow: 0 5px 18px -12px rgb(9 24 46 / .22);
   background-image: none;
 }
-.ws-root[data-ui-skin="orbit"] :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page) {
+.ws-root[data-ui-skin="orbit"] :is(.ws-prep, .ws-draft-home, .ws-lib, .ws-sched, .ws-review, .ws-sk-page, .ws-newspic-home) {
   --display-font: var(--studio-sans);
   --land-stamp: var(--accent);
   background-image: none;
@@ -29361,6 +29361,7 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
 
 /* \u72EC\u7ACB\u8D34\u56FE\u5DE5\u4F5C\u53F0 \u2014 \u520A\u7269\u753B\u5BA4\uFF08\u81EA\u52A8\u9002\u914D\u56DB\u5957\u76AE\u80A4\u3001\u56DB\u5957\u8272\u677F\u4E0E\u6697\u8272\u4E3B\u9898\uFF09 */
 .ws-newspic-home {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -29369,9 +29370,10 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
 }
 .ws-newspic-shell {
   width: 100%;
-  max-width: 1320px;
+  /* \u4E0E\u5176\u4ED6\u6A21\u5757\u9996\u9875\u540C\u4E00\u680F\u5BBD\u4E0E\u8FB9\u8DDD\uFF1A\u6B63\u6587 --page-col\uFF0C\u4E24\u4FA7\u7559\u767D\u540C\u7A3F\u9762 */
+  max-width: calc(var(--page-col) + 2 * clamp(18px, 3.2cqw, 38px));
   margin: 0 auto;
-  padding: 16px 36px 76px;
+  padding: 0 clamp(18px, 3.2cqw, 38px) 76px;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -30810,7 +30812,7 @@ body[data-ds-dark-theme] .ws-newspic-card:hover .ws-newspic-poster-wrap {
 /* \u7A84\u5C4F\u4E0E\u79FB\u52A8\u4FA7\u680F\u81EA\u9002\u5E94 */
 @media (max-width: 820px) {
   .ws-newspic-shell {
-    padding: 16px 20px 64px;
+    padding: 0 20px 64px;
     gap: 22px;
   }
   .ws-newspic-quickbar-float {
@@ -30832,7 +30834,7 @@ body[data-ds-dark-theme] .ws-newspic-card:hover .ws-newspic-poster-wrap {
 }
 @media (max-width: 560px) {
   .ws-newspic-shell {
-    padding: 14px 14px 56px;
+    padding: 0 14px 56px;
   }
   .ws-newspic-quickbar-float {
     padding: 0 14px;
