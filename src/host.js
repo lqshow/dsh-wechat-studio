@@ -70,7 +70,7 @@ import { ensureArticleNewspicDetached } from './newspic-migrate.js'
 import { isNewspicPath, routeNewspic } from './newspic-routes.js'
 import { deleteNewspicRun, getNewspicStore, resolveMigratedWorkForArticle, saveNewspicRun, selectNewspicRun } from './newspic-service.js'
 import { listAllWorkSchedules, planWorkAccountPush, recordWorkDelivery, workPublicationsOf } from './newspic-delivery.js'
-import { parseTargetRef } from './newspic-insights.js'
+import { alignDuplicateTendencyKeys, parseTargetRef } from './newspic-insights.js'
 import { assertWorkDeliverable, createDefaultPageRenderer, reconcileInterruptedWorkJobs } from './newspic-jobs.js'
 import { createDefaultOutlinePlanner } from './newspic-plan.js'
 import { normalizeHex } from './custom-theme.js'
@@ -2622,6 +2622,7 @@ export async function route(deps, req, res) {
     let topicBackfills = null
     await deps.insightsStore.update(async state => {
       if (parsed.kind !== 'detail') {
+        if (parsed.kind === 'tendency') parsed.articles = alignDuplicateTendencyKeys(state.tendency?.articles, parsed.articles)
         state[parsed.kind] = parsed
         if (parsed.kind === 'tendency' && (state.details ?? []).length) {
           topicBackfills = await syncDetailDraftTopics(store, state)

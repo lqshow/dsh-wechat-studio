@@ -22,6 +22,57 @@ export const uniqueTarget = candidates => (
  * 拆分为带稳定出现序号的独立行，防止同日同名长文与贴图数据相互覆盖。
  * 普通不重复行保持原有 `${publishedAt}|${title}` 键 100% 向后兼容。
  */
+// 同日同名多行在导出里没有稳定 ID，#n 只是本次文件里的出现顺序。再次导入时按「阅读数不减少」
+// 找新旧行唯一的一种对应，新行沿用旧行的键，手工绑定、钩子等按键存的状态跟着原来那篇走；
+// 找不到唯一对应（行数变了或几种对应都说得通）就换一批从没用过的键：旧绑定宁可失效，也不挂到别的行上
+export function alignDuplicateTendencyKeys(prevRows = [], nextRows = []) {
+  const groupOf = rows => {
+    const groups = new Map()
+    for (const row of rows ?? []) {
+      if (!row?.duplicatedTitleKey) continue
+      if (!groups.has(row.duplicatedTitleKey)) groups.set(row.duplicatedTitleKey, [])
+      groups.get(row.duplicatedTitleKey).push(row)
+    }
+    return groups
+  }
+  const prevGroups = groupOf(prevRows)
+  // 随机后缀保证新键从没出现过（同一秒内连导两次也不会和上一次的键撞上）
+  const suffix = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 10)
+  const keyOf = new Map()
+  for (const [base, rows] of groupOf(nextRows)) {
+    const old = prevGroups.get(base)
+    const match = old?.length === rows.length ? uniqueNonDecreasingMatch(rows, old) : null
+    rows.forEach((row, i) => keyOf.set(row, match ? old[match[i]].key : `${base}#${row.occurrence}@${suffix}`))
+  }
+  return nextRows.map(row => (keyOf.has(row) ? { ...row, key: keyOf.get(row) } : row))
+}
+
+// 新行 i 对应旧行 match[i]，要求每行阅读数都不少于对应的旧行；恰好一种对应时返回它，否则返回 null
+function uniqueNonDecreasingMatch(rows, old) {
+  if (rows.length > 6) return null
+  let found = null
+  const used = new Array(old.length).fill(false)
+  const pick = []
+  const walk = i => {
+    if (i === rows.length) {
+      if (found) return false
+      found = [...pick]
+      return true
+    }
+    for (let j = 0; j < old.length; j++) {
+      if (used[j] || !(Number(rows[i].reads) >= Number(old[j].reads))) continue
+      used[j] = true
+      pick.push(j)
+      const ok = walk(i + 1)
+      pick.pop()
+      used[j] = false
+      if (!ok) return false
+    }
+    return true
+  }
+  return walk(0) ? found : null
+}
+
 export function splitDuplicateTendencyRows(rawEntries = []) {
   const groups = new Map()
   for (const row of rawEntries) {

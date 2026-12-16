@@ -24,6 +24,7 @@ import { exportXhsDeckToDir } from './xhs-cli-export.js'
 import { DEFAULT_XHS_TWEAKS, XHS_STYLE_PRESETS } from '../client/xhs-card-html.js'
 import { XHS_DECOR_PRESETS, XHS_DECOR_SCOPES } from '../client/xhs-card-decor.js'
 import { buildInsights, importData, INSIGHTS_EMPTY } from './insights.js'
+import { alignDuplicateTendencyKeys } from './newspic-insights.js'
 import { checkBanner, detectionText, renderLayout, renderSvgCard, renderWechatHtml, resolveLayoutPreferences, STYLES, SVG_CARD_KINDS, THEMES } from './layout.js'
 import { analyzeSyntaxMetrics } from './syntax-metrics.js'
 import { MAX_WECHAT_TITLE, runPreflight } from './preflight.js'
@@ -647,6 +648,7 @@ async function handleInsights(argv, io) {
     const insightsStore = new JsonStore(dataDir, { file: 'insights.json', empty: INSIGHTS_EMPTY })
     await insightsStore.update(state => {
       if (parsed.kind !== 'detail') {
+        if (parsed.kind === 'tendency') parsed.articles = alignDuplicateTendencyKeys(state.tendency?.articles, parsed.articles)
         state[parsed.kind] = parsed
         return
       }
