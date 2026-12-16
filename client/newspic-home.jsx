@@ -405,17 +405,19 @@ export function NewspicHomeView({ data }) {
   }, [draftWorkId])
 
   // 挂载时若有没发出的草稿记录，且输入框还空着，从服务端取回放进输入框
+  // 新建草稿时 activeWorkId 就是草稿自己，不算「别的作品开着」
+  const otherWorkOpen = id => { const open = getState().activeWorkId; return Boolean(open && open !== id) }
   const restoreTriedRef = React.useRef(false)
   const mountedRef = React.useRef(true)
   React.useEffect(() => {
     if (restoreTriedRef.current) return
     restoreTriedRef.current = true
     const id = getState().newspicComposerDraftId
-    if (!id || getState().activeWorkId || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+    if (!id || otherWorkOpen(id) || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
     mountedRef.current = true
     void fetchNewspicWorkDetail(id).then(res => {
       if (!mountedRef.current) return
-      if (getState().activeWorkId || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+      if (otherWorkOpen(id) || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
       if (restorableDraft(res?.work)) loadDraftIntoComposer(res.work)
       else setState({ newspicComposerDraftId: null })
     }).catch(() => {

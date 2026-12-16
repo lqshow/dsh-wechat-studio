@@ -27,7 +27,8 @@ test('首页：点稿面胶囊先存再跳，失败给 toast；接回走非路�
 })
 
 test('接回：已打开作品视图时不接回；存草稿失败要 toast 原错误', () => {
-  const guards = home.match(/getState\(\)\.activeWorkId/g) || []
+  const guards = home.match(/otherWorkOpen\(id\)/g) || []
   assert.ok(guards.length >= 2)
+  assert.match(home, /open !== id/)
   assert.match(home, /lastSaveErrorRef\.current[\s\S]{0,80}true\)/)
 })
