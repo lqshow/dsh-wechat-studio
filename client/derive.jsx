@@ -5762,7 +5762,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                       {fold('换一种页面版式', layoutBody, { aside: kindLabel })}
                       {mode === 'page' && st ? fold('整页样式', renderRows(['fill', 'padding', 'gap', 'width', 'height', 'grow', 'radius', 'opacity', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align'])) : null}
                       {mode !== 'page' ? fold('这一页的文案', renderCopyForm()) : null}
-                      {mode !== 'image' ? fold('这一页的配图', renderImageBlock(), { open: Boolean(pendingAsset) }) : null}
+                      {mode !== 'image' ? fold('这一页的配图', renderImageBlock(), { open: Boolean(pendingAsset || libraryChoice) }) : null}
                       {fold('这一页的代码', codeBody)}
                     </nav>
                   </>
