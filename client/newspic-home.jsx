@@ -6,6 +6,7 @@ import { MaterialMentionsMenu } from './material-mentions.jsx'
 import { NewspicBrandSelector } from './newspic-brand.jsx'
 import { NewspicComposer, NewspicQuickbar } from './newspic-composer.jsx'
 import { NewspicGallery } from './newspic-gallery.jsx'
+import { NewspicGenerating } from './newspic-generating.jsx'
 import { NewspicOutlineEditor } from './newspic-outline.jsx'
 import { NewspicTemplatesStrip } from './newspic-templates.jsx'
 import {
@@ -15,6 +16,7 @@ import {
   cancelNewspicWorkAction,
   copyNewspicWorkAction,
   createNewspicWorkAction,
+  generateNewspicWorkAction,
   loadNewspicBrandsAction,
   loadNewspicWorks,
   loadXhsTemplates,
@@ -233,25 +235,28 @@ export function NewspicHomeView({ data }) {
     }
   }
 
+  // 草稿作品的输入放回首页输入框，之后的编辑继续存进这件作品
+  const loadDraftIntoComposer = work => {
+    draftIdRef.current = work.id
+    draftRevRef.current = work.rev
+    setDraftWorkId(work.id)
+    const input = work.input ?? {}
+    setPrompt(input.prompt ?? '')
+    setRefs(input.refs ?? [])
+    setStyle(input.style ?? 'auto')
+    setPageCount(input.pageCount ?? 'auto')
+    setTemplateSelection({ kit: input.kit ?? null, templateId: input.templateId ?? null, templateRevision: input.templateRevision ?? null })
+    if (input.brandId) setSelectedBrandId(input.brandId)
+    setUseBrand(input.useBrand !== false)
+    setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
+    homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    textareaRef.current?.focus()
+  }
+
   const handleOpenWork = withErrorToast(async item => {
     const target = workResumeTarget(item)
     const detail = await openNewspicWork(item.id, { includeRuns: true })
-    if (target === 'composer' && detail?.work) {
-      draftIdRef.current = detail.work.id
-      draftRevRef.current = detail.work.rev
-      setDraftWorkId(detail.work.id)
-      const input = detail.work.input ?? {}
-      setPrompt(input.prompt ?? '')
-      setRefs(input.refs ?? [])
-      setStyle(input.style ?? 'auto')
-      setPageCount(input.pageCount ?? 'auto')
-      setTemplateSelection({ kit: input.kit ?? null, templateId: input.templateId ?? null, templateRevision: input.templateRevision ?? null })
-      if (input.brandId) setSelectedBrandId(input.brandId)
-      setUseBrand(input.useBrand !== false)
-      setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
-      homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-      textareaRef.current?.focus()
-    }
+    if (target === 'composer' && detail?.work) loadDraftIntoComposer(detail.work)
   }, '打开作品失败，请重试')
 
   const expandComposer = () => {
@@ -272,30 +277,19 @@ export function NewspicHomeView({ data }) {
       const ok = await flushSave(prompt, refs, style, pageCount)
       if (!ok || !draftIdRef.current) return
       const workId = draftIdRef.current
-      const planned = await planNewspicWorkAction({
-        workId,
-        expectedRev: draftRevRef.current,
-        mode,
-        requestId: `${workId}:${draftRevRef.current}:${mode}`,
-      })
+      const rev = draftRevRef.current
+      // 直接生成立即返回策划中任务；先看大纲照旧等策划完成
+      const started = mode === 'direct'
+        ? await generateNewspicWorkAction({ workId, expectedRev: rev, requestId: `${workId}:${rev}:direct` })
+        : await planNewspicWorkAction({ workId, expectedRev: rev, mode, requestId: `${workId}:${rev}:${mode}` })
       // 策划已发出/完成：这份输入归这个作品了，输入框换成新草稿，之后的编辑与「新建贴图」不会再用旧修订号改它（否则 409）
       resetDraft()
-      if (planned?.collab) {
-        await openNewspicWork(workId, { includeRuns: true })
+      if (mode === 'direct' && !started?.collab) {
+        setState({ activeWorkId: workId, activeWork: started.work, activeWorkRuns: [], activeWorkPushJob: null })
+        setHoldId(workId)
         return
       }
-      if (mode !== 'direct') {
-        await openNewspicWork(workId, { includeRuns: true })
-        return
-      }
-      // 渲染请求落地前先显示进度页；它失败时重新读取真实状态（大纲页可重新开始），不会停在「生成中」
-      setState({ activeWorkId: workId, activeWork: { ...planned.work, status: 'generating' }, activeWorkRuns: [], activeWorkPushJob: null })
-      try {
-        await renderNewspicWorkAction({ workId })
-      } catch (err) {
-        await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
-        throw err
-      }
+      await openNewspicWork(workId, { includeRuns: true })
     } catch (err) {
       toast(err?.message || '启动生成失败，请重试', true)
     } finally {
@@ -319,6 +313,112 @@ export function NewspicHomeView({ data }) {
   }, [activeWorkId])
 
   const activeTarget = activeWorkId && activeWork ? workResumeTarget(activeWork) : null
+
+  // 生成中画面：holdId 让它在策划失败、取消、完成动画时仍保持挂载；canvasOverrideId 允许有缺页的作品进画布
+  const [holdId, setHoldId] = React.useState(null)
+  const [local, setLocal] = React.useState(null)
+  const [canvasOverrideId, setCanvasOverrideId] = React.useState(null)
+  const seenRunningRef = React.useRef(null)
+  const handoffRef = React.useRef(null)
+  // 从作品库打开生成中作品、大纲确认后开始出图：都在这里接住，看着完成时才播完成动画
+  React.useEffect(() => {
+    if (activeTarget === 'progress') setHoldId(activeWorkId)
+  }, [activeTarget, activeWorkId])
+  React.useEffect(() => {
+    if (holdId && holdId !== activeWorkId) {
+      setHoldId(null)
+      setLocal(null)
+    }
+  }, [holdId, activeWorkId])
+  const watchedJob = activeWork?.jobs?.active ?? null
+  const watchedJobKey = watchedJob ? `${watchedJob.id}:${watchedJob.status}` : ''
+  React.useEffect(() => {
+    if (watchedJob?.status === 'running') {
+      seenRunningRef.current = watchedJob.id
+      return undefined
+    }
+    if (holdId !== activeWorkId || watchedJob?.status !== 'completed' || local === 'done') return undefined
+    // 当场看着跑完：原地播「完成」约 1.6s 再交给画布；没看着跑（直接打开已完成的）就不播
+    if (seenRunningRef.current !== watchedJob.id) {
+      setHoldId(null)
+      return undefined
+    }
+    setLocal('done')
+    const timer = setTimeout(() => {
+      handoffRef.current = activeWorkId
+      setHoldId(null)
+      setLocal(null)
+    }, 1600)
+    return () => clearTimeout(timer)
+  }, [watchedJobKey, holdId, activeWorkId])
+
+  if (activeWorkId && activeWork && (
+    activeTarget === 'progress'
+    || (activeWork.status === 'error' && canvasOverrideId !== activeWorkId)
+    || holdId === activeWorkId
+  )) {
+    const workId = activeWork.id
+    const leave = () => {
+      setHoldId(null)
+      setLocal(null)
+      setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
+      void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+    }
+    return (
+      <NewspicGenerating
+        work={activeWork}
+        runs={activeWorkRuns}
+        templateName={personalTemplates.find(t => t.id === activeWork.input?.templateId)?.name
+          || BUILTIN_TEMPLATE_KITS.find(k => k.id === activeWork.input?.kit)?.label || ''}
+        brand={data?.brand}
+        local={local}
+        onBack={leave}
+        onCancel={async () => {
+          const planning = activeWork.jobs?.active?.phase === 'planning'
+          const res = await cancelWork({ workId })
+          if (!res) return
+          if (!planning) {
+            setLocal('cancelled')
+            return
+          }
+          // 策划已写出大纲：停在待确认大纲；还没写出：输入放回首页输入框
+          if (!res.work?.outline?.pages?.length) {
+            loadDraftIntoComposer(res.work ?? activeWork)
+            toast('已取消，输入已放回')
+          }
+          setHoldId(null)
+        }}
+        onRetry={() => {
+          // 补画任务只画部分页，会被认作画布内重绘；接住它，画完在这里播完成再进画布
+          setHoldId(workId)
+          setLocal(null)
+          void retryWork({ workId })
+        }}
+        onOpenCanvas={() => {
+          setCanvasOverrideId(workId)
+          setHoldId(null)
+          setLocal(null)
+        }}
+        onReplan={withErrorToast(async () => {
+          const detail = await openNewspicWork(workId, { includeRuns: true })
+          const rev = detail?.work?.rev ?? activeWork.rev
+          const res = await generateNewspicWorkAction({ workId, expectedRev: rev, requestId: `${workId}:${rev}:direct:${Date.now()}` })
+          if (res?.work) setState({ activeWork: res.work, activeWorkRuns: [] })
+          setLocal(null)
+        }, '重新策划失败，请重试')}
+        onOutlineFirst={withErrorToast(async () => {
+          const rev = activeWork.rev
+          await planNewspicWorkAction({ workId, expectedRev: rev, mode: 'review', requestId: `${workId}:${rev}:review` })
+          await openNewspicWork(workId, { includeRuns: true })
+          setHoldId(null)
+        }, '策划大纲失败，请重试')}
+        onEditInput={() => {
+          loadDraftIntoComposer(activeWork)
+          setHoldId(null)
+        }}
+      />
+    )
+  }
 
   if (activeWorkId && activeWork && activeTarget === 'outline') {
     return (
@@ -369,75 +469,20 @@ export function NewspicHomeView({ data }) {
     )
   }
 
-  if (activeWorkId && activeWork && (activeTarget === 'progress' || activeWork.status === 'error')) {
-    const activeJob = activeWork.jobs?.active ?? null
-    const pageEntries = Object.entries(activeJob?.pages ?? {})
-    const failedCount = pageEntries.filter(([, meta]) => meta?.state === 'failed').length
-    const completed = activeJob?.completedPages ?? 0
-    const total = activeJob?.totalPages ?? pageEntries.length
-    const pct = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0
+  if (activeWorkId && activeWork && (activeTarget === 'canvas' || canvasOverrideId === activeWorkId)) {
     return (
-      <div className="ws-newspic-home">
-        <div className="ws-newspic-canvas-bar">
-          <button
-            type="button"
-            className="ws-btn is-ghost"
-            onClick={() => {
-              setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
-              void loadNewspicWorks({ includeArchived: true }).catch(() => {})
-            }}
-          >
-            ← 返回贴图作品库
-          </button>
-          <span className="ws-newspic-canvas-title">{activeWork.title || '生成进度'}</span>
-        </div>
-        <div className="ws-newspic-subshell">
-          <section className="ws-newspic-progress" aria-label="生成进度">
-            <h2>{activeWork.status === 'generating' ? '正在逐页绘制贴图…' : '部分页面未完成'}</h2>
-            <p className="ws-muted">
-              已完成 {completed} / {total || '?'} 页
-              {failedCount ? `（失败 ${failedCount} 页）` : ''}
-            </p>
-            <div className="ws-newspic-progress-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-              <span style={{ width: `${pct}%` }} />
-            </div>
-            <div className="ws-newspic-actions">
-              {activeWork.status === 'generating' ? (
-                <button
-                  type="button"
-                  className="ws-newspic-cta-secondary"
-                  onClick={() => void cancelWork({ workId: activeWork.id })}
-                >
-                  取消生成
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="ws-newspic-cta-primary"
-                  onClick={() => void retryWork({ workId: activeWork.id })}
-                >
-                  仅补绘失败页
-                </button>
-              )}
-            </div>
-          </section>
-        </div>
+      <div className={`ws-ng-handoff${handoffRef.current === activeWorkId ? ' is-in' : ''}`}>
+        <WorkCanvasView
+          work={activeWork}
+          runs={activeWorkRuns}
+          pushJob={activeWorkPushJob}
+          brand={data?.brand}
+          onBack={() => {
+            setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
+            void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+          }}
+        />
       </div>
-    )
-  }
-
-  if (activeWorkId && activeWork && activeTarget === 'canvas') {
-    return (
-      <WorkCanvasView
-        work={activeWork}
-        runs={activeWorkRuns}
-        pushJob={activeWorkPushJob}
-        brand={data?.brand}
-        onBack={() => {
-          setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
-          void loadNewspicWorks({ includeArchived: true }).catch(() => {})
-        }}
-      />
     )
   }
 
@@ -616,7 +661,7 @@ export function NewspicHomeView({ data }) {
                   disabled={!readyToGenerate}
                   onClick={() => void handleStartGenerate('direct')}
                 >
-                  <span>{submitting ? '正在启动…' : '直接生成'}</span>
+                  <span>直接生成</span>
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>

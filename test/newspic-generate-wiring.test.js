@@ -1,0 +1,42 @@
+// 「直接生成」秒进两幕生成中画面：首页、状态动作、作品库、开发环境的接线（源码级断言）。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+
+test('首页直接生成走 generate 动作并渲染两幕生成中画面，旧进度页删除', () => {
+  const src = read('client/newspic-home.jsx')
+  assert.ok(!src.includes('ws-newspic-progress'))
+  assert.ok(!src.includes('正在启动…'))
+  assert.ok(src.includes('generateNewspicWorkAction('))
+  assert.ok(src.includes('<NewspicGenerating'))
+  assert.ok(src.includes('已取消，输入已放回'))
+  assert.ok(src.includes('loadDraftIntoComposer('))
+})
+
+test('状态层导出 generateNewspicWorkAction，请求 newspic/generate，零 Key 走协作', () => {
+  const src = read('client/state.js')
+  const body = src.slice(src.indexOf('export async function generateNewspicWorkAction'))
+  assert.ok(body.length < src.length, 'generateNewspicWorkAction 未导出')
+  const fn = body.slice(0, body.indexOf('\n}\n'))
+  assert.ok(fn.includes("'newspic/generate'"))
+  assert.ok(fn.includes("dispatchNewspicCollab('newspic_plan', '策划并生成贴图', { workId, mode: 'direct' })"))
+})
+
+test('作品库卡片区分策划中', () => {
+  const src = read('client/newspic-gallery.jsx')
+  assert.ok(src.includes('策划中'))
+  assert.ok(src.includes('正在策划整套页面…'))
+  assert.ok(src.includes("jobPhase === 'planning'"))
+})
+
+test('开发环境可模拟策划延迟与失败', () => {
+  const src = read('scripts/dev.mjs')
+  assert.ok(src.includes('DEV_PLAN_DELAY'))
+  assert.ok(src.includes('DEV_PLAN_FAIL'))
+})
+
+test('旧进度页样式已删除', () => {
+  assert.ok(!/\.ws-newspic-progress[\s{-]/.test(read('client/styles.css')))
+})

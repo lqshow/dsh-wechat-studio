@@ -57,11 +57,13 @@ export function generatingView({ work, runs = [], nowMs = Date.now(), local = nu
   const stage = stageOf(work, job, local)
   const planner = plannerSummary(work?.input || {}, templateName)
 
+  // 服务端写的是 ISO 字符串，测试里也有毫秒数：统一成毫秒
+  const ms = v => (v == null ? null : typeof v === 'number' ? v : Date.parse(v))
   const end = job && job.status !== 'running'
-    ? (job.finishedAt ?? job.cancelledAt ?? job.interruptedAt ?? nowMs)
+    ? (ms(job.finishedAt ?? job.cancelledAt ?? job.interruptedAt) ?? nowMs)
     : nowMs
-  const begin = job ? (job.planStartedAt ?? job.startedAt) : null
-  const elapsedSec = begin == null ? 0 : Math.max(0, Math.floor((end - begin) / 1000))
+  const begin = job ? ms(job.planStartedAt ?? job.startedAt) : null
+  const elapsedSec = begin == null || Number.isNaN(begin) ? 0 : Math.max(0, Math.floor((end - begin) / 1000))
 
   const base = { stage, elapsedSec, planner, error: null }
 

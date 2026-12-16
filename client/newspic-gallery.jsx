@@ -205,10 +205,13 @@ export const NewspicMiniArtboard = React.memo(function NewspicMiniArtboard({
   )
 })
 
+// 直接生成的策划阶段：还没有大纲和页数，只说在策划
+const isPlanning = item => item.status === 'generating' && item.jobPhase === 'planning'
+
 function NewspicProofPlaceholder({ item, loading }) {
   const hint = loading
     ? '正在展开封面…'
-    : (STAGE_HINTS[item.status] || (item.styleLabel ? item.styleLabel : '贴图样张'))
+    : isPlanning(item) ? '正在策划整套页面…' : (STAGE_HINTS[item.status] || (item.styleLabel ? item.styleLabel : '贴图样张'))
   return (
     <div className={`ws-newspic-proof-sheet${loading ? ' is-loading' : ''}`} aria-hidden="true">
       <span className="ws-newspic-proof-marks" />
@@ -294,9 +297,10 @@ function NewspicWorkCard({
   const cardCount = liveCards.length || item.cardCount || 0
   const safeActiveIdx = cardCount > 0 ? Math.min(activeIdx, cardCount - 1) : 0
   const scale = boxWidth / 1080
-  const statusBadge = item.archivedAt ? { label: '已归档', tone: 'muted' } : (STATUS_BADGES[item.status] || null)
+  const statusBadge = item.archivedAt ? { label: '已归档', tone: 'muted' }
+    : isPlanning(item) ? { label: '策划中', tone: 'accent' } : (STATUS_BADGES[item.status] || null)
   const relDate = formatRelativeDate(item.updatedAt || item.createdAt)
-  const isRunning = item.jobStatus === 'running'
+  const isRunning = item.jobStatus === 'running' && !isPlanning(item)
   const progressPct = isRunning && item.totalPages
     ? Math.min(100, Math.round(((item.completedPages || 0) / item.totalPages) * 100))
     : 0

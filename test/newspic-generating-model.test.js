@@ -107,3 +107,12 @@ test('取消的任务用 cancelledAt 定格', () => {
   assert.equal(v.stage, 'cancelled')
   assert.equal(v.elapsedSec, 20)
 })
+
+test('服务端时间戳是 ISO 字符串：用时照样走', () => {
+  const iso = ms => new Date(ms).toISOString()
+  const T = Date.parse('2026-12-16T08:00:00.000Z')
+  let v = generatingView({ work: { jobs: { active: { phase: 'planning', status: 'running', startedAt: iso(T) } } }, nowMs: T + 17000 })
+  assert.equal(v.elapsedSec, 17)
+  v = generatingView({ work: { jobs: { active: { phase: 'rendering', status: 'completed', startedAt: iso(T), planStartedAt: iso(T - 30000), finishedAt: iso(T + 54000) } } }, nowMs: T + 999999 })
+  assert.equal(v.elapsedSec, 84)
+})

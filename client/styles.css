@@ -27720,35 +27720,6 @@ body[data-ds-dark-theme] dialog.ws-dialog.ws-dp-dialog {
   color: color-mix(in srgb, var(--ink) 55%, transparent);
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
-.ws-newspic-progress {
-  padding: 36px 32px;
-  border-radius: 18px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-width: 560px;
-  margin: 24px auto 0;
-}
-.ws-newspic-progress h2 {
-  margin: 0;
-  font-size: 18px;
-  color: var(--ink);
-}
-.ws-newspic-progress-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  overflow: hidden;
-}
-.ws-newspic-progress-bar span {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--accent);
-  transition: width .3s var(--ease-out);
-}
 .ws-newspic-outline {
   display: flex;
   flex-direction: column;
@@ -28274,3 +28245,7 @@ body[data-ds-dark-theme] .ws-root .ws-ng {
   .ws-ng .ws-ng-planner.is-gone { transform: translate(-50%, -50%); }
   .ws-ng[data-stage="done"] .ws-ng-pill { transform: translateX(-50%); }
 }
+
+/* 生成完交给画布：200ms 淡入 */
+.ws-ng-handoff { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ws-ng-handoff.is-in { animation: ws-ng-fade 200ms linear backwards; }

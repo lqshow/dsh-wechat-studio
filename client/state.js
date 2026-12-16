@@ -2988,6 +2988,20 @@ export async function planNewspicWorkAction({ workId, expectedRev, mode = 'direc
   return res
 }
 
+// 直接生成：服务端立即返回策划中任务，策划与出图在后台一气呵成（调用方据返回的作品切到生成中画面）
+export async function generateNewspicWorkAction({ workId, expectedRev, requestId = null } = {}) {
+  if (isZeroKeyAntigravity()) {
+    return dispatchNewspicCollab('newspic_plan', '策划并生成贴图', { workId, mode: 'direct' })
+  }
+  const res = await request('newspic/generate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, requestId }),
+  })
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return res
+}
+
 // 旧版迁移作品：按当前版本的图卡整理出待确认大纲（作品切到大纲页）
 export async function adoptNewspicOutlineFromRunAction({ workId, expectedRev, runId = null } = {}) {
   const res = await request('newspic/outline/from-run', {
