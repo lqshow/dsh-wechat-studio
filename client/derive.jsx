@@ -1131,10 +1131,11 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   // 图库「绑定 → 贴图」带来的待放图（已导入素材池），打开作品时取走一次
   const [pendingAsset, setPendingAsset] = React.useState(null)
   const pendingWorkId = article.isStandaloneWork ? article.workId || article.id : null
+  // 换作品先清掉上一个作品的待放图（放在这里而不是 [article.id] 复位里：那个后跑，会把刚取到的图清掉）
   React.useEffect(() => {
-    if (!pendingWorkId) return
-    const asset = takePendingNewspicImage(pendingWorkId)
-    if (asset) setPendingAsset(asset)
+    const asset = pendingWorkId ? takePendingNewspicImage(pendingWorkId) : null
+    setPendingAsset(asset)
+    if (asset) toast('从图库带来 1 张图：选一页，在「这一页的配图」里放进去')
   }, [pendingWorkId])
   const [pageCrop, setPageCrop] = React.useState(null)
   const [pageOpBusy, setPageOpBusy] = React.useState(false)
@@ -4666,8 +4667,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
           const plusIcon = <svg {...svg}><path d="M12 5v14" /><path d="M5 12h14" /></svg>
           const imageIcon = <svg {...svg}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m21 16-5-5-9 9" /></svg>
           const cropIcon = <svg {...svg}><path d="M6 2v14a2 2 0 0 0 2 2h14" /><path d="M18 22V8a2 2 0 0 0-2-2H2" /></svg>
-          const fold = (label, body, { inline = false, aside = null } = {}) => (
-            <details key={label} className={`ws-xe-fold${inline ? ' is-inline' : ''}`}>
+          const fold = (label, body, { inline = false, aside = null, open = false } = {}) => (
+            <details key={label} open={open || undefined} className={`ws-xe-fold${inline ? ' is-inline' : ''}`}>
               <summary>
                 <span>{label}</span>
                 <span className="ws-xe-fold-aside">{aside}{chevronIcon}</span>
@@ -5761,7 +5762,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                       {fold('换一种页面版式', layoutBody, { aside: kindLabel })}
                       {mode === 'page' && st ? fold('整页样式', renderRows(['fill', 'padding', 'gap', 'width', 'height', 'grow', 'radius', 'opacity', 'textStyle', 'font', 'weight', 'size', 'spacing', 'color', 'align'])) : null}
                       {mode !== 'page' ? fold('这一页的文案', renderCopyForm()) : null}
-                      {mode !== 'image' ? fold('这一页的配图', renderImageBlock()) : null}
+                      {mode !== 'image' ? fold('这一页的配图', renderImageBlock(), { open: Boolean(pendingAsset) }) : null}
                       {fold('这一页的代码', codeBody)}
                     </nav>
                   </>
