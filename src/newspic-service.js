@@ -2,6 +2,7 @@
 import { toMarkdown } from './article.js'
 import { readBriefFile } from './brief-file.js'
 import { readNewspicAsset, storeNewspicAsset } from './newspic-assets.js'
+import { findAsset, libraryStoreFor, readLibraryFile } from './image-library.js'
 import { NEWSPIC_INPUT_LIMITS } from './newspic-input.js'
 import {
   buildOutlineCandidateFromRun,
@@ -149,6 +150,17 @@ export async function uploadNewspicAsset({ store, root, buffer, filename, declar
   } catch (err) {
     return { ...saved, parseError: err?.message || '无法提取文字' }
   }
+}
+
+/** 图库图复制进贴图素材池（按哈希去重）；之后图库删原图也不影响贴图。 */
+export async function importLibraryAsset({ store, root, assetId } = {}) {
+  const dataRoot = root ?? store.root
+  const asset = findAsset(await libraryStoreFor(store ?? { root: dataRoot }).read(), assetId)
+  const buffer = await readLibraryFile(dataRoot, asset.id, asset.format)
+  return storeNewspicAsset(dataRoot, buffer, {
+    filename: `${asset.title || asset.id}.${asset.format}`,
+    declaredMime: `image/${asset.format}`,
+  })
 }
 
 /**

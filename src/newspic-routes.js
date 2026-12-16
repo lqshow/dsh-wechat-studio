@@ -28,6 +28,7 @@ import {
   saveNewspicWork,
   selectNewspicRun,
   hydrateNewspicInput,
+  importLibraryAsset,
   uploadNewspicAsset,
 } from './newspic-service.js'
 
@@ -117,6 +118,12 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
   const body = await helpers.readJson(req)
 
   switch (path) {
+    case 'newspic/assets/from-library':
+      return helpers.json(res, 200, {
+        ok: true,
+        asset: await importLibraryAsset({ store, root: dataRoot, assetId: body.assetId }),
+      })
+
     case 'newspic/create':
       return helpers.json(res, 200, await createNewspicWork({
         newspicStore,

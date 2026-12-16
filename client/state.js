@@ -2949,6 +2949,10 @@ export async function uploadNewspicAssetAction(file) {
   })
 }
 
+export async function importLibraryImageAction(assetId) {
+  return postJson('newspic/assets/from-library', { assetId })
+}
+
 const isZeroKeyAntigravity = () => getHostKind() === 'antigravity' && !snap.data?.model
 
 // Antigravity 未配模型：交给对话里的账户模型按 newspic_* 协作任务完成，结果由写回工具落盘
