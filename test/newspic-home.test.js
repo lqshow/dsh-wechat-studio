@@ -86,3 +86,8 @@ test('newspic-home-model.js 零 node: / DOM 依赖', () => {
   assert.doesNotMatch(src, /from\s+['"]node:/)
   assert.doesNotMatch(src, /\b(?:document|window)\b/)
 })
+
+test('策划中的作品从作品库打开进入生成中画面', () => {
+  assert.equal(workResumeTarget({ status: 'generating', jobStatus: 'running', jobPhase: 'planning', runCount: 0 }), 'progress')
+  assert.equal(hasRunningWorkJobs([{ status: 'generating', jobStatus: 'running', jobPhase: 'planning' }]), true)
+})
