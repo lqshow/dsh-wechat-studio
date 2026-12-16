@@ -174,3 +174,9 @@ test('图片页 HTML 绝对定位铺满整页且压在装饰之上，地址做�
   assert.ok(!evil.includes('"><script>'))
   assert.ok(evil.includes('src="/a?x=&quot;&gt;&lt;script&gt;1&lt;/script&gt;&amp;y"'))
 })
+
+test('placeholderState：协作模式已派出、本机无任务的页为出图中', () => {
+  assert.equal(placeholderState({ job: null, runId: 'r1', pageId: 'a', collabIds: ['a'] }), 'drawing')
+  assert.equal(placeholderState({ job: null, runId: 'r1', pageId: 'b', collabIds: ['a'] }), 'failed')
+  assert.equal(placeholderState({ job: null, runId: 'r1', pageId: 'a' }), 'failed')
+})

@@ -130,8 +130,9 @@ export const versionGenerating = (job, runId) =>
   Boolean(job && job.status === 'running' && !job.cancelled && job.runId === runId)
 
 // 没有 HTML 的占位页：本版任务正在画它为「出图中」，否则「出图失败」
-export function placeholderState({ job, runId, pageId, drawingIds = [] }) {
-  if (drawingIds.includes(pageId)) return 'drawing'
+// collabIds：零 key 协作已派给对话模型画、本机没有任务记录的页
+export function placeholderState({ job, runId, pageId, drawingIds = [], collabIds = [] }) {
+  if (drawingIds.includes(pageId) || collabIds.includes(pageId)) return 'drawing'
   if (!versionGenerating(job, runId)) return 'failed'
   if (job.pages?.[pageId]?.state === 'failed') return 'failed'
   const targets = job.targetPageIds

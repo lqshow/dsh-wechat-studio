@@ -1641,6 +1641,8 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   // 稿面协作一次只补一页；独立作品的协作会把缺页排成队列逐页补完
   const singleRepair = !article.isStandaloneWork && getHostKind() === 'antigravity' && !getState().data?.model
   const [repair, setRepair] = React.useState(null)
+  const [collabDrawingIds, setCollabDrawingIds] = React.useState([])
+  React.useEffect(() => { setCollabDrawingIds([]) }, [article.id])
   const repairGuard = React.useRef(null)
   React.useEffect(() => () => { repairGuard.current = null }, [article.id, activeRunId])
   const activeVisible = stageMode !== 'compare' || comparedRuns.some(run => run.id === activeRunId)
@@ -1713,7 +1715,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const pageOpsLocked = !pageOpsReady || pageOpBusy || busy || archived || runGenerating
   const stalePageIds = pageOpsReady ? liveStaleIds(activeRun?.stalePageIds, cards) : []
   const brandHiddenOnLast = pageOpsReady && lastPageHidesBrand(runPages, activeRun?.outlineSnapshot?.brandSnapshot ?? activeRun?.brandSnapshot)
-  const pagePlaceholder = id => placeholderState({ job: article.newspicWorkJob, runId: activeRunId, pageId: id, drawingIds: repair?.ids ?? [] })
+  // 协作派出的页拿到 HTML 后自然不再是占位页
+  const collabIds = collabDrawingIds.filter(id => cards.some(c => c?.id === id && !c.html))
+  const pagePlaceholder = id => placeholderState({ job: article.newspicWorkJob, runId: activeRunId, pageId: id, drawingIds: repair?.ids ?? [], collabIds })
   const showPagePlaceholder = card => pageOpsReady && !card?.html && !isImagePageId(card?.id)
 
   const updateDraft = updater => {
@@ -1847,7 +1851,11 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     setRepair({ page: pages, ids })
     try {
       const res = await renderNewspicWorkAction({ workId: article.workId || article.id, runId: activeRunId, targetPageIds: ids, cardPrompt, wait: true })
-      if (res?.collab) return
+      if (res?.collab) {
+        // 零 key 协作没有本机任务：记下已派出的页，占位页保持「出图中」，免得误点重试再派一次
+        setCollabDrawingIds(prev => [...new Set([...prev, ...ids])])
+        return
+      }
       if (res?.status === 'completed') toast(`已重绘第 ${pages} 页（其余页面保持不变）`)
       else toast(`重绘未全部完成（${res?.status || '未知状态'}），可稍后再试`, true)
     } catch (err) {
