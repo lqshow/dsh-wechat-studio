@@ -15,8 +15,11 @@ export function canEditPages(run) {
   return Array.isArray(pages) && pages.length > 0 && Array.isArray(cards) && idsEqual(pages, cards)
 }
 
+const escapeAttr = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+// 绝对定位铺满画板：不受画板内边距与 flex 布局影响，z-index 压在氛围装饰之上
 export function imagePageCardHtml(url) {
-  return `<div class="np-image-page" data-np-image-page="1" style="width:1080px;height:1440px;overflow:hidden"><img src="${url}" alt="" style="display:block;width:100%;height:100%;object-fit:cover"></div>`
+  return `<div class="np-image-page" data-np-image-page="1" style="position:absolute;inset:0;z-index:2;overflow:hidden"><img src="${escapeAttr(url)}" alt="" style="display:block;width:100%;height:100%;object-fit:cover"></div>`
 }
 
 export function newPageId(pair) {

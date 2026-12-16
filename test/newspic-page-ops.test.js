@@ -161,3 +161,16 @@ test('versionGenerating：只有本版本未取消的运行中任务算', () => 
   assert.equal(versionGenerating({ status: 'failed', runId: 'r1' }, 'r1'), false)
   assert.equal(versionGenerating(null, 'r1'), false)
 })
+
+test('图片页 HTML 绝对定位铺满整页且压在装饰之上，地址做属性转义', () => {
+  const html = imagePageCardHtml(URL_)
+  assert.match(html, /position:absolute/)
+  assert.match(html, /inset:0/)
+  assert.match(html, /z-index:2/)
+  const clean = sanitizeXhsCardHtml(html)
+  assert.match(clean, /position:\s*absolute/)
+  assert.match(clean, /inset:\s*0/)
+  const evil = imagePageCardHtml('/a?x="><script>1</script>&y')
+  assert.ok(!evil.includes('"><script>'))
+  assert.ok(evil.includes('src="/a?x=&quot;&gt;&lt;script&gt;1&lt;/script&gt;&amp;y"'))
+})
