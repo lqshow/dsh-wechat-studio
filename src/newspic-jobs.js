@@ -23,28 +23,29 @@ export const canApply = (job, result) => Boolean(
   && job.hash === result.hash,
 )
 
+// 版本大纲快照里还在的 AI 页 id；没有快照返回 null（不过滤）
+function liveAiPageIds(run) {
+  const pages = run?.outlineSnapshot?.pages
+  return pages?.length ? new Set(pages.filter(p => !isImagePage(p)).map(p => p.id)) : null
+}
+
 export function assertWorkDeliverable(workOrDetail) {
   const work = workOrDetail?.work ?? workOrDetail
   if (!work) throw bad('作品不存在', 404)
-  // 任务状态是本机专属的；同步过来的作品靠落盘的 error 状态同样拦住半成品
-  if (work.status === 'error') {
-    throw bad('当前作品仍有未完成或失败的页面，请先补绘完成后再导出或推送', 409, { code: 'WORK_INCOMPLETE' })
-  }
-  const activeJob = work.jobs?.active
-  if (activeJob && activeJob.status !== 'completed') {
-    const pageStates = Object.values(activeJob.pages ?? {})
-    if (!canDeliver({ pages: pageStates })) {
-      throw bad('当前作品仍有未完成或失败的页面，请先补绘完成后再导出或推送', 409, {
-        code: 'WORK_INCOMPLETE',
-      })
-    }
-  }
+  const incomplete = () => bad('当前作品仍有未完成或失败的页面，请先补绘完成后再导出或推送', 409, { code: 'WORK_INCOMPLETE' })
   const runs = Array.isArray(workOrDetail?.runs) ? workOrDetail.runs : null
-  if (runs) {
-    const activeRun = runs.find(r => r.id === work.activeRunId) ?? runs.at(-1)
-    if (!activeRun?.payload?.cards?.length) {
-      throw bad('当前版本没有可交付的图卡页面', 409, { code: 'WORK_EMPTY' })
-    }
+  const activeRun = runs ? (runs.find(r => r.id === work.activeRunId) ?? runs.at(-1)) : null
+  const activeJob = work.jobs?.active
+  // 任务状态是本机专属的；同步过来的作品（本机无任务）靠落盘的 error 状态同样拦住半成品
+  if (work.status === 'error' && !activeJob) throw incomplete()
+  if (activeJob && activeJob.status !== 'completed') {
+    // 只看当前版本里还在的页：失败后被删掉的页不再拦交付
+    const live = activeRun && activeJob.runId === activeRun.id ? liveAiPageIds(activeRun) : null
+    const pageStates = Object.entries(activeJob.pages ?? {}).filter(([id]) => !live || live.has(id)).map(([, s]) => s)
+    if (!canDeliver({ pages: pageStates })) throw incomplete()
+  }
+  if (runs && !activeRun?.payload?.cards?.length) {
+    throw bad('当前版本没有可交付的图卡页面', 409, { code: 'WORK_EMPTY' })
   }
   return true
 }
@@ -325,7 +326,15 @@ export async function retryFailedPages({ root, newspicStore, workId, renderPage,
   const unfinished = new Set(Object.entries(activeJob?.pages ?? {}).filter(([, meta]) => meta.state !== 'ready').map(([id]) => id))
   const targetPageIds = (outline?.pages ?? []).filter(p => !isImagePage(p)).map(p => p.id).filter(id => unfinished.has(id) || !have.has(id))
   if (!targetPageIds.length) {
-    if (work.status === 'error') await settleWorkStatus(newspicStore, workId, 'completed', new Date().toISOString())
+    const now = new Date().toISOString()
+    // 失败页已被删掉：任务按版本里还在的页收尾为完成
+    const live = new Set((outline?.pages ?? []).map(p => p.id))
+    await newspicStore.updateJob(workId, job => {
+      if (!job || job.runId !== runId || !['partial', 'interrupted'].includes(job.status)) return null
+      const pages = Object.fromEntries(Object.entries(job.pages ?? {}).filter(([id]) => live.has(id)))
+      return { ...job, status: 'completed', pages, completedPages: Object.keys(pages).length, totalPages: live.size, finishedAt: now }
+    })
+    if (work.status === 'error') await settleWorkStatus(newspicStore, workId, 'completed', now)
     return { status: 'completed', runId, failedPageIds: [] }
   }
   return executeRenderPages({
