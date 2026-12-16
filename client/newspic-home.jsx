@@ -19,6 +19,8 @@ import {
   createNewspicWorkAction,
   generateNewspicWorkAction,
   loadNewspicBrandsAction,
+  fetchNewspicWorkDetail,
+  getState,
   loadNewspicWorks,
   loadXhsTemplates,
   openNewspicWork,
@@ -40,9 +42,11 @@ import {
   hasInput,
   hasRunningWorkJobs,
   mergeSaveResponse,
+  restorableDraft,
   shouldCollapseComposer,
   workResumeTarget,
 } from './newspic-home-model.js'
+import { openArticleInPaper } from './prep-shared.jsx'
 import { libraryMentionSource } from './library-model.js'
 import { insertMentionAfterEdit, insertMentionToken, matchMentionQuery, refsAfterChipChange, removeRefAndMention, searchMentionCandidates } from './newspic-materials.js'
 
@@ -225,6 +229,16 @@ export function NewspicHomeView({ data }) {
     editorRef.current?.focus()
   }
 
+  // 点稿面胶囊：先把草稿存下（并记着 id），再去看文章；回到贴图时由下面的接回 effect 放回输入框
+  const handleChipOpen = async refId => {
+    const ref = refs.find(r => r.id === refId && r.kind === 'article')
+    if (!ref?.id) return
+    const ok = await flushSave(prompt, refs, style, pageCount)
+    if (!ok) return
+    const opened = await openArticleInPaper(ref.id)
+    if (!opened) toast('这篇文章打不开了', true)
+  }
+
   // 上传进素材池拿到摘要：图片默认作原图原样排入，文档带上服务端提取的文字作事实资料
   const handleAddFiles = async files => {
     setUploading(true)
@@ -375,6 +389,38 @@ export function NewspicHomeView({ data }) {
     if (heldExit === 'composer') loadDraftIntoComposer(activeWork)
     setHoldId(null)
   }, [heldExit])
+
+  // 草稿 id 同步给全局状态：跳去看文章、切走模块再回来时据此接回；卸载时不清（这正是用意）
+  // 挂载时草稿还是 null：先别写，免得抹掉待接回的记录
+  const hadDraftRef = React.useRef(false)
+  React.useEffect(() => {
+    if (draftWorkId) hadDraftRef.current = true
+    else if (!hadDraftRef.current) return
+    setState({ newspicComposerDraftId: draftWorkId })
+  }, [draftWorkId])
+
+  // 挂载时若有没发出的草稿记录，且输入框还空着，从服务端取回放进输入框
+  const restoreTriedRef = React.useRef(false)
+  const mountedRef = React.useRef(true)
+  React.useEffect(() => {
+    if (restoreTriedRef.current) return
+    restoreTriedRef.current = true
+    const id = getState().newspicComposerDraftId
+    if (!id || draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+    mountedRef.current = true
+    void fetchNewspicWorkDetail(id).then(res => {
+      if (!mountedRef.current) return
+      if (draftIdRef.current || hasInput({ text: promptRef.current, refs: refsRef.current })) return
+      if (restorableDraft(res?.work)) loadDraftIntoComposer(res.work)
+      else setState({ newspicComposerDraftId: null })
+    }).catch(() => {
+      if (mountedRef.current) setState({ newspicComposerDraftId: null })
+    })
+  }, [])
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   if (activeWorkId && activeWork && (
     activeTarget === 'progress'
@@ -704,7 +750,7 @@ export function NewspicHomeView({ data }) {
             onAddFiles={files => void handleAddFiles(files)}
             onRemoveRef={removeRef}
             onChipRemove={removeRef}
-            onChipOpen={() => {}}
+            onChipOpen={handleChipOpen}
             onEditorKeyDown={handleEditorKeyDown}
             uploading={uploading}
             dragging={dragging}

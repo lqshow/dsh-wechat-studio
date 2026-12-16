@@ -95,3 +95,8 @@ export function workResumeTarget(work) {
   if ((work.runCount ?? 0) > 0 || work.activeRunId) return 'canvas'
   return 'composer'
 }
+
+// 跳文章前记下的草稿能否接回输入框：只接仍是草稿、未归档的
+export function restorableDraft(work) {
+  return work?.status === 'draft' && !work?.archivedAt
+}
