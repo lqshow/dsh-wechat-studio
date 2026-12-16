@@ -108,6 +108,23 @@ export function assertLocks(before = [], after = []) {
   }
 }
 
+/** AI 重新策划时把锁定页原样放回原位；AI 占用了锁定页 ID 的其它页改名，避免重复。位置放不下时由 assertLocks 拒绝。 */
+export function keepLockedPages(before = [], after = []) {
+  const locked = new Map()
+  ;(Array.isArray(before) ? before : []).forEach((p, i) => { if (p?.locked && i < after.length) locked.set(i, p) })
+  if (locked.size === 0) return after
+  const lockedIds = new Set([...locked.values()].map(p => p.id))
+  const pages = after.map((p, i) => (locked.has(i) ? structuredClone(locked.get(i)) : p))
+  const used = new Set(pages.map(p => p.id))
+  let n = 1
+  return pages.map((p, i) => {
+    if (locked.has(i) || !lockedIds.has(p.id)) return p
+    while (used.has(`p${n}`)) n++
+    used.add(`p${n}`)
+    return { ...p, id: `p${n}` }
+  })
+}
+
 export function applyOutlineRevision({ currentOutline, nextOutline, now = new Date().toISOString() } = {}) {
   const prevPages = currentOutline?.pages ?? []
   const cleanNext = validateAndNormalizeOutline(nextOutline)
@@ -180,6 +197,10 @@ export async function planWorkOutline({
   const saved = await newspicStore.save(workId, {
     expectedRev: expectedRev ?? current.rev,
     mutate(draft) {
+      // 锁定页以锁内的当前大纲为准：AI 不改写，原样保留在原位
+      const prevPages = draft.outline?.pages ?? []
+      outline.pages = keepLockedPages(prevPages, outline.pages)
+      assertLocks(prevPages, outline.pages)
       draft.title = draft.title || outline.title
       draft.outlineUndo = draft.outline ? structuredClone(draft.outline) : null
       draft.outline = outline
