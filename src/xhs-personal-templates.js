@@ -261,7 +261,36 @@ export function resetPersonalTemplateCaches(root = null) {
   }
 }
 
-function sanitizeIncomingSpec(rawSpec) {
+// 磁盘上的 template.json 可能来自手改、备份恢复或云同步：读取时按收藏入口同一套规则重新脱敏
+function resanitizeRecord(record) {
+  return normalizePersonalTemplateRecord({ ...record, spec: sanitizeIncomingSpec(record.spec, { keepSemantic: true }) })
+}
+
+// 语义文本（母题、节奏等）只接受纯描述：拒绝标记、链接、CSS/脚本痕迹与长数字（电话、统计值）
+const UNSAFE_SEMANTIC_RE = /[<>{}`]|https?:|www\.|\/\/|@import|javascript:|\d{5,}/i
+const isSafeSemanticText = v => typeof v === 'string' && v.trim() !== '' && !UNSAFE_SEMANTIC_RE.test(v)
+
+function sanitizeSemanticFields(src = {}) {
+  const out = {}
+  if (Array.isArray(src.motifs)) {
+    const motifs = src.motifs.filter(m => m && typeof m === 'object'
+      && isSafeSemanticText(m.name)
+      && (m.variation == null || isSafeSemanticText(m.variation)))
+    if (motifs.length) out.motifs = motifs
+  }
+  for (const key of ['rhythm', 'designLanguage']) {
+    if (isSafeSemanticText(src[key])) out[key] = src[key]
+  }
+  for (const key of ['tags', 'avoid']) {
+    if (Array.isArray(src[key])) {
+      const items = src[key].filter(isSafeSemanticText)
+      if (items.length) out[key] = items
+    }
+  }
+  return out
+}
+
+function sanitizeIncomingSpec(rawSpec, { keepSemantic = false } = {}) {
   if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
     throw httpError(400, '模板 spec 格式无效。')
   }
@@ -304,10 +333,11 @@ function sanitizeIncomingSpec(rawSpec) {
     })
     : ''
 
-  // 语义字段（母题、节奏、设计语言、标签、避免事项）只能由后台提炼回写，收藏入口一律丢弃
+  // 语义字段（母题、节奏、设计语言、标签、避免事项）只能由后台提炼回写：收藏入口一律丢弃，读取时按白名单复核
   const { motifs: _m, rhythm: _r, designLanguage: _d, tags: _t, avoid: _a, ...structuralSpec } = rawSpec
   return normalizePersonalTemplateSpec({
     ...structuralSpec,
+    ...(keepSemantic ? sanitizeSemanticFields(rawSpec) : {}),
     layouts,
     ...(cleanSharedCss ? { sharedCss: cleanSharedCss } : { sharedCss: '' }),
     ...(cleanExemplars.length ? { exemplars: cleanExemplars } : {}),
@@ -338,7 +368,7 @@ async function readTemplateDir(fs, templatesDirReal, dirName) {
     if (parsed?.id !== dirName) {
       return { warning: `个人模板 ${dirName} 的 ID 与目录不匹配，已跳过。` }
     }
-    const record = normalizePersonalTemplateRecord(parsed)
+    const record = resanitizeRecord(normalizePersonalTemplateRecord(parsed))
     return { record, dirReal }
   } catch {
     return { warning: `个人模板 ${dirName} 的 template.json 损坏或不符合契约，已跳过。` }
@@ -423,7 +453,7 @@ export async function getPersonalTemplate(root, id, { fs: fsOpt = null } = {}) {
   }
   if (parsed?.id !== id) throw corrupt()
   try {
-    return normalizePersonalTemplateRecord(parsed)
+    return resanitizeRecord(normalizePersonalTemplateRecord(parsed))
   } catch {
     throw corrupt()
   }
@@ -732,16 +762,13 @@ export async function applyPersonalTemplateEnhancement(root, {
     const current = await getPersonalTemplate(root, id, { fs })
     if (!current) return null
     if (fingerprint && current.source.fingerprint !== fingerprint) return null
+    // 模型回写只收白名单语义字段，标记、链接与长数字一律丢弃；建议名同样复核
     const nextName = current.nameCustomized
       ? current.name
-      : (typeof suggestedName === 'string' && suggestedName.trim() ? suggestedName.trim() : current.name)
+      : (isSafeSemanticText(suggestedName) ? suggestedName.trim() : current.name)
     const nextSpec = {
       ...current.spec,
-      ...(patchSpec.motifs ? { motifs: patchSpec.motifs } : {}),
-      ...(patchSpec.rhythm ? { rhythm: patchSpec.rhythm } : {}),
-      ...(patchSpec.designLanguage ? { designLanguage: patchSpec.designLanguage } : {}),
-      ...(patchSpec.tags ? { tags: patchSpec.tags } : {}),
-      ...(patchSpec.avoid ? { avoid: patchSpec.avoid } : {}),
+      ...sanitizeSemanticFields(patchSpec && typeof patchSpec === 'object' ? patchSpec : {}),
     }
     const updated = normalizePersonalTemplateRecord({
       ...current,

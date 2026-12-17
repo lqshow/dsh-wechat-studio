@@ -254,3 +254,64 @@ test('损坏包（坏 JSON）与孤儿目录（缺 template.json）返回 422 �
   assert.equal(left.some(name => name.startsWith('.staging-') || name.startsWith('.trash-')), false)
   await assert.rejects(() => deletePersonalTemplate(root, { id: orphan }), err => err.status === 404)
 })
+
+test('Task 17c: 读取外来 template.json 重新脱敏，正常模板读取幂等；增强回写只收白名单文本', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xhs-pt-resan-'))
+  t.after(async () => {
+    resetPersonalTemplateCaches(root)
+    await rm(root, { recursive: true, force: true })
+  })
+  const { applyPersonalTemplateEnhancement } = await import('../src/xhs-personal-templates.js')
+  const spec = await loadFixtureSpec()
+  const created = await createPersonalTemplate(root, makeCaptureInput(spec, { operationId: 'op_resan_1' }))
+  const file = join(root, 'xhs-templates', created.id, 'template.json')
+  const onDisk = JSON.parse(await readFile(file, 'utf8'))
+
+  // 正常模板：读取结果与落盘一致
+  const clean = await getPersonalTemplate(root, created.id)
+  assert.deepEqual(clean.spec, onDisk.spec)
+
+  // 外来篡改：样板塞正文、title、外链图；语义字段塞外链与长数字
+  const tampered = structuredClone(onDisk)
+  tampered.spec.exemplars = [{
+    role: 'interior',
+    pattern: 'list-title-body',
+    skeletonHtml: '<main class="cd-main"><h1 title="王小明 13800138000">ONLY_719 正文</h1><img src="https://private.invalid/a.png"></main>',
+  }]
+  tampered.spec.motifs = [
+    { name: '远山', variation: '近浓远淡', evidence: [1], confidence: 'high' },
+    { name: '见 https://private.invalid/qr', variation: 'x', evidence: [1], confidence: 'low' },
+  ]
+  tampered.spec.rhythm = '<b>ONLY_719</b>'
+  await writeFile(file, JSON.stringify(tampered), 'utf8')
+  const reread = await getPersonalTemplate(root, created.id)
+  const text = JSON.stringify(reread)
+  for (const bad of ['ONLY_719', '13800138000', '王小明', 'private.invalid', '<b>']) {
+    assert.equal(text.includes(bad), false, `读取后不应保留 ${bad}`)
+  }
+  assert.deepEqual(reread.spec.motifs.map(m => m.name), ['远山'])
+  const listed = (await listPersonalTemplates(root)).templates ?? []
+  assert.equal(JSON.stringify(listed).includes('private.invalid'), false)
+
+  // 增强回写：外链、标记与长数字被丢弃，合法字段保留；含外链的建议名不采用
+  await writeFile(file, JSON.stringify(onDisk), 'utf8')
+  const enhanced = await applyPersonalTemplateEnhancement(root, {
+    id: created.id,
+    fingerprint: onDisk.source.fingerprint,
+    suggestedName: '访问 https://private.invalid',
+    patchSpec: {
+      motifs: [
+        { name: '归舟', variation: '舟随水路移动', evidence: [2], confidence: 'medium' },
+        { name: '<script>x</script>', variation: 'y', evidence: [1], confidence: 'low' },
+      ],
+      rhythm: '开篇见山，末页横景收束',
+      designLanguage: '联系 13800138000',
+      avoid: ['整页红字', 'www.private.invalid'],
+    },
+  })
+  assert.equal(enhanced.name, onDisk.name)
+  assert.deepEqual(enhanced.spec.motifs.map(m => m.name), ['归舟'])
+  assert.equal(enhanced.spec.rhythm, '开篇见山，末页横景收束')
+  assert.equal(enhanced.spec.designLanguage, undefined)
+  assert.deepEqual(enhanced.spec.avoid, ['整页红字'])
+})
