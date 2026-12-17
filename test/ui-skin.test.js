@@ -174,7 +174,7 @@ function luminance(channels) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-test('palette text, navigation and primary actions keep at least 4.5:1 contrast', async () => {
+test('palette text and primary actions keep at least 4.5:1 contrast', async () => {
   const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
   for (const id of UI_PALETTES) {
     const block = css.split('[data-ui-palette="' + id + '"] {')[1].split('}')[0]
@@ -182,7 +182,7 @@ test('palette text, navigation and primary actions keep at least 4.5:1 contrast'
       .map(([, key, value]) => [key, luminance(rgb(value))]))
     for (const [fg, bg] of [
       ['day-ink', 'day-bg'], ['day-secondary', 'day-bg'], ['day-muted', 'day-bg'],
-      ['day-accent', 'day-bg'], ['nav-text', 'nav-bg'], ['nav-active-text', 'nav-active'],
+      ['day-accent', 'day-bg'],
       ['night-ink', 'night-card'], ['night-muted', 'night-card'], ['night-accent', 'night-card'],
       ['night-accent', 'night-bg'],
     ]) {
@@ -214,6 +214,27 @@ function styleBlocks(css) {
       .map(([, name, value]) => [name, value.trim()]))
   }
 }
+
+test('sidebar is derived from the canvas: legible labels in both modes, accent only on the active icon', async () => {
+  const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
+  const block = styleBlocks(css)
+  const dark = 'body[data-ds-dark-theme] .ws-root[data-ui-palette]'
+  for (const id of UI_PALETTES) {
+    const palette = block('[data-ui-palette="' + id + '"]')
+    assert.ok(!Object.keys(palette).some(name => name.startsWith('nav-')), id + ' palette must not paint the sidebar')
+    for (const mode of ['day', 'night']) {
+      const tokens = { ...palette, ...block('.ws-root[data-ui-palette]'), ...(mode === 'night' ? block(dark) : {}) }
+      const light = key => luminance(resolveColor(tokens[key], tokens))
+      const ratio = (a, b) => { const [lo, hi] = [light(a), light(b)].sort((x, y) => x - y); return (hi + 0.05) / (lo + 0.05) }
+      const label = id + ' ' + mode
+      assert.ok(ratio('nav-text', 'nav-bg') >= 4.5, label + ' nav-text ' + ratio('nav-text', 'nav-bg'))
+      assert.ok(ratio('nav-active-text', 'nav-active') >= 4.5, label + ' active label ' + ratio('nav-active-text', 'nav-active'))
+      assert.ok(ratio('nav-icon-on', 'nav-active') >= 3, label + ' active icon ' + ratio('nav-icon-on', 'nav-active'))
+      // 侧栏和画布同源：明度只差一点，不再是另一块色板
+      assert.ok(ratio('nav-bg', 'bg') < 1.35, label + ' sidebar should sit close to the canvas ' + ratio('nav-bg', 'bg'))
+    }
+  }
+})
 
 test('masthead text contrast and moonlit depth across all palettes and modes', async t => {
   const css = await readFile(new URL('../client/styles.css', import.meta.url), 'utf8')
