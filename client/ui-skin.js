@@ -1,5 +1,8 @@
 import { DEFAULT_UI_PALETTE, DEFAULT_UI_SKIN, normalizeUiPalette, normalizeUiSkin } from '../src/ui-skin-shared.js'
 
+// 侧栏模块顺序（与 app.jsx 的 MODULES 一致）：刊头序号与外观预览都按它排
+export const DESK_MODULE_TITLES = ['备稿', '稿面', '贴图', '图库', '排期', '复盘', '技能']
+
 const CACHE_KEY = 'ws-ui-skin'
 const PALETTE_KEY = 'ws-ui-palette'
 

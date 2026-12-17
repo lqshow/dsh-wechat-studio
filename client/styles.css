@@ -24799,7 +24799,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
 .ws-look .ws-orbit-sky svg { width: 72%; right: 0; }
 .ws-root .ws-look [data-look] .ws-land-art { width: 80%; height: 100%; inset: auto 0 0 auto; }
 .ws-look-stage .ws-land-caption { font-size: 12px; }
-.ws-look-modules { display: grid; grid-template-columns: repeat(6, 1fr); padding: 4px; gap: 2px; }
+.ws-look-modules { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 4px; gap: 2px; }
 .ws-look-modules button { text-align: center; font-size: 12px; color: var(--ink2); border-radius: 7px; line-height: 26px; }
 .ws-look-modules button:hover { background: var(--hover); }
 .ws-look-modules button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
