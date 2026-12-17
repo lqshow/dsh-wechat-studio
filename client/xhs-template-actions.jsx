@@ -49,10 +49,10 @@ export async function runTemplateCollectFlow({
   const res = await collectFn({
     operationId: activeOpId,
     onSourceConflict,
-    source: {
-      articleId: frozen.articleId,
-      runId: frozen.runId,
-    },
+    // 独立贴图作品的画布里 articleId 即作品 id，来源按作品提交
+    source: frozen.sourceKind === 'work'
+      ? { workId: frozen.articleId, runId: frozen.runId }
+      : { articleId: frozen.articleId, runId: frozen.runId },
     extraction: prepared.extraction,
     spec: prepared.spec,
     previews: prepared.previews,
@@ -86,6 +86,7 @@ export async function runTemplateCollectFlow({
 
 export function XhsTemplateCollectButton({
   articleId,
+  sourceKind = 'article',
   run,
   runOrder = 1,
   xhsRuns = [],
@@ -168,6 +169,7 @@ export function XhsTemplateCollectButton({
           styleSource,
           palette,
         })
+      frozen = { ...frozen, sourceKind }
     } catch (err) {
       onNotice?.({
         type: 'error',

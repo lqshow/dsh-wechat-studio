@@ -469,10 +469,13 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
   const onSourceConflict = input?.onSourceConflict === 'create' ? 'create' : 'check'
   const rawSource = input?.source || {}
   const articleId = typeof rawSource.articleId === 'string' ? rawSource.articleId.trim() : ''
+  const workId = typeof rawSource.workId === 'string' ? rawSource.workId.trim() : ''
   const runId = typeof rawSource.runId === 'string' ? rawSource.runId.trim() : ''
-  if (!articleId || !runId) {
-    throw httpError(400, '缺少模板来源 articleId 或 runId。')
+  if (Boolean(articleId) === Boolean(workId) || !runId) {
+    throw httpError(400, '模板来源需提供 articleId 或 workId 之一，以及 runId。')
   }
+  const sourceRef = workId ? { workId } : { articleId }
+  const sameSource = s => (workId ? s.workId === workId : s.articleId === articleId) && s.runId === runId
 
   const rawExtraction = input?.extraction || {}
   const eligiblePages = Number(rawExtraction.eligiblePages)
@@ -483,7 +486,7 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
   const fingerprint = computePersonalTemplateFingerprint({ spec: cleanSpec, referencePage })
 
   const opPayloadHash = sha256Hex(canonicalJson({
-    articleId,
+    ...sourceRef,
     runId,
     onSourceConflict,
     fingerprint,
@@ -511,7 +514,7 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
     }
 
     const { records } = await scanTemplatesUnlocked(fs, root)
-    const same = records.filter(t => t.source.articleId === articleId && t.source.runId === runId)
+    const same = records.filter(t => sameSource(t.source))
     const hit = same.find(t => t.source.fingerprint === fingerprint)
     if (hit) {
       const res = {
@@ -536,7 +539,7 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
     }
 
     const possibleDuplicates = records
-      .filter(t => t.source.fingerprint === fingerprint && (t.source.articleId !== articleId || t.source.runId !== runId))
+      .filter(t => t.source.fingerprint === fingerprint && !sameSource(t.source))
       .map(r => toTemplateSummary(r))
 
     const id = `xpt_${randomBytes(6).toString('hex')}`
@@ -552,7 +555,7 @@ export async function createPersonalTemplate(root, input = {}, { fs: fsOpt = nul
       createdAt: timestamp,
       updatedAt: timestamp,
       lastUsedAt: null,
-      source: { articleId, runId, fingerprint },
+      source: { ...sourceRef, runId, fingerprint },
       extraction: {
         status: 'basic',
         eligiblePages,

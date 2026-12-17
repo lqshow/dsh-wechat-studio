@@ -692,8 +692,15 @@ export function normalizePersonalTemplateRecord(raw, { maxSpecBytes = XHS_PERSON
   }
 
   const rawSource = assertPlainObject(src.source, '模板来源 source')
-  if (typeof rawSource.articleId !== 'string' || !SAFE_SOURCE_ID_RE.test(rawSource.articleId)) {
-    throw templateError('模板来源 articleId 无效。')
+  // 来源二选一：旧文章版本（articleId）或贴图作品版本（workId）
+  const hasArticle = rawSource.articleId != null
+  const hasWork = rawSource.workId != null
+  if (hasArticle === hasWork) {
+    throw templateError('模板来源需且仅需 articleId 或 workId 之一。')
+  }
+  const sourceKey = hasWork ? 'workId' : 'articleId'
+  if (typeof rawSource[sourceKey] !== 'string' || !SAFE_SOURCE_ID_RE.test(rawSource[sourceKey])) {
+    throw templateError(`模板来源 ${sourceKey} 无效。`)
   }
   if (typeof rawSource.runId !== 'string' || !SAFE_SOURCE_ID_RE.test(rawSource.runId)) {
     throw templateError('模板来源 runId 无效。')
@@ -754,7 +761,7 @@ export function normalizePersonalTemplateRecord(raw, { maxSpecBytes = XHS_PERSON
     nameCustomized,
     revision: src.revision,
     source: {
-      articleId: rawSource.articleId,
+      [sourceKey]: rawSource[sourceKey],
       runId: rawSource.runId,
       fingerprint: rawSource.fingerprint,
     },

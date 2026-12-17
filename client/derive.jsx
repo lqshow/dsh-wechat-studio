@@ -3089,8 +3089,19 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
           onLoadDetail={loadXhsTemplateDetail}
           onRename={renameXhsPersonalTemplate}
           onDelete={deleteXhsPersonalTemplate}
-          hasSource={src => Boolean(src?.articleId && allArticles.some(a => a.id === src.articleId))}
+          hasSource={src => Boolean(
+            (src?.workId && article.isStandaloneWork && src.workId === (article.workId || article.id))
+            || (src?.articleId && allArticles.some(a => a.id === src.articleId)),
+          )}
           onLocateSource={tpl => {
+            if (tpl?.source?.workId) {
+              setPromptPopoverOpen(false)
+              if (tpl.source.runId) {
+                void selectNewspicRunAction({ workId: tpl.source.workId, expectedRev: article.rev, runId: tpl.source.runId })
+                  .catch(err => toast(err?.message || '切换版本失败', true))
+              }
+              return
+            }
             if (!tpl?.source?.articleId) return
             setPromptPopoverOpen(false)
             if (tpl.source.articleId !== article.id) {
@@ -3359,6 +3370,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
 
             {activeRun ? (
               <XhsTemplateCollectButton
+                sourceKind={article.isStandaloneWork ? 'work' : 'article'}
                 articleId={article.id}
                 run={activeRun}
                 runOrder={activeRunOrder}
@@ -3765,6 +3777,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                       </span>
                     </button>
                     <XhsTemplateCollectButton
+                      sourceKind={article.isStandaloneWork ? 'work' : 'article'}
                       articleId={article.id}
                       run={run}
                       runOrder={order}
@@ -4203,6 +4216,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                             </span>
                             <div className="ws-cd-compare-row-actions">
                               <XhsTemplateCollectButton
+                                sourceKind={article.isStandaloneWork ? 'work' : 'article'}
                                 articleId={article.id}
                                 run={run}
                                 runOrder={runOrder}

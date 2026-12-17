@@ -3915,9 +3915,37 @@ export async function route(deps, req, res) {
         return json(res, 413, { error: '模板收藏请求体积超出预算上限。' })
       }
       const articleId = typeof body?.source?.articleId === 'string' ? body.source.articleId.trim() : ''
+      const workId = typeof body?.source?.workId === 'string' ? body.source.workId.trim() : ''
       const runId = typeof body?.source?.runId === 'string' ? body.source.runId.trim() : ''
-      if (!articleId || !runId) {
-        return json(res, 400, { error: '缺少来源文章或版本标识。' })
+      if (Boolean(articleId) === Boolean(workId) || !runId) {
+        return json(res, 400, { error: '缺少来源文章或贴图作品，或版本标识。' })
+      }
+      if (workId) {
+        // 贴图作品是迁移后卡片的唯一来源：从作品库读取版本
+        const ns = getNewspicStore(deps)
+        let work = null
+        let run = null
+        try {
+          work = await ns.get(workId)
+          const resolvedRunId = runId === 'current' ? work?.activeRunId : runId
+          run = work && resolvedRunId ? await ns.getRun(workId, resolvedRunId) : null
+        } catch (err) {
+          if (err?.status === 400) return json(res, 400, { error: err.message })
+          throw err
+        }
+        if (!work || !run) {
+          return json(res, 404, { error: '未找到来源贴图作品或版本，请刷新后重试。', code: 'source_not_found' })
+        }
+        body.source = { workId, runId: run.id }
+        const workMode = resolveMode(run.payload || {})
+        if (workMode !== 'auto' && workMode !== 'personal') {
+          return json(res, 400, { error: '首版仅支持收藏自由发挥或个人模板生成的作品。', code: 'unsupported_source_mode' })
+        }
+        const created = await createPersonalTemplate(store.root, body)
+        return json(res, created.status, {
+          ...created,
+          ...(created.template ? { template: toTemplateSummary(created.template) } : {}),
+        })
       }
       const state = await store.read()
       const article = state.articles.find(a => a.id === articleId)
