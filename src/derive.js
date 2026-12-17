@@ -35,7 +35,7 @@ import { readSettings } from './settings.js'
 import { readStyleState } from './writing-style.js'
 import { alpineReferenceFor } from './xhs-alpine-layouts.js'
 import { synthesizeCardHtml } from '../client/xhs-card-html.js'
-import { resolveXhsDesignPromptOption, resolveXhsLayoutStyle, isStandardShanshui, resolveStyleDefaultTweaks, resolveXhsRunStyleMeta, resolveXhsStyleKit } from './xhs-style-kits.js'
+import { resolveKitDeckStyle, resolveXhsDesignPromptOption, resolveXhsLayoutStyle, isStandardShanshui, resolveStyleDefaultTweaks, resolveXhsRunStyleMeta, resolveXhsStyleKit } from './xhs-style-kits.js'
 import {
   buildStage1TemplateChannel,
   buildTemplatePageGuide,
@@ -710,7 +710,7 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
   const isPersonal = deck.mode === 'personal' || Boolean(templateSnapshot)
   const free = isPersonal || !keywordLayoutStyle(deck.designPrompt, deck.mode)
   const includeSamples = free || (reason && !targetCard.html)
-  const styleKit = isPersonal ? null : resolveXhsStyleKit(deck.designPrompt || cardPrompt, deck.artDirection, { mode: deck.mode })
+  const styleKit = isPersonal ? null : resolveXhsStyleKit(deck.designPrompt || cardPrompt, deck.artDirection, { mode: deck.mode, kitId: deck.kitId })
   const cleanRefImages = Array.isArray(referenceImages) ? referenceImages : []
   const seenForbidden = new Set()
   const forbiddenTopologies = []
@@ -940,13 +940,41 @@ function diagnoseCardParseFailure(rawText) {
  * 只设计 outline.pages[index] 这一页。事实只来自用户诉求与内容素材，模型连续两次给不出合法卡片即本页失败。
  */
 /** 由策划时冻结进大纲的个人模板 / 内置风格得出整套的设计模式，单页设计与版本 payload 共用。 */
+/**
+ * 独立贴图整套风格：版本 payload、画布与单页提示词共用。
+ * deckStyle：个人模板 > 内置风格推荐 > 策划产出 > editorial（不退回 tech，否则配色与底纹按工程风兜底）。
+ * tweaks：个人模板按模板编译；内置风格的默认配色压过策划配色；智能匹配用策划配色。
+ */
 export function newspicDeckStyle(outline) {
   const templateSnapshot = outline?.templateSnapshot || null
-  const kit = templateSnapshot ? null : (outline?.kit || null)
+  const kitId = templateSnapshot ? null : (outline?.kit || null)
+  const mode = templateSnapshot ? 'personal' : kitId ? 'kit' : 'auto'
+  const designPrompt = kitId ? (resolveXhsDesignPromptOption(kitId).designPrompt || '') : ''
+  const artDirection = outline?.artDirection && typeof outline.artDirection === 'object' ? structuredClone(outline.artDirection) : null
+  const planned = outline?.tweaks && typeof outline.tweaks === 'object' ? outline.tweaks : null
+  let tweaks = planned ? { ...planned } : null
+  let customCss = ''
+  if (templateSnapshot) {
+    tweaks = compileEffectivePersonalTweaks(templateSnapshot, null).effectiveTweaks
+    customCss = mergeTemplateSharedCss(templateSnapshot, '')
+  } else if (kitId) {
+    const kitTweaks = resolveStyleDefaultTweaks(designPrompt, artDirection, { mode, kitId })
+    if (kitTweaks) tweaks = { ...(tweaks || {}), ...kitTweaks }
+  }
+  const deckStyle = templateSnapshot?.spec?.deckStyle
+    || resolveKitDeckStyle(kitId)
+    || (XHS_DECK_STYLES.includes(outline?.deckStyle) ? outline.deckStyle : null)
+    || 'editorial'
   return {
-    mode: templateSnapshot ? 'personal' : kit ? 'kit' : 'auto',
-    designPrompt: kit ? (resolveXhsDesignPromptOption(kit).designPrompt || '') : '',
+    mode,
+    kitId,
+    ...(kitId ? { styleId: kitId } : {}),
+    designPrompt,
     templateSnapshot,
+    deckStyle,
+    artDirection,
+    customCss,
+    ...(tweaks ? { tweaks } : {}),
   }
 }
 
@@ -979,13 +1007,21 @@ export async function buildNewspicCardPrompt({ work, outline, index, root = null
   if (!page) throw fail('大纲中不存在该页', 400)
   const style = newspicDeckStyle(outline)
   const deck = {
-    cards: pages.map(p => ({ kind: p.kind, heading: p.heading, body: p.body, emphasis: p.emphasis || '', layoutArchetype: p.kind, html: '' })),
-    mode: style.mode,
-    designPrompt: style.designPrompt,
-    templateSnapshot: style.templateSnapshot,
-    customCss: style.templateSnapshot?.spec?.sharedCss || '',
+    cards: pages.map(p => ({
+      kind: p.kind,
+      heading: p.heading,
+      body: p.body,
+      lines: String(p.body || '').split(/\n+/).map(s => s.trim()).filter(Boolean),
+      emphasis: p.emphasis || '',
+      layoutArchetype: p.layoutArchetype || p.kind,
+      html: '',
+    })),
+    ...style,
   }
   const refs = Array.isArray(work?.input?.refs) ? work.input.refs : []
+  // 本页绑定的原图由系统放入：让模型在版面里留出图位，而不是出完图后硬塞到末尾
+  const originalCount = (Array.isArray(page.assetIds) ? page.assetIds : [])
+    .filter(id => refs.some(r => (r?.id === id || r?.hash === id) && r?.hash)).length
   const blocks = [
     { id: 'request', text: String(work?.input?.prompt ?? '').trim() },
     ...refs
@@ -996,6 +1032,9 @@ export async function buildNewspicCardPrompt({ work, outline, index, root = null
     userCardPrompt ? `用户对这一页的想法（优先落实）：${userCardPrompt}` : '',
     page.designIntent,
     page.emphasis ? `本页强调：${page.emphasis}` : '',
+    originalCount
+      ? `本页有 ${originalCount} 张用户原图，由系统放入：在版面里给图留出醒目的位置，在放图处输出 <figure class="ws-original-slot"></figure>（每张一个，里面不要写内容），图片会按原比例填进去。`
+      : '',
     newspicBrandPrompt(outline?.brandSnapshot, index === pages.length - 1, page.id, pages.map(p => p.id)),
   ].filter(Boolean).join('\n')
   const skill = await loadSkill('repurpose-xhs', root ? join(root, 'skills') : undefined).catch(() => '')

@@ -8,6 +8,7 @@ import { isImagePage } from './newspic-model.js'
 import { qrcodeSlotStyles, resolveBrandElementsForPage } from './newspic-brand.js'
 import { resolveTrustedOriginalSlot } from './newspic-input.js'
 import { canDeliver } from './newspic-service.js'
+import { resolveXhsRunStyleMeta } from './xhs-style-kits.js'
 
 export const NEWSPIC_JOB_SCOPE = 'newspic-work'
 
@@ -209,10 +210,12 @@ async function executeRenderPages({
           }
 
           const mergeIntoRun = existingRunNow => {
+            const deckStyle = newspicDeckStyle(outline)
             const baseRun = existingRunNow ?? {
               id: resolvedRunId,
               workId,
-              styleId: initialWork.input?.style || 'auto',
+              // 风格 id / 名称按大纲冻结的风格推出（和生成历史、作品库显示一致）
+              ...resolveXhsRunStyleMeta({ ...deckStyle, styleId: deckStyle.kitId || '' }),
               createdAt: now(),
               outlineSnapshot: structuredClone(outline),
               templateSnapshot: outline.templateSnapshot ? structuredClone(outline.templateSnapshot) : null,
@@ -222,8 +225,8 @@ async function executeRenderPages({
                 body: outline.publishCopy || '',
                 tags: outline.tags ?? [],
                 cards: [],
-                // 画布与导出按 payload 的模式、风格提示词与模板快照还原整套视觉
-                ...structuredClone(newspicDeckStyle(outline)),
+                // 画布与导出按 payload 的模式、风格、配色、视觉方向与模板快照还原整套视觉
+                ...structuredClone(deckStyle),
               },
             }
             baseRun.payload ||= { cards: [] }
@@ -392,6 +395,8 @@ function escapeAttr(value) {
  * 默认单页渲染执行器：调用宿主模型设计本页 1080×1440 卡片 HTML（失败即抛错，由任务记为失败页），
  * 再将本页绑定的受控原图与品牌固定元素以受保护标记（data-trusted-original / data-fixed-brand）注入，供前端与 CLI 缺图校验。
  */
+const ORIGINAL_SLOT_RE = /<figure\b[^>]*\bclass="[^"]*\bws-original-slot\b[^"]*"[^>]*>\s*<\/figure>/
+
 export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn = callModel } = {}) {
   return async function defaultPageRenderer({ work, outline, page, index, cardPrompt = '' }) {
     const cardModel = {
@@ -426,10 +431,19 @@ export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn
     // 二维码固定版位：放在模型根容器之外、直接挂在画板上，按画板右下角定位，不随模型布局漂移或被裁切
     const qrTags = validEls.filter(el => el.kind === 'qrcode').map(el => brandFigure(el, qrcodeSlotStyles()))
 
-    const injected = [...originalTags, ...brandTags].join('')
+    // 原图优先填进模型留的图位，没留图位的才和品牌元素一起追加到根容器末尾；多余的空图位去掉
+    let slotted = baseHtml
+    const leftover = originalTags.filter(tag => {
+      const next = slotted.replace(ORIGINAL_SLOT_RE, tag)
+      if (next === slotted) return true
+      slotted = next
+      return false
+    })
+    slotted = slotted.replace(new RegExp(ORIGINAL_SLOT_RE.source, 'g'), '')
+    const injected = [...leftover, ...brandTags].join('')
     const html = (injected
-      ? (baseHtml.includes('</div>') ? baseHtml.replace(/<\/div>\s*$/, `${injected}</div>`) : `${baseHtml}${injected}`)
-      : baseHtml) + qrTags.join('')
+      ? (slotted.includes('</div>') ? slotted.replace(/<\/div>\s*$/, `${injected}</div>`) : `${slotted}${injected}`)
+      : slotted) + qrTags.join('')
 
     return {
       ...cardModel,

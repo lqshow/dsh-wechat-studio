@@ -198,3 +198,17 @@ test('按页重绘不接受换风格：带 style 直接报错，不改大纲', a
   assert.equal(res.status, 400)
   assert.equal((await newspicStore.get(work.id)).outline.kit, 'notebook')
 })
+
+test('版本 payload 带上整套风格：deckStyle、配色、视觉方向、风格 id 与名称', async () => {
+  const { newspicStore, call } = await setup()
+  const work = await newspicStore.create({ input: { prompt: '番茄工作法', refs: [], kit: 'shanshui', style: 'shanshui', useBrand: false } })
+  await call('newspic/plan', { workId: work.id, expectedRev: work.rev, mode: 'direct' })
+  await call('newspic/render', { workId: work.id, wait: true })
+  const run = (await newspicStore.get(work.id, { includeRuns: true })).runs[0]
+  assert.equal(run.styleId, 'shanshui')
+  assert.match(run.styleLabel, /青绿山水/)
+  assert.equal(run.payload.mode, 'kit')
+  assert.equal(run.payload.deckStyle, 'editorial')
+  assert.equal(run.payload.tweaks.preset, 'emerald')
+  assert.ok('artDirection' in run.payload)
+})

@@ -215,6 +215,14 @@ export const XHS_STYLE_KITS = [
   },
 ]
 
+// 内置风格推荐的整套骨相：人文 / 山水 / 杂志走 editorial，海报类走 bold，工程类走 tech
+const KIT_DECK_STYLES = Object.freeze({
+  shanshui: 'editorial', monocle: 'editorial', newyorker: 'editorial', editorial: 'editorial', notebook: 'editorial',
+  swiss: 'bold', vinyl: 'bold', alpine: 'bold',
+  tech: 'tech', manual: 'tech',
+})
+export const resolveKitDeckStyle = kitId => KIT_DECK_STYLES[String(kitId || '').trim().toLowerCase()] ?? null
+
 export const XHS_DESIGN_STYLE_OPTIONS = Object.freeze([
   {
     id: 'auto',

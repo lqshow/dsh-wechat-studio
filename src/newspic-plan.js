@@ -2,6 +2,11 @@
 import { callModel, extractJson } from './ai.js'
 import { FROZEN_OUTLINE_KEYS } from './newspic-choices.js'
 import { buildNewspicPromptChannels, pageAssets } from './newspic-input.js'
+import { XHS_DECK_STYLES, XHS_STYLE_PRESETS, normalizeXhsArtDirection, normalizeXhsTweaks } from './derive-shared.js'
+import { XHS_DESIGN_STYLE_OPTIONS } from './xhs-style-kits.js'
+
+// 策划产出的整套视觉方向：客户端改大纲不能改掉
+const PLANNED_VISUAL_KEYS = Object.freeze(['deckStyle', 'tweaks', 'artDirection'])
 
 export const OUTLINE_LIMITS = Object.freeze({
   minAutoPages: 5,
@@ -30,6 +35,7 @@ export function canonicalizePage(page, index = 0) {
     emphasis: String(page?.emphasis ?? '').trim(),
     assetIds: Array.isArray(page?.assetIds) ? [...page.assetIds] : [],
     designIntent: String(page?.designIntent ?? '').trim(),
+    layoutArchetype: typeof page?.layoutArchetype === 'string' ? page.layoutArchetype.trim().slice(0, 48) : '',
     locked: Boolean(page?.locked),
     showPageNumber: Boolean(page?.showPageNumber),
     dependsOnPosition: Boolean(page?.dependsOnPosition),
@@ -78,6 +84,9 @@ export function validateAndNormalizeOutline(raw, {
     kit: raw.kit ?? null,
     brandId: raw.brandId ?? null,
     brandSnapshot: raw.brandSnapshot ? structuredClone(raw.brandSnapshot) : null,
+    deckStyle: XHS_DECK_STYLES.includes(raw.deckStyle) ? raw.deckStyle : null,
+    tweaks: normalizeXhsTweaks(raw.tweaks),
+    artDirection: normalizeXhsArtDirection(raw.artDirection),
     confirmedAt: raw.confirmedAt ?? null,
     requestId: raw.requestId ?? null,
   }
@@ -129,7 +138,7 @@ export function applyOutlineRevision({ currentOutline, nextOutline, now = new Da
   const prevPages = currentOutline?.pages ?? []
   const cleanNext = validateAndNormalizeOutline(nextOutline)
   // 模板、风格与品牌快照由服务端在策划时冻结，客户端改大纲只能改内容
-  for (const key of FROZEN_OUTLINE_KEYS) {
+  for (const key of [...FROZEN_OUTLINE_KEYS, ...PLANNED_VISUAL_KEYS]) {
     cleanNext[key] = currentOutline?.[key] != null ? structuredClone(currentOutline[key]) : null
   }
   assertLocks(prevPages, cleanNext.pages)
@@ -249,6 +258,19 @@ function outlinePageRule(pageCount) {
     : `${OUTLINE_LIMITS.minAutoPages}–${OUTLINE_LIMITS.maxAutoPages} 页，按内容量决定`
 }
 
+// 策划阶段的视觉方向：已选风格时贴合风格，智能匹配时按题材定 deckStyle 与配色
+function outlineVisualRule(input = {}) {
+  if (input?.templateId) {
+    return '- 整套已套用个人模板，配色与骨相由模板决定：deckStyle、tweaks 省略，只给 artDirection 与每页 layoutArchetype。'
+  }
+  const kitId = String(input?.kit ?? input?.style ?? '').trim().toLowerCase()
+  const kit = kitId && kitId !== 'auto' ? XHS_DESIGN_STYLE_OPTIONS.find(o => o.id === kitId) : null
+  if (kit) {
+    return `- 整套视觉风格已选定「${kit.label}」（${kit.tagline}）：deckStyle 与配色由风格决定，可省略；artDirection 与每页 layoutArchetype、designIntent 要贴合这一风格的视觉语言。`
+  }
+  return `- 整套视觉由你按内容题材与情绪定制：deckStyle 选 ${XHS_DECK_STYLES.join(' | ')}（人文随笔 / 深度复盘优先 editorial，技术工程优先 tech，强观点海报优先 bold）；tweaks.preset 从 ${XHS_STYLE_PRESETS.join(' | ')} 中按情绪挑，不必总是 claude。`
+}
+
 export function buildOutlinePrompt({ work, channels }) {
   const originals = Array.isArray(channels?.originals) ? channels.originals : []
   const system = [
@@ -260,8 +282,11 @@ export function buildOutlinePrompt({ work, channels }) {
     originals.length
       ? `- 可用原图素材（assetIds 只能填下列 ID，绑定到最需要这张图的页）：${originals.map(o => `${o.id}（${o.name}${o.note ? `，${o.note}` : ''}）`).join('；')}`
       : '- 没有原图素材，assetIds 留空数组。',
-    '- designIntent 用一句话写这一页的版式意图（例如"大字数据 + 对比色块"），不写具体文案。',
-    '- 只输出一个 JSON 对象，不要解释：{"title":"","publishCopy":"发布正文 ≤ 200 字","tags":["…"],"pages":[{"kind":"","heading":"","body":"","emphasis":"","assetIds":[],"designIntent":""}]}',
+    '- designIntent 用一句话写这一页的版式意图和核心视觉锚点（例如"大字数据 + 对比色块 + 环形进度 SVG"），避免纯文字白板，不写具体文案。',
+    outlineVisualRule(work?.input),
+    '- artDirection（整套统一的视觉方向）：genre 视觉体裁、visualLanguage 排版骨相、continuity 内页共享规范（字号、边距、页码位置、主色用法）、rhythm 全套起承转合、endMood 尾页色调 light | tint | split | dark（非硬核题材选 light / tint / split）。',
+    '- 每页给 layoutArchetype：英文短横线命名的页型（如 editorial-hero、numbered-rows、split-compare、big-quote），相邻页不重复。',
+    '- 只输出一个 JSON 对象，不要解释：{"title":"","publishCopy":"发布正文 ≤ 200 字","tags":["…"],"deckStyle":"","tweaks":{"preset":""},"artDirection":{"genre":"","visualLanguage":"","continuity":"","rhythm":"","endMood":""},"pages":[{"kind":"","heading":"","body":"","emphasis":"","assetIds":[],"layoutArchetype":"","designIntent":""}]}',
   ].join('\n')
   const user = JSON.stringify({
     userRequest: channels?.userRequest || '',
