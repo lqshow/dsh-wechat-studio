@@ -4,6 +4,7 @@ import { cleanDisplayTitle } from '../src/article.js'
 import { dayKey } from '../src/schedule-time.js'
 import { playPaperFlip } from './sound-craft.js'
 import { act, getState, loadInsights, loadPrep, openPrepBag, setState, useStudio } from './state.js'
+import { useUiSkin } from './editorial-chrome.jsx'
 import {
   buildArchiveSlips,
   buildTodayDeskVoice,
@@ -172,7 +173,19 @@ function ArchiveSlipCard({ slips, todayKey, now, pending, onAction }) {
   )
 }
 
+// 素墨首页专用：日期大字，月份和星期压在下面；页头已有完整日期，读屏跳过。
+export function InkDay({ now }) {
+  const d = new Date(now)
+  return (
+    <div className="ws-ink-day" aria-hidden="true">
+      <b>{d.getDate()}</b>
+      <span>{d.getMonth() + 1} 月 · 星期{'日一二三四五六'[d.getDay()]}</span>
+    </div>
+  )
+}
+
 export function TodayStrip({ data, now }) {
+  const skin = useUiSkin()
   const insights = useStudio(s => s.insights)
   const prep = useStudio(s => s.prep)
   const pending = useStudio(s => s.pending)
@@ -262,6 +275,7 @@ export function TodayStrip({ data, now }) {
     }}>
       <div className="ws-today-hero">
         <div className="ws-today-voice">
+          {skin === 'ink' ? <InkDay now={now} /> : null}
           <span className="ws-today-kicker">{voice.periodLabel}</span>
           <h2 className="ws-today-headline">
             {lead}
