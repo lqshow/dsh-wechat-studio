@@ -98,7 +98,7 @@ export function friendlyWechatError(errcode, errmsg) {
   if (errcode === 40013) return 'AppID 不对，请到微信开发者平台「我的业务 → 公众号/服务号 → 基础信息」核对开发者 ID。'
   if (errcode === 40001 || errcode === 40125) return 'AppSecret 不对或者已经重置过，请到微信开发者平台「我的业务 → 公众号/服务号 → 基础信息 → 开发密钥」重新生成并填进来。'
   if (errcode === 40002) return '凭证类型不对，请确认这是公众号（服务号或订阅号）而不是小程序的 AppID。'
-  if (errcode === 48001) return '这个公众号没有草稿箱接口权限，未认证的订阅号需要先完成微信认证。'
+  if (errcode === 48001) return '这个公众号没有该接口的调用权限（如草稿箱、图片上传）；未认证的订阅号需要先完成微信认证。'
   if (errcode === 40007) return '图片或草稿素材 ID 已失效，请重新推送草稿。'
   if (errcode === 45110) return '作者名超过微信草稿接口上限，请将「设置 → 公众号凭证 → 草稿作者」控制在 8 个字以内（英文、数字等半角字符按 0.5 字计算）后重试。'
   if (errcode === 45166) return '贴图正文内容不符合微信规范，请检查是否包含异常控制字符后重试。'
@@ -306,6 +306,12 @@ async function sendPreparedContentImage(token, prepared, fetchImpl) {
   return uploadContentImage(token, prepared.payload, prepared.mime, fetchImpl)
 }
 
+/** 上传本地图片到公众号正文图床：自动识别格式，超过 1MB 的 JPG/PNG 先压缩，GIF 走永久素材。 */
+export async function uploadContentImageBuffer(token, buffer, fetchImpl = fetch) {
+  const prepared = await prepareContentImage(buffer)
+  return sendPreparedContentImage(token, prepared, fetchImpl)
+}
+
 function isPrivateAddress(host) {
   // IPv4 私网/回环/链路本地/CGNAT/组播保留段
   const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
@@ -345,7 +351,7 @@ function assertPublicHttpUrl(url) {
   return parsed
 }
 
-async function fetchRemoteImage(url, fetchImpl, { freshSocket = false } = {}) {
+export async function fetchRemoteImage(url, fetchImpl, { freshSocket = false } = {}) {
   // 手动跟进重定向，每一跳都重新做公网校验，防止 302 绕到内网
   let target = url
   let res

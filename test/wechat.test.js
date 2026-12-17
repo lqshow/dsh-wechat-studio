@@ -236,6 +236,24 @@ test('readSettings 对坏掉的 mp 字段有默认值', async () => {
   }
 })
 
+test('imageHost 支持保存公众号图床，未知值归一化为 Cloudinary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wechat-image-host-'))
+  try {
+    const next = await updateSettings(root, { imageHost: 'wechat' })
+    assert.equal(next.imageHost, 'wechat')
+    assert.equal(publicSettings(next).imageHost, 'wechat')
+    assert.equal((await readSettings(root)).imageHost, 'wechat')
+    // 非法值不会覆盖已保存的选择
+    const ignored = await updateSettings(root, { imageHost: 'unknown' })
+    assert.equal(ignored.imageHost, 'wechat')
+    // 手工写入的旧值/坏值回退到 Cloudinary
+    await writeFile(join(root, 'settings.json'), JSON.stringify({ imageHost: 'unknown' }))
+    assert.equal((await readSettings(root)).imageHost, 'cloudinary')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('草稿作者从旧品牌名迁移后可独立修改和清空', async () => {
   const root = await mkdtemp(join(tmpdir(), 'wechat-mp-author-'))
   try {

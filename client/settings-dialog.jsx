@@ -468,9 +468,11 @@ export function SettingsDialog({ onOpenPlugin }) {
   })
 
   const hostValue = imageHost ?? settings.imageHost ?? 'cloudinary'
-  const hostLink = hostValue === 'r2'
-    ? { link: 'https://dash.cloudflare.com/?to=/:account/r2/overview', linkLabel: 'Cloudflare R2 控制台' }
-    : { link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' }
+  const hostLink = hostValue === 'wechat'
+    ? { link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' }
+    : hostValue === 'r2'
+      ? { link: 'https://dash.cloudflare.com/?to=/:account/r2/overview', linkLabel: 'Cloudflare R2 控制台' }
+      : { link: 'https://console.cloudinary.com/settings/api-keys', linkLabel: 'Cloudinary 控制台' }
   const pages = [
     { id: 'appearance', group: '偏好设置', title: '工作台外观', icon: 'grid', description: '切换模块查看效果。仅改变工作台外观，不影响文章排版。' },
     { id: 'brand', group: '账号与形象', title: '公众号品牌', icon: 'doc', description: '定制文章开头横幅与文末关注卡呈现的品牌标识。' },
@@ -484,7 +486,7 @@ export function SettingsDialog({ onOpenPlugin }) {
       ready: readiness.byPage.cover,
       statusBadge: coverStatusBadge,
     },
-    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入 Cloudinary 或 Cloudflare R2，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, statusBadge: describeImageHostStatus(settings, imageHost), ...hostLink },
+    { id: 'storage', group: '视觉与媒体', title: '图片图床', icon: 'upload', description: '接入公众号图床、Cloudinary 或 Cloudflare R2，自动转存飞书插图与本地上传的参考照片。', ready: readiness.byPage.storage, statusBadge: describeImageHostStatus(settings, imageHost), ...hostLink },
     { id: 'quality', group: '质检与发布', title: '朱雀质检', icon: 'scan', description: '管理腾讯云 EdgeOne 检测密钥，以及检测前自动排除的固定文案。', ready: readiness.byPage.quality, link: 'https://console.cloud.tencent.com/edgeone', linkLabel: 'EdgeOne 控制台' },
     { id: 'preflight', group: '质检与发布', title: '发布体检', icon: 'shield', description: '配置本地发布体检的自定义提醒词，仅做人工复核提示，不阻断发布。' },
     { id: 'mp', group: '质检与发布', title: '公众号凭证', icon: 'key', description: '配置微信公众号 AppID 与 AppSecret，用于一键推送排版至草稿箱。', ready: readiness.byPage.mp, link: 'https://developers.weixin.qq.com/platform', linkLabel: '微信开发者平台' },
@@ -1562,7 +1564,7 @@ export function SettingsDialog({ onOpenPlugin }) {
                 <div className="ws-st-field">
                   <span className="ws-st-label"><span>使用的图床</span></span>
                   <SlidingTabs activeKey={hostValue} className="ws-st-seg" role="radiogroup" aria-label="使用的图床">
-                    {[{ id: 'cloudinary', label: 'Cloudinary' }, { id: 'r2', label: 'Cloudflare R2' }].map(opt => (
+                    {[{ id: 'wechat', label: '公众号图床' }, { id: 'cloudinary', label: 'Cloudinary' }, { id: 'r2', label: 'Cloudflare R2' }].map(opt => (
                       <button
                         key={opt.id}
                         type="button"
@@ -1577,7 +1579,20 @@ export function SettingsDialog({ onOpenPlugin }) {
                   </SlidingTabs>
                 </div>
               </div>
-              {hostValue === 'r2' ? (
+              {hostValue === 'wechat' ? (
+                <div className="ws-st-section">
+                  <div className="ws-st-callout">
+                    <strong>使用公众号图床</strong>
+                    <p>正文插图会通过公众号官方接口上传到微信图床并自动插入正文；JPG/PNG 按微信正文图限制自动压缩，GIF 会作为永久素材转存。直接使用「公众号凭证」里已保存的 AppID 与 AppSecret，无需另外填写密钥。</p>
+                    {settings.mp?.appId && settings.mp?.appSecretSet ? null : (
+                      <p>
+                        请先到「公众号凭证」填写并保存 AppID 与 AppSecret。
+                        <button type="button" className="ws-st-inline-link" onClick={() => switchPage('mp')}>去填写公众号凭证</button>
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : hostValue === 'r2' ? (
                 <div className="ws-st-section">
                   <div className="ws-st-grid-2">
                     {[
@@ -1656,6 +1671,7 @@ export function SettingsDialog({ onOpenPlugin }) {
                 <strong>用途说明</strong>
                 <p>从飞书导入文章或上传本地插图 / 人物参考照时，插件会自动转存到你选的图床并生成公网直链，便于公众号排版预览与推送。凭证仅存在本机。</p>
                 {hostValue === 'r2' ? <p>R2 需要先给 Bucket 开启 r2.dev 公开访问或绑定自定义域名，并把该地址填到「公开访问地址」。</p> : null}
+                {hostValue === 'wechat' ? <p>公众号图床需要公众号具备对应的图片上传接口权限；接口拒绝时会保留原图并显示微信返回的原因。</p> : null}
               </div>
             </fieldset>
 
