@@ -26,6 +26,8 @@ test('stageObsidianRelease 产出精简自包含仓库，可独立构建出逐�
     })
 
     assert.equal(res.version, '0.4.15')
+    assert.ok(res.sourceFiles.includes('src/webp-ops.js'), 'staged release must include WebP ops source')
+    assert.equal(res.sourceFiles.includes('dist/webp-ops.mjs'), false, 'staged release must not depend on prebuilt WebP ops')
     for (const file of ['manifest.json', 'versions.json', 'styles.css', 'README.md', 'README.zh-CN.md', 'icon.svg', 'LICENSE', 'package.json', '.gitignore', 'scripts/build.mjs']) {
       assert.ok(existsSync(join(stagedDir, file)), `missing staged file: ${file}`)
     }

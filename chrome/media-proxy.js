@@ -1,4 +1,4 @@
-// Read-only media proxy: serves the 9 binary GET routes of src/host.js from the VFS-backed Store.
+// Read-only media proxy: serves the binary GET routes of src/host.js from the VFS-backed Store.
 // Mirrors host.js `route()` (status codes, headers, query validation) using only exported src/ readers.
 import { Store, JsonStore } from '../src/store.js'
 import { PREP_EMPTY, readPrepAsset } from '../src/prep.js'
@@ -10,13 +10,14 @@ import { readCustomInlineStylePreview, readCustomInlineStyleReference, readInlin
 import { assertAssetId, findAsset, LIBRARY_MIME, libraryStoreFor, readLibraryFile } from '../src/image-library.js'
 import { PREVIEW_SVG_CSP, readPersonalTemplatePreview } from '../src/xhs-personal-templates.js'
 import { readNewspicAsset } from '../src/newspic-assets.js'
+import { fetchWechatImage } from '../src/wechat-image-proxy.js'
 
 export const MEDIA_ROUTE_PATHS = Object.freeze([
   'prep/assets', 'cover/image', 'inline-diagrams/image',
   'cover-styles/preview', 'cover-styles/draft-preview',
   'inline-styles/preview', 'inline-styles/style-ref', 'inline-styles/draft-preview',
   'library/file',
-  'xhs-templates/preview', 'newspic/assets',
+  'xhs-templates/preview', 'newspic/assets', 'wechat-image',
 ])
 
 const PREP_ASSET_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -55,10 +56,10 @@ async function imageStyleRoute(read, param, fallbackMsg, url, root) {
 }
 
 /**
- * Handle one same-origin media GET. Returns null when the URL is not one of the 9 media routes.
+ * Handle one same-origin media GET. Returns null when the URL is not a media route.
  * @returns {Promise<{status:number, headers:Record<string,string>, body:Uint8Array}|null>}
  */
-export async function handleMediaRequest(urlString, { storeRoot = '/workspace' } = {}) {
+export async function handleMediaRequest(urlString, { storeRoot = '/workspace', fetchImpl = globalThis.fetch } = {}) {
   const url = new URL(urlString)
   const path = routePath(url)
   if (!isMediaRoutePath(path)) return null
@@ -80,6 +81,13 @@ export async function handleMediaRequest(urlString, { storeRoot = '/workspace' }
         return ok(buffer, { 'content-type': mimeType, 'cache-control': IMMUTABLE, ...NOSNIFF })
       } catch (err) {
         return failure(err.status || 404, err.message || '备稿图片不存在。')
+      }
+    case 'wechat-image':
+      try {
+        const { buffer, mime } = await fetchWechatImage(q.get('url') ?? '', fetchImpl)
+        return ok(buffer, { 'content-type': mime, 'cache-control': 'private, max-age=86400', ...NOSNIFF })
+      } catch (err) {
+        return failure(err.status || 502, err.message || '读取公众号图片失败。')
       }
     case 'cover-styles/preview':
       return imageStyleRoute(readCustomStylePreview, 'id', '预览图不存在。', url, root)

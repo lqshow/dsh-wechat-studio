@@ -51,9 +51,8 @@ export async function uploadInlineImage(image, config, _ids, fetchImpl = fetch) 
 
 export async function uploadLocalImage(image, config, fetchImpl = fetch) {
   assertConfig(config)
-  if (!Buffer.isBuffer(image) || !image.length || image.length > MAX_LOCAL_IMAGE) {
-    throw fail('本地图片不能超过 10 MB。', 400)
-  }
+  if (!Buffer.isBuffer(image) || !image.length) throw fail('本地图片为空，请重新选择文件后再试。', 400)
+  if (image.length > MAX_LOCAL_IMAGE) throw fail('本地图片不能超过 10 MB。', 400)
   return ensureImageUrl(await uploadBuffer(image, config, fetchImpl))
 }
 

@@ -208,6 +208,12 @@ test('synthesizeCardHtml 为全部 8 种版式生成纵向自适应、高密度�
   }, { index: 0, total: 6 })
   assert.ok(coverWithFramedImg.includes('data-img-pos-x="85"'))
   assert.ok(coverWithFramedImg.includes('object-position:85% 40%'))
+  assert.doesNotMatch(coverWithFramedImg, /referrerpolicy=/)
+  const coverWithWechatImg = synthesizeCardHtml({
+    ...samples.cover,
+    imageUrl: 'https://mmbiz.qpic.cn/mmbiz_png/demo/0?wx_fmt=png',
+  }, { index: 0, total: 6 })
+  assert.match(coverWithWechatImg, /<img class="cd-shot-img" src="https:\/\/mmbiz\.qpic\.cn\/mmbiz_png\/demo\/0\?wx_fmt=png"[^>]*referrerpolicy="no-referrer"/)
 
   // normalizeXhs 保留卡片的 imageFraming、html 与 artDirection
   const normalized = normalizeXhs({

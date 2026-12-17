@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { imageHost, uploadLocalImage as hostUploadLocal } from '../src/image-host.js'
 import { placeholderPng } from '../src/wechat.js'
 import { transferFeishuImages, uploadInlineImage, uploadLocalImage } from '../src/wechat-image-host.js'
+import { webpDimensions } from '../src/image-meta.js'
 
 const PNG = placeholderPng(4, 4)
 const GIF = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(12)])
+const fixture = name => readFile(new URL(`./fixtures/webp/${name}`, import.meta.url))
+const JPEG_DECODER = await import('jpeg-js').then(module => module.default)
 const config = (appId, appSecret = 'secret') => ({ appId, appSecret })
 
 test('imageHost 选择公众号图床时要求 AppID 与 AppSecret 均已配置', () => {
@@ -127,4 +131,104 @@ test('飞书图片转存到公众号图床：单张失败不影响其余图片',
   assert.equal(done.get('https://feishu.test/ok.png'), 'https://mmbiz.qpic.cn/mmbiz_png/feishu')
   assert.equal(done.get('https://feishu.test/bad.png'), undefined)
   assert.match(error, /第 2 张飞书图片转存失败：.*404/)
+})
+
+test('静态 WebP 会转成 JPEG 上传：透明处铺白，不把 WebP 交给 uploadimg', async () => {
+  const alpha = await fixture('alpha-red-half.webp')
+  const uploads = []
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok-webp' })
+    if (target.includes('/cgi-bin/media/uploadimg')) {
+      const file = init.body.get('media')
+      uploads.push({ type: file.type, name: file.name, bytes: Buffer.from(await file.arrayBuffer()) })
+      return Response.json({ url: 'https://mmbiz.qpic.cn/mmbiz_jpg/converted/0?from=appmsg' })
+    }
+    assert.fail(`unexpected request: ${target}`)
+  }
+  const out = await uploadLocalImage(alpha, config('wx-webp'), fetchImpl)
+  assert.equal(out, 'https://mmbiz.qpic.cn/mmbiz_jpg/converted/0?from=appmsg')
+  assert.equal(uploads.length, 1)
+  assert.equal(uploads[0].type, 'image/jpeg')
+  assert.equal(uploads[0].name, 'img.jpg')
+  assert.ok(uploads[0].bytes.length < 1_000_000)
+  const decoded = JPEG_DECODER.decode(uploads[0].bytes, { useTArray: true })
+  assert.equal(decoded.width, 64)
+  assert.equal(decoded.height, 64)
+  // 原图是半透明红；铺白后红通道约 255，绿蓝约 127（允许 JPEG 压缩误差）。
+  assert.ok(decoded.data[0] > 235)
+  assert.ok(decoded.data[1] > 100 && decoded.data[1] < 160)
+  assert.ok(decoded.data[2] > 100 && decoded.data[2] < 160)
+})
+
+test('动态 WebP、损坏 WebP 与超限 GIF 在本地拒绝，且 status 为 400', async () => {
+  let uploads = 0
+  const fetchImpl = async (url, init) => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok-reject' })
+    uploads++
+    return Response.json({ url: 'https://mmbiz.qpic.cn/should-not-happen' })
+  }
+  const cfg = config('wx-reject')
+  await assert.rejects(uploadLocalImage(await fixture('animated.webp'), cfg, fetchImpl), error => (
+    error.status === 400 && /动态 WebP/.test(error.message)
+  ))
+  await assert.rejects(uploadLocalImage(Buffer.from('RIFF0000WEBPVP8 '), cfg, fetchImpl), error => (
+    error.status === 400 && /WebP/.test(error.message)
+  ))
+  const hugeGif = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(10_000_000 - 5)])
+  await assert.rejects(uploadLocalImage(hugeGif, cfg, fetchImpl), error => (
+    error.status === 400 && /GIF.*10 MB/.test(error.message)
+  ))
+  assert.equal(uploads, 0, '被拒绝的格式不应调用微信上传接口')
+})
+
+test('本地图片为空时给出准确提示', async () => {
+  await assert.rejects(uploadLocalImage(Buffer.alloc(0), config('wx-empty'), async () => {
+    assert.fail('空文件不应请求网络')
+  }), error => error.status === 400 && /为空/.test(error.message))
+})
+
+test('WebP 尺寸解析拒绝截断/错误文件头，并支持 4096×3072 边界', () => {
+  const vp8x = (width, height) => {
+    const b = Buffer.alloc(30)
+    b.write('RIFF', 0, 'ascii')
+    b.writeUInt32LE(22, 4)
+    b.write('WEBP', 8, 'ascii')
+    b.write('VP8X', 12, 'ascii')
+    b.writeUInt32LE(10, 16)
+    b[20] = 0
+    b.writeUIntLE(width - 1, 24, 3)
+    b.writeUIntLE(height - 1, 27, 3)
+    return b
+  }
+  assert.deepEqual(webpDimensions(vp8x(4096, 3072)), { format: 'webp', width: 4096, height: 3072, animated: false })
+  assert.equal(webpDimensions(vp8x(4096, 3072).subarray(0, 29)), null)
+
+  const vp8l = Buffer.alloc(25)
+  vp8l.write('RIFF', 0, 'ascii')
+  vp8l.writeUInt32LE(17, 4)
+  vp8l.write('WEBP', 8, 'ascii')
+  vp8l.write('VP8L', 12, 'ascii')
+  vp8l.writeUInt32LE(5, 16)
+  vp8l[20] = 0x2f
+  vp8l.writeUInt32LE((64 - 1) | ((48 - 1) << 14), 21)
+  assert.deepEqual(webpDimensions(vp8l), { format: 'webp', width: 64, height: 48, animated: false })
+  assert.equal(webpDimensions(vp8l.subarray(0, 24)), null)
+})
+
+test('恰好 10,000,000 字节的 GIF 可以通过本地预检', async () => {
+  const maxGif = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(10_000_000 - 6)])
+  let uploads = 0
+  const fetchImpl = async url => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok-gif-limit' })
+    if (target.includes('/cgi-bin/material/add_material')) {
+      uploads++
+      return Response.json({ media_id: 'gif-limit', url: 'https://mmbiz.qpic.cn/mmbiz_gif/limit' })
+    }
+    assert.fail(`unexpected request: ${target}`)
+  }
+  assert.equal(await uploadLocalImage(maxGif, config('wx-gif-limit'), fetchImpl), 'https://mmbiz.qpic.cn/mmbiz_gif/limit')
+  assert.equal(uploads, 1)
 })

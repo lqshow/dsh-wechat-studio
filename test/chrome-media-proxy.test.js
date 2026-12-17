@@ -32,6 +32,11 @@ test('buildChromeManifest: MV3 compliant, exact permissions, exact hosts only, z
   assert.ok(manifest.host_permissions.includes('https://api.deepseek.com/*'))
   assert.ok(manifest.host_permissions.includes('https://res.cloudinary.com/*'))
   assert.ok(manifest.host_permissions.includes('https://dashscope.aliyuncs.com/*'))
+  assert.ok(manifest.host_permissions.includes('https://mmbiz.qpic.cn/*'))
+  assert.ok(manifest.host_permissions.includes('https://mmbiz.qlogo.cn/*'))
+  assert.ok(manifest.host_permissions.includes('https://mmecoa.qpic.cn/*'))
+  assert.ok(manifest.host_permissions.includes('https://wx.qlogo.cn/*'))
+  assert.ok(manifest.host_permissions.includes('https://thirdwx.qlogo.cn/*'))
   // wildcard-subdomain image CDNs stay optional to avoid broad install warnings / in-depth review
   assert.ok(manifest.host_permissions.every(h => !h.startsWith('https://*.')))
   assert.ok(manifest.host_permissions.includes('https://r2.cloudnative101.net/*'))
@@ -39,6 +44,8 @@ test('buildChromeManifest: MV3 compliant, exact permissions, exact hosts only, z
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html')
   assert.equal(manifest.background.service_worker, 'background.js')
   assert.equal(manifest.background.type, 'module')
+  // Static WebP conversion runs WebAssembly; MV3 requires the explicit opt-in.
+  assert.equal(manifest.content_security_policy.extension_pages, "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';")
   assert.deepEqual(IMAGE_RESULT_ORIGINS.ark, ['https://*.volces.com/*'])
   assert.equal(manifest.name, '公众号成稿台')
   assert.equal(manifest.minimum_chrome_version, '120') // runtime.getContexts (116+) finds the studio tab without `tabs`
@@ -67,13 +74,13 @@ test('openStudioTab: focuses the existing studio tab via runtime.getContexts, el
   assert.deepEqual(calls.at(-1), ['create', { url: 'chrome-extension://id/studio.html' }])
 })
 
-test('media-proxy: covers all 10 binary GET routes and ignores JSON routes', () => {
+test('media-proxy: covers all 12 binary GET routes and ignores JSON routes', () => {
   const expected = [
     'prep/assets', 'cover/image', 'inline-diagrams/image',
     'cover-styles/preview', 'cover-styles/draft-preview',
     'inline-styles/preview', 'inline-styles/style-ref', 'inline-styles/draft-preview',
     'library/file',
-    'xhs-templates/preview', 'newspic/assets',
+    'xhs-templates/preview', 'newspic/assets', 'wechat-image',
   ]
   assert.deepEqual([...MEDIA_ROUTE_PATHS].sort(), [...expected].sort())
   for (const route of expected) assert.equal(isMediaRoutePath(route), true)
@@ -182,4 +189,28 @@ test('handleMediaRequest: newspic/assets serves content-addressed bytes and vali
 
   assert.equal((await handleMediaRequest(`${BASE}newspic/assets?hash=../bad`, opts)).status, 400)
   assert.equal((await handleMediaRequest(`${BASE}newspic/assets?hash=${'b'.repeat(64)}`, opts)).status, 404)
+})
+
+test('handleMediaRequest: wechat-image proxies qpic bytes through the background fetch implementation', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init })
+    return new Response(png, { status: 200, headers: { 'content-type': 'text/html' } })
+  }
+  const source = 'https://mmbiz.qpic.cn/mmbiz_png/demo/0?wx_fmt=png&from=appmsg'
+  const res = await handleMediaRequest(`${BASE}wechat-image?url=${encodeURIComponent(source)}`, { ...opts, fetchImpl })
+
+  assert.equal(res.status, 200)
+  assert.equal(res.headers['content-type'], 'image/png')
+  assert.equal(res.headers['cache-control'], 'private, max-age=86400')
+  assert.equal(res.headers['x-content-type-options'], 'nosniff')
+  assert.deepEqual([...res.body], [...png])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, source)
+  assert.equal(calls[0].init.redirect, 'manual')
+  assert.equal(calls[0].init.headers.referer, undefined)
+
+  assert.equal((await handleMediaRequest(`${BASE}wechat-image?url=${encodeURIComponent('https://example.com/a.png')}`, { ...opts, fetchImpl })).status, 400)
+  assert.equal(calls.length, 1)
 })

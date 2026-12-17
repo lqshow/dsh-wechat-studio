@@ -1,6 +1,7 @@
 // MV3 service worker: lifecycle, entry points and the read-only media proxy (spec 5.1/5.2).
 import { getDefaultVfs } from './vfs.js'
 import { handleMediaRequest, isMediaRoutePath } from './media-proxy.js'
+import { createChromeFetch } from './fetch-adapter.js'
 import { openStudioTab } from './studio-tab.js'
 
 const sw = globalThis
@@ -27,9 +28,12 @@ sw.addEventListener?.('fetch', event => {
   if (url.origin !== sw.location?.origin) return
   const path = url.pathname.replace(/^.*\/wechat-studio\/?/, '')
   if (!url.pathname.includes('/wechat-studio/') || !isMediaRoutePath(path)) return
+  // MV3 returns an opaque redirect for redirect:'manual'. The same adapter used by extension
+  // pages follows redirects with the granted host permissions and exposes the final URL.
+  const extensionFetch = createChromeFetch(globalThis.fetch.bind(globalThis), chrome.permissions)
   event.respondWith((async () => {
     await getDefaultVfs().init()
-    const res = await handleMediaRequest(request.url, { storeRoot: STORE_ROOT })
+    const res = await handleMediaRequest(request.url, { storeRoot: STORE_ROOT, fetchImpl: extensionFetch })
     if (!res) return new Response(null, { status: 404 })
     return new Response(res.body, { status: res.status, headers: res.headers })
   })())

@@ -10,6 +10,7 @@ import { GenerateDrawer } from './library-generate.jsx'
 import { buildLibrarySections, cardKind, groupByChain, KIND_LABELS, LIBRARY_FILTERS, plainTitle, splitArticleCards } from './library-model.js'
 import { openArticleInPaper } from './prep-shared.jsx'
 import { apiUrl } from './runtime.js'
+import { wechatReferrerPolicy } from './image-referrer.js'
 import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, loadSettings, requestLibraryJobMask, setState, toast, uploadLibraryImage, useStudio } from './state.js'
 import { acceptsReferenceImage } from '../src/cover-options.js'
 
@@ -840,7 +841,7 @@ function LibrarySection({
           <button type="button" className="ws-lib-fold" aria-expanded="false" onClick={onToggleCollapsed}>
             <span className="ws-lib-fold-strip is-fan" aria-hidden="true">
               {fanThumbs(section.cards).map(card => (
-                <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
+                <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" referrerPolicy={wechatReferrerPolicy(card.lead.url)} />
               ))}
             </span>
             <span className="ws-lib-fold-text">散页已收起 · {section.cards.length} 张<em>展开 ↓</em></span>
@@ -881,7 +882,7 @@ function LibrarySection({
                 {!isExpanded && fanThumbs(hiddenStrip).length ? (
                   <span className="ws-lib-fold-strip is-fan" aria-hidden="true">
                     {fanThumbs(hiddenStrip).map(card => (
-                      <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
+                      <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" referrerPolicy={wechatReferrerPolicy(card.lead.url)} />
                     ))}
                   </span>
                 ) : null}
@@ -897,7 +898,7 @@ function LibrarySection({
               <button type="button" className="ws-lib-fold" aria-expanded="false" onClick={onToggleHistory}>
                 <span className="ws-lib-fold-strip is-fan" aria-hidden="true">
                   {fanThumbs(parts.history).map(card => (
-                    <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" />
+                    <img key={card.chainKey} src={apiUrl(card.lead.url)} alt="" loading="lazy" decoding="async" referrerPolicy={wechatReferrerPolicy(card.lead.url)} />
                   ))}
                 </span>
                 <span className="ws-lib-fold-text">还没有在用封面，另有 {parts.history.length} 张历史候选<em>展开 ↓</em></span>
@@ -996,6 +997,7 @@ function LibraryCard({ card, broken, variant = 'strip', hideState = false, revea
               alt={title}
               loading="lazy"
               decoding="async"
+              referrerPolicy={wechatReferrerPolicy(lead.url)}
               onLoad={handleLoad}
               onError={() => onMarkBroken(lead.key)}
             />
@@ -1141,7 +1143,7 @@ function LibraryLightbox({ card, catalogNo, onClose, onRefine, onImg2Img, img2im
         </header>
         <div className="ws-lib-lb-stage">
           <div className="ws-lib-lb-board">
-            <img src={apiUrl(lead.url)} alt={title} />
+            <img src={apiUrl(lead.url)} alt={title} referrerPolicy={wechatReferrerPolicy(lead.url)} />
           </div>
         </div>
         <footer className="ws-lib-lb-foot">

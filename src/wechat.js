@@ -5,10 +5,12 @@ import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { isIP } from 'node:net'
 import { computeWechatCrop1x1, coverSquareFocusOf, deriveDigest, deriveDraftTitle, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
-import { imageDimensions } from './image-meta.js'
+import { imageDimensions, webpDimensions } from './image-meta.js'
 import { detectImageFormat } from './cloudinary.js'
+import { isWechatImageUrl } from './wechat-image-url.js'
 
 export { latestCover }
+export { isWechatImageUrl }
 
 const API = 'https://api.weixin.qq.com'
 
@@ -192,13 +194,12 @@ export function computeMaterialCacheKey(buffer) {
 export async function uploadContentImage(token, buffer, mime, fetchImpl = fetch) {
   const extension = mime === 'image/jpeg' ? 'jpg' : 'png'
   const data = await uploadImage(token, '/cgi-bin/media/uploadimg', buffer, `img.${extension}`, mime, fetchImpl)
+  if (!data.url) throw Object.assign(new Error('微信没有返回可用的图片地址，请稍后重试。'), { status: 502 })
   return data.url
 }
 
-/** 超限的 JPG/PNG：透明处铺白，宽度逐级缩小、降质量，压到目标字节上限内的 JPEG。 */
-async function shrinkToJpeg(buffer, maxBytes = MAX_CONTENT_IMAGE_BYTES, widths = [1280, 1080, 800, 640]) {
-  const { decodeImage, resizeBilinear, encodeImage } = await import('../dist/image-ops.mjs')
-  const img = decodeImage(buffer)
+async function shrinkDecodedToJpeg(img, maxBytes = MAX_CONTENT_IMAGE_BYTES, widths = [1280, 1080, 800, 640]) {
+  const { resizeBilinear, encodeImage } = await import('../dist/image-ops.mjs')
   const d = img.data
   for (let i = 0; i < d.length; i += 4) {
     const a = d[i + 3] / 255
@@ -212,7 +213,28 @@ async function shrinkToJpeg(buffer, maxBytes = MAX_CONTENT_IMAGE_BYTES, widths =
     }
   }
   const limitMb = (maxBytes / 1_000_000).toFixed(maxBytes % 1_000_000 === 0 ? 0 : 1)
-  throw new Error(`图片压缩后仍超过 ${limitMb} MB`)
+  throw Object.assign(new Error(`图片压缩后仍超过 ${limitMb} MB`), { status: 400 })
+}
+
+/** 超限的 JPG/PNG：透明处铺白，宽度逐级缩小、降质量，压到目标字节上限内的 JPEG。 */
+async function shrinkToJpeg(buffer, maxBytes = MAX_CONTENT_IMAGE_BYTES, widths = [1280, 1080, 800, 640]) {
+  const { decodeImage } = await import('../dist/image-ops.mjs')
+  return shrinkDecodedToJpeg(decodeImage(buffer), maxBytes, widths)
+}
+
+async function decodeWebpAsImage(buffer) {
+  const info = webpDimensions(buffer)
+  if (!info) throw Object.assign(new Error('这张 WebP 图片已损坏，请换一张图片再试。'), { status: 400 })
+  if (info.animated) throw Object.assign(new Error('暂不支持动态 WebP 图片，请转成 GIF 或静态 JPG/PNG 后重试。'), { status: 400 })
+  if (!info.width || !info.height || info.width * info.height > 4096 * 3072) {
+    throw Object.assign(new Error('图片尺寸超出处理上限（最大 4096×3072）。'), { status: 400 })
+  }
+  try {
+    const { decodeWebp } = await import('../dist/webp-ops.mjs')
+    return await decodeWebp(buffer)
+  } catch {
+    throw Object.assign(new Error('WebP 图片解码失败，请确认图片未损坏，或转成 JPG/PNG 后重试。'), { status: 400 })
+  }
 }
 
 async function preparePermanentImage(buffer, maxBytes, onImageProgress) {
@@ -258,7 +280,11 @@ async function preparePermanentImage(buffer, maxBytes, onImageProgress) {
 async function prepareContentImage(buffer, onImageProgress) {
   const format = detectImageFormat(buffer)
   const originalBytes = buffer.length
+  if (!format) throw Object.assign(new Error('无法识别图片格式，请选择 JPG、PNG、GIF 或 WebP 图片。'), { status: 400 })
   if (format?.ext === 'gif') {
+    if (originalBytes > MAX_PERMANENT_IMAGE_BYTES) {
+      throw Object.assign(new Error('GIF 动图超过微信 10 MB 永久素材上限，请压缩动图后重试。'), { status: 400 })
+    }
     return {
       uploadKind: 'gif',
       payload: buffer,
@@ -269,13 +295,11 @@ async function prepareContentImage(buffer, onImageProgress) {
       compressed: false,
     }
   }
-  if (format?.ext !== 'png' && format?.ext !== 'jpg') {
-    throw new Error('微信正文图片只支持 JPG/PNG/GIF，WebP 等格式请换图')
-  }
-  if (originalBytes > MAX_CONTENT_IMAGE_BYTES) {
+  const isWebp = format.ext === 'webp'
+  if (isWebp || originalBytes > MAX_CONTENT_IMAGE_BYTES) {
     onImageProgress?.({ status: 'compressing', format: format.ext, originalBytes })
     await yieldToEventLoop()
-    const compressed = await shrinkToJpeg(buffer)
+    const compressed = isWebp ? await shrinkDecodedToJpeg(await decodeWebpAsImage(buffer)) : await shrinkToJpeg(buffer)
     return {
       uploadKind: 'img',
       payload: compressed,
@@ -285,6 +309,9 @@ async function prepareContentImage(buffer, onImageProgress) {
       finalBytes: compressed.length,
       compressed: true,
     }
+  }
+  if (format.ext !== 'png' && format.ext !== 'jpg') {
+    throw Object.assign(new Error('无法识别图片格式，请选择 JPG、PNG、GIF 或 WebP 图片。'), { status: 400 })
   }
   return {
     uploadKind: 'img',
@@ -391,18 +418,6 @@ export async function fetchRemoteImage(url, fetchImpl, { freshSocket = false } =
   return buffer
 }
 
-/** 判断 URL 是否已经是微信公众号官方图床域名（兼容历史 mmbiz.qpic.cn 与新版 mmecoa.qpic.cn 等 *.qpic.cn / *.qlogo.cn）。 */
-export function isWechatImageUrl(url) {
-  try {
-    const parsed = new URL(String(url ?? '').trim())
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
-    const host = parsed.hostname.toLowerCase()
-    return host === 'qpic.cn' || host.endsWith('.qpic.cn') || host === 'qlogo.cn' || host.endsWith('.qlogo.cn')
-  } catch {
-    return false
-  }
-}
-
 /** 从排版 HTML 里挑出要转存的图：http(s) 地址、不是公众号自己的图、不是 data: 内联图。 */
 export function contentImageUrls(html) {
   const urls = new Set()
@@ -501,6 +516,9 @@ export async function rewriteContentImages(html, {
             compressed: prepared.compressed,
           })
           const uploadedUrl = await sendPreparedContentImage(token, prepared, fetchImpl)
+          if (!isWechatImageUrl(uploadedUrl)) {
+            throw Object.assign(new Error('微信没有返回可用的图片地址，请稍后重试。'), { status: 502 })
+          }
           results[index] = { ok: true, from: url, to: uploadedUrl }
           try {
             uploadedCache?.set?.(decodedUrl, {

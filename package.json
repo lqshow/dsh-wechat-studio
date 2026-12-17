@@ -61,6 +61,7 @@
     "stage:obsidian": "node scripts/stage-obsidian-release.mjs"
   },
   "devDependencies": {
+    "@jsquash/webp": "^1.5.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "buffer": "^6.0.3",
     "esbuild": "^0.28.2",

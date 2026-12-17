@@ -782,3 +782,28 @@ test('甲方原文文件导入提取 PDF 和 Word 内容，不调用模型或写
   assert.equal((await upload('伪装二进制.md', Buffer.from([0x48, 0x69, 0x00, 0x21]))).status, 400)
   assert.equal((await upload('非法编码.txt', Buffer.from([0xff, 0xfe, 0x80]))).status, 400)
 })
+
+test('wechat-image proxies qpic bytes through the injected fetch and rejects third-party URLs', async t => {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init })
+    return new Response(PNG_BYTES, { status: 200, headers: { 'content-type': 'text/html' } })
+  }
+  const { request } = setup(t, { fetchImpl })
+  const source = 'https://mmbiz.qpic.cn/mmbiz_png/demo/0?wx_fmt=png'
+  const ok = await request(`wechat-image?${new URLSearchParams({ url: source })}`)
+
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers['content-type'], 'image/png')
+  assert.equal(ok.headers['cache-control'], 'private, max-age=86400')
+  assert.equal(ok.headers['x-content-type-options'], 'nosniff')
+  assert.deepEqual([...ok.body], [...PNG_BYTES])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, source)
+  assert.equal(calls[0].init.headers.referer, undefined)
+
+  const bad = await request(`wechat-image?${new URLSearchParams({ url: 'https://example.com/a.png' })}`)
+  assert.equal(bad.status, 400)
+  assert.match(bad.body.error, /qpic/)
+  assert.equal(calls.length, 1)
+})

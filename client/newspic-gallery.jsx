@@ -1,6 +1,7 @@
 import React from 'react'
 import { XHS_DECK_STYLES } from '../src/derive-shared.js'
 import { resolveHtmlAssetUrls } from './runtime.js'
+import { protectWechatImages } from './image-referrer.js'
 import { previewIndex } from './newspic-home-model.js'
 import { fetchNewspicRunPreview } from './state.js'
 import { WorkTitleInput } from './newspic-title.jsx'
@@ -147,6 +148,7 @@ export const NewspicMiniArtboard = React.memo(function NewspicMiniArtboard({
     const combinedHtml = renderSpec.decorSvg ? `${renderSpec.decorSvg}${renderSpec.html}` : renderSpec.html
     if (rootEl.dataset.renderedHtml !== combinedHtml || rootEl.dataset.fallbackApplied === '1') {
       rootEl.innerHTML = resolveHtmlAssetUrls(combinedHtml)
+      protectWechatImages(rootEl)
       rootEl.dataset.renderedHtml = combinedHtml
       rootEl.dataset.fallbackApplied = '0'
     }
@@ -175,6 +177,7 @@ export const NewspicMiniArtboard = React.memo(function NewspicMiniArtboard({
             ? `${renderSpec.decorSvg}${renderSpec.fallbackHtml}`
             : renderSpec.fallbackHtml
           rootEl.innerHTML = resolveHtmlAssetUrls(combinedFallback)
+          protectWechatImages(rootEl)
           balanceXhsArtboard(rootEl, balanceSheet)
         }
       } catch {
