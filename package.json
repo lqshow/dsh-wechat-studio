@@ -12,6 +12,8 @@
     "./client": "./dist/client.js",
     "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/zh.json": "./locale/zh.json",
+    "./locale/en.json": "./locale/en.json",
     "./package.json": "./package.json"
   },
   "dsh": {
@@ -90,6 +92,10 @@
     "vendor",
     "icon.svg",
     "cordis.patch.yml",
+    "locale",
+    "docs/DETAIL.zh.md",
+    "docs/DETAIL.md",
+    "docs/detail",
     "README.md",
     "LICENSE"
   ]
