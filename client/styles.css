@@ -58,42 +58,24 @@ body[data-ds-dark-theme] .ws-root {
   --day-secondary: #43514f; --day-muted: #626e6c;
   --night-bg: #101616; --night-ink: #eaf2ef; --night-accent: #77dfbe;
   --night-card: #202b29; --night-muted: #a4b4b0;
-  --nav-bg: #112e2b; --nav-text: #bed1cb;
-  --nav-active: #a7cfc0; --nav-active-text: #0c352e;
 }
 :where(.ws-root, .ws-st-sample)[data-ui-palette="seal"] {
   --day-bg: #fcfbfa; --day-ink: #202124; --day-accent: #b0331e;
   --day-secondary: #514e4d; --day-muted: #736965;
   --night-bg: #191818; --night-ink: #f5f1ef; --night-accent: #ff987c;
   --night-card: #2b2827; --night-muted: #b9adaa;
-  --nav-bg: #f1efec; --nav-text: #534d4a;
-  --nav-active: #b0331e; --nav-active-text: #ffffff;
 }
 :where(.ws-root, .ws-st-sample)[data-ui-palette="iris"] {
   --day-bg: #f8f9fd; --day-ink: #171c31; --day-accent: #4742c4;
   --day-secondary: #434b64; --day-muted: #626982;
   --night-bg: #11121e; --night-ink: #eeedff; --night-accent: #b6b3ff;
   --night-card: #21233a; --night-muted: #a5abc7;
-  --nav-bg: #191d42; --nav-text: #c0c6e8;
-  --nav-active: #c0c7ff; --nav-active-text: #191b46;
 }
 :where(.ws-root, .ws-st-sample)[data-ui-palette="plum"] {
   --day-bg: #fcfafc; --day-ink: #2c202b; --day-accent: #8b3268;
   --day-secondary: #574654; --day-muted: #736574;
   --night-bg: #19141b; --night-ink: #f8eff6; --night-accent: #f2a8d5;
   --night-card: #302332; --night-muted: #bfaabe;
-  --nav-bg: #f1eaf0; --nav-text: #61465a;
-  --nav-active: #782454; --nav-active-text: #ffffff;
-}
-/* 导航独立配色，深色模式下统一用更深的底和亮色选中块。 */
-body[data-ds-dark-theme] :where(.ws-root, .ws-st-sample)[data-ui-palette] {
-  --nav-bg: color-mix(in srgb, var(--night-bg) 76%, black);
-  --nav-text: var(--night-muted);
-  --nav-active: var(--night-accent);
-  --nav-active-text: var(--night-bg);
-}
-body[data-ds-dark-theme] :where(.ws-root, .ws-st-sample)[data-ui-palette="pine"] {
-  --nav-active: #95beaf;
 }
 .ws-root[data-ui-palette] {
   --bg: var(--day-bg);
@@ -116,6 +98,14 @@ body[data-ds-dark-theme] :where(.ws-root, .ws-st-sample)[data-ui-palette="pine"]
   --paper-ink: var(--day-ink);
   --paper-line: color-mix(in srgb, var(--day-ink) 14%, white);
   --paper-marker: color-mix(in srgb, var(--day-accent) 18%, white);
+  /* 侧栏是画布的一部分：只比纸面深一丝，配色只落在选中项的图标上 */
+  --nav-bg: color-mix(in srgb, var(--ink) 4%, var(--bg));
+  --nav-text: var(--ink2);
+  --nav-active: var(--card);
+  --nav-active-text: var(--ink);
+  --nav-icon-on: var(--accent);
+  --nav-edge: color-mix(in srgb, var(--ink) 8%, var(--bg));
+  --nav-lift: 0 1px 2px rgb(0 0 0 / .06), 0 0 0 .5px color-mix(in srgb, var(--ink) 10%, transparent);
 }
 body[data-ds-dark-theme] .ws-root[data-ui-palette] {
   --bg: var(--night-bg);
@@ -131,6 +121,11 @@ body[data-ds-dark-theme] .ws-root[data-ui-palette] {
   --rule: color-mix(in srgb, var(--accent) 45%, var(--card));
   --line: color-mix(in srgb, var(--ink) 14%, var(--panel));
   --paper: color-mix(in srgb, var(--day-ink) 5%, var(--day-bg));
+  --nav-bg: color-mix(in srgb, var(--bg) 78%, #000);
+  --nav-text: var(--ink3);
+  --nav-active: color-mix(in srgb, var(--ink) 9%, var(--nav-bg));
+  --nav-edge: color-mix(in srgb, var(--ink) 7%, var(--nav-bg));
+  --nav-lift: inset 0 .5px 0 rgb(255 255 255 / .07), 0 1px 2px rgb(0 0 0 / .3);
 }
 .ws-root[data-ui-skin="classic"] {
   --ink3: var(--day-muted, var(--ink2));
@@ -222,10 +217,11 @@ body[data-ds-dark-theme] .ws-root[data-ui-palette] {
 .ws-icon-btn:hover:not(:disabled), .ws-icon-btn[aria-pressed='true'] { background: var(--hover); color: var(--ink); }
 
 /* 左侧模块栏 */
-.ws-rail { flex: 0 0 var(--rail-width); display: flex; flex-direction: column; gap: 4px; padding: calc(12px + min(var(--dsh-frame-leading-clearance, 0px), 1px) * 30) 8px 12px; background: var(--nav-bg); border-right: 1px solid color-mix(in srgb, var(--nav-text) 12%, var(--nav-bg)); overflow: auto; }
+.ws-rail { flex: 0 0 var(--rail-width); display: flex; flex-direction: column; gap: 4px; padding: calc(12px + min(var(--dsh-frame-leading-clearance, 0px), 1px) * 30) 8px 12px; background: var(--nav-bg); border-right: 1px solid var(--nav-edge, var(--line)); overflow: auto; }
 .ws-rail button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 0 7px; border-radius: 10px; color: var(--nav-text); font-size: 12px; line-height: 16px; }
-.ws-rail button:hover { background: color-mix(in srgb, var(--nav-text) 10%, transparent); color: var(--nav-text); }
-.ws-rail button.is-on { background: var(--nav-active); color: var(--nav-active-text); font-weight: 600; }
+.ws-rail button:hover { background: color-mix(in srgb, var(--nav-text) 8%, transparent); color: var(--nav-active-text); }
+.ws-rail button.is-on { background: var(--nav-active); box-shadow: var(--nav-lift, none); color: var(--nav-active-text); font-weight: 600; }
+.ws-rail button.is-on svg { color: var(--nav-icon-on, currentColor); }
 .ws-root .ws-rail button:focus-visible { outline-color: var(--nav-text); }
 .ws-rail small { font-size: 10px; line-height: 12px; color: inherit; font-weight: 400; opacity: .8; }
 .ws-rail .ws-update-dot { box-shadow: 0 0 0 2px var(--nav-bg); }
@@ -3451,9 +3447,6 @@ body[data-ds-dark-theme] .ws-sched { --sched-warn: #e2b93b; }
 .ws-sched-day.is-past .ws-sched-day-label > span:first-child { color: var(--ink2); }
 .ws-sched-day.is-today .ws-sched-day-label { font-weight: 600; }
 .ws-sched-today-pill { padding: 1px 7px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 11px; font-weight: 500; }
-.ws-root[data-ui-palette="pine"] .ws-sched-today-pill {
-  background: var(--nav-active); color: var(--nav-active-text);
-}
 .ws-sched-day-list { list-style: none; margin: 0 -14px 0 0; padding: 0; display: flex; flex-direction: column; border-radius: var(--calm-r-row); }
 .ws-sched-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 4px 14px; outline: 0; }
 .ws-sched-row[draggable] { cursor: grab; }
@@ -5378,7 +5371,7 @@ body[data-ds-dark-theme] .ws-send:hover:not(:disabled) {
 .ws-seg-thumb.ws-rail-thumb {
   border-radius: 10px;
   background: var(--nav-active);
-  box-shadow: none;
+  box-shadow: var(--nav-lift, none);
 }
 .ws-rail button svg {
   transition: transform var(--dur-base) var(--ease-out);
@@ -6273,13 +6266,7 @@ dialog.ws-dialog.is-closing::backdrop {
 
 /* ---------- 备稿模块（纸条 × 选题袋） ---------- */
 .ws-rail button.ws-rail-quick {
-  margin-bottom: 2px;
-  border: 1px dashed color-mix(in srgb, var(--nav-text) 52%, transparent);
-  color: var(--nav-text);
-}
-.ws-rail button.ws-rail-quick:hover {
-  background: color-mix(in srgb, var(--nav-text) 10%, transparent);
-  border-color: var(--nav-text);
+  margin-bottom: 6px;
   color: var(--nav-text);
 }
 
@@ -24836,7 +24823,7 @@ body[data-ds-dark-theme] .ws-root:is([data-ui-skin="landscape"], [data-ui-skin="
 .ws-look-mini .ws-orbit-sky svg { width: 120%; }
 .ws-root .ws-look .ws-look-mini[data-look] .ws-land-art { width: 120%; }
 .ws-st-sample { display: flex; height: 15px; overflow: hidden; border-radius: 5px; }
-.ws-st-sample i { flex: 1; background: var(--nav-bg); }
+.ws-st-sample i { flex: 1; background: var(--night-bg); }
 .ws-st-sample i:nth-child(2) { flex: 1.3; background: var(--day-accent); }
 .ws-st-sample i:last-child { background: var(--night-accent); }
 @container appearance (max-width: 408px) {
@@ -28668,6 +28655,7 @@ body[data-ds-dark-theme] .ws-root .ws-ng {
   --nav-text: var(--ink2);
   --nav-active: color-mix(in srgb, var(--ink) 6%, var(--bg));
   --nav-active-text: var(--ink);
+  --nav-lift: none;
   --dh-serif: var(--studio-sans);
   --r-sm: 6px; --r-md: 8px; --calm-r-card: 8px; --calm-r-row: 6px;
   --shadow-pill: none;
@@ -28686,6 +28674,7 @@ body[data-ds-dark-theme] .ws-root[data-ui-skin="ink"] {
   --nav-text: var(--night-muted);
   --nav-active: color-mix(in srgb, var(--ink) 8%, var(--nav-bg));
   --nav-active-text: var(--ink);
+  --nav-lift: none;
   --r-sm: 8px; --r-md: 12px; --calm-r-card: 14px; --calm-r-row: 8px;
   --ink-glow: 1;
 }
