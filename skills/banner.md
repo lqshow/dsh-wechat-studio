@@ -199,7 +199,7 @@ description: 给林月半子公众号文章做开头动画横幅（SVG）：GIF 
 - `stats` 的数字必须出自文章原文。
 - 文字长度：卡片标题 ≤8 字，描述 ≤12 字，按钮和 caption ≤18 字，聊天每条 ≤12 字，终端每行 ≤34 字符。
 - 线条图标：`grid` `code` `play` `doc` `lines` `chat` `spark` `image` `mic` `music` `bell` `calendar` `chart` `mail` `person` `cube` `game` `scissors` `text` `wand` `robot` `web` `home` `dice` `box` `layers` `monitor` `heart` `film`；分镜专用 `scene_wide` `scene_mid` `scene_close`。
-- 选版式时也尽量别和上一篇重复。拿不准就出两个版本让用户挑。
+- 选版式时也尽量别和上一篇重复。只挑最贴切的一个版本输出。
 - 每种版式的完整示例在 `examples/card-*.json`。
 
 ## 风格三：`poster` 大字海报　风格四：`neo` 质感

@@ -2,7 +2,7 @@ import { formatSellingPoints, MAX_SELLING_POINTS } from './prep-brief-text.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
-import { callModel, extractJson } from './ai.js'
+import { callJsonModel, callModel, extractJson, isTruncatedFinish } from './ai.js'
 import { createArticle, newId, setSchedule, touch } from './article.js'
 import { detectImageFormat, MAX_LOCAL_IMAGE } from './cloudinary.js'
 import { imageHost, transferFeishuImages, uploadLocalImage } from './image-host.js'
@@ -1632,10 +1632,6 @@ export function parseExtractBriefResult(output) {
  * @param {{ signal?: AbortSignal, callModelImpl?: typeof callModel }} [options] - 可选取消信号或测试注入函数。
  * @returns {Promise<{ partner: string, sellingPoints: string, mustInclude: string[], taboo: string[], targetDate: string | null }>}
  */
-function isTruncatedFinish(kind) {
-  return kind === 'max-tokens' || kind === 'length' || kind === 'max_tokens'
-}
-
 export async function extractBriefFromRaw(ctx, rawText, { signal, callModelImpl = callModel } = {}) {
   const { system, user } = buildExtractBriefPrompt(rawText)
   const budgets = [4000, 6000]
@@ -1771,12 +1767,28 @@ export function parseClusterFreeNotesResult(output, notes) {
  */
 export async function clusterFreeNotes(ctx, notes, { signal, callModelImpl = callModel } = {}) {
   const { system, user, freeNotes } = buildClusterFreeNotesPrompt(notes)
-  const output = await callModelImpl(ctx, {
-    system,
-    user,
-    task: 'prep-cluster-notes',
-    maxTokens: 1600,
-    signal,
-  })
-  return parseClusterFreeNotesResult(output, freeNotes)
+  try {
+    return await callJsonModel(ctx, {
+      system,
+      user,
+      task: 'prep-cluster-notes',
+      budgets: [6000, 12000],
+      signal,
+      label: '聚拢结果',
+      callModelImpl,
+      parse: (_parsed, raw) => {
+        try {
+          return parseClusterFreeNotesResult(raw, freeNotes)
+        } catch (err) {
+          if (err?.status === 502) return null
+          throw err
+        }
+      },
+    })
+  } catch (err) {
+    if (err?.code === 'MODEL_OUTPUT_TRUNCATED' || err?.code === 'MODEL_INVALID_JSON') {
+      throw fail(err.message, 502)
+    }
+    throw err
+  }
 }
