@@ -129,3 +129,12 @@ test('策划阶段结局：取消不算策划失败；大纲已写就回大纲�
   assert.equal(heldPlanExit({ outline: { pages: pages6 }, jobs: { active: { phase: 'rendering', status: 'cancelled' } } }), null)
   assert.equal(heldPlanExit({ input: {} }), null)
 })
+
+test('已存下的上游原始 JSON 报错：策划失败与单页失败都显示白话', () => {
+  const raw = '{"type":"error","error":{"type":"invalid_request_error","message":"output new_sensitive (1027)"}}'
+  const plan = generatingView({ work: { input: {}, jobs: { active: { phase: 'planning', status: 'failed', error: raw, startedAt: T0 } } }, nowMs: T0 })
+  assert.equal(plan.error, '上游模型内容风控拦截（1027），建议点击重试、微调措辞或切换其他模型')
+  const job = { phase: 'rendering', status: 'partial', runId: 'r1', startedAt: T0, pages: { p1: { state: 'ready' }, p2: { state: 'failed', error: `第 2 页设计失败：${raw}` } } }
+  const v = generatingView({ work: { outline: { pages: pages6.slice(0, 2) }, jobs: { active: job } }, runs: [{ id: 'r1', payload: { cards: [card('p1')] } }], nowMs: T0 })
+  assert.equal(v.slots[1].error, '第 2 页设计失败：上游模型内容风控拦截（1027），建议点击重试、微调措辞或切换其他模型')
+})

@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractBalancedJsonSlice, parseDataImageUri, repairLooseJson } from './derive-shared.js'
+import { formatModelErrorMessage } from './model-error.js'
 import { normalizeModelSlots, slotForTask } from './model-slots.js'
 
 const BUNDLED = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
@@ -306,6 +307,13 @@ export async function callModel(ctx, { system, user, images = [], strictImages =
     modelStatus.error = null
     return text
   } catch (err) {
+    // 上游原始报错（JSON、英文错误码）翻成白话给用户；原文留在 rawMessage 供日志与内部识别
+    // 取消与超时（DOMException，message 只读）由调用方按 err.name 处理，不改
+    const friendly = formatModelErrorMessage(err?.message)
+    if (err instanceof Error && !['AbortError', 'TimeoutError'].includes(err.name) && friendly && friendly !== err.message) {
+      err.rawMessage ??= err.message
+      err.message = friendly
+    }
     modelStatus.ok = false
     modelStatus.error = err.message
     throw err

@@ -1049,8 +1049,9 @@ export async function buildNewspicCardPrompt({ work, outline, index, root = null
   })
 }
 
-function isRateLimitError(err) {
-  return err?.status === 429 || XHS_RATE_LIMIT_RE.test(String(err?.message ?? err ?? ''))
+// 先看上游原文（callModel 会把 message 翻成白话），再看白话
+export function isRateLimitError(err) {
+  return err?.status === 429 || XHS_RATE_LIMIT_RE.test(`${err?.rawMessage ?? ''} ${err?.message ?? err ?? ''}`)
 }
 
 async function synthesizeStagedXhsHtml(ctx, {

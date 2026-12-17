@@ -144,7 +144,8 @@ test('直连流式：中途断开或流内报错都要报错，不把半截内�
   await assert.rejects(run([delta('半篇文')]), /中途断开/)
   await assert.rejects(
     run([delta('开头'), 'data: {"error":{"message":"upstream overloaded","code":502}}\n\n', 'data: [DONE]\n\n']),
-    /upstream overloaded/,
+    // 给用户看白话，原文留在 rawMessage
+    err => err.message === '上游模型服务暂时繁忙或网络超时，请点击重试' && /upstream overloaded/.test(err.rawMessage),
   )
   assert.equal(await run([delta('完整'), 'data: [DONE]\n\n']), '完整')
   // 有的服务商不发 [DONE]，只在最后一块带 finish_reason

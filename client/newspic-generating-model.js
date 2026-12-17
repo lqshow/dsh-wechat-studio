@@ -1,3 +1,4 @@
+import { formatModelErrorMessage } from '../src/model-error.js'
 import { isImagePage } from '../src/newspic-model.js'
 
 export const KIND_LABELS = { cover: '封面', list: '清单', steps: '步骤', compare: '对比', quote: '引言', data: '数据', end: '收尾' }
@@ -81,7 +82,7 @@ export function generatingView({ work, runs = [], nowMs = Date.now(), local = nu
       key: `blank-${i}`, no: i + 1, kindLabel: '', heading: '', state: 'blank', pageId: null, card: null, error: null,
     }))
     const error = stage === 'planfail'
-      ? (job?.status === 'interrupted' ? INTERRUPTED_MSG : (job?.error || null))
+      ? (job?.status === 'interrupted' ? INTERRUPTED_MSG : (formatModelErrorMessage(job?.error) || null))
       : null
     return { ...base, slots, doneCount: 0, total: slots.length, failedCount: 0, error }
   }
@@ -109,7 +110,7 @@ export function generatingView({ work, runs = [], nowMs = Date.now(), local = nu
     else state = stage === 'cancelled' ? 'queued' : 'failed'
     return {
       key: id || `page-${i}`, no: i + 1, kindLabel: KIND_LABELS[page.kind] || DEFAULT_KIND,
-      heading: page.heading || page.title || '', state, pageId: id, card, error: rec?.error || null,
+      heading: page.heading || page.title || '', state, pageId: id, card, error: formatModelErrorMessage(rec?.error) || null,
     }
   })
   return {
