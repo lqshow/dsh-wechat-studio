@@ -121,7 +121,7 @@ import { LibraryPicker } from './library-picker.jsx'
 import { EditableWorkTitle } from './newspic-title.jsx'
 import { XhsMovedNotice } from './xhs-moved-notice.jsx'
 import { pageFitLabel } from './library-model.js'
-import { NewspicAiPageDialog, NewspicPageStrip } from './newspic-page-strip.jsx'
+import { NewspicAiPageDialog, NewspicPageStrip, NewspicPageThumb } from './newspic-page-strip.jsx'
 
 const SUB_TABS = [
   { id: 'markdown', label: 'Markdown' },
@@ -1729,6 +1729,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   // 页面条：本版在后台生成时保存会 409，所有页面操作一起锁住
   const runGenerating = pageOpsReady && versionGenerating(article.newspicWorkJob, activeRunId)
   const pageOpsLocked = !pageOpsReady || pageOpBusy || busy || archived || runGenerating
+  // 页面条缩略图：整套样式（去掉 cards）不变就复用同一个对象，改某页只重画那一页的缩略图
+  const thumbStyleKey = pageOpsReady && draft ? JSON.stringify({ ...draft, cards: undefined }) : ''
+  const thumbStyle = React.useMemo(() => (thumbStyleKey ? JSON.parse(thumbStyleKey) : null), [thumbStyleKey])
   const stalePageIds = pageOpsReady ? liveStaleIds(activeRun?.stalePageIds, cards) : []
   const brandHiddenOnLast = pageOpsReady && lastPageHidesBrand(runPages, activeRun?.outlineSnapshot?.brandSnapshot ?? activeRun?.brandSnapshot)
   // 协作派出的页拿到 HTML 后自然不再是占位页
@@ -4105,6 +4108,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                   staleIds={stalePageIds}
                   locked={pageOpsLocked}
                   placeholderOf={pagePlaceholder}
+                  renderThumb={thumbStyle ? index => (
+                    <NewspicPageThumb card={cards[index]} index={index} cards={cards} style={thumbStyle} author={author} palette={palette} />
+                  ) : null}
                   onSelect={setSelectedIndex}
                   onMove={(from, to) => void handleMovePage(from, to)}
                   onDelete={index => void handleDeletePage(index)}
