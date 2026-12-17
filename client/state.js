@@ -2822,6 +2822,12 @@ function pumpNewspicPreviewQueue() {
   }
 }
 
+// 只读取作品本身（不切换当前作品）：一稿多发「已移到贴图」提示页用
+export async function fetchNewspicWorkBrief(workId) {
+  const res = await request(`newspic/get?${new URLSearchParams({ id: workId }).toString()}`)
+  return res?.work ?? null
+}
+
 export function fetchNewspicRunPreview(workId, runId, updatedAt = '') {
   if (!workId || !runId) return Promise.resolve(null)
   const key = `${workId}:${runId}:${updatedAt || ''}`

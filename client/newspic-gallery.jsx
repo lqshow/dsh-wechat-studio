@@ -31,7 +31,7 @@ const STAGE_HINTS = {
   error: '部分页面未完成 · 点击补绘',
 }
 
-function formatRelativeDate(iso) {
+export function formatRelativeDate(iso) {
   if (!iso) return ''
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''

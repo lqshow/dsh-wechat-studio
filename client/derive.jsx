@@ -119,6 +119,7 @@ import {
 } from './newspic-page-ops.js'
 import { LibraryPicker } from './library-picker.jsx'
 import { EditableWorkTitle } from './newspic-title.jsx'
+import { XhsMovedNotice } from './xhs-moved-notice.jsx'
 import { pageFitLabel } from './library-model.js'
 import { NewspicAiPageDialog, NewspicPageStrip } from './newspic-page-strip.jsx'
 
@@ -6136,21 +6137,6 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   )
 }
 
-// 卡片已迁移到贴图作品：作品是唯一数据源，文章页不再单独编辑，统一去贴图工作台
-function MigratedXhsNotice({ workId }) {
-  const open = async () => {
-    setState({ module: 'newspic' })
-    await openNewspicWork(workId).catch(err => toast(err?.message || '打开作品失败', true))
-  }
-  return (
-    <div className="ws-derive-empty">
-      <h2>这篇的卡片已移到贴图作品库</h2>
-      <p>卡片、版本和推送都在「贴图」里管理，这里不再单独编辑。</p>
-      <button type="button" className="ws-btn is-primary" onClick={() => void open()}>在贴图中打开</button>
-    </div>
-  )
-}
-
 export function DeriveView({ article, brand, newspic }) {
   const pending = useStudio(s => s.pending)
   const deriveDrafts = useStudio(s => s.deriveDrafts)
@@ -6298,7 +6284,7 @@ export function DeriveView({ article, brand, newspic }) {
         {tab === 'markdown' ? <MarkdownPanel article={article} /> : null}
         {tab === 'thread' ? <ThreadPanel article={article} pending={pending} onGenerate={handleGenerate} onDelete={handleDelete} /> : null}
         {tab === 'xhs' ? (article.xhsWorkId
-          ? <MigratedXhsNotice workId={article.xhsWorkId} />
+          ? <XhsMovedNotice workId={article.xhsWorkId} brand={brand} />
           : <XhsPanel newspic={newspic} article={article} brand={brand} pending={pending} onGenerate={handleGenerate} onDelete={handleDelete} />) : null}
       </div>
 
