@@ -3,6 +3,7 @@ import { XHS_DECK_STYLES } from '../src/derive-shared.js'
 import { resolveHtmlAssetUrls } from './runtime.js'
 import { previewIndex } from './newspic-home-model.js'
 import { fetchNewspicRunPreview } from './state.js'
+import { WorkTitleInput } from './newspic-title.jsx'
 import { balanceXhsArtboard } from './xhs-card-balance.js'
 import { renderCardAmbientDecor } from './xhs-card-decor.js'
 import {
@@ -231,6 +232,7 @@ function NewspicWorkCard({
   brand,
   onOpenWork,
   onCopyWork,
+  onRenameWork,
   onArchiveWork,
   onRestoreWork,
 }) {
@@ -240,6 +242,7 @@ function NewspicWorkCard({
   const [fetching, setFetching] = React.useState(false)
   const [boxWidth, setBoxWidth] = React.useState(240)
   const [activeIdx, setActiveIdx] = React.useState(0)
+  const [renaming, setRenaming] = React.useState(false)
   const [scrubbing, setScrubbing] = React.useState(false)
 
   React.useEffect(() => {
@@ -384,6 +387,22 @@ function NewspicWorkCard({
         </button>
 
         <div className="ws-newspic-card-float-ops" role="group" aria-label="作品操作">
+          {onRenameWork ? (
+            <button
+              type="button"
+              className="ws-newspic-micro-btn"
+              data-tip="重命名"
+              aria-label={`重命名「${item.title}」`}
+              onClick={event => {
+                event.stopPropagation()
+                setRenaming(true)
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M10.6 2.9l2.5 2.5L5.6 12.9 2.5 13.5l.6-3.1 7.5-7.5z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+              </svg>
+            </button>
+          ) : null}
           <button
             type="button"
             className="ws-newspic-micro-btn"
@@ -437,14 +456,23 @@ function NewspicWorkCard({
       </div>
 
       <div className="ws-newspic-plaque">
-        <button
-          type="button"
-          className="ws-newspic-plaque-title"
-          title={item.title}
-          onClick={() => void onOpenWork(item)}
-        >
-          {item.title || '未命名贴图'}
-        </button>
+        {renaming ? (
+          <WorkTitleInput
+            initial={item.title || ''}
+            className="is-plaque"
+            onCommit={next => { setRenaming(false); void onRenameWork(item, next) }}
+            onCancel={() => setRenaming(false)}
+          />
+        ) : (
+          <button
+            type="button"
+            className="ws-newspic-plaque-title"
+            title={item.title}
+            onClick={() => void onOpenWork(item)}
+          >
+            {item.title || '未命名贴图'}
+          </button>
+        )}
         <div className="ws-newspic-plaque-meta">
           <span className="ws-newspic-plaque-source" title={item.sourceTitle ? `来自《${item.sourceTitle}》` : '独立创作'}>
             {item.sourceTitle ? `稿面 · ${item.sourceTitle}` : '独立创作'}
@@ -477,6 +505,7 @@ export function NewspicGallery({
   onSortByChange,
   onOpenWork,
   onCopyWork,
+  onRenameWork,
   onArchiveWork,
   onRestoreWork,
 }) {
@@ -647,6 +676,7 @@ export function NewspicGallery({
               brand={brand}
               onOpenWork={onOpenWork}
               onCopyWork={onCopyWork}
+              onRenameWork={onRenameWork}
               onArchiveWork={onArchiveWork}
               onRestoreWork={onRestoreWork}
             />

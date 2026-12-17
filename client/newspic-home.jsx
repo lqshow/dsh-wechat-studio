@@ -53,7 +53,8 @@ import {
 } from './newspic-home-model.js'
 import { openArticleInPaper } from './prep-shared.jsx'
 import { libraryMentionSource } from './library-model.js'
-import { insertMentionAfterEdit, insertMentionToken, matchMentionQuery, refsAfterChipChange, removeRefAndMention, searchMentionCandidates } from './newspic-materials.js'
+import { EditableWorkTitle, renameWork } from './newspic-title.jsx'
+import { autoWorkTitle, insertMentionAfterEdit, insertMentionToken, matchMentionQuery, refsAfterChipChange, removeRefAndMention, searchMentionCandidates } from './newspic-materials.js'
 
 // 按钮直接触发的作品操作：失败时弹出服务端给的原因（如正在推送时补绘返回的 409），不再静默
 const cancelWork = withErrorToast(cancelNewspicWorkAction, '取消生成失败，请重试')
@@ -134,6 +135,7 @@ export function NewspicHomeView({ data }) {
   const draftIdRef = React.useRef(null)
   const lastSaveErrorRef = React.useRef('')
   const draftRevRef = React.useRef(1)
+  const titleEditedRef = React.useRef(false)
 
   React.useEffect(() => {
     void loadNewspicWorks({ includeArchived: true }).catch(() => {})
@@ -172,7 +174,7 @@ export function NewspicHomeView({ data }) {
       try {
         if (!draftIdRef.current) {
           const created = await createNewspicWorkAction({
-            title: nextPrompt.trim().slice(0, 32) || '未命名贴图',
+            title: autoWorkTitle(nextPrompt, nextRefs) || '未命名贴图',
             input: { prompt: nextPrompt, refs: nextRefs, style: nextStyle, pageCount: nextPageCount, aspectRatio: '3:4', ...choicesRef.current },
           })
           draftIdRef.current = created.work.id
@@ -184,6 +186,8 @@ export function NewspicHomeView({ data }) {
             expectedRev: draftRevRef.current,
             patch: {
               input: { prompt: nextPrompt, refs: nextRefs, style: nextStyle, pageCount: nextPageCount, aspectRatio: '3:4', ...choicesRef.current },
+              // 没手动改过名的草稿，标题跟着最新输入走
+              ...(titleEditedRef.current ? {} : { title: autoWorkTitle(nextPrompt, nextRefs) || '未命名贴图' }),
             },
           })
           const merged = mergeSaveResponse({
@@ -230,6 +234,7 @@ export function NewspicHomeView({ data }) {
     localSeqRef.current += 1
     draftIdRef.current = null
     draftRevRef.current = 1
+    titleEditedRef.current = false
     setDraftWorkId(null)
     const empty = []
     historyRef.current = createHistory({ prompt: '', refs: empty, caret: 0 })
@@ -295,6 +300,7 @@ export function NewspicHomeView({ data }) {
   const loadDraftIntoComposer = work => {
     draftIdRef.current = work.id
     draftRevRef.current = work.rev
+    titleEditedRef.current = Boolean(work.titleEdited)
     setDraftWorkId(work.id)
     const input = work.input ?? {}
     const nextPrompt = input.prompt ?? ''
@@ -310,6 +316,15 @@ export function NewspicHomeView({ data }) {
     setState({ activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null })
     homeRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
     editorRef.current?.focus()
+  }
+
+  // 改的正好是输入框里这份草稿：接上新修订号，并停止标题跟随输入
+  const handleRenameWork = async (item, title) => {
+    const res = await renameWork(item, title)
+    if (res?.work && item.id === draftIdRef.current) {
+      draftRevRef.current = res.work.rev
+      titleEditedRef.current = true
+    }
   }
 
   const handleOpenWork = withErrorToast(async item => {
@@ -553,7 +568,7 @@ export function NewspicHomeView({ data }) {
           >
             ← 返回贴图作品库
           </button>
-          <span className="ws-newspic-canvas-title">{activeWork.title || '大纲确认'}</span>
+          <EditableWorkTitle work={activeWork} fallback="大纲确认" />
         </div>
         <div className="ws-newspic-subshell">
           <NewspicOutlineEditor
@@ -886,6 +901,7 @@ export function NewspicHomeView({ data }) {
           onSortByChange={setSortBy}
           onOpenWork={handleOpenWork}
           onCopyWork={copyWork}
+          onRenameWork={handleRenameWork}
           onArchiveWork={archiveWork}
           onRestoreWork={restoreWork}
         />

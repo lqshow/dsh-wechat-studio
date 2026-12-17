@@ -2873,6 +2873,18 @@ export async function saveNewspicWorkAction({ workId, expectedRev, patch }) {
     body: JSON.stringify({ workId, expectedRev, patch }),
   })
   if (snap.activeWorkId === workId) setState({ activeWork: res.work })
+  // 展墙列表就地跟上标题与修订号，不必整表重拉
+  const works = snap.newspicWorks
+  if (Array.isArray(works) && works.some(w => w.id === workId && (w.title !== res.work.title || w.rev !== res.work.rev))) {
+    setState({ newspicWorks: works.map(w => (w.id === workId ? { ...w, title: res.work.title || w.title, rev: res.work.rev, updatedAt: res.work.updatedAt ?? w.updatedAt } : w)) })
+  }
+  return res
+}
+
+// 手动改名：记下 titleEdited，之后自动保存与生成都不再覆盖
+export async function renameNewspicWorkAction({ workId, expectedRev, title }) {
+  const res = await saveNewspicWorkAction({ workId, expectedRev, patch: { title, titleEdited: true } })
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }
 

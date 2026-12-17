@@ -118,6 +118,7 @@ import {
   pageAssetChoices, placeholderState, removeRunPage, replaceWithImagePage, restoreReplacedPage, versionGenerating,
 } from './newspic-page-ops.js'
 import { LibraryPicker } from './library-picker.jsx'
+import { EditableWorkTitle } from './newspic-title.jsx'
 import { pageFitLabel } from './library-model.js'
 import { NewspicAiPageDialog, NewspicPageStrip } from './newspic-page-strip.jsx'
 
@@ -6412,7 +6413,7 @@ export function WorkCanvasView({ work, runs = [], pushJob = null, brand, pending
       {onBack ? (
         <div className="ws-newspic-canvas-bar">
           <button type="button" className="ws-btn is-ghost" onClick={onBack}>← 返回贴图作品库</button>
-          <span className="ws-newspic-canvas-title">{canvasArticle.title}</span>
+          <EditableWorkTitle work={work} fallback={canvasArticle.title} />
           <WorkScheduleButton work={work} />
         </div>
       ) : null}

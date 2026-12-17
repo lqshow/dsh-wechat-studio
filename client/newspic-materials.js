@@ -168,6 +168,13 @@ export function refMentionLabels(ref) {
   return [...new Set([ref?.mentionLabel, ref?.originalName].filter(l => typeof l === 'string' && l))]
 }
 
+// 草稿默认标题：引用写成标题本身（不带 @），打到一半的 @ 丢掉，空白压成一个，最多 32 字
+export function autoWorkTitle(text, refs = []) {
+  const plain = parsePromptSegments(text, refs).map(s => (s.type === 'mention' ? s.label : s.text)).join('')
+  const cleaned = plain.replace(/@\S*\s*$/, '').replace(/\s+/g, ' ').trim()
+  return Array.from(cleaned).slice(0, 32).join('').trim()
+}
+
 // 纯文本 prompt + refs -> 有序片段；字面量匹配，@label 后须是空白或结尾，同位置取最长标签，同标签归 refs 里第一个
 export function parsePromptSegments(text, refs = []) {
   const src = String(text ?? '')

@@ -134,3 +134,9 @@ export function redoHistory(history) {
   const index = history.index + 1
   return { history: { ...history, index, typingAt: 0 }, snapshot: history.entries[index] }
 }
+
+// 手动改名：空白压成一个、去首尾空白、最多 60 字；空串表示不改
+export function normalizeWorkTitle(raw) {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  return Array.from(text).slice(0, 60).join('').trim()
+}

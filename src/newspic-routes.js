@@ -38,7 +38,7 @@ export function isNewspicPath(path) {
 }
 
 // 大纲只能走 newspic/outline/revise（锁定页校验、冻结快照保护），这里不收
-const CLIENT_EDITABLE_PATCH_KEYS = ['title', 'input', 'coverPreview']
+const CLIENT_EDITABLE_PATCH_KEYS = ['title', 'titleEdited', 'input', 'coverPreview']
 
 function pickClientWorkPatch(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}

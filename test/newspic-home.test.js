@@ -5,6 +5,7 @@ import {
   createHistory,
   filterAndSortWorks,
   hasInput,
+  normalizeWorkTitle,
   hasRunningWorkJobs,
   homeTarget,
   mergeSaveResponse,
@@ -130,4 +131,11 @@ test('创作台历史：最多留 30 步', () => {
   let steps = 0
   for (let u = undoHistory(h); u; u = undoHistory(u.history)) steps++
   assert.equal(steps, 29)
+})
+
+test('normalizeWorkTitle：压空白、去首尾、最多 60 字；全空白为空串', () => {
+  assert.equal(normalizeWorkTitle('  番茄   工作法\n三点 '), '番茄 工作法 三点')
+  assert.equal(normalizeWorkTitle('   '), '')
+  assert.equal(normalizeWorkTitle(null), '')
+  assert.equal(normalizeWorkTitle('字'.repeat(70)), '字'.repeat(60))
 })

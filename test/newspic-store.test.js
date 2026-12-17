@@ -157,3 +157,22 @@ test('archive/restore/copy 与摘要生成行为正确', async () => {
   assert.equal(summary.id, copied.work.id)
   assert.equal(summary.sourceId, 'a1')
 })
+
+test('标题：没手动改过的独立作品生成后换成 AI 标题；改过的、来自稿面的保持原名', async () => {
+  const store = new NewspicStore(tmp('ws-newspic-title-'))
+  const run = id => ({ id, createdAt: '2026-12-17T10:00:00.000Z', payload: { title: 'AI 起的标题', cards: [{ id: 'p1', heading: '封面', html: '<div/>' }] } })
+
+  const auto = await store.create({ title: '看 番茄工作法', input: { prompt: '看 @番茄工作法' } })
+  const autoSaved = await store.saveRun(auto.id, { expectedRev: auto.rev, run: run('r1') })
+  assert.equal(autoSaved.work.title, 'AI 起的标题')
+
+  const named = await store.create({ title: '草稿名', input: { prompt: 'x' } })
+  const renamed = await store.save(named.id, { expectedRev: named.rev, patch: { title: '我的名字', titleEdited: true } })
+  assert.equal(renamed.titleEdited, true)
+  const namedSaved = await store.saveRun(named.id, { expectedRev: renamed.rev, run: run('r1') })
+  assert.equal(namedSaved.work.title, '我的名字')
+
+  const sourced = await store.create({ title: '长文标题', source: { kind: 'article', id: 'art_1', title: '长文标题' } })
+  const sourcedSaved = await store.saveRun(sourced.id, { expectedRev: sourced.rev, run: run('r1') })
+  assert.equal(sourcedSaved.work.title, '长文标题')
+})

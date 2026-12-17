@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   applyAsyncClassification,
+  autoWorkTitle,
   affectedPagesForAsset,
   insertMentionAfterEdit,
   insertMentionToken,
@@ -159,4 +160,13 @@ test('trayRefs：图片与无胶囊引用留在托盘', () => {
 test('newspic-materials.js 零 node:/DOM 依赖', async () => {
   const src = await (await import('node:fs/promises')).readFile(new URL('../client/newspic-materials.js', import.meta.url), 'utf8')
   assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /\bnode:|\bdocument\b|\bwindow\b/)
+})
+
+test('autoWorkTitle：引用显示为标题本身、去掉 @，丢掉打到一半的 @，压空白，截 32 字', () => {
+  const refs = [{ id: 'a1', kind: 'article', title: '番茄工作法', mentionLabel: '番茄工作法' }]
+  assert.equal(autoWorkTitle('看 @番茄工作法 和 @番', refs), '看 番茄工作法 和')
+  assert.equal(autoWorkTitle('  讲讲\n\n@番茄工作法  的三点 ', refs), '讲讲 番茄工作法 的三点')
+  assert.equal(autoWorkTitle('看 @', refs), '看')
+  assert.equal(autoWorkTitle('', refs), '')
+  assert.equal(autoWorkTitle('字'.repeat(40), []), '字'.repeat(32))
 })
