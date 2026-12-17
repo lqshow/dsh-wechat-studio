@@ -8,6 +8,14 @@ import { XHS_DESIGN_STYLE_OPTIONS } from './xhs-style-kits.js'
 /** 由服务端冻结、客户端改大纲时不可覆盖的字段。 */
 export const FROZEN_OUTLINE_KEYS = Object.freeze(['templateId', 'templateRevision', 'templateSnapshot', 'kit', 'brandId', 'brandSnapshot'])
 
+/** 只读预览所选个人模板的快照（协作出提示词用），不记最近使用；未选模板返回 null。 */
+export async function peekTemplateSnapshot(root, input = {}) {
+  const templateId = String(input?.templateId ?? '').trim()
+  if (!templateId) return null
+  const record = await resolveTemplateForGeneration(root, { templateId, templateRevision: input.templateRevision ?? null })
+  return compilePersonalTemplateSnapshot(record)
+}
+
 export async function freezeGenerationChoices(root, input = {}) {
   const templateId = String(input?.templateId ?? '').trim()
   let template = null

@@ -157,3 +157,28 @@ test('出图：原图放进模型留的图位；没留图位才追加到末尾',
   const fallback = await render('<div class="a"><h1>番茄钟</h1></div>')({ work: workWithOriginal, outline: outlineWithOriginal, page: outlineWithOriginal.pages[0], index: 0 })
   assert.match(fallback.html, /<h1>番茄钟<\/h1><figure class="ws-trusted-original">/)
 })
+
+test('Task 17b: 个人模板策划通道独立于用户诉求，带构图角色与节奏且允许模板构图相邻沿用；无模板时提示词不变', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { compilePersonalTemplateSnapshot } = await import('../src/xhs-template-compile.js')
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/xhs-personal-template.json', import.meta.url), 'utf8'))
+  const snapshot = compilePersonalTemplateSnapshot({ ...fixture, revision: 1, extraction: { status: 'basic', eligiblePages: 5, totalPages: 6 } })
+  const work = { input: { templateId: snapshot.id, prompt: '整理读书笔记' } }
+  const channels = { userRequest: '整理读书笔记' }
+
+  const withTpl = buildOutlinePrompt({ work, channels, templateSnapshot: snapshot })
+  const user = JSON.parse(withTpl.user)
+  assert.equal(user.userRequest, '整理读书笔记')
+  assert.ok(user.personalTemplate, '模板通道应作为独立字段')
+  assert.ok(user.personalTemplate.layouts.length >= 1)
+  assert.ok(user.personalTemplate.layouts.every(l => l.role && l.pattern))
+  assert.equal(user.personalTemplate.sharedCss, undefined)
+  assert.equal(user.personalTemplate.tweaks, undefined)
+  if (fixture.spec.rhythm) assert.equal(user.personalTemplate.rhythm, fixture.spec.rhythm)
+  assert.match(withTpl.system, /personalTemplate/)
+  assert.doesNotMatch(withTpl.system, /相邻页不重复/)
+
+  const noTpl = buildOutlinePrompt({ work: { input: { style: 'auto' } }, channels })
+  assert.equal(JSON.parse(noTpl.user).personalTemplate, undefined)
+  assert.match(noTpl.system, /相邻页不重复/)
+})
