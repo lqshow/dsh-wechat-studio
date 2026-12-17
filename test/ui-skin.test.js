@@ -16,6 +16,7 @@ test('missing and invalid skins default to landscape, explicit choices survive',
   assert.equal(normalizeUiSkin('classic'), 'classic')
   assert.equal(normalizeUiSkin('landscape'), 'landscape')
   assert.equal(normalizeUiSkin('orbit'), 'orbit')
+  assert.equal(normalizeUiSkin('ink'), 'ink')
 })
 
 test('default appearance uses the recommended palette and every skin has a valid pairing', () => {

@@ -1,9 +1,10 @@
-export const UI_SKINS = Object.freeze(['editorial', 'classic', 'landscape', 'orbit'])
+export const UI_SKINS = Object.freeze(['editorial', 'classic', 'landscape', 'orbit', 'ink'])
 export const RECOMMENDED_UI_PALETTES = Object.freeze({
   editorial: 'seal',
   classic: 'iris',
   landscape: 'pine',
   orbit: 'plum',
+  ink: 'seal',
 })
 export const DEFAULT_UI_SKIN = 'landscape'
 

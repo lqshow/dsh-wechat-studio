@@ -131,6 +131,17 @@ const ContourMark = React.memo(function ContourMark({ title, mini = false }) {
   </svg>
 })
 
+// 素墨不画刊头，只在外观预览里留一块墨晕；三团色按模块错位，模糊交给样式表。
+const InkMark = React.memo(function InkMark({ title }) {
+  const i = Object.keys(sections).indexOf(title)
+  if (i < 0) return null
+  return <svg className="ws-ink-mark" viewBox="0 0 112 72" aria-hidden="true" focusable="false">
+    <circle cx={18 + i * 11} cy={30 + (i % 3) * 9} r="28" fill={tint}/>
+    <circle cx={92 - i * 6} cy={22 + i * 4} r="22" fill={tint} opacity=".45"/>
+    <circle cx={60 + (i % 2 ? 18 : -14)} cy={64 - i * 3} r="18" fill={ink} opacity=".18"/>
+  </svg>
+})
+
 export const mastheadArt = Object.freeze({
-  editorial: PrintPlate, classic: ContourMark, landscape: Landscape, orbit: Orbit,
+  editorial: PrintPlate, classic: ContourMark, landscape: Landscape, orbit: Orbit, ink: InkMark,
 })
