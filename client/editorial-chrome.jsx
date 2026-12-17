@@ -3,9 +3,12 @@ import { mastheadArt } from './desk-art.jsx'
 import { formatColophon } from './ui-skin.js'
 import { useStudio } from './state.js'
 
+export function useUiSkin() {
+  return useStudio(s => s.uiSkinPreview ?? s.uiSkin)
+}
+
 export function MastheadArt({ title }) {
-  const skin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
-  const Art = mastheadArt[skin]
+  const Art = mastheadArt[useUiSkin()]
   return Art ? <Art title={title} /> : null
 }
 
@@ -36,7 +39,25 @@ export function ProofBar({ label, items, action, expanded, children }) {
   )
 }
 
+// 素墨首页专用：工序画成一条分段进度条，可选工具退成两枚小字按钮。
+function InkTrack({ plan, onSelect, disabled }) {
+  const button = (step, className) => (
+    <button type="button" className={className} data-status={step.state}
+      aria-current={step.state === 'next' ? 'step' : undefined} title={step.hint}
+      aria-label={step.hint ?? (step.state === 'done' ? `${step.label}，已完成` : step.label)}
+      disabled={disabled} onClick={() => onSelect(step)}>{step.label}</button>
+  )
+  return (
+    <div className="ws-ink-track">
+      <ol aria-label="成稿工序">{plan.steps.map(step => <li key={step.id}>{button(step, 'ws-ink-seg')}</li>)}</ol>
+      <ul aria-label="可选工具">{[plan.quality, plan.banner].map(step => <li key={step.id}>{button(step, 'ws-ink-opt')}</li>)}</ul>
+    </div>
+  )
+}
+
 export function ReadinessSeals({ plan, size = 'md', onSelect, disabled = false }) {
+  const skin = useUiSkin()
+  if (skin === 'ink' && size === 'md') return <InkTrack plan={plan} onSelect={onSelect} disabled={disabled} />
   const seal = step => (
     <li key={step.id}>
       <button

@@ -5,7 +5,7 @@ import { mastheadArt } from './desk-art.jsx'
 import { DESK_MODULE_TITLES } from './ui-skin.js'
 import { DialogIcon } from './model-dialog.jsx'
 
-const skins = { editorial: '刊物', classic: '简约', landscape: '山水', orbit: '星轨' }
+const skins = { editorial: '刊物', classic: '简约', landscape: '山水', orbit: '星轨', ink: '素墨' }
 const palettes = { pine: '松烟', seal: '朱印', iris: '鸢尾', plum: '紫棠' }
 
 function Specimen({ skin, title, mini = false }) {
