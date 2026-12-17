@@ -38,7 +38,8 @@ node --test test/derive-shared.test.js test/derive.test.js test/xhs-deck-style.t
 
 | 里程碑 | 实施顺序 | 可演示结果 |
 | --- | --- | --- |
-| A 本地闭环 | 01–17 | 无提炼模型时，历史草稿收藏 → 样张 → 跨文生成 → 删除后重做 |
+| A 本地闭环 | 01–17 | 无提炼模型时，历史草稿收藏 → 样张 → 跨文生成 → 删除后重做（已合入 #37） |
+| A′ 贴图对齐 | 17a–17c | 贴图作品可收藏，贴图策划吃到模板通道，外来模板包重新脱敏 |
 | B 自动增强 | 18–23 | 本机排队、三端恢复、零 Key 协作、重试、自动命名 |
 | C 发布验收 | 24–29 | 对照质检、备份与云合并、交互、三端回归和盲评 |
 
@@ -790,6 +791,39 @@ git diff --cached --check
 git commit -m "feat(xhs): keep template rendering independent of the source library"
 ```
 
+## 2026-12-17 基线调整（main `f010a6d`）
+
+A 段合入后，#38–#40 把小红书卡片整体迁到独立的「贴图（Newspic）工作室」：旧文章的 `xhsRuns` 迁成 `newspic/works/<workId>/` 作品，迁移后作品是卡片唯一写入点，文章端只留只读快照，写入返回 409 `XHS_MIGRATED_TO_WORK`。本计划原先假设「文章 `xhsRuns` 是唯一来源」，以下调整优先于 B、C 各任务原文；定稿不改，凡定稿写「文章 / 版本」处，在贴图里对应「作品 / 作品版本（run）」。
+
+- 已有可复用设施：`src/newspic-jobs.js`（按实体租约、`canApply` 拒绝迟到结果、`reconcileInterruptedWorkJobs` 启动收尾）、`src/newspic-collab.js`（贴图零 Key 协作）、`src/cloud-merge.js` 的 `resolveNewspicEntities`（按实体目录三路合并与冲突副本）、`src/newspic-choices.js`（生成时冻结模板快照，`FROZEN_OUTLINE_KEYS` 不让客户端改写）。B、C 新代码优先复用这些模式，不另起一套。
+- 贴图生成分两段：策划（`src/newspic-plan.js` `buildOutlinePrompt`）与逐页设计（`src/derive.js` `buildNewspicCardPrompt` → `buildSingleCardRedesignPrompt`）。逐页设计已带模板快照；策划此前只写一句「已套用个人模板」，由 Task 17b 补齐。
+
+## A′　贴图对齐（B 的前置）
+
+### Task 17a: 贴图作品可收藏为模板
+
+**Files:** `src/host.js`（`xhs-templates` POST）、`src/xhs-template-shared.js`（来源字段）、`client/xhs-template-actions.jsx`、`client/derive.jsx`、`test/xhs-template-routes.test.js`
+
+- 红灯：以贴图作品版本为来源收藏，当前路由只在 `state.articles` 查来源，返回 404 `source_not_found`。
+- 实现：请求带 `source.workId` 时从 `NewspicStore` 读作品与版本（run），只接受 `auto` / `personal` 版本；文章来源保持原样。持久化来源记为 `{ workId, runId }`，与 `{ articleId, runId }` 二选一，去重键按来源种类区分。前端在独立作品画布（`article.isStandaloneWork`）提交 `workId`。
+- 核验：作品版本收藏 201、同作品同指纹 200、作品版本不存在 404、内置风格版本 400；旧文章来源回归不变。
+
+### Task 17b: 贴图策划接入模板通道
+
+**Files:** `src/newspic-plan.js`、`test/newspic-plan.test.js`（或现有策划测试文件）
+
+- 红灯：选了个人模板的作品，策划提示词不含模板的构图角色、节奏与母题，且要求「相邻页 layoutArchetype 不重复」。
+- 实现：`buildOutlinePrompt` 在作品大纲已冻结 `templateSnapshot` 时，用与旧流程同一份结构化通道（`buildStage1TemplateChannel` 的数据，放进 user JSON 的独立字段，不拼进用户诉求），说明可沿用模板构图、相邻页允许同构；无模板时提示词逐字不变。
+- 核验：无模板 / 内置风格提示词快照不变；模板字段只出现在独立字段；6000 字用户诉求预算不受影响。
+
+### Task 17c: 外来模板包重新脱敏与增强白名单
+
+**Files:** `src/xhs-template-shared.js`、`src/xhs-personal-templates.js`、`test/xhs-template-safe.test.js`、`test/xhs-personal-templates.test.js`
+
+- 红灯：手改、备份恢复或云同步带回的 `template.json` 里，`exemplars.skeletonHtml` 含正文、`title` 属性与外链 `img`，读取后原样进入快照与提示词；`applyPersonalTemplateEnhancement` 写回的字段未过白名单。
+- 实现：读取路径对样板重新走 `rebuildSafeExemplar`（或节点表 + `sanitizeTemplateCss`），`pattern` / `topology` 过结构词表；增强回写只接受定稿 §4.2 的限定字段与长度，拒绝标记、URL 与指令。
+- 核验：哨兵文本、`title`、外链在读取后全部消失；已存的正常模板读取结果不变。
+
 ## B　后台增强与多宿主恢复
 
 ### Task 18: 脱敏视觉底图和临时目录
@@ -836,6 +870,9 @@ git commit -m "feat(xhs): derive private low resolution extraction inputs"
 
 ### Task 19: 任务持久化与双层租约
 
+> **12-17 调整**　复用 `src/newspic-jobs.js` 的按实体租约与 `canApply` 迟到拒绝，不另造双层 `.jobs` 租约。「有生成任务时稍后提炼」须把 `newspic-work` 租约计入。
+
+
 **Files:**
 
 - Create: `src/xhs-template-jobs.js`
@@ -879,6 +916,9 @@ git commit -m "feat(xhs): serialize extraction with durable host local leases"
 
 ### Task 20: 受限 AI 提炼和竞态回写
 
+> **12-17 调整**　写回经 Task 17c 的增强白名单；改名不影响内容修订（A 段已定：改名只升 `revision`，生成按 `enhancedFromRevision` 判断内容差）。提炼出的母题、节奏须经 Task 17b 的策划通道进入贴图生成。
+
+
 **Files:**
 
 - Create: `src/xhs-template-extract.js`
@@ -921,6 +961,9 @@ git commit -m "feat(xhs): enrich templates safely and guard late responses"
 ```
 
 ### Task 21: DSH 与 Chrome 恢复
+
+> **12-17 调整**　启动收尾参照 `reconcileInterruptedWorkJobs`：未完成提炼统一转可重试状态，不自动重发。
+
 
 **Files:**
 
@@ -975,6 +1018,9 @@ git commit -m "feat(xhs): recover interrupted extractions across hosts"
 
 ### Task 22: Antigravity 协作和快照透传
 
+> **12-17 调整**　已迁移文章的 `xhs_plan` / `xhs_card` 会被 409 拒绝，快照透传以 `src/newspic-collab.js` 为准；贴图大纲已由服务端冻结模板字段，这部分只补测试。新增工作只剩 `xhs_template_extract` 协作任务。
+
+
 **Files:**
 
 - Modify: `antigravity/collab.mjs:107,324,651,1146,1346,2305`
@@ -1015,6 +1061,9 @@ git commit -m "feat(xhs): support keyless template extraction and snapshot hando
 ```
 
 ### Task 23: 增强状态与手动重试
+
+> **12-17 调整**　状态与重试入口放在贴图模板选择器（`client/newspic-templates.jsx`）与作品画布；文章页只剩「已移到贴图」提示。
+
 
 **Files:**
 
@@ -1057,6 +1106,9 @@ git commit -m "feat(xhs): surface extraction progress and retry controls"
 
 ### Task 24: 模板偏差与同套差异分离
 
+> **12-17 调整**　作品画布复用 `XhsPanel`，入口不变，验收用例改在贴图作品上跑。
+
+
 **Files:**
 
 - Modify: `client/xhs-deck-style.js`
@@ -1097,6 +1149,9 @@ git commit -m "feat(xhs): audit template drift independently of deck consensus"
 
 ### Task 25: ZIP 备份与跨宿主恢复
 
+> **12-17 调整**　`isHostLocal` 已含 `.newspic-cache`。补测：恢复后贴图作品内嵌 `templateSnapshot` 可独立渲染与导出。依赖 Task 17c。
+
+
 **Files:**
 
 - Modify: `src/backup.js:32,95,142,224`
@@ -1134,6 +1189,9 @@ git commit -m "test(xhs): verify portable backups without private extraction job
 ```
 
 ### Task 26: 三路合并及动态基准文件
+
+> **12-17 调整**　按 `resolveNewspicEntities` 的实体目录写法合并 `xhs-templates/<id>/`，替代改 `rebuildSyncBaseFiles` 的方案；改名与提炼正交合并规则不变。依赖 Task 17c。
+
 
 **Files:**
 
@@ -1192,6 +1250,9 @@ git commit -m "feat(xhs): merge template metadata and preserve dynamic sync base
 ```
 
 ### Task 27: 交互、隐私和窄屏走查
+
+> **12-17 调整**　走查加贴图工作室入口与五套 UI 皮肤（含 #41 「墨」）。
+
 
 **Files:**
 
@@ -1274,6 +1335,9 @@ git commit -m "chore(xhs): rebuild clients and verify cross host template flows"
 ```
 
 ### Task 29: 九组盲评和发布说明
+
+> **12-17 调整**　对照组与个人模板组都走贴图作品流程（策划 → 确认或直出 → 逐页）。
+
 
 **Files:**
 
