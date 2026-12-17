@@ -73,6 +73,7 @@ async function executeRenderPages({
   host = 'dsh',
   ownerId = null,
   background = false,
+  restyle = null,
   lease: givenLease = null,
   planStartedAt = null,
   now = () => new Date().toISOString(),
@@ -92,6 +93,8 @@ async function executeRenderPages({
   let handedOff = false
 
   try {
+    // 换风格在拿到租约后再改大纲：不会改到正在生成的那一套
+    if (restyle && !targetPageIds) await restyle()
     const initialWork = await newspicStore.get(workId)
 
     // 整套生成永远产出新版本，旧版本（含用户手改）原样保留；只有按页补绘/重绘才在既有版本上逐页合并

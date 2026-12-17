@@ -11,7 +11,7 @@ import {
 } from './newspic-delivery.js'
 import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
 import { releaseCancelledPlanning, startGenerateJob } from './newspic-generate.js'
-import { freezeGenerationChoices } from './newspic-choices.js'
+import { freezeGenerationChoices, restyleWork } from './newspic-choices.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
   archiveNewspicWork,
@@ -293,7 +293,10 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       return helpers.json(res, 200, { work, outline: work.outline })
     }
 
-    case 'newspic/render':
+    case 'newspic/render': {
+      // 换风格只用于整套重新生成：按页重绘以该版本自己的大纲快照为准
+      const style = body.style && typeof body.style === 'object' ? body.style : null
+      if (style && body.targetPageIds) throw Object.assign(new Error('按页重绘不能换风格'), { status: 400 })
       return helpers.json(res, 200, await startRenderJob({
         root: dataRoot,
         newspicStore,
@@ -309,9 +312,11 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         concurrency: body.concurrency ?? 2,
         host: deps.hostLabel || 'dsh',
         ownerId: deps.ownerId ?? null,
+        restyle: style ? () => restyleWork(newspicStore, body.workId || body.id, style) : null,
         // 默认后台跑、立即返回任务 ID；脚本或测试要等结果时传 wait: true
         background: body.wait !== true,
       }))
+    }
 
     case 'newspic/retry':
       return helpers.json(res, 200, await retryFailedPages({

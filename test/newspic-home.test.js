@@ -139,3 +139,14 @@ test('normalizeWorkTitle：压空白、去首尾、最多 60 字；全空白为�
   assert.equal(normalizeWorkTitle(null), '')
   assert.equal(normalizeWorkTitle('字'.repeat(70)), '字'.repeat(60))
 })
+
+test('画布「换个风格」选项 → 贴图重新生成要带的风格', async () => {
+  const { styleChoiceFromGenerate } = await import('../client/newspic-home-model.js')
+  const { XHS_DESIGN_STYLE_OPTIONS } = await import('../src/xhs-style-kits.js')
+  const vinyl = XHS_DESIGN_STYLE_OPTIONS.find(o => o.id === 'vinyl').designPrompt
+  assert.deepEqual(styleChoiceFromGenerate({ mode: 'kit', designPrompt: vinyl }), { kit: 'vinyl' })
+  assert.deepEqual(styleChoiceFromGenerate({ mode: 'auto', designPrompt: '深色底' }), { kit: null })
+  assert.deepEqual(styleChoiceFromGenerate({ mode: 'personal', templateId: 'xpt_abc', templateRevision: 3 }), { templateId: 'xpt_abc', templateRevision: 3 })
+  assert.equal(styleChoiceFromGenerate(undefined), null, '没有选项（如顶部重新生成）就沿用原风格')
+  assert.equal(styleChoiceFromGenerate({ mode: 'personal' }), null)
+})

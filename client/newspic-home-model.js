@@ -1,4 +1,5 @@
 // 独立贴图工作台首页与导航纯模型（零 node: / DOM 依赖）。
+import { resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
 
 export function homeTarget(module, current) {
   if (module === 'newspic') return 'studio'
@@ -139,4 +140,13 @@ export function redoHistory(history) {
 export function normalizeWorkTitle(raw) {
   const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
   return Array.from(text).slice(0, 60).join('').trim()
+}
+
+/** 画布「换个风格」的选项 → 贴图整套重新生成要带的风格；没有选项（如顶部重新生成）返回 null，沿用原风格。 */
+export function styleChoiceFromGenerate(opts) {
+  if (!opts?.mode) return null
+  if (opts.mode === 'personal') return opts.templateId ? { templateId: opts.templateId, templateRevision: opts.templateRevision ?? null } : null
+  if (opts.mode === 'auto') return { kit: null }
+  const kit = resolveXhsLayoutStyle(opts.designPrompt)?.id
+  return kit ? { kit } : null
 }

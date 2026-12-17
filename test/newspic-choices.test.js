@@ -143,3 +143,58 @@ test('所选品牌或模板已删除：策划前直接报错，不浪费模型�
   assert.ok([400, 404].includes(r2.status))
   assert.equal(calls.length, 0)
 })
+
+test('画布「换个风格」：整套重新生成带新风格，新的一套用新风格，旧的一套和品牌不变', async () => {
+  const { newspicStore, calls, call, brands } = await setup()
+  const brand = await brands.saveProfile({ name: '青禾工作室' })
+  const work = await newspicStore.create({ input: { prompt: '番茄工作法', refs: [], kit: 'notebook', style: 'notebook', brandId: brand.id, useBrand: true } })
+  const planned = await call('newspic/plan', { workId: work.id, expectedRev: work.rev, mode: 'direct' })
+  assert.equal(planned.body.outline.kit, 'notebook')
+  await call('newspic/render', { workId: work.id, wait: true })
+  const first = (await newspicStore.get(work.id, { includeRuns: true })).runs[0]
+
+  calls.length = 0
+  const res = await call('newspic/render', { workId: work.id, style: { kit: 'vinyl' }, wait: true })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.status, 'completed')
+  assert.match(calls[0].system + calls[0].user, /黑胶/)
+
+  const detail = await newspicStore.get(work.id, { includeRuns: true })
+  assert.equal(detail.runs.length, 2)
+  const old = detail.runs.find(r => r.id === first.id)
+  const next = detail.runs.find(r => r.id !== first.id)
+  assert.equal(old.outlineSnapshot.kit, 'notebook')
+  assert.match(old.payload.designPrompt, /手账/)
+  assert.equal(next.styleId, 'vinyl')
+  assert.equal(next.outlineSnapshot.kit, 'vinyl')
+  assert.match(next.payload.designPrompt, /黑胶/)
+  assert.equal(next.brandSnapshot?.name, '青禾工作室')
+  assert.equal(detail.outline.kit, 'vinyl')
+  assert.equal(detail.input.kit, 'vinyl')
+  assert.equal(detail.activeRunId, next.id)
+})
+
+test('画布「换个风格」选智能匹配：去掉内置风格，按自由发挥生成', async () => {
+  const { newspicStore, call } = await setup()
+  const work = await newspicStore.create({ input: { prompt: '番茄工作法', refs: [], kit: 'notebook', style: 'notebook', useBrand: false } })
+  const planned = await call('newspic/plan', { workId: work.id, expectedRev: work.rev, mode: 'direct' })
+  assert.equal(planned.body.outline.kit, 'notebook')
+  await call('newspic/render', { workId: work.id, style: { kit: null }, wait: true })
+  const detail = await newspicStore.get(work.id, { includeRuns: true })
+  const run = detail.runs.find(r => r.id === detail.activeRunId)
+  assert.equal(detail.outline.kit, null)
+  assert.equal(run.payload.mode, 'auto')
+  assert.equal(run.styleId, 'auto')
+})
+
+test('按页重绘不接受换风格：带 style 直接报错，不改大纲', async () => {
+  const { newspicStore, call } = await setup()
+  const work = await newspicStore.create({ input: { prompt: '番茄工作法', refs: [], kit: 'notebook', style: 'notebook', useBrand: false } })
+  await call('newspic/plan', { workId: work.id, expectedRev: work.rev, mode: 'direct' })
+  await call('newspic/render', { workId: work.id, wait: true })
+  const detail = await newspicStore.get(work.id, { includeRuns: true })
+  const pageId = detail.outline.pages[0].id
+  const res = await call('newspic/render', { workId: work.id, runId: detail.runs[0].id, targetPageIds: [pageId], style: { kit: 'vinyl' }, wait: true })
+  assert.equal(res.status, 400)
+  assert.equal((await newspicStore.get(work.id)).outline.kit, 'notebook')
+})

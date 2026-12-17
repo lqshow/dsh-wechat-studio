@@ -35,3 +35,34 @@ export async function freezeGenerationChoices(root, input = {}) {
     brandSnapshot: brand,
   }
 }
+
+/**
+ * 画布「换个风格」：整套重新生成前，按新选的内置风格或个人模板重新冻结作品大纲里的风格字段，
+ * 同步作品输入；品牌快照不动。已有版本各自保留大纲快照，不受影响。
+ */
+export async function restyleWork(newspicStore, workId, style = {}) {
+  const rawKit = style?.kit == null ? '' : String(style.kit).trim().toLowerCase()
+  const kit = rawKit && rawKit !== 'auto' ? rawKit : null
+  if (kit && !XHS_DESIGN_STYLE_OPTIONS.some(o => o.id === kit)) {
+    throw Object.assign(new Error(`不支持的贴图风格：${style.kit}`), { status: 400 })
+  }
+  const frozen = await freezeGenerationChoices(newspicStore.root, {
+    kit,
+    templateId: style?.templateId ?? null,
+    templateRevision: style?.templateRevision ?? null,
+    useBrand: false,
+  })
+  return newspicStore.save(workId, {
+    allowUnchecked: true,
+    mutate: draft => {
+      if (!draft.outline?.pages?.length) return
+      draft.input = { ...draft.input, kit: frozen.kit, style: frozen.kit || 'auto', templateId: frozen.templateId, templateRevision: frozen.templateRevision }
+      Object.assign(draft.outline, {
+        templateId: frozen.templateId,
+        templateRevision: frozen.templateRevision,
+        templateSnapshot: frozen.templateSnapshot,
+        kit: frozen.kit,
+      })
+    },
+  })
+}

@@ -3075,19 +3075,20 @@ async function waitNewspicJob(workId, jobId, { intervalMs = 1200, timeoutMs = 30
   return { status: 'running', failedPageIds: [] }
 }
 
-export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '', wait = false } = {}) {
+export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '', style = null, wait = false } = {}) {
   if (isZeroKeyAntigravity()) {
     return dispatchNewspicCollab('newspic_card', targetPageIds ? '重画贴图页' : '生成贴图', {
       workId,
       ...(runId ? { runId } : {}),
       ...(targetPageIds ? { pageIds: targetPageIds } : {}),
       ...(cardPrompt ? { cardPrompt } : {}),
+      ...(style ? { style } : {}),
     })
   }
   const res = await request('newspic/render', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ workId, runId, targetPageIds, ...(cardPrompt ? { cardPrompt } : {}) }),
+    body: JSON.stringify({ workId, runId, targetPageIds, ...(cardPrompt ? { cardPrompt } : {}), ...(style ? { style } : {}) }),
   })
   await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
   void loadNewspicWorks({ includeArchived: true }).catch(() => {})

@@ -1,7 +1,7 @@
 // 独立贴图的 Antigravity 零 Key 协作：对话里的账户模型按这里给的提示词策划、逐页出图，
 // 写回时把它的输出当作「模型返回」交给与有模型时完全相同的策划/渲染流程（冻结、校验、按页合并都不另写一套）。
 import { buildNewspicCardPrompt } from './derive.js'
-import { freezeGenerationChoices } from './newspic-choices.js'
+import { freezeGenerationChoices, restyleWork } from './newspic-choices.js'
 import { createDefaultPageRenderer, startRenderJob } from './newspic-jobs.js'
 import { buildOutlinePrompt, createDefaultOutlinePlanner, planWorkOutline, prepareOutlineChannels } from './newspic-plan.js'
 import { isImagePage } from './newspic-model.js'
@@ -26,10 +26,12 @@ function applyHint(task, params) {
 // 出图队列：指定页按给定顺序；否则排这一版缺的页（整套生成时版本还不存在，即全部页）
 async function cardPrompt({ store, newspicStore, root, params }) {
   const workId = requireWorkId(params)
-  const work = await newspicStore.get(workId)
+  let work = await newspicStore.get(workId)
   const pageIds = Array.isArray(params.pageIds) && params.pageIds.length ? params.pageIds.map(String) : null
   const runId = params.runId || (pageIds && work.activeRunId) || newRunId()
   const run = await newspicStore.getRun(workId, runId)
+  // 换个风格：这一套还没出第一页时按新风格改大纲（之后各页按这一套的大纲快照出图）
+  if (params.style && typeof params.style === 'object' && !pageIds && !run) work = await restyleWork(newspicStore, workId, params.style)
   const outline = run?.outlineSnapshot?.pages?.length ? run.outlineSnapshot : work.outline
   if (!outline?.pages?.length) throw bad('请先完成大纲策划后再出图')
   const done = new Set((run?.payload?.cards ?? []).filter(c => c?.html).map(c => c.id))

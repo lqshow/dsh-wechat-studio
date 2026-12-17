@@ -1,4 +1,5 @@
 import { XHS_DESIGN_STYLE_OPTIONS, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
+import { styleChoiceFromGenerate } from './newspic-home-model.js'
 import { StyleTemplateThumbnail } from './xhs-style-thumbs.jsx'
 import { XhsProofPanel } from './xhs-proof-panel.jsx'
 import { applyDeckMatches } from './xhs-deck-style.js'
@@ -3141,9 +3142,9 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
 
       {awaitingPersonalTemplate ? (
         personalTemplates.length > 0 ? (
-          <p className="ws-cd-vision-hint">先在上方点选一套模板，选中后可直接生成或填写本次补充要求。</p>
+          <p className="ws-cd-vision-hint">{article.isStandaloneWork ? '先在上方点选一套模板，选中后即可生成。' : '先在上方点选一套模板，选中后可直接生成或填写本次补充要求。'}</p>
         ) : null
-      ) : (
+      ) : article.isStandaloneWork ? null : (
         <>
           <div className="ws-cd-prompt-head">
             <span className="ws-cd-prompt-label is-section">
@@ -3670,7 +3671,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             <div className="ws-cd-floating-popover-head">
               <div>
                 <strong>换个风格</strong>
-                <div className="ws-xe-menu-sub">选一个版式或写下想法，会另外做一套，不会覆盖现在这套</div>
+                <div className="ws-xe-menu-sub">{article.isStandaloneWork ? '选一个版式，会另外做一套，不会覆盖现在这套' : '选一个版式或写下想法，会另外做一套，不会覆盖现在这套'}</div>
               </div>
               <button
                 type="button"
@@ -6387,14 +6388,16 @@ export function WorkCanvasView({ work, runs = [], pushJob = null, brand, pending
     await adoptNewspicOutlineFromRunAction({ workId: work.id, expectedRev: work.rev, runId: work.activeRunId })
     toast('这是旧版作品，已按现有图卡整理出大纲，确认后会生成新版本，旧版本保留')
   }, [work?.id, work?.rev, work?.activeRunId])
-  const defaultGenerate = React.useCallback(async () => {
+  // 「换个风格」传来的选项要带上，否则服务端沿用作品原先冻结的风格
+  const defaultGenerate = React.useCallback(async (_platform, _extra, opts) => {
     if (!work?.id) return
     try {
       if (!work.outline?.pages?.length && work.activeRunId) {
         await adoptLegacyOutline()
         return
       }
-      const res = await renderNewspicWorkAction({ workId: work.id })
+      const style = styleChoiceFromGenerate(opts)
+      const res = await renderNewspicWorkAction({ workId: work.id, ...(style ? { style } : {}) })
       if (!res?.collab) toast('已开始重新生成贴图卡片')
     } catch (err) {
       if (err?.code === 'NEWSPIC_OUTLINE_MISSING') {
