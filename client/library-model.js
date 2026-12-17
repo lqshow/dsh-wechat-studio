@@ -111,6 +111,16 @@ export function pickableLibraryImages(view) {
     .map(item => ({ id: item.ref.assetId, title: item.title ?? '', url: item.url, width: item.width ?? 0, height: item.height ?? 0 }))
 }
 
+// 贴图页是 3:4；比例差在 0.02 内直接放入，否则放入前要裁切（与画布放图同一容差）
+const NAMED_RATIOS = [[1, 1], [4, 5], [5, 4], [2, 3], [3, 2], [4, 3], [16, 9], [9, 16]]
+export function pageFitLabel(width, height) {
+  const r = width && height ? width / height : 0
+  if (!r) return { fits: false, ratio: '' }
+  if (Math.abs(r - 3 / 4) <= 0.02) return { fits: true, ratio: '3:4' }
+  const named = NAMED_RATIOS.find(([w, h]) => Math.abs(r - w / h) <= 0.02)
+  return { fits: false, ratio: named ? `${named[0]}:${named[1]}` : '' }
+}
+
 // 贴图首页 @ 候选源
 export function libraryMentionSource(view) {
   return pickableLibraryImages(view).map(({ id, title, url }) => ({ id, title: title || '未命名素材', thumbnail: url }))

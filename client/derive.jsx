@@ -118,6 +118,7 @@ import {
   pageAssetChoices, placeholderState, removeRunPage, replaceWithImagePage, restoreReplacedPage, versionGenerating,
 } from './newspic-page-ops.js'
 import { LibraryPicker } from './library-picker.jsx'
+import { pageFitLabel } from './library-model.js'
 import { NewspicAiPageDialog, NewspicPageStrip } from './newspic-page-strip.jsx'
 
 const SUB_TABS = [
@@ -2190,8 +2191,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
 
   // 图片不是 3:4 时先按 3:4 裁切，裁好的图再进贴图素材池
   const placePageImage = async (target, asset) => {
-    const ratio = asset.width && asset.height ? asset.width / asset.height : 0
-    if (!ratio || Math.abs(ratio - 3 / 4) > 0.02) {
+    if (!pageFitLabel(asset.width, asset.height).fits) {
       setPageCrop({ ...target, runId: activeRunId, src: apiUrl(asset.url) })
       return
     }
@@ -6069,7 +6069,14 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
         )
       })() : null}
 
-      <LibraryPicker open={Boolean(libraryPickerOpen)} onPick={handleLibraryPick} onClose={closeLibraryPicker} />
+      <LibraryPicker
+        open={Boolean(libraryPickerOpen)}
+        mode={libraryPickerOpen === 'insert' ? 'insert' : 'card'}
+        pageIndex={safeSelected}
+        pageCount={cards.length}
+        onPick={handleLibraryPick}
+        onClose={closeLibraryPicker}
+      />
       <NewspicAiPageDialog
         open={aiPageOpen}
         choices={pageAssetChoices(article.inputRefs)}

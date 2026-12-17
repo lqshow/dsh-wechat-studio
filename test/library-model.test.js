@@ -1,7 +1,7 @@
 // test/library-model.test.js
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bindableNewspicWorks, buildLibrarySections, cardKind, groupByChain, libraryMentionSource, matchesQuery, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
+import { bindableNewspicWorks, buildLibrarySections, cardKind, groupByChain, libraryMentionSource, matchesQuery, pageFitLabel, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
 
 const cover = (id, inUse, createdAt, articleId = 'a1') => ({
   key: `cover:${articleId}:${id}`, chainKey: `cover:${articleId}:${id}`, kind: 'cover', inUse, createdAt,
@@ -141,4 +141,15 @@ test('libraryMentionSource 映射为 @ 候选源：id/title/thumbnail', () => {
   const untitled = { items: [{ ref: { kind: 'asset', assetId: 'u-1' }, kind: 'asset', url: 'lib/u', createdAt: '2026-12-01', title: '' }] }
   assert.deepEqual(libraryMentionSource(untitled), [{ id: 'u-1', title: '未命名素材', thumbnail: 'lib/u' }])
   assert.deepEqual(libraryMentionSource(null), [])
+})
+
+test('pageFitLabel：3:4 直接放入（容差与放入页时一致），其余标出比例并提示裁切', () => {
+  assert.deepEqual(pageFitLabel(1080, 1440), { fits: true, ratio: '3:4' })
+  assert.deepEqual(pageFitLabel(1060, 1440), { fits: true, ratio: '3:4' })
+  assert.deepEqual(pageFitLabel(1080, 1080), { fits: false, ratio: '1:1' })
+  assert.deepEqual(pageFitLabel(1920, 1080), { fits: false, ratio: '16:9' })
+  assert.deepEqual(pageFitLabel(1080, 1920), { fits: false, ratio: '9:16' })
+  assert.deepEqual(pageFitLabel(1080, 1350), { fits: false, ratio: '4:5' })
+  assert.deepEqual(pageFitLabel(1000, 1700), { fits: false, ratio: '' })
+  assert.deepEqual(pageFitLabel(0, 0), { fits: false, ratio: '' })
 })
