@@ -1437,6 +1437,18 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
     setNewspicRender(null)
     revokeNewspicPreviews()
   }, [article.id])
+  // 图库带来待放图：展开右侧面板，配图区才看得见（放在复位之后，免得同一轮被收起）
+  React.useEffect(() => {
+    if (!pendingAsset) return
+    setPanelMode('card')
+    setInspectorOpen(true)
+  }, [pendingAsset])
+  const pendingTileRef = React.useRef(null)
+  React.useEffect(() => {
+    if (!pendingAsset || !inspectorOpen) return undefined
+    const raf = requestAnimationFrame(() => pendingTileRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }))
+    return () => cancelAnimationFrame(raf)
+  }, [pendingAsset, inspectorOpen])
 
   React.useEffect(() => () => dismissXhsError(errorOnExit.articleId, errorOnExit.text), [errorOnExit])
 
@@ -5071,6 +5083,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             }
             const pendingTile = pendingAsset ? (
               <button
+                ref={pendingTileRef}
                 type="button"
                 className="ws-xe-img-tile is-on"
                 aria-label="待放：从图库带来的图"
