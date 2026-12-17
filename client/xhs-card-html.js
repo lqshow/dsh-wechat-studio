@@ -1,6 +1,6 @@
 import { shanshuiHtml, shanshuiCss } from '../src/xhs-shanshui.js'
 import { alpineCoverSvg } from '../src/xhs-alpine-cover.js'
-import { resolveMode, resolveXhsStyleKit, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
+import { resolveKitDeckStyle, resolveMode, resolveStyleDefaultTweaks, resolveXhsStyleKit, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
 import { alpineCss } from './xhs-alpine-css.js'
 import { notebookCss } from './xhs-notebook-css.js'
 // 小红书 1080×1440 HTML/CSS 视觉画布基础样式与兜底合成引擎。
@@ -260,7 +260,11 @@ export function buildXhsRenderOptions(payload = {}, extra = {}) {
       ...(snapPalette?.accent && !snapTweaks?.accent2 ? { accent2: snapPalette.accent } : {}),
     }
     : null
-  const rawTweaks = extra.tweaks ?? src.tweaks ?? null
+  const designPrompt = extra.designPrompt ?? src.designPrompt ?? ''
+  // 旧的独立贴图内置风格版本没存配色和 deckStyle：按风格包补回，免得退回 tech + 工作区紫色
+  const legacyKit = mode === 'kit' && !templateSnapshot ? resolveXhsLayoutStyle(designPrompt) : null
+  const kitTweaks = legacyKit ? resolveStyleDefaultTweaks(designPrompt, null, { mode: 'kit', kitId: legacyKit.id }) : null
+  const rawTweaks = extra.tweaks ?? src.tweaks ?? kitTweaks ?? null
   const hasExplicitTweaks = Boolean(rawTweaks && typeof rawTweaks === 'object' && Object.keys(rawTweaks).length > 0)
   const tweaks = hasExplicitTweaks
     ? { ...DEFAULT_XHS_TWEAKS, ...(baseSnapTweaks && !rawTweaks.preset ? baseSnapTweaks : {}), ...rawTweaks }
@@ -269,8 +273,8 @@ export function buildXhsRenderOptions(payload = {}, extra = {}) {
     ...extra,
     ...(mode !== undefined ? { mode } : {}),
     ...(templateSnapshot ? { templateSnapshot } : {}),
-    deckStyle: extra.deckStyle ?? src.deckStyle ?? templateSnapshot?.spec?.deckStyle ?? 'tech',
-    designPrompt: extra.designPrompt ?? src.designPrompt ?? '',
+    deckStyle: extra.deckStyle ?? src.deckStyle ?? templateSnapshot?.spec?.deckStyle ?? resolveKitDeckStyle(legacyKit?.id) ?? 'tech',
+    designPrompt,
     artDirection: extra.artDirection ?? src.artDirection ?? null,
     customCss: extra.customCss ?? src.customCss ?? templateSnapshot?.spec?.sharedCss ?? '',
     tweaks,

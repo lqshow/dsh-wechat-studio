@@ -1,20 +1,22 @@
 import React from 'react'
+import { DESK_MODULE_TITLES } from './ui-skin.js'
 
 // Each panorama uses the same horizon. Coordinates are in a 760 × 200 print.
+const SEALS = ['壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾']
 const scenes = {
-  '备稿': { label: '壹', name: '采风', sun: [462, 64, 27], seed: 11, subject: 'grove',
+  '备稿': { name: '采风', sun: [462, 64, 27], seed: 11, subject: 'grove',
     peaks: [146,110,80,113,77,116,124,88,40,77,38], shore: [188,140,130,153,165,205,212,182,141,78,83] },
-  '稿面': { label: '贰', name: '行舟', sun: [513, 58, 32], seed: 22, subject: 'sail',
+  '稿面': { name: '行舟', sun: [513, 58, 32], seed: 22, subject: 'sail',
     peaks: [140,92,118,104,51,88,124,127,91,39,85], shore: [148,120,128,118,150,184,215,218,184,139,99] },
-  '贴图': { label: '柒', name: '画屏', sun: [548, 52, 26], seed: 77, subject: 'peaks',
+  '贴图': { name: '画屏', sun: [548, 52, 26], seed: 77, subject: 'peaks',
     peaks: [138,104,76,112,68,98,42,84,116,60,30], shore: [168,144,132,126,110,156,142,162,150,118,74] },
-  '图库': { label: '叁', name: '叠嶂', sun: [603, 48, 29], seed: 33, subject: 'peaks',
+  '图库': { name: '叠嶂', sun: [603, 48, 29], seed: 33, subject: 'peaks',
     peaks: [143,110,90,124,75,106,33,87,120,54,23], shore: [163,154,139,120,87,148,102,146,158,114,65] },
-  '排期': { label: '肆', name: '望月', sun: [515, 76, 48], seed: 44, subject: 'bridge',
+  '排期': { name: '望月', sun: [515, 76, 48], seed: 44, subject: 'bridge',
     peaks: [120,101,62,77,110,67,109,126,102,86,29], shore: [164,149,117,141,125,151,207,214,152,123,108] },
-  '复盘': { label: '伍', name: '登临', sun: [456, 51, 24], seed: 55, subject: 'tower',
+  '复盘': { name: '登临', sun: [456, 51, 24], seed: 55, subject: 'tower',
     peaks: [120,103,61,122,99,56,93,116,134,106,76], shore: [150,131,126,149,164,150,166,147,104,112,66] },
-  '技能': { label: '陆', name: '听松', sun: [522, 54, 30], seed: 66, subject: 'pavilion',
+  '技能': { name: '听松', sun: [522, 54, 30], seed: 66, subject: 'pavilion',
     peaks: [154,124,72,89,123,68,91,106,58,28,84], shore: [182,168,144,106,153,163,173,153,130,120,97] },
 }
 
@@ -147,9 +149,10 @@ const Panorama = React.memo(function Panorama({ scene }) {
 
 export function Landscape({ title }) {
   const scene = scenes[title]
-  if (!scene) return null
+  const order = DESK_MODULE_TITLES.indexOf(title)
+  if (!scene || order < 0) return null
   return <>
     <Panorama scene={scene} />
-    <span className="ws-land-caption" aria-hidden="true"><b>{scene.label}</b>{scene.name}</span>
+    <span className="ws-land-caption" aria-hidden="true"><b>{SEALS[order]}</b>{scene.name}</span>
   </>
 }

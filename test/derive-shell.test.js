@@ -273,3 +273,11 @@ test('导出菜单按触发按钮右缘定位，并限制在画布内', async ()
   assert.ok(s.includes("menu.style.setProperty('--xe-export-right'"))
   assert.match(rule(await css(), '.ws-xe-export-menu'), /right: clamp\(20px, var\(--xe-export-right/)
 })
+
+test('图库带来待放图：打开配图面板，且在换作品复位之后执行（不被复位收起）', async () => {
+  const s = await jsx()
+  const reset = s.indexOf("    setInspectorOpen(false)\n    setPanelMode('card')\n    newspicSessionRef.current += 1")
+  const open = s.search(/React\.useEffect\(\(\) => \{\n\s+if \(!pendingAsset\) return\n\s+setPanelMode\('card'\)\n\s+setInspectorOpen\(true\)\n\s+\}, \[pendingAsset\]\)/)
+  assert.ok(reset > 0, 'per-article reset present')
+  assert.ok(open > reset, 'pending asset opens the inspector after the reset effect')
+})

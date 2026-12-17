@@ -2,6 +2,7 @@
 import { toMarkdown } from './article.js'
 import { readBriefFile } from './brief-file.js'
 import { readNewspicAsset, storeNewspicAsset } from './newspic-assets.js'
+import { findAsset, libraryStoreFor, readLibraryFile } from './image-library.js'
 import { NEWSPIC_INPUT_LIMITS } from './newspic-input.js'
 import {
   buildOutlineCandidateFromRun,
@@ -9,6 +10,7 @@ import {
   migrateAllLegacyArticles,
   migrateArticleLegacyXhs,
 } from './newspic-migrate.js'
+import { positionStalePageIds } from './newspic-diff.js'
 import { NewspicStore } from './newspic-store.js'
 
 export const resolveWork = (ids, last) => (
@@ -47,14 +49,30 @@ export async function listWorks({ store, newspicStore, ...filters } = {}) {
   return ns.list(filters)
 }
 
+const withStalePageIds = run => (run && typeof run === 'object' ? { ...run, stalePageIds: positionStalePageIds(run) } : run)
+
+// 卡片 id 必须都在大纲快照里，且相对顺序一致（允许缺卡：出图失败的页没有卡片）
+function assertRunPagesConsistent(run) {
+  const pages = run?.outlineSnapshot?.pages
+  const cards = run?.payload?.cards
+  if (!Array.isArray(pages) || !Array.isArray(cards)) return
+  let cursor = 0
+  const ids = pages.map(p => p?.id)
+  for (const card of cards) {
+    const at = ids.indexOf(card?.id, cursor)
+    if (at < 0) throw Object.assign(new Error('版本页面与大纲不一致'), { status: 400 })
+    cursor = at + 1
+  }
+}
+
 export async function getWork({ newspicStore, store, workId, includeRuns = false, runId = null } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
   const detail = await ns.get(workId, { includeRuns, runId })
   const { runs, run, ...work } = detail
   return {
     work,
-    ...(includeRuns ? { runs: runs ?? [] } : {}),
-    ...(runId ? { run: run ?? null } : {}),
+    ...(includeRuns ? { runs: (runs ?? []).map(withStalePageIds) } : {}),
+    ...(runId ? { run: run ? withStalePageIds(run) : null } : {}),
   }
 }
 
@@ -94,8 +112,14 @@ export async function saveNewspicWork({ newspicStore, store, workId, expectedRev
 
 export async function saveNewspicRun({ newspicStore, store, workId, expectedRev, allowUnchecked = false, run, setActive = true } = {}) {
   const ns = newspicStore ?? new NewspicStore(store.root)
-  const res = await ns.saveRun(workId, { expectedRev, allowUnchecked, run, setActive })
-  return res
+  let clean = run
+  if (run && typeof run === 'object') {
+    const { stalePageIds: _drop, ...rest } = run
+    clean = rest
+    assertRunPagesConsistent(clean)
+  }
+  const res = await ns.saveRun(workId, { expectedRev, allowUnchecked, run: clean, setActive })
+  return { ...res, run: withStalePageIds(res.run) }
 }
 
 export async function selectNewspicRun({ newspicStore, store, workId, expectedRev, allowUnchecked = false, runId } = {}) {
@@ -149,6 +173,17 @@ export async function uploadNewspicAsset({ store, root, buffer, filename, declar
   } catch (err) {
     return { ...saved, parseError: err?.message || '无法提取文字' }
   }
+}
+
+/** 图库图复制进贴图素材池（按哈希去重）；之后图库删原图也不影响贴图。 */
+export async function importLibraryAsset({ store, root, assetId } = {}) {
+  const dataRoot = root ?? store.root
+  const asset = findAsset(await libraryStoreFor(store ?? { root: dataRoot }).read(), assetId)
+  const buffer = await readLibraryFile(dataRoot, asset.id, asset.format)
+  return storeNewspicAsset(dataRoot, buffer, {
+    filename: `${asset.title || asset.id}.${asset.format}`,
+    declaredMime: `image/${asset.format}`,
+  })
 }
 
 /**

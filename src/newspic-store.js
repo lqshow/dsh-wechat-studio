@@ -23,6 +23,7 @@ const LEGACY_MAP_EMPTY = { v: 1, entries: {} }
 const plainEntries = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
 const WORK_PATCH_ALLOWLIST = new Set([
   'title',
+  'titleEdited',
   'status',
   'input',
   'outline',
@@ -129,6 +130,7 @@ function overlayJobSummary(summary, job) {
     ...summary,
     status: visibleStatus(summary.status, job, { hasRuns: Boolean(summary.activeRunId || summary.runCount), hasOutline: Boolean(summary.hasOutline) }),
     jobStatus: job?.status ?? null,
+    jobPhase: job?.phase ?? null,
     completedPages: Number(job?.completedPages ?? 0),
     totalPages: Number(job?.totalPages ?? 0),
   }
@@ -547,7 +549,8 @@ export class NewspicStore {
       else list.push(summary)
       draft.runSummaries = list
       if (setActive || !draft.activeRunId) draft.activeRunId = runId
-      if (!draft.title && summary?.title) draft.title = summary.title
+      // 用户没手动改过名的独立作品，标题交给 AI 起的；改过名或来自稿面的不动
+      if (summary?.title && (!draft.title || (!draft.titleEdited && !draft.source))) draft.title = summary.title
       if (draft.status === 'draft' || draft.status === 'awaiting-review') draft.status = 'editing'
       delete draft.jobs
       draft.rev = rev

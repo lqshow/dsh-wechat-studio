@@ -1,8 +1,10 @@
 import React from 'react'
+import { DESK_MODULE_TITLES } from './ui-skin.js'
 
+// [名, 星空种子]：种子沿用各模块原来的星图，序号按侧栏顺序算
 const plates = {
-  备稿: ['01', '彗光'], 稿面: ['02', '星环'], 贴图: ['07', '棱镜'], 图库: ['03', '光阑'],
-  排期: ['04', '月序'], 复盘: ['05', '日冕'], 技能: ['06', '浑仪'],
+  备稿: ['彗光', 1], 稿面: ['星环', 2], 贴图: ['棱镜', 7], 图库: ['光阑', 3],
+  排期: ['月序', 4], 复盘: ['日冕', 5], 技能: ['浑仪', 6],
 }
 const gold = '#ffda9c'
 const ice = '#e2fcff'
@@ -108,8 +110,10 @@ function Instrument({ title, paint }) {
 export const Orbit = React.memo(function Orbit({ title }) {
   const id = React.useId().replace(/:/g, '')
   const paint = name => `url(#${id}-${name})`
-  if (!plates[title]) return null
-  const [index, name] = plates[title]
+  const order = DESK_MODULE_TITLES.indexOf(title)
+  if (!plates[title] || order < 0) return null
+  const [name, seed] = plates[title]
+  const index = String(order + 1).padStart(2, '0')
   return <>
     <span className="ws-orbit-sky" aria-hidden="true">
       <svg viewBox="0 0 720 216" fill="none">
@@ -128,7 +132,7 @@ export const Orbit = React.memo(function Orbit({ title }) {
             <stop offset="1" stopColor={gold} stopOpacity="0"/>
           </radialGradient>
         </defs>
-        {sky(+index*7919).map((d,i) => <path key={i} d={d} stroke={ice} opacity={.42+i*.22} strokeLinecap="round" strokeWidth={.8+i*.66}/>)}
+        {sky(seed*7919).map((d,i) => <path key={i} d={d} stroke={ice} opacity={.42+i*.22} strokeLinecap="round" strokeWidth={.8+i*.66}/>)}
         <g transform="translate(474 108)">
           <g stroke={ice} strokeWidth=".6" opacity=".45">
             <circle r="94" strokeDasharray="1 4"/><circle r="100"/><circle r="165"/>

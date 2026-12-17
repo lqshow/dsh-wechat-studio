@@ -220,6 +220,7 @@ const replies = {
   },
 }
 
+let cardCalls = 0
 const llm = {
   listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }, { id: 'kimi', name: 'kimi-coding' }, { id: 'broken', name: '读不到的提供方' }],
   async listModels(id) {
@@ -238,7 +239,16 @@ const llm = {
         const { task } = messages[0].source
         const parts = Array.isArray(messages[0].content) ? messages[0].content : []
         const userText = parts.find(p => p?.type === 'text')?.text ?? String(messages[0].content ?? '')
-        const text = replies[task](userText)
+        // DEV_PLAN_DELAY=8000 拖慢贴图策划好看第一幕；DEV_PLAN_FAIL=1 让策划返回非 JSON，看策划失败卡
+        if (task === 'newspic-plan') await new Promise(resolve => setTimeout(resolve, Number(process.env.DEV_PLAN_DELAY || 0)))
+        // DEV_CARD_DELAY=4000 拖慢单页出图好看第二幕逐页显影；DEV_CARD_FAIL=3 让每第 3 次单页出图报错，看「这一页没画成」与补画
+        if (task === 'derive-xhs-card') {
+          await new Promise(resolve => setTimeout(resolve, Number(process.env.DEV_CARD_DELAY || 0)))
+          cardCalls += 1
+          const every = Number(process.env.DEV_CARD_FAIL || 0)
+          if (every > 0 && cardCalls % every === 0) throw new Error('（演示）这一页模型出错了')
+        }
+        const text = task === 'newspic-plan' && process.env.DEV_PLAN_FAIL === '1' ? '（演示）策划模型这次没给出大纲。' : replies[task](userText)
         for (let i = 0; i < text.length; i += 24) {
           await new Promise(resolve => setTimeout(resolve, task === 'draft' ? 40 : 8))
           yield { type: 'text-delta', text: text.slice(i, i + 24) }

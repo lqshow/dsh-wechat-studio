@@ -10,7 +10,8 @@ import {
   setWorkSchedule,
 } from './newspic-delivery.js'
 import { cancelRenderJob, retryFailedPages, startRenderJob } from './newspic-jobs.js'
-import { freezeGenerationChoices } from './newspic-choices.js'
+import { releaseCancelledPlanning, startGenerateJob } from './newspic-generate.js'
+import { freezeGenerationChoices, restyleWork } from './newspic-choices.js'
 import { applyOutlineRevision, planWorkOutline, undoOutlineRevision } from './newspic-plan.js'
 import {
   archiveNewspicWork,
@@ -28,6 +29,7 @@ import {
   saveNewspicWork,
   selectNewspicRun,
   hydrateNewspicInput,
+  importLibraryAsset,
   uploadNewspicAsset,
 } from './newspic-service.js'
 
@@ -36,7 +38,7 @@ export function isNewspicPath(path) {
 }
 
 // 大纲只能走 newspic/outline/revise（锁定页校验、冻结快照保护），这里不收
-const CLIENT_EDITABLE_PATCH_KEYS = ['title', 'input', 'coverPreview']
+const CLIENT_EDITABLE_PATCH_KEYS = ['title', 'titleEdited', 'input', 'coverPreview']
 
 function pickClientWorkPatch(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -117,6 +119,12 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
   const body = await helpers.readJson(req)
 
   switch (path) {
+    case 'newspic/assets/from-library':
+      return helpers.json(res, 200, {
+        ok: true,
+        asset: await importLibraryAsset({ store, root: dataRoot, assetId: body.assetId }),
+      })
+
     case 'newspic/create':
       return helpers.json(res, 200, await createNewspicWork({
         newspicStore,
@@ -216,6 +224,25 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         hydrateInput: (work, sourceText) => hydrateNewspicInput({ store, work, sourceText }),
       }))
 
+    case 'newspic/generate': {
+      const { jobId, work } = await startGenerateJob({
+        root: dataRoot,
+        newspicStore,
+        workId: body.workId || body.id,
+        expectedRev: body.expectedRev,
+        requestId: body.requestId ?? null,
+        sourceText: body.sourceText ?? '',
+        callPlanner: deps.planNewspicOutline,
+        renderPage: deps.renderNewspicPage,
+        freezeChoices: w => freezeGenerationChoices(newspicStore.root, w.input),
+        hydrateInput: (w, sourceText) => hydrateNewspicInput({ store, work: w, sourceText }),
+        concurrency: body.concurrency ?? 2,
+        host: deps.hostLabel || 'dsh',
+        ownerId: deps.ownerId ?? null,
+      })
+      return helpers.json(res, 200, { jobId, work })
+    }
+
     // 旧版迁移作品：按某个版本的图卡整理出大纲，作品进入「待确认大纲」；已有大纲的作品不允许被覆盖
     case 'newspic/outline/from-run': {
       const workId = body.workId || body.id
@@ -266,7 +293,10 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
       return helpers.json(res, 200, { work, outline: work.outline })
     }
 
-    case 'newspic/render':
+    case 'newspic/render': {
+      // 换风格只用于整套重新生成：按页重绘以该版本自己的大纲快照为准
+      const style = body.style && typeof body.style === 'object' ? body.style : null
+      if (style && body.targetPageIds) throw Object.assign(new Error('按页重绘不能换风格'), { status: 400 })
       return helpers.json(res, 200, await startRenderJob({
         root: dataRoot,
         newspicStore,
@@ -282,9 +312,11 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         concurrency: body.concurrency ?? 2,
         host: deps.hostLabel || 'dsh',
         ownerId: deps.ownerId ?? null,
+        restyle: style ? () => restyleWork(newspicStore, body.workId || body.id, style) : null,
         // 默认后台跑、立即返回任务 ID；脚本或测试要等结果时传 wait: true
         background: body.wait !== true,
       }))
+    }
 
     case 'newspic/retry':
       return helpers.json(res, 200, await retryFailedPages({
@@ -298,11 +330,14 @@ async function handleNewspic(deps, req, res, path, url, helpers) {
         background: body.wait !== true,
       }))
 
-    case 'newspic/cancel':
-      return helpers.json(res, 200, await cancelRenderJob({
-        newspicStore,
-        workId: body.workId || body.id,
-      }))
+    case 'newspic/cancel': {
+      const workId = body.workId || body.id
+      const result = await cancelRenderJob({ newspicStore, workId })
+      // 策划中取消：租约立即放掉，不等模型返回（旧流程已按任务 id 自查中止）
+      const job = result.cancelled ? await newspicStore.readJob(workId) : null
+      if (job?.phase === 'planning') releaseCancelledPlanning(workId, job.id)
+      return helpers.json(res, 200, result)
+    }
 
     case 'newspic/brands/save': {
       const brandStore = new BrandStore(dataRoot)

@@ -16,7 +16,7 @@ export function countCurrentParagraphDrafts(blocks, drafts) {
   return blocks.filter(block => drafts.has(block.id)).length
 }
 
-let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, xhsTemplates: null, xhsTemplateCaptures: {}, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null, newspicWorks: [], newspicTotal: 0, newspicLoading: false, activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null, newspicReturnFilter: null }
+let snap = { data: null, error: null, view: 'paper', paperHome: true, dialog: null, confirmDialog: null, manualCopy: null, colophonModal: null, collabDialog: null, collabWatch: null, toast: null, editing: null, layout: null, deriveDrafts: {}, dismissedXhsErrors: {}, pending: null, chatOpen: true, chatDraftSeed: null, bannerTried: {}, module: 'paper', skills: null, style: null, styleWizardStep: 1, styleWizardReturnTo: null, newDialogDraft: null, settings: null, update: null, cloudBanner: null, cloudBannerDismissed: false, cloudBannerBusy: false, cloudStatus: null, cloudSyncResult: null, cloudPendingAction: null, insights: null, insightsRange: 'all', insightsError: null, insightsRulePreview: null, svgCardCandidate: null, coverStyles: null, customCoverWizard: { open: false, mode: 'create', styleId: null, returnTo: null, draftSession: null }, selectedCoverStyleId: null, inlineStyles: null, customInlineWizard: { open: false, mode: 'create', styleId: null, returnTo: null, diagramId: null, draftSession: null }, selectedInlineStyleId: null, xhsTemplates: null, xhsTemplateCaptures: {}, prep: null, activeBagId: null, prepLocateNoteId: null, quickCaptureOpen: false, scheduleLocateId: null, sideTabSeed: null, insightsOpen: null, newspicWorks: [], newspicTotal: 0, newspicLoading: false, activeWorkId: null, activeWork: null, activeWorkRuns: [], activeWorkPushJob: null, newspicReturnFilter: null, newspicComposerDraftId: null }
 const listeners = new Set()
 snap.uiSkin = readCachedUiSkin()
 snap.uiPalette = readCachedUiPalette()
@@ -2798,6 +2798,13 @@ export async function openNewspicWork(workId, { includeRuns = true } = {}) {
   return res
 }
 
+// 只取作品详情，不动 activeWork（不触发首页路由），给创作台接回草稿用
+export async function fetchNewspicWorkDetail(workId) {
+  if (!workId) return null
+  const q = new URLSearchParams({ id: workId })
+  return request(`newspic/get?${q.toString()}`)
+}
+
 const newspicPreviewCache = new Map()
 const newspicPreviewInflight = new Map()
 const newspicPreviewQueue = []
@@ -2813,6 +2820,12 @@ function pumpNewspicPreviewQueue() {
       pumpNewspicPreviewQueue()
     })
   }
+}
+
+// 只读取作品本身（不切换当前作品）：一稿多发「已移到贴图」提示页用
+export async function fetchNewspicWorkBrief(workId) {
+  const res = await request(`newspic/get?${new URLSearchParams({ id: workId }).toString()}`)
+  return res?.work ?? null
 }
 
 export function fetchNewspicRunPreview(workId, runId, updatedAt = '') {
@@ -2866,6 +2879,18 @@ export async function saveNewspicWorkAction({ workId, expectedRev, patch }) {
     body: JSON.stringify({ workId, expectedRev, patch }),
   })
   if (snap.activeWorkId === workId) setState({ activeWork: res.work })
+  // 展墙列表就地跟上标题与修订号，不必整表重拉
+  const works = snap.newspicWorks
+  if (Array.isArray(works) && works.some(w => w.id === workId && (w.title !== res.work.title || w.rev !== res.work.rev))) {
+    setState({ newspicWorks: works.map(w => (w.id === workId ? { ...w, title: res.work.title || w.title, rev: res.work.rev, updatedAt: res.work.updatedAt ?? w.updatedAt } : w)) })
+  }
+  return res
+}
+
+// 手动改名：记下 titleEdited，之后自动保存与生成都不再覆盖
+export async function renameNewspicWorkAction({ workId, expectedRev, title }) {
+  const res = await saveNewspicWorkAction({ workId, expectedRev, patch: { title, titleEdited: true } })
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }
 
@@ -2949,6 +2974,22 @@ export async function uploadNewspicAssetAction(file) {
   })
 }
 
+export async function importLibraryImageAction(assetId) {
+  return postJson('newspic/assets/from-library', { assetId })
+}
+
+// 图库「绑定到贴图」带过来的待放图：只放内存，打开作品时取走一次
+let pendingNewspicImage = null
+export function setPendingNewspicImage({ workId, asset }) {
+  pendingNewspicImage = workId && asset ? { workId, asset } : null
+}
+export function takePendingNewspicImage(workId) {
+  if (!pendingNewspicImage || pendingNewspicImage.workId !== workId) return null
+  const { asset } = pendingNewspicImage
+  pendingNewspicImage = null
+  return asset
+}
+
 const isZeroKeyAntigravity = () => getHostKind() === 'antigravity' && !snap.data?.model
 
 // Antigravity 未配模型：交给对话里的账户模型按 newspic_* 协作任务完成，结果由写回工具落盘
@@ -2968,6 +3009,20 @@ export async function planNewspicWorkAction({ workId, expectedRev, mode = 'direc
   })
   // 直接生成由调用方接着切到进度页；这里先写回会闪一下大纲页
   if (mode !== 'direct' && snap.activeWorkId === workId && res?.work) setState({ activeWork: res.work })
+  void loadNewspicWorks({ includeArchived: true }).catch(() => {})
+  return res
+}
+
+// 直接生成：服务端立即返回策划中任务，策划与出图在后台一气呵成（调用方据返回的作品切到生成中画面）
+export async function generateNewspicWorkAction({ workId, expectedRev, requestId = null } = {}) {
+  if (isZeroKeyAntigravity()) {
+    return dispatchNewspicCollab('newspic_plan', '策划并生成贴图', { workId, mode: 'direct' })
+  }
+  const res = await request('newspic/generate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workId, expectedRev, requestId }),
+  })
   void loadNewspicWorks({ includeArchived: true }).catch(() => {})
   return res
 }
@@ -3020,19 +3075,20 @@ async function waitNewspicJob(workId, jobId, { intervalMs = 1200, timeoutMs = 30
   return { status: 'running', failedPageIds: [] }
 }
 
-export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '', wait = false } = {}) {
+export async function renderNewspicWorkAction({ workId, runId = null, targetPageIds = null, cardPrompt = '', style = null, wait = false } = {}) {
   if (isZeroKeyAntigravity()) {
     return dispatchNewspicCollab('newspic_card', targetPageIds ? '重画贴图页' : '生成贴图', {
       workId,
       ...(runId ? { runId } : {}),
       ...(targetPageIds ? { pageIds: targetPageIds } : {}),
       ...(cardPrompt ? { cardPrompt } : {}),
+      ...(style ? { style } : {}),
     })
   }
   const res = await request('newspic/render', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ workId, runId, targetPageIds, ...(cardPrompt ? { cardPrompt } : {}) }),
+    body: JSON.stringify({ workId, runId, targetPageIds, ...(cardPrompt ? { cardPrompt } : {}), ...(style ? { style } : {}) }),
   })
   await openNewspicWork(workId, { includeRuns: true }).catch(() => {})
   void loadNewspicWorks({ includeArchived: true }).catch(() => {})

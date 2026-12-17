@@ -961,6 +961,29 @@ const LEGACY_PRESET_MAP = {
   chalkboard: 'emerald',
 }
 
+/** 艺术方向白名单清洗：只留 genre / visualLanguage / continuity / rhythm / endMood，全空返回 null。 */
+export function normalizeXhsArtDirection(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const cleanField = (val, maxLen) => (
+    typeof val === 'string'
+      ? val.replace(CONTROL_CHARS, '').replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen)
+      : ''
+  )
+  const genre = cleanField(raw.genre, 48)
+  const visualLanguage = cleanField(raw.visualLanguage, 160)
+  const continuity = cleanField(raw.continuity, 240)
+  const rhythm = cleanField(raw.rhythm, 160)
+  const endMood = ['light', 'tint', 'split', 'dark'].includes(raw.endMood) ? raw.endMood : ''
+  if (!(genre || visualLanguage || continuity || rhythm || endMood)) return null
+  return {
+    ...(genre ? { genre } : {}),
+    ...(visualLanguage ? { visualLanguage } : {}),
+    ...(continuity ? { continuity } : {}),
+    ...(rhythm ? { rhythm } : {}),
+    ...(endMood ? { endMood } : {}),
+  }
+}
+
 export function normalizeXhsTweaks(rawTweaks) {
   if (!rawTweaks || typeof rawTweaks !== 'object') return null
   const out = {}
@@ -1638,29 +1661,8 @@ export function normalizeXhs(raw, {
   if (tweaks) out.tweaks = tweaks
   if (customCss) out.customCss = customCss
   if (designPrompt) out.designPrompt = designPrompt
-  if (raw.artDirection && typeof raw.artDirection === 'object') {
-    const cleanField = (val, maxLen) => (
-      typeof val === 'string'
-        ? val.replace(CONTROL_CHARS, '').replace(/[\r\n]+/g, ' ').trim().slice(0, maxLen)
-        : ''
-    )
-    const genre = cleanField(raw.artDirection.genre, 48)
-    const visualLanguage = cleanField(raw.artDirection.visualLanguage, 160)
-    const continuity = cleanField(raw.artDirection.continuity, 240)
-    const rhythm = cleanField(raw.artDirection.rhythm, 160)
-    const endMood = ['light', 'tint', 'split', 'dark'].includes(raw.artDirection.endMood)
-      ? raw.artDirection.endMood
-      : ''
-    if (genre || visualLanguage || continuity || rhythm || endMood) {
-      out.artDirection = {
-        ...(genre ? { genre } : {}),
-        ...(visualLanguage ? { visualLanguage } : {}),
-        ...(continuity ? { continuity } : {}),
-        ...(rhythm ? { rhythm } : {}),
-        ...(endMood ? { endMood } : {}),
-      }
-    }
-  }
+  const artDirection = normalizeXhsArtDirection(raw.artDirection)
+  if (artDirection) out.artDirection = artDirection
   const referencePlan = normalizeXhsReferencePlan(raw.referencePlan, {
     cards: raw.cards,
     referenceImageIds,

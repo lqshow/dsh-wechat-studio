@@ -142,3 +142,20 @@ test('前端：Antigravity 未配模型时，贴图策划、重画、补绘都�
   assert.match(sent[2], /"task":"newspic_card".*"workId":"w1".*"runId":"run_a"/)
   assert.ok(!direct.some(p => /newspic\/(plan|render|retry)/.test(p)), `不应直连：${direct.join(',')}`)
 })
+
+test('换个风格：零 Key 整套重新生成带新风格，新的一套按新风格出图，旧的一套不变', async () => {
+  const { newspicStore, workId, args } = await setup()
+  const plan = await getCollabPrompt({ ...args, task: 'newspic_plan', params: { workId, mode: 'direct' } })
+  const planned = await applyCollabResult({ ...args, task: 'newspic_plan', params: plan.params, result: PLAN })
+  await drain(args, planned.nextCardPrompt)
+  const firstRunId = (await newspicStore.get(workId)).activeRunId
+
+  const first = await getCollabPrompt({ ...args, task: 'newspic_card', params: { workId, style: { kit: 'vinyl' } } })
+  assert.match(first.system + first.user, /黑胶/)
+  assert.equal(first.params.style, undefined, '后续页不再重复换风格')
+  await drain(args, first, 'v2')
+  const detail = await newspicStore.get(workId, { includeRuns: true })
+  assert.equal(detail.runs.length, 2)
+  assert.equal(detail.runs.find(r => r.id === firstRunId).outlineSnapshot.kit, 'monocle')
+  assert.equal(detail.runs.find(r => r.id !== firstRunId).outlineSnapshot.kit, 'vinyl')
+})

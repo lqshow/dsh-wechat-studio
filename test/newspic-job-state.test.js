@@ -163,3 +163,42 @@ test('设备 B 没有任务文件：部分失败作品仍禁止交付，补绘�
   assert.equal(done.status, 'editing')
   assert.equal(assertWorkDeliverable(done), true)
 })
+
+test('删掉出图失败的 AI 新页后作品可交付，无目标补绘同时收尾任务', async () => {
+  const root = tmp('ws-np-jobstate-drop-failed-')
+  const store = new NewspicStore(root)
+  const work = await store.create({ title: 't', outline: outline() })
+  const first = await startRenderJob({ root, newspicStore: store, workId: work.id, renderPage: async ({ page }) => card(page) })
+  assert.equal(first.status, 'completed')
+
+  // 画布加一页 AI 新页（占位卡无 HTML），只出这一页且失败
+  const run = await store.getRun(work.id, first.runId)
+  run.outlineSnapshot.pages.push({ id: 'p3', kind: 'list', heading: '', body: 'new', assetIds: [] })
+  run.payload.cards.push({ id: 'p3', heading: '', lines: [], html: '' })
+  await store.saveRun(work.id, { expectedRev: (await store.get(work.id)).rev, run })
+  const failed = await startRenderJob({
+    root, newspicStore: store, workId: work.id, runId: first.runId, targetPageIds: ['p3'],
+    renderPage: async () => { throw new Error('超时') },
+  })
+  assert.equal(failed.status, 'partial')
+  assert.equal((await store.get(work.id)).status, 'error')
+
+  // 用户删掉这页
+  const run2 = await store.getRun(work.id, first.runId)
+  run2.outlineSnapshot.pages = run2.outlineSnapshot.pages.filter(p => p.id !== 'p3')
+  run2.payload.cards = run2.payload.cards.filter(c => c.id !== 'p3')
+  await store.saveRun(work.id, { expectedRev: (await store.get(work.id)).rev, run: run2 })
+  assert.equal(assertWorkDeliverable(await store.get(work.id, { includeRuns: true })), true)
+
+  const called = []
+  const retried = await retryFailedPages({
+    root, newspicStore: store, workId: work.id,
+    renderPage: async ({ page }) => { called.push(page.id); return card(page) },
+  })
+  assert.equal(retried.status, 'completed')
+  assert.deepEqual(called, [])
+  const done = await store.get(work.id, { includeRuns: true })
+  assert.equal(done.status, 'editing')
+  assert.equal(done.jobs.active.status, 'completed')
+  assert.equal(assertWorkDeliverable(done), true)
+})

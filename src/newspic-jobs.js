@@ -4,11 +4,13 @@ import { newspicDeckStyle, renderNewspicCardWithModel } from './derive.js'
 import { acquireJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { newspicAssetUrl, SHA256_RE } from './newspic-assets.js'
 import { computePageFingerprints } from './newspic-diff.js'
+import { isImagePage } from './newspic-model.js'
 import { qrcodeSlotStyles, resolveBrandElementsForPage } from './newspic-brand.js'
 import { resolveTrustedOriginalSlot } from './newspic-input.js'
 import { canDeliver } from './newspic-service.js'
+import { resolveXhsRunStyleMeta } from './xhs-style-kits.js'
 
-const NEWSPIC_JOB_SCOPE = 'newspic-work'
+export const NEWSPIC_JOB_SCOPE = 'newspic-work'
 
 function bad(message, status = 400, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra })
@@ -22,28 +24,29 @@ export const canApply = (job, result) => Boolean(
   && job.hash === result.hash,
 )
 
+// 版本大纲快照里还在的 AI 页 id；没有快照返回 null（不过滤）
+function liveAiPageIds(run) {
+  const pages = run?.outlineSnapshot?.pages
+  return pages?.length ? new Set(pages.filter(p => !isImagePage(p)).map(p => p.id)) : null
+}
+
 export function assertWorkDeliverable(workOrDetail) {
   const work = workOrDetail?.work ?? workOrDetail
   if (!work) throw bad('作品不存在', 404)
-  // 任务状态是本机专属的；同步过来的作品靠落盘的 error 状态同样拦住半成品
-  if (work.status === 'error') {
-    throw bad('当前作品仍有未完成或失败的页面，请先补绘完成后再导出或推送', 409, { code: 'WORK_INCOMPLETE' })
-  }
-  const activeJob = work.jobs?.active
-  if (activeJob && activeJob.status !== 'completed') {
-    const pageStates = Object.values(activeJob.pages ?? {})
-    if (!canDeliver({ pages: pageStates })) {
-      throw bad('当前作品仍有未完成或失败的页面，请先补绘完成后再导出或推送', 409, {
-        code: 'WORK_INCOMPLETE',
-      })
-    }
-  }
+  const incomplete = () => bad('当前作品仍有未完成或失败的页面，请先补绘完成后再导出或推送', 409, { code: 'WORK_INCOMPLETE' })
   const runs = Array.isArray(workOrDetail?.runs) ? workOrDetail.runs : null
-  if (runs) {
-    const activeRun = runs.find(r => r.id === work.activeRunId) ?? runs.at(-1)
-    if (!activeRun?.payload?.cards?.length) {
-      throw bad('当前版本没有可交付的图卡页面', 409, { code: 'WORK_EMPTY' })
-    }
+  const activeRun = runs ? (runs.find(r => r.id === work.activeRunId) ?? runs.at(-1)) : null
+  const activeJob = work.jobs?.active
+  // 任务状态是本机专属的；同步过来的作品（本机无任务）靠落盘的 error 状态同样拦住半成品
+  if (work.status === 'error' && !activeJob) throw incomplete()
+  if (activeJob && activeJob.status !== 'completed') {
+    // 只看当前版本里还在的页：失败后被删掉的页不再拦交付
+    const live = activeRun && activeJob.runId === activeRun.id ? liveAiPageIds(activeRun) : null
+    const pageStates = Object.entries(activeJob.pages ?? {}).filter(([id]) => !live || live.has(id)).map(([, s]) => s)
+    if (!canDeliver({ pages: pageStates })) throw incomplete()
+  }
+  if (runs && !activeRun?.payload?.cards?.length) {
+    throw bad('当前版本没有可交付的图卡页面', 409, { code: 'WORK_EMPTY' })
   }
   return true
 }
@@ -71,10 +74,17 @@ async function executeRenderPages({
   host = 'dsh',
   ownerId = null,
   background = false,
+  restyle = null,
+  lease: givenLease = null,
+  planStartedAt = null,
   now = () => new Date().toISOString(),
 }) {
-  if (typeof renderPage !== 'function') throw bad('缺少页面渲染执行器', 503)
-  const lease = acquireJobLeaseSync(root, workId, NEWSPIC_JOB_SCOPE, {
+  if (typeof renderPage !== 'function') {
+    givenLease?.release()
+    throw bad('缺少页面渲染执行器', 503)
+  }
+  // 传入的租约（两阶段生成里策划阶段已取）由本函数接手并负责释放
+  const lease = givenLease ?? acquireJobLeaseSync(root, workId, NEWSPIC_JOB_SCOPE, {
     ownerId,
     host,
     label: '生成贴图页面',
@@ -84,6 +94,8 @@ async function executeRenderPages({
   let handedOff = false
 
   try {
+    // 换风格在拿到租约后再改大纲：不会改到正在生成的那一套
+    if (restyle && !targetPageIds) await restyle()
     const initialWork = await newspicStore.get(workId)
 
     // 整套生成永远产出新版本，旧版本（含用户手改）原样保留；只有按页补绘/重绘才在既有版本上逐页合并
@@ -107,8 +119,11 @@ async function executeRenderPages({
     const outlineFromWork = outline === initialWork.outline
     const unknownPageIds = (targetPageIds ?? []).filter(id => !outline.pages.some(p => p.id === id))
     if (unknownPageIds.length) throw bad(`要重绘的页不在该版本大纲中：${unknownPageIds.join('、')}`, 400)
+    const imagePageIds = (targetPageIds ?? []).filter(id => isImagePage(outline.pages.find(p => p.id === id)))
+    if (imagePageIds.length) throw bad('图片页不需要 AI 出图', 400)
+    // 没有 HTML 的占位卡片视为缺失
     const existingCardsById = new Map(
-      (existingRun?.payload?.cards ?? []).map(card => [card.id, card]),
+      (existingRun?.payload?.cards ?? []).filter(card => card?.html).map(card => [card.id, card]),
     )
 
     const total = outline.pages.length
@@ -118,7 +133,7 @@ async function executeRenderPages({
     const pageHashes = computePageFingerprints(outline)
     outline.pages.forEach(page => {
       const hash = pageHashes[page.id]
-      const alreadyReady = !targetSet.has(page.id) && existingCardsById.has(page.id)
+      const alreadyReady = isImagePage(page) || (!targetSet.has(page.id) && existingCardsById.has(page.id))
       pageMeta[page.id] = {
         state: alreadyReady ? 'ready' : 'pending',
         hash,
@@ -128,19 +143,26 @@ async function executeRenderPages({
 
     const countReady = pagesObj => Object.values(pagesObj).filter(p => p.state === 'ready').length
     // 任务状态只写本机 .jobs 文件，不碰 work.json：不推进修订号，也不随同步漂到其他设备
-    await newspicStore.updateJob(workId, () => ({
+    // 策划阶段写下的同 id 任务若已被取消、或已被新任务取代（取消时租约已放）：不改写、不出图
+    const stale = prev => Boolean(prev && (givenLease ? prev.id !== jobId || prev.cancelled : prev.id === jobId && prev.cancelled))
+    const written = await newspicStore.updateJob(workId, prev => (stale(prev) ? null : ({
       id: jobId,
       workId,
       runId: resolvedRunId,
       // 按页重绘/补绘的任务：画布照常停留在该版本上，不切进度页
       targetPageIds: targetPageIds ? [...targetPageIds] : null,
       status: 'running',
+      phase: 'rendering',
       cancelled: false,
       pages: pageMeta,
       completedPages: countReady(pageMeta),
       totalPages: total,
       startedAt: now(),
-    }))
+      ...(planStartedAt ? { planStartedAt } : {}),
+    })))
+    if (written?.id !== jobId || written.cancelled) {
+      return { jobId, runId: null, status: 'cancelled', failedPageIds: [] }
+    }
     const isCurrentJob = (job, pageId, hash) => canApply(
       job ? { id: job.id, cancelled: Boolean(job.cancelled), hash: job.pages?.[pageId]?.hash } : null,
       { id: jobId, hash },
@@ -149,7 +171,7 @@ async function executeRenderPages({
     const renderAll = async () => {
       const pagesToRender = outline.pages
         .map((page, index) => ({ page, index, hash: pageHashes[page.id] }))
-        .filter(item => targetSet.has(item.page.id))
+        .filter(item => targetSet.has(item.page.id) && !isImagePage(item.page))
 
       const failedPageIds = []
       let writeChain = Promise.resolve()
@@ -188,10 +210,12 @@ async function executeRenderPages({
           }
 
           const mergeIntoRun = existingRunNow => {
+            const deckStyle = newspicDeckStyle(outline)
             const baseRun = existingRunNow ?? {
               id: resolvedRunId,
               workId,
-              styleId: initialWork.input?.style || 'auto',
+              // 风格 id / 名称按大纲冻结的风格推出（和生成历史、作品库显示一致）
+              ...resolveXhsRunStyleMeta({ ...deckStyle, styleId: deckStyle.kitId || '' }),
               createdAt: now(),
               outlineSnapshot: structuredClone(outline),
               templateSnapshot: outline.templateSnapshot ? structuredClone(outline.templateSnapshot) : null,
@@ -201,8 +225,8 @@ async function executeRenderPages({
                 body: outline.publishCopy || '',
                 tags: outline.tags ?? [],
                 cards: [],
-                // 画布与导出按 payload 的模式、风格提示词与模板快照还原整套视觉
-                ...structuredClone(newspicDeckStyle(outline)),
+                // 画布与导出按 payload 的模式、风格、配色、视觉方向与模板快照还原整套视觉
+                ...structuredClone(deckStyle),
               },
             }
             baseRun.payload ||= { cards: [] }
@@ -280,14 +304,17 @@ async function executeRenderPages({
 }
 
 // 后台任务意外中断：任务记为 interrupted 并把作品落成 error，补绘入口可接着补
-async function failRenderJob({ newspicStore, workId, jobId, err, now }) {
+export async function failRenderJob({ newspicStore, workId, jobId, err, now }) {
   let mine = false
+  let planning = false
   await newspicStore.updateJob(workId, job => {
     if (!job || job.id !== jobId || job.status !== 'running') return null
     mine = true
+    planning = job.phase === 'planning'
     return { ...job, status: 'interrupted', error: err?.message || '生成任务中断', finishedAt: now() }
   }).catch(() => {})
-  if (mine) await settleWorkStatus(newspicStore, workId, 'interrupted', now()).catch(() => {})
+  // 策划阶段中断：作品还是草稿，输入都在，不落成 error
+  if (mine && !planning) await settleWorkStatus(newspicStore, workId, 'interrupted', now()).catch(() => {})
 }
 
 // 任务结束后作品落盘状态：部分失败/中断为 error，其余回到可编辑或待确认（覆盖策划阶段写下的 generating）
@@ -317,11 +344,19 @@ export async function retryFailedPages({ root, newspicStore, workId, renderPage,
   // 补其中旧任务没成功的页和版本里缺卡的页。首轮失败后大纲增删过页、或本机没有任务记录（同步来的作品）也能一次补齐
   const run = runId ? await newspicStore.getRun(workId, runId) : null
   const outline = run?.outlineSnapshot?.pages?.length ? run.outlineSnapshot : work.outline
-  const have = new Set((run?.payload?.cards ?? []).map(c => c.id))
+  const have = new Set((run?.payload?.cards ?? []).filter(c => c?.html).map(c => c.id))
   const unfinished = new Set(Object.entries(activeJob?.pages ?? {}).filter(([, meta]) => meta.state !== 'ready').map(([id]) => id))
-  const targetPageIds = (outline?.pages ?? []).map(p => p.id).filter(id => unfinished.has(id) || !have.has(id))
+  const targetPageIds = (outline?.pages ?? []).filter(p => !isImagePage(p)).map(p => p.id).filter(id => unfinished.has(id) || !have.has(id))
   if (!targetPageIds.length) {
-    if (work.status === 'error') await settleWorkStatus(newspicStore, workId, 'completed', new Date().toISOString())
+    const now = new Date().toISOString()
+    // 失败页已被删掉：任务按版本里还在的页收尾为完成
+    const live = new Set((outline?.pages ?? []).map(p => p.id))
+    await newspicStore.updateJob(workId, job => {
+      if (!job || job.runId !== runId || !['partial', 'interrupted'].includes(job.status)) return null
+      const pages = Object.fromEntries(Object.entries(job.pages ?? {}).filter(([id]) => live.has(id)))
+      return { ...job, status: 'completed', pages, completedPages: Object.keys(pages).length, totalPages: live.size, finishedAt: now }
+    })
+    if (work.status === 'error') await settleWorkStatus(newspicStore, workId, 'completed', now)
     return { status: 'completed', runId, failedPageIds: [] }
   }
   return executeRenderPages({
@@ -360,6 +395,8 @@ function escapeAttr(value) {
  * 默认单页渲染执行器：调用宿主模型设计本页 1080×1440 卡片 HTML（失败即抛错，由任务记为失败页），
  * 再将本页绑定的受控原图与品牌固定元素以受保护标记（data-trusted-original / data-fixed-brand）注入，供前端与 CLI 缺图校验。
  */
+const ORIGINAL_SLOT_RE = /<figure\b[^>]*\bclass="[^"]*\bws-original-slot\b[^"]*"[^>]*>\s*<\/figure>/
+
 export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn = callModel } = {}) {
   return async function defaultPageRenderer({ work, outline, page, index, cardPrompt = '' }) {
     const cardModel = {
@@ -394,10 +431,19 @@ export function createDefaultPageRenderer({ ctx = null, root = null, callModelFn
     // 二维码固定版位：放在模型根容器之外、直接挂在画板上，按画板右下角定位，不随模型布局漂移或被裁切
     const qrTags = validEls.filter(el => el.kind === 'qrcode').map(el => brandFigure(el, qrcodeSlotStyles()))
 
-    const injected = [...originalTags, ...brandTags].join('')
+    // 原图优先填进模型留的图位，没留图位的才和品牌元素一起追加到根容器末尾；多余的空图位去掉
+    let slotted = baseHtml
+    const leftover = originalTags.filter(tag => {
+      const next = slotted.replace(ORIGINAL_SLOT_RE, tag)
+      if (next === slotted) return true
+      slotted = next
+      return false
+    })
+    slotted = slotted.replace(new RegExp(ORIGINAL_SLOT_RE.source, 'g'), '')
+    const injected = [...leftover, ...brandTags].join('')
     const html = (injected
-      ? (baseHtml.includes('</div>') ? baseHtml.replace(/<\/div>\s*$/, `${injected}</div>`) : `${baseHtml}${injected}`)
-      : baseHtml) + qrTags.join('')
+      ? (slotted.includes('</div>') ? slotted.replace(/<\/div>\s*$/, `${injected}</div>`) : `${slotted}${injected}`)
+      : slotted) + qrTags.join('')
 
     return {
       ...cardModel,
@@ -414,13 +460,15 @@ export async function reconcileInterruptedWorkJobs({ root, newspicStore, now = n
     if (readActiveJobLeaseSync(root, workId, NEWSPIC_JOB_SCOPE)) continue
     try {
       let marked = false
+      let planning = false
       await newspicStore.updateJob(workId, job => {
         if (job?.status !== 'running') return null
         marked = true
+        planning = job.phase === 'planning'
         return { ...job, status: 'interrupted', interruptedAt: now }
       })
       if (!marked) continue
-      await settleWorkStatus(newspicStore, workId, 'interrupted', now)
+      if (!planning) await settleWorkStatus(newspicStore, workId, 'interrupted', now)
       interruptedCount += 1
     } catch {}
   }

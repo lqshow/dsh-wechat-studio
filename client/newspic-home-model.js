@@ -1,4 +1,5 @@
 // 独立贴图工作台首页与导航纯模型（零 node: / DOM 依赖）。
+import { resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
 
 export function homeTarget(module, current) {
   if (module === 'newspic') return 'studio'
@@ -94,4 +95,58 @@ export function workResumeTarget(work) {
   if (work.status === 'awaiting-review') return 'outline'
   if ((work.runCount ?? 0) > 0 || work.activeRunId) return 'canvas'
   return 'composer'
+}
+
+// 跳文章前记下的草稿能否接回输入框：只接仍是草稿、未归档的
+export function restorableDraft(work) {
+  return work?.status === 'draft' && !work?.archivedAt
+}
+
+// 回到贴图时能否把记着的草稿接回输入框：别的作品开着、已有草稿或输入不空都不接
+export function shouldRestore({ savedId = null, activeWorkId = null, draftId = null, hasInput = false } = {}) {
+  if (!savedId) return false
+  if (activeWorkId && activeWorkId !== savedId) return false
+  return !draftId && !hasInput
+}
+
+// 创作台撤销 / 重做：快照 { prompt, refs, caret }；连续打字在 gapMs 毫秒内并成一步，其余改动各占一步
+export function createHistory(snapshot) {
+  return { entries: [snapshot], index: 0, typingAt: 0 }
+}
+
+export function recordHistory(history, snapshot, { now = 0, typing = false, cap = 30, gapMs = 500 } = {}) {
+  const cur = history.entries[history.index]
+  if (cur && cur.prompt === snapshot.prompt && cur.refs === snapshot.refs) return history
+  const entries = history.entries.slice(0, history.index + 1)
+  if (typing && history.typingAt && now - history.typingAt <= gapMs && entries.length > 1) entries[entries.length - 1] = snapshot
+  else entries.push(snapshot)
+  const kept = entries.slice(-cap)
+  return { entries: kept, index: kept.length - 1, typingAt: typing ? now : 0 }
+}
+
+export function undoHistory(history) {
+  if (history.index <= 0) return null
+  const index = history.index - 1
+  return { history: { ...history, index, typingAt: 0 }, snapshot: history.entries[index] }
+}
+
+export function redoHistory(history) {
+  if (history.index >= history.entries.length - 1) return null
+  const index = history.index + 1
+  return { history: { ...history, index, typingAt: 0 }, snapshot: history.entries[index] }
+}
+
+// 手动改名：空白压成一个、去首尾空白、最多 60 字；空串表示不改
+export function normalizeWorkTitle(raw) {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  return Array.from(text).slice(0, 60).join('').trim()
+}
+
+/** 画布「换个风格」的选项 → 贴图整套重新生成要带的风格；没有选项（如顶部重新生成）返回 null，沿用原风格。 */
+export function styleChoiceFromGenerate(opts) {
+  if (!opts?.mode) return null
+  if (opts.mode === 'personal') return opts.templateId ? { templateId: opts.templateId, templateRevision: opts.templateRevision ?? null } : null
+  if (opts.mode === 'auto') return { kit: null }
+  const kit = resolveXhsLayoutStyle(opts.designPrompt)?.id
+  return kit ? { kit } : null
 }

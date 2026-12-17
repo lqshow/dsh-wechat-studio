@@ -2,11 +2,11 @@ import React from 'react'
 import { SlidingTabs } from './motion.jsx'
 import { DEFAULT_UI_SKIN, RECOMMENDED_UI_PALETTES, UI_PALETTES, UI_SKINS } from '../src/ui-skin-shared.js'
 import { mastheadArt } from './desk-art.jsx'
+import { DESK_MODULE_TITLES } from './ui-skin.js'
 import { DialogIcon } from './model-dialog.jsx'
 
 const skins = { editorial: '刊物', classic: '简约', landscape: '山水', orbit: '星轨' }
 const palettes = { pine: '松烟', seal: '朱印', iris: '鸢尾', plum: '紫棠' }
-const modules = ['备稿', '稿面', '图库', '排期', '复盘', '技能']
 
 function Specimen({ skin, title, mini = false }) {
   const Art = mastheadArt[skin]
@@ -47,7 +47,7 @@ export function AppearancePane({ skin, palette, busy, onSkin, onPalette }) {
       <div className="ws-look-preview">
         <Specimen key={skin + title} skin={skin} title={title} />
         <SlidingTabs activeKey={title} className="ws-look-modules" role="group" aria-label="预览模块">
-          {modules.map(item => (
+          {DESK_MODULE_TITLES.map(item => (
             <button type="button" key={item} aria-pressed={title === item}
               onClick={() => setTitle(item)}>{item}</button>
           ))}

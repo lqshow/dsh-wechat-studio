@@ -1,7 +1,7 @@
 // test/library-model.test.js
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildLibrarySections, cardKind, groupByChain, matchesQuery, plainTitle, splitArticleCards } from '../client/library-model.js'
+import { bindableNewspicWorks, buildLibrarySections, cardKind, groupByChain, libraryMentionSource, matchesQuery, pageFitLabel, pickableLibraryImages, plainTitle, splitArticleCards } from '../client/library-model.js'
 
 const cover = (id, inUse, createdAt, articleId = 'a1') => ({
   key: `cover:${articleId}:${id}`, chainKey: `cover:${articleId}:${id}`, kind: 'cover', inUse, createdAt,
@@ -101,4 +101,55 @@ test('splitArticleCards：在用封面做主图，历史候选单列（收起或
 
 test('没有结果时返回空数组', () => {
   assert.deepEqual(buildLibrarySections(items, { kind: 'all', query: '不存在', layout: 'article', historyOpen: new Set() }), [])
+})
+
+test('pickableLibraryImages 只取图库自有图、按创建时间倒序；空 view 返回 []', () => {
+  const view = {
+    items: [
+      { ref: { kind: 'cover', articleId: 'a1' }, kind: 'cover', url: 'c.png', width: 900, height: 383, createdAt: '2026-12-09', title: '' },
+      { ref: { kind: 'asset', assetId: 'old' }, kind: 'asset', url: 'lib/old', width: 1080, height: 1440, createdAt: '2026-12-01', title: '旧图' },
+      { ref: { kind: 'asset', assetId: 'new' }, kind: 'asset', url: 'lib/new', width: 1600, height: 900, createdAt: '2026-12-05', title: '新图', prompt: 'x' },
+    ],
+  }
+  assert.deepEqual(pickableLibraryImages(view), [
+    { id: 'new', title: '新图', url: 'lib/new', width: 1600, height: 900 },
+    { id: 'old', title: '旧图', url: 'lib/old', width: 1080, height: 1440 },
+  ])
+  assert.deepEqual(pickableLibraryImages(null), [])
+  assert.deepEqual(pickableLibraryImages({}), [])
+})
+
+test('bindableNewspicWorks 排除归档、无版本、草稿与待确认大纲的作品，生成中的置灰', () => {
+  const works = [
+    { id: 'a', title: '甲', status: 'ready', activeRunId: 'r1' },
+    { id: 'b', title: '乙', status: 'generating', activeRunId: 'r2' },
+    { id: 'c', title: '丙', status: 'ready', activeRunId: 'r3', archivedAt: '2026-12-01' },
+    { id: 'd', title: '丁', status: 'draft', activeRunId: null },
+    { id: 'e', title: '戊', status: 'awaiting-review', activeRunId: 'r5' },
+    { id: 'f', title: '己', status: 'draft', activeRunId: 'r6' },
+  ]
+  assert.deepEqual(bindableNewspicWorks(works), [
+    { id: 'a', title: '甲', disabled: false, reason: '' },
+    { id: 'b', title: '乙', disabled: true, reason: '生成中' },
+  ])
+  assert.deepEqual(bindableNewspicWorks(null), [])
+})
+
+test('libraryMentionSource 映射为 @ 候选源：id/title/thumbnail', () => {
+  const view = { items: [{ ref: { kind: 'asset', assetId: 'x' }, kind: 'asset', url: 'lib/x', width: 1, height: 1, createdAt: '2026-12-01', title: '海报' }] }
+  assert.deepEqual(libraryMentionSource(view), [{ id: 'x', title: '海报', thumbnail: 'lib/x' }])
+  const untitled = { items: [{ ref: { kind: 'asset', assetId: 'u-1' }, kind: 'asset', url: 'lib/u', createdAt: '2026-12-01', title: '' }] }
+  assert.deepEqual(libraryMentionSource(untitled), [{ id: 'u-1', title: '未命名素材', thumbnail: 'lib/u' }])
+  assert.deepEqual(libraryMentionSource(null), [])
+})
+
+test('pageFitLabel：3:4 直接放入（容差与放入页时一致），其余标出比例并提示裁切', () => {
+  assert.deepEqual(pageFitLabel(1080, 1440), { fits: true, ratio: '3:4' })
+  assert.deepEqual(pageFitLabel(1060, 1440), { fits: true, ratio: '3:4' })
+  assert.deepEqual(pageFitLabel(1080, 1080), { fits: false, ratio: '1:1' })
+  assert.deepEqual(pageFitLabel(1920, 1080), { fits: false, ratio: '16:9' })
+  assert.deepEqual(pageFitLabel(1080, 1920), { fits: false, ratio: '9:16' })
+  assert.deepEqual(pageFitLabel(1080, 1350), { fits: false, ratio: '4:5' })
+  assert.deepEqual(pageFitLabel(1000, 1700), { fits: false, ratio: '' })
+  assert.deepEqual(pageFitLabel(0, 0), { fits: false, ratio: '' })
 })

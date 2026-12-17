@@ -2,12 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  createHistory,
   filterAndSortWorks,
   hasInput,
+  normalizeWorkTitle,
   hasRunningWorkJobs,
   homeTarget,
   mergeSaveResponse,
   previewIndex,
+  recordHistory,
+  redoHistory,
+  undoHistory,
   resolveStudioReturn,
   shouldCollapseComposer,
   workResumeTarget,
@@ -85,4 +90,63 @@ test('newspic-home-model.js 零 node: / DOM 依赖', () => {
   const src = readFileSync(new URL('../client/newspic-home-model.js', import.meta.url), 'utf8')
   assert.doesNotMatch(src, /from\s+['"]node:/)
   assert.doesNotMatch(src, /\b(?:document|window)\b/)
+})
+
+test('策划中的作品从作品库打开进入生成中画面', () => {
+  assert.equal(workResumeTarget({ status: 'generating', jobStatus: 'running', jobPhase: 'planning', runCount: 0 }), 'progress')
+  assert.equal(hasRunningWorkJobs([{ status: 'generating', jobStatus: 'running', jobPhase: 'planning' }]), true)
+})
+
+test('创作台历史：连续打字 500ms 内合并，其他改动各占一步，撤销 / 重做带回光标', () => {
+  const r0 = [], r1 = [{ id: 'a' }]
+  let h = createHistory({ prompt: '', refs: r0, caret: 0 })
+  h = recordHistory(h, { prompt: 'a', refs: r0, caret: 1 }, { now: 1000, typing: true })
+  h = recordHistory(h, { prompt: 'ab', refs: r0, caret: 2 }, { now: 1400, typing: true })
+  assert.equal(h.entries.length, 2)
+  h = recordHistory(h, { prompt: 'abc', refs: r0, caret: 3 }, { now: 2000, typing: true })
+  assert.equal(h.entries.length, 3)
+  // 插胶囊：单独一步，紧跟的打字不并进去
+  h = recordHistory(h, { prompt: 'abc@A ', refs: r1, caret: 6 }, { now: 2100 })
+  h = recordHistory(h, { prompt: 'abc@A x', refs: r1, caret: 7 }, { now: 2200, typing: true })
+  assert.equal(h.entries.length, 5)
+  // 没变（同文本同引用数组）不记
+  assert.equal(recordHistory(h, { prompt: 'abc@A x', refs: r1, caret: 7 }, { now: 2300 }), h)
+  let u = undoHistory(h)
+  assert.deepEqual(u.snapshot, { prompt: 'abc@A ', refs: r1, caret: 6 })
+  u = undoHistory(u.history)
+  assert.deepEqual(u.snapshot, { prompt: 'abc', refs: r0, caret: 3 })
+  const back = redoHistory(u.history)
+  assert.deepEqual(back.snapshot, { prompt: 'abc@A ', refs: r1, caret: 6 })
+  // 撤销后打字：丢掉重做分支，且不和撤销前的打字合并
+  const branched = recordHistory(u.history, { prompt: 'abcd', refs: r0, caret: 4 }, { now: 2250, typing: true })
+  assert.equal(redoHistory(branched), null)
+  assert.deepEqual(undoHistory(branched).snapshot.prompt, 'abc')
+  assert.equal(undoHistory(createHistory({ prompt: '', refs: r0, caret: 0 })), null)
+})
+
+test('创作台历史：最多留 30 步', () => {
+  let h = createHistory({ prompt: '', refs: [], caret: 0 })
+  for (let i = 1; i <= 40; i++) h = recordHistory(h, { prompt: String(i), refs: [], caret: 1 }, { now: i * 1000 })
+  assert.equal(h.entries.length, 30)
+  let steps = 0
+  for (let u = undoHistory(h); u; u = undoHistory(u.history)) steps++
+  assert.equal(steps, 29)
+})
+
+test('normalizeWorkTitle：压空白、去首尾、最多 60 字；全空白为空串', () => {
+  assert.equal(normalizeWorkTitle('  番茄   工作法\n三点 '), '番茄 工作法 三点')
+  assert.equal(normalizeWorkTitle('   '), '')
+  assert.equal(normalizeWorkTitle(null), '')
+  assert.equal(normalizeWorkTitle('字'.repeat(70)), '字'.repeat(60))
+})
+
+test('画布「换个风格」选项 → 贴图重新生成要带的风格', async () => {
+  const { styleChoiceFromGenerate } = await import('../client/newspic-home-model.js')
+  const { XHS_DESIGN_STYLE_OPTIONS } = await import('../src/xhs-style-kits.js')
+  const vinyl = XHS_DESIGN_STYLE_OPTIONS.find(o => o.id === 'vinyl').designPrompt
+  assert.deepEqual(styleChoiceFromGenerate({ mode: 'kit', designPrompt: vinyl }), { kit: 'vinyl' })
+  assert.deepEqual(styleChoiceFromGenerate({ mode: 'auto', designPrompt: '深色底' }), { kit: null })
+  assert.deepEqual(styleChoiceFromGenerate({ mode: 'personal', templateId: 'xpt_abc', templateRevision: 3 }), { templateId: 'xpt_abc', templateRevision: 3 })
+  assert.equal(styleChoiceFromGenerate(undefined), null, '没有选项（如顶部重新生成）就沿用原风格')
+  assert.equal(styleChoiceFromGenerate({ mode: 'personal' }), null)
 })

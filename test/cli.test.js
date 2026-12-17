@@ -255,7 +255,9 @@ test('createStandaloneCtx 缺少密钥时报错且不发起请求，错误响应
     callModel(errCtx, { system: 'sys', user: 'usr', task: 'auth-err' }),
     err => {
       assert.doesNotMatch(err.message, /demo-private-value-999/)
-      assert.match(err.message, /401|鉴权/)
+      assert.doesNotMatch(err.rawMessage, /demo-private-value-999/)
+      assert.match(err.message, /API Key/)
+      assert.match(err.rawMessage, /401|鉴权/)
       return true
     },
   )
