@@ -41,6 +41,29 @@ test('公众号图床上传本地图片：先换 token，再走 uploadimg，返�
   assert.equal(calls.filter(url => url.includes('/cgi-bin/media/uploadimg')).length, 1)
 })
 
+test('公众号图床兼容历史或新增的 qpic/qlogo 子域，并把 uploadimg 返回的 http 地址升为 https', async () => {
+  let uploads = 0
+  const fetchImpl = async url => {
+    if (String(url).includes('/cgi-bin/token')) return Response.json({ access_token: 'tok-subdomain' })
+    uploads++
+    assert.ok(String(url).includes('/cgi-bin/media/uploadimg'))
+    return Response.json({
+      url: uploads === 1
+        ? 'http://legacy.qpic.cn/mmbiz_png/future/0?from=appmsg'
+        : 'https://future.qlogo.cn/mmhead/account/0',
+    })
+  }
+  assert.equal(
+    await uploadInlineImage(PNG, config('wx-subdomain'), undefined, fetchImpl),
+    'https://legacy.qpic.cn/mmbiz_png/future/0?from=appmsg',
+  )
+  assert.equal(
+    await uploadInlineImage(PNG, config('wx-subdomain'), undefined, fetchImpl),
+    'https://future.qlogo.cn/mmhead/account/0',
+  )
+  assert.equal(uploads, 2)
+})
+
 test('公众号图床缓存 token，重复上传不重复换 token', async () => {
   let tokenCalls = 0
   let uploadCalls = 0

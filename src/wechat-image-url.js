@@ -1,9 +1,10 @@
 // Shared WeChat CDN URL helpers for Host, Chrome background and the browser client.
 // This module is intentionally free of Node builtins so every runtime can import it.
 
-// Keep this list in sync with chrome/manifest.js host_permissions. The Chrome extension needs
-// explicit (non-wildcard) host permissions, so accepting a host here that is absent from the
-// manifest would produce a proxy URL that only fails later inside the MV3 background worker.
+// Default pre-authorized hosts for chrome/manifest.js host_permissions. Chrome extension
+// manifests need explicit hosts, so the commonly returned WeChat image CDNs are granted up front.
+// URL recognition itself accepts any *.qpic.cn / *.qlogo.cn subdomain; other subdomains use the
+// extension's optional https://*/* permission and the normal HOST_PERMISSION_REQUIRED flow.
 export const WECHAT_IMAGE_HOSTS = Object.freeze([
   'mmbiz.qpic.cn',
   'mmbiz.qlogo.cn',
@@ -13,13 +14,13 @@ export const WECHAT_IMAGE_HOSTS = Object.freeze([
 ])
 
 function isWechatImageHost(host) {
-  return WECHAT_IMAGE_HOSTS.includes(host)
+  return host === 'qpic.cn' || host.endsWith('.qpic.cn') || host === 'qlogo.cn' || host.endsWith('.qlogo.cn')
 }
 
 /**
- * Normalize a WeChat CDN image URL. Only WECHAT_IMAGE_HOSTS are accepted; protocol-relative URLs
- * are treated as HTTPS and plain HTTP is upgraded to HTTPS so the Chrome extension's exact HTTPS
- * host permissions always match. Returns null for anything else (including userinfo URLs).
+ * Normalize a WeChat CDN image URL. Any qpic.cn or qlogo.cn host is accepted, matching the image
+ * hosts past and future uploadimg responses can use; protocol-relative URLs are treated as HTTPS
+ * and plain HTTP is upgraded to HTTPS. Returns null for anything else (including userinfo URLs).
  */
 export function normalizeWechatImageUrl(value) {
   let raw = String(value ?? '').trim()

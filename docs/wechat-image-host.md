@@ -17,7 +17,7 @@
 - **大小与格式**：本地图片上限 10 MB；JPG / PNG 超过 1 MB 时会先压缩为 JPEG 再上传；静态 WebP 会先转为 JPEG（透明处铺白）；动态 WebP 不支持；GIF 原样上传（超过 10 MB 会被拒绝）。
 - **access_token**：按 AppID / AppSecret 在内存中缓存，并在到期前自动换新；如果微信返回 `40001` / `40014` / `42001`，会清除缓存并重试一次。access_token 不会写进 `settings.json`。
 - **失败处理**：单张图片上传失败时会保留原图，并把失败原因显示出来；飞书多图转存会继续处理其余图片，不会因为一张失败而中止整批。
-- **防盗链与 CORS**：微信图床会检查 Referer，带第三方 Referer 时可能返回占位图；它同时不会为 `localhost`、`127.0.0.1` 或 `chrome-extension://` 来源返回 CORS 响应头。因此普通预览图会带 `referrerpolicy="no-referrer"`，而需要读取像素或字节的场景（裁剪、图库画布、XHS 卡片导出和 GIF 导出）改由成稿台同源代理 `/wechat-studio/wechat-image?url=...` 取图，Chrome 扩展则由后台 service worker 代理。代理只接受 `mmbiz.qpic.cn`、`mmbiz.qlogo.cn`、`mmecoa.qpic.cn`、`wx.qlogo.cn`、`thirdwx.qlogo.cn` 五个微信图片域的 http(s) 地址，限制 10 MB 和 30 秒超时；DSH Host 按手动重定向逐跳校验目标。Chrome 扩展代码无法读取中间重定向跳，只能使用适配器跟随浏览器重定向并在拿到响应后再次校验最终地址仍在白名单内，中间跳由用户授予的主机权限约束。Chrome 将图床访问权限拒绝时会保留 `HOST_PERMISSION_REQUIRED` 错误和 403 状态，由前端提示重新授权。第三方图片仍按浏览器默认的 Referer 策略加载。如果自行改写导出 HTML 的 head 或把微信图床地址用于其他网页，需要保留 `no-referrer`。把微信图床地址交给第三方 AI 服务作为参考图时，由对方服务器抓取，能否读取取决于对方是否遵守 Referer 校验。
+- **防盗链与 CORS**：微信图床会检查 Referer，带第三方 Referer 时可能返回占位图；它同时不会为 `localhost`、`127.0.0.1` 或 `chrome-extension://` 来源返回 CORS 响应头。因此普通预览图会带 `referrerpolicy="no-referrer"`，而需要读取像素或字节的场景（裁剪、图库画布、XHS 卡片导出和 GIF 导出）改由成稿台同源代理 `/wechat-studio/wechat-image?url=...` 取图，Chrome 扩展则由后台 service worker 代理。代理接受任意 `*.qpic.cn` 或 `*.qlogo.cn` 的 http(s) 地址（含根域），以兼容微信图床历史及未来可能返回的子域，限制 10 MB 和 30 秒超时；DSH Host 按手动重定向逐跳校验目标。Chrome 扩展的 `host_permissions` 预授权 `mmbiz.qpic.cn`、`mmbiz.qlogo.cn`、`mmecoa.qpic.cn`、`wx.qlogo.cn`、`thirdwx.qlogo.cn` 五个常用图床域，遇到其他 qpic/qlogo 子域时通过 `optional_host_permissions` 按需申请主机权限。Chrome 扩展代码无法读取中间重定向跳，只能使用适配器跟随浏览器重定向并在拿到响应后再次校验最终地址仍属于微信图床域名，中间跳由用户授予的主机权限约束。Chrome 将图床访问权限拒绝时会保留 `HOST_PERMISSION_REQUIRED` 错误和 403 状态，由前端提示重新授权。第三方图片仍按浏览器默认的 Referer 策略加载。如果自行改写导出 HTML 的 head 或把微信图床地址用于其他网页，需要保留 `no-referrer`。把微信图床地址交给第三方 AI 服务作为参考图时，由对方服务器抓取，能否读取取决于对方是否遵守 Referer 校验。
 - **WebP 的限制**：静态 WebP 一律转为 JPEG 后上传，不保证保留 WebP 的无损体积或动画特性；解码前会拒绝损坏文件、动态 WebP 以及超过 4096×3072 的图片。
 
 ## 权限与限制
@@ -30,7 +30,7 @@
 
 ## 在 DSH、Chrome 扩展和 CLI 中
 
-三端共用同一套 `src/image-host.js` 与设置结构；Chrome 扩展的 manifest 已经包含 `https://api.weixin.qq.com/*` 主机权限，以及 `mmbiz.qpic.cn`、`mmbiz.qlogo.cn`、`mmecoa.qpic.cn`、`wx.qlogo.cn`、`thirdwx.qlogo.cn` 的只读图片代理权限。设置里选择「公众号图床」后，各端的行为一致。
+三端共用同一套 `src/image-host.js` 与设置结构；Chrome 扩展的 manifest 已经包含 `https://api.weixin.qq.com/*` 主机权限，以及 `mmbiz.qpic.cn`、`mmbiz.qlogo.cn`、`mmecoa.qpic.cn`、`wx.qlogo.cn`、`thirdwx.qlogo.cn` 五个常用微信图床域的只读代理预授权。其他 qpic/qlogo 子域通过 `optional_host_permissions` 按需授权。设置里选择「公众号图床」后，各端的行为一致。
 
 ## 排查
 

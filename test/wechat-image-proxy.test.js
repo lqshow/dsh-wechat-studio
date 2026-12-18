@@ -14,26 +14,41 @@ import { handleMediaRequest } from '../chrome/media-proxy.js'
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const QPIC = 'https://mmbiz.qpic.cn/mmbiz_png/demo/0?wx_fmt=png&from=appmsg'
 
-test('WeChat image URL helpers accept only qpic/qlogo and normalize protocol-relative + http to https', () => {
+test('WeChat image URL helpers accept qpic/qlogo hosts and normalize protocol-relative + http to https', () => {
   assert.deepEqual(WECHAT_IMAGE_HOSTS, ['mmbiz.qpic.cn', 'mmbiz.qlogo.cn', 'mmecoa.qpic.cn', 'wx.qlogo.cn', 'thirdwx.qlogo.cn'])
-  assert.equal(normalizeWechatImageUrl(QPIC), QPIC)
-  assert.equal(normalizeWechatImageUrl('//mmbiz.qpic.cn/mmbiz_png/demo/0'), 'https://mmbiz.qpic.cn/mmbiz_png/demo/0')
-  assert.equal(normalizeWechatImageUrl('http://mmbiz.qpic.cn/mmbiz_png/demo/0'), 'https://mmbiz.qpic.cn/mmbiz_png/demo/0')
-  assert.equal(normalizeWechatImageUrl('https://mmbiz.qlogo.cn/mmhead/abc/0'), 'https://mmbiz.qlogo.cn/mmhead/abc/0')
-  assert.equal(normalizeWechatImageUrl('https://wx.qlogo.cn/mmhead/abc/0'), 'https://wx.qlogo.cn/mmhead/abc/0')
-  assert.equal(normalizeWechatImageUrl('https://thirdwx.qlogo.cn/mmhead/abc/0'), 'https://thirdwx.qlogo.cn/mmhead/abc/0')
+  for (const [input, expected] of [
+    [QPIC, QPIC],
+    ['//mmbiz.qpic.cn/mmbiz_png/demo/0', 'https://mmbiz.qpic.cn/mmbiz_png/demo/0'],
+    ['http://mmbiz.qpic.cn/mmbiz_png/demo/0', 'https://mmbiz.qpic.cn/mmbiz_png/demo/0'],
+    ['https://mmbiz.qlogo.cn/mmhead/abc/0', 'https://mmbiz.qlogo.cn/mmhead/abc/0'],
+    ['https://wx.qlogo.cn/mmhead/abc/0', 'https://wx.qlogo.cn/mmhead/abc/0'],
+    ['https://thirdwx.qlogo.cn/mmhead/abc/0', 'https://thirdwx.qlogo.cn/mmhead/abc/0'],
+    ['https://qpic.cn/legacy/a.png', 'https://qpic.cn/legacy/a.png'],
+    ['https://legacy.qpic.cn/legacy/a.png', 'https://legacy.qpic.cn/legacy/a.png'],
+    ['http://new-edge.qpic.cn/new/a.png', 'https://new-edge.qpic.cn/new/a.png'],
+    ['https://qlogo.cn/legacy/avatar', 'https://qlogo.cn/legacy/avatar'],
+    ['//legacy.qlogo.cn/avatar', 'https://legacy.qlogo.cn/avatar'],
+  ]) {
+    assert.equal(isWechatImageUrl(input), true, input)
+    assert.equal(normalizeWechatImageUrl(input), expected, input)
+  }
 
   for (const bad of [
     '', 'not a url', 'javascript:alert(1)', 'data:image/png;base64,AAAA',
     'https://example.com/a.png', 'https://qpic.cn.evil.example/a.png', 'https://evilqpic.cn/a.png',
+    'https://notqpic.cn/a.png', 'https://qlogo.cn.evil.example/a.png', 'https://evil.qpic.cn.evil.example/a.png',
     'https://user:pass@mmbiz.qpic.cn/a.png', 'ftp://mmbiz.qpic.cn/a.png',
-    'https://qpic.cn/a.png', 'https://other.qpic.cn/a.png', 'https://qlogo.cn/a.png',
+    'https://mmbiz.qpic.cn@evil.example/a.png', 'https://evil.example/mmbiz.qpic.cn/a.png',
   ]) {
     assert.equal(isWechatImageUrl(bad), false, bad)
     assert.equal(normalizeWechatImageUrl(bad), null, bad)
   }
 
   assert.equal(wechatImageProxyPath(QPIC), `wechat-image?url=${encodeURIComponent(QPIC)}`)
+  assert.equal(
+    wechatImageProxyPath('http://new-edge.qpic.cn/a.png'),
+    `wechat-image?url=${encodeURIComponent('https://new-edge.qpic.cn/a.png')}`,
+  )
   assert.equal(wechatImageProxyPath('https://example.com/a.png'), null)
 })
 
@@ -81,6 +96,23 @@ test('fetchWechatImage refuses redirects off the WeChat image allow-list', async
   await assert.rejects(fetchWechatImage(QPIC, fetchImpl), error => error.status === 502 && /非微信图床/.test(error.message))
 })
 
+test('fetchWechatImage accepts qpic/qlogo subdomains outside the Chrome pre-grant list', async () => {
+  const calls = []
+  const fetchImpl = async url => {
+    calls.push(url)
+    return new Response(PNG, { status: 200 })
+  }
+  for (const [input, expected] of [
+    ['http://legacy.qpic.cn/legacy/a.png', 'https://legacy.qpic.cn/legacy/a.png'],
+    ['https://new-edge.qpic.cn/new/a.png', 'https://new-edge.qpic.cn/new/a.png'],
+    ['//legacy.qlogo.cn/avatar', 'https://legacy.qlogo.cn/avatar'],
+  ]) {
+    const result = await fetchWechatImage(input, fetchImpl)
+    assert.equal(result.mime, 'image/png')
+    assert.equal(calls.at(-1), expected)
+  }
+})
+
 test('fetchWechatImage rejects a Chrome-side redirect whose final response URL is outside the allow-list', async () => {
   const response = new Response(PNG, { status: 200 })
   Object.defineProperty(response, 'url', { value: 'https://example.com/a.png' })
@@ -115,10 +147,10 @@ test('fetchWechatImage preserves Chrome host-permission errors for the UI prompt
 
 test('protectWechatImages strips Referer only from WeChat CDN images', () => {
   const makeImg = src => ({ src, getAttribute: name => (name === 'src' ? src : null), referrerPolicy: '' })
-  const wechat = [makeImg(QPIC), makeImg('//mmbiz.qpic.cn/mmbiz_png/demo/0')]
+  const wechat = [makeImg(QPIC), makeImg('//mmbiz.qpic.cn/mmbiz_png/demo/0'), makeImg('https://legacy.qpic.cn/legacy/a.png')]
   const thirdParty = [makeImg('https://cdn.example.com/a.png')]
   protectWechatImages({ querySelectorAll: selector => (selector === 'img' ? [...wechat, ...thirdParty] : []) })
-  assert.deepEqual(wechat.map(img => img.referrerPolicy), ['no-referrer', 'no-referrer'])
+  assert.deepEqual(wechat.map(img => img.referrerPolicy), ['no-referrer', 'no-referrer', 'no-referrer'])
   assert.equal(thirdParty[0].referrerPolicy, '')
   assert.doesNotThrow(() => protectWechatImages(null))
 })
@@ -126,6 +158,7 @@ test('protectWechatImages strips Referer only from WeChat CDN images', () => {
 test('wechatReferrerPolicy only targets WeChat CDN image elements', () => {
   assert.equal(wechatReferrerPolicy(QPIC), 'no-referrer')
   assert.equal(wechatReferrerPolicy('//wx.qlogo.cn/mmhead/abc/0'), 'no-referrer')
+  assert.equal(wechatReferrerPolicy('https://legacy.qpic.cn/legacy/a.png'), 'no-referrer')
   assert.equal(wechatReferrerPolicy('https://cdn.example.com/a.png'), undefined)
   assert.equal(wechatReferrerPolicy('/wechat-studio/library/file?id=abc'), undefined)
   assert.equal(wechatReferrerPolicy(''), undefined)
