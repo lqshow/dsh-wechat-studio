@@ -1,5 +1,6 @@
 // Global fetch adapter for extension pages: permission-aware external requests, and redirect: 'manual'
-// emulated as 'follow' plus a public-host check on the final URL (browsers hide manual redirect hops).
+// emulated as 'follow' plus a public-host check on the final URL. Chromium extension code cannot see
+// intermediate manual redirect hops, so per-hop checks remain the caller's/Host's responsibility.
 import { createPermissionAwareFetch, externalUrl, hasOriginPermission } from './permissions.js'
 import { isIP } from './shims/net.js'
 

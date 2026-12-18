@@ -58,6 +58,12 @@ await build({
 })
 await build({
   ...imageCrop,
+  stdin: { contents: "export * from './src/webp-ops.js'", resolveDir: process.cwd() },
+  outfile: 'dist/webp-ops.mjs',
+  loader: { '.wasm': 'binary' },
+})
+await build({
+  ...imageCrop,
   stdin: { contents: "export { docxToText } from './src/docx-text.js'", resolveDir: process.cwd() },
   outfile: 'dist/docx-text.mjs',
   supported: { 'template-literal': false },

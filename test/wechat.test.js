@@ -140,7 +140,7 @@ test('pushWechatDraft 用真封面和转存后的正文推草稿', async () => {
   assert.ok(seen.some(u => u.includes('uploadimg')))
 })
 
-test('rewriteContentImages：GIF 走永久素材，超 1MB 的图压成 JPEG，WebP/内网地址拒绝，&amp; 还原后下载', async () => {
+test('rewriteContentImages：GIF 走永久素材，超 1MB 的 JPG/PNG 与 WebP 转成 JPEG，内网地址拒绝，&amp; 还原后下载', async () => {
   const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(10)])
   // 2000×1200 的随机噪点 PNG，远超 1MB
   const { PNG } = await import('pngjs')
@@ -168,13 +168,37 @@ test('rewriteContentImages：GIF 走永久素材，超 1MB 的图压成 JPEG，W
   assert.match(uploads.at(-1).target, /uploadimg/)
   assert.equal(uploads.at(-1).type, 'image/jpeg')
   assert.ok(uploads.at(-1).size <= 1_000_000)
-  const w = await push('<img src="https://webp.com/a.webp">', Buffer.from('RIFF0000WEBPVP8 '))
-  assert.match(w.warnings[0], /WebP/)
+  const webp = await readFile(new URL('./fixtures/webp/lossy-rgb.webp', import.meta.url))
+  const w = await push('<img src="https://webp.com/a.webp">', webp)
+  assert.deepEqual(w.warnings, [])
+  assert.match(uploads.at(-1).target, /uploadimg/)
+  assert.equal(uploads.at(-1).type, 'image/jpeg')
+  assert.ok(uploads.at(-1).size < 1_000_000)
+  assert.equal(w.content, '<img src="https://mmbiz.qpic.cn/u.jpg">')
+  const brokenWebp = await push('<img src="https://webp.com/broken.webp">', Buffer.from('RIFF0000WEBPVP8 '))
+  assert.match(brokenWebp.warnings[0], /WebP/)
   assert.match((await push('<img src="http://192.168.1.5/a.png">', placeholderPng(4, 4))).warnings[0], /内网/)
   assert.match((await push('<img src="https://jump.com/a.png">')).warnings[0], /内网/)
   const amp = await push('<img src="https://amp.com/a.png?x=1&amp;y=2">', placeholderPng(4, 4))
   assert.deepEqual(amp.warnings, [])
   assert.equal(amp.content, '<img src="https://mmbiz.qpic.cn/u.jpg">')
+})
+
+test('rewriteContentImages 不把非微信域名或空地址当成上传成功', async () => {
+  for (const returned of ['', 'https://evil.example/uploaded.jpg']) {
+    const { content, warnings } = await rewriteContentImages('<img src="https://source.example/a.png">', {
+      token: 'tok',
+      fetchImpl: async url => {
+        const target = String(url)
+        if (target.includes('source.example')) {
+          return new Response(placeholderPng(4, 4), { headers: { 'content-type': 'image/png' } })
+        }
+        return Response.json(returned ? { url: returned } : {})
+      },
+    })
+    assert.equal(content, '<img src="https://source.example/a.png">')
+    assert.match(warnings[0], /可用的图片地址/)
+  }
 })
 
 test('pushWechatDraft 封面没有时用占位图并提醒', async () => {
@@ -231,6 +255,24 @@ test('readSettings 对坏掉的 mp 字段有默认值', async () => {
     const settings = await readSettings(root)
     assert.deepEqual(settings.mp, { name: '', author: '林月半子的AI笔记', appId: '', appSecret: '', headImg: '' })
     assert.equal(publicSettings(settings).mp.appSecretSet, false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('imageHost 支持保存公众号图床，未知值归一化为 Cloudinary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wechat-image-host-'))
+  try {
+    const next = await updateSettings(root, { imageHost: 'wechat' })
+    assert.equal(next.imageHost, 'wechat')
+    assert.equal(publicSettings(next).imageHost, 'wechat')
+    assert.equal((await readSettings(root)).imageHost, 'wechat')
+    // 非法值不会覆盖已保存的选择
+    const ignored = await updateSettings(root, { imageHost: 'unknown' })
+    assert.equal(ignored.imageHost, 'wechat')
+    // 手工写入的旧值/坏值回退到 Cloudinary
+    await writeFile(join(root, 'settings.json'), JSON.stringify({ imageHost: 'unknown' }))
+    assert.equal((await readSettings(root)).imageHost, 'cloudinary')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -6,6 +6,7 @@
 
 import { sanitizeCardImageUrl, sanitizeXhsCardHtml } from '../src/derive-shared.js'
 import { normalizeApiUrl, normalizeHtmlAssetUrls } from './runtime.js'
+import { protectWechatImages, wechatReferrerPolicy } from './image-referrer.js'
 
 const SKIP_TAGS = new Set(['STYLE', 'SCRIPT', 'DEFS', 'LINEARGRADIENT', 'RADIALGRADIENT', 'STOP', 'CLIPPATH', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'G'])
 
@@ -325,6 +326,9 @@ export function applyElementMutation(rootEl, targetId, mutation) {
         el.innerHTML = '<div class="cd-slot-title">截图位：点击右侧选图嵌入</div><div class="cd-slot-sub">支持母稿插图或本地上传截图</div>'
       }
     } else if (el.tagName === 'IMG') {
+      const policy = wechatReferrerPolicy(cleanUrl)
+      if (policy) el.setAttribute('referrerpolicy', policy)
+      else el.removeAttribute('referrerpolicy')
       el.setAttribute('src', cleanUrl)
       if (mutation.caption) el.setAttribute('alt', mutation.caption)
       if (mutation.framing) applyDomImageFraming(el, mutation.framing)
@@ -333,6 +337,8 @@ export function applyElementMutation(rootEl, targetId, mutation) {
         ? el
         : el.querySelector?.('[data-xhs-slot="image"], .cd-slot, .cd-shot-window')
       if (targetSlot) {
+        const policy = wechatReferrerPolicy(cleanUrl)
+        const policyAttr = policy ? ` referrerpolicy="${policy}"` : ''
         targetSlot.className = 'cd-shot-window'
         targetSlot.setAttribute('data-xhs-slot', 'image')
         targetSlot.innerHTML = `
@@ -343,13 +349,15 @@ export function applyElementMutation(rootEl, targetId, mutation) {
             <span class="cd-shot-label">${mutation.caption ? mutation.caption.slice(0, 12) : '实拍截图'}</span>
           </div>
           <div class="cd-shot-frame">
-            <img class="cd-shot-img" src="${cleanUrl}" alt="${mutation.caption || '实拍配图'}" />
+            <img class="cd-shot-img" src="${cleanUrl}" alt="${mutation.caption || '实拍配图'}"${policyAttr} />
           </div>
         `
         if (mutation.framing) {
           applyDomImageFraming(targetSlot.querySelector('img'), mutation.framing)
         }
       } else {
+        const policy = wechatReferrerPolicy(cleanUrl)
+        const policyAttr = policy ? ` referrerpolicy="${policy}"` : ''
         const wrapper = document.createElement('div')
         wrapper.className = 'cd-shot-window'
         wrapper.setAttribute('data-xhs-slot', 'image')
@@ -361,7 +369,7 @@ export function applyElementMutation(rootEl, targetId, mutation) {
             <span class="cd-shot-label">实拍截图</span>
           </div>
           <div class="cd-shot-frame">
-            <img class="cd-shot-img" src="${cleanUrl}" alt="${mutation.caption || '实拍配图'}" />
+            <img class="cd-shot-img" src="${cleanUrl}" alt="${mutation.caption || '实拍配图'}"${policyAttr} />
           </div>
         `
         if (mutation.framing) {
@@ -375,6 +383,9 @@ export function applyElementMutation(rootEl, targetId, mutation) {
     const cleanUrl = sanitizeCardImageUrl(mutation.src)
     const imgEl = (el.tagName === 'IMG' ? el : el.querySelector?.('img')) || rootEl.querySelector?.('img')
     if (cleanUrl && imgEl) {
+      const policy = wechatReferrerPolicy(cleanUrl)
+      if (policy) imgEl.setAttribute('referrerpolicy', policy)
+      else imgEl.removeAttribute('referrerpolicy')
       imgEl.setAttribute('src', cleanUrl)
       if (mutation.framing) applyDomImageFraming(imgEl, mutation.framing)
     }
@@ -408,5 +419,6 @@ export function applyElementMutation(rootEl, targetId, mutation) {
   }
 
   annotateArtboardDom(rootEl)
+  protectWechatImages(rootEl)
   return serializeArtboardHtml(rootEl)
 }

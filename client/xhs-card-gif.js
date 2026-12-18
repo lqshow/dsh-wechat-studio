@@ -1,5 +1,5 @@
 import * as gifenc from 'gifenc'
-import { apiUrl } from './runtime.js'
+import { wechatImageFetchUrl } from './runtime.js'
 
 const { GIFEncoder, quantize, applyPalette } = gifenc.GIFEncoder ? gifenc : gifenc.default
 
@@ -16,9 +16,10 @@ const GIF_PROFILES = [
 export async function openCardAnimation(src) {
   if (!src || /^data:image\/jpe?g[;,]/i.test(src)) return null
   const gifHint = /^data:image\/gif[;,]/i.test(src) || /\.gif(?:[?#]|$)/i.test(src)
+    || /[?&]wx_fmt=gif(?:&|$)/i.test(src)
   let blob
   try {
-    const response = await fetch(apiUrl(src), { signal: AbortSignal.timeout(10_000) })
+    const response = await fetch(wechatImageFetchUrl(src), { signal: AbortSignal.timeout(10_000) })
     if (!response.ok) throw new Error('Image request failed')
     blob = await response.blob()
   } catch {

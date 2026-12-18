@@ -438,10 +438,12 @@ wechat-studio draft push final.md --article <articleId> --dry-run --json
 | **火山方舟 / 阿里云百炼 / MiniMax / Google Gemini / OpenAI** | 封面、正文插图与图库生图 / 局部重绘 | 「设置 → 生图模型」按需切换提供方并填写 API Key |
 | **ChatGPT 订阅通道** | 通过本机 OAuth 登录直接调用订阅额度生图 | 「设置 → 生图模型 → ChatGPT 订阅」（凭证仅存于本机） |
 | **自定义生图接口（OpenAI 兼容）** | 接入任意兼容 `/images/generations` 的网关、中转站或本地服务 | 「设置 → 生图模型 → 自定义（OpenAI 兼容）」，支持分设封面/插图尺寸、附加 JSON 参数、拉取模型列表、按需开启 `/images/edits` 图生图，亦支持 `OPENAI_COMPAT_API_KEY` 与 `OPENAI_COMPAT_BASE_URL` |
-| **Cloudinary / Cloudflare R2 图床** | 转存飞书图片、上传本地图片、图库「用到文章」回写正文 | 「设置 → 图片图床」配置 Cloudinary 或公网 R2 图床 |
+| **公众号图床 / Cloudinary / Cloudflare R2 图床** | 转存飞书图片、上传本地图片、图库「用到文章」回写正文 | 「设置 → 图片图床」选择公众号图床（复用「公众号凭证」中的 AppID / AppSecret）、Cloudinary 或公网 R2 图床；公众号图床见[配置指南](docs/wechat-image-host.md) |
 | **云端同步与快照（R2 私有桶 / Google Drive）** | 三端文件级增量同步、整包快照备份与可选端到端加密密钥同步 | 「设置 → 工作区备份与恢复」，详见 [云端同步与备份配置指南](docs/cloud-sync-guide.md) |
 
 **封面人物与服装**：开源版默认不带人物参考照。如需本人出镜，可在「设置 → 人物形象」上传正脸半身照（需先配置 Cloudinary）或填写公网 HTTPS 图片地址，服装支持沿用参考图、简约纯色上衣或自定义描述。
+
+**公众号图床**：在「设置 → 图片图床」选择「公众号图床」后，正文插图、本地插图与飞书转存图片会调用公众号官方 `media/uploadimg` 接口上传到微信图床；GIF 会转存为永久素材，JPG/PNG 超过 1MB 时自动压缩，静态 WebP 会先转为 JPEG（透明处铺白，动态 WebP 不支持）。该功能复用「公众号凭证」中的 AppID / AppSecret，不额外保存密钥，需要公众号具备相应接口权限；若微信拒绝上传，原图会保留并显示返回原因。成稿台内的排版预览、图库、画布缩略图、视频封面与 XHS 离线导出都会避免微信图床的 Referer 拦截；裁剪、图库画布、XHS 卡片导出和 GIF 导出等需要读取像素的场景会通过同源图片代理取图，避开微信图床不向本地页面或扩展来源返回 CORS 头的限制。
 
 </details>
 

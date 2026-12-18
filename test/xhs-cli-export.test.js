@@ -13,6 +13,15 @@ import { buildXhsDeckPreviewHtml, exportXhsDeckToDir, findFfmpeg, findHeadlessBr
 import { compilePersonalTemplateSnapshot } from '../src/xhs-template-compile.js'
 import { createPersonalTemplate, deletePersonalTemplate } from '../src/xhs-personal-templates.js'
 
+test('XHS 离线预览的父页面和内嵌卡片文档均禁用 Referer', () => {
+  const html = buildXhsDeckPreviewHtml({
+    title: '图床防盗链测试',
+    cards: [{ kind: 'cover', heading: '封面', lines: ['一行'], imageUrl: 'https://mmbiz.qpic.cn/example/0' }],
+  }, { author: '测试作者' })
+  assert.equal((html.match(/<meta name="referrer" content="no-referrer" \/>/g) || []).length, 1)
+  assert.ok(html.includes('&lt;meta name=&quot;referrer&quot; content=&quot;no-referrer&quot; /&gt;'))
+})
+
 function makeIo(extra = {}) {
   let out = ''
   let err = ''

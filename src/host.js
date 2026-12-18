@@ -128,6 +128,7 @@ import { readSyncConfig } from './cloud-config.js'
 import { detect } from './zhuque.js'
 import { draftSvgCard, insertSvgCard, previewSvgCard } from './svg-cards.js'
 import { contentImageUrls, latestCover, MAX_NEWSPIC_IMAGES, pushWechatDraft, pushWechatNewspicDraft, verifyCredentials } from './wechat.js'
+import { fetchWechatImage } from './wechat-image-proxy.js'
 import { coverSquareFocusOf, normalizeCoverSquareFocus } from './wechat-meta.js'
 import { MAX_DIGEST, sliceUtf16Safe } from './wechat-meta.js'
 import { normalizeStyleProfile } from './writing-style-shared.js'
@@ -2252,6 +2253,18 @@ export async function route(deps, req, res) {
         return res.end(buffer)
       } catch (err) {
         return json(res, err.status || 404, { error: err.message || '备稿图片不存在。' })
+      }
+    }
+    if (path === 'wechat-image') {
+      try {
+        const { buffer, mime } = await fetchWechatImage(url.searchParams.get('url') ?? '', deps.fetchImpl ?? fetch)
+        res.statusCode = 200
+        res.setHeader('content-type', mime)
+        res.setHeader('cache-control', 'private, max-age=86400')
+        res.setHeader('x-content-type-options', 'nosniff')
+        return res.end(Buffer.from(buffer))
+      } catch (err) {
+        return json(res, err.status || 502, { error: err.message || '读取公众号图片失败。' })
       }
     }
     if (path === 'version') return json(res, 200, await deps.versionChecker.check())

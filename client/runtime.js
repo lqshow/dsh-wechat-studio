@@ -1,5 +1,6 @@
 // 客户端运行时适配层：默认保持 DSH 相对路径 `wechat-studio/` 与原生 fetch 行为完全不变；
 // 在 Antigravity MCP App 等独立宿主中可注入自定义 API 基址、请求传输层与合规对话协作桥接。
+import { wechatImageProxyPath } from '../src/wechat-image-url.js'
 
 const DEFAULT_API_BASE = 'wechat-studio/'
 let apiBase = DEFAULT_API_BASE
@@ -22,6 +23,11 @@ export function apiUrl(path) {
   if (/^(?:https?:|data:|blob:)/i.test(raw)) return raw
   const normalized = raw.replace(/^\/?wechat-studio\//, '').replace(/^\/+/, '')
   return apiBase + normalized
+}
+
+/** Same-origin URL for fetching a WeChat CDN image. Non-WeChat URLs keep their existing apiUrl form. */
+export function wechatImageFetchUrl(src) {
+  return apiUrl(wechatImageProxyPath(src) ?? src)
 }
 
 export function normalizeApiUrl(url) {

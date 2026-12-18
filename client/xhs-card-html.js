@@ -3,6 +3,7 @@ import { alpineCoverSvg } from '../src/xhs-alpine-cover.js'
 import { resolveKitDeckStyle, resolveMode, resolveStyleDefaultTweaks, resolveXhsStyleKit, resolveXhsLayoutStyle } from '../src/xhs-style-kits.js'
 import { alpineCss } from './xhs-alpine-css.js'
 import { notebookCss } from './xhs-notebook-css.js'
+import { isWechatImageUrl } from '../src/wechat-image-url.js'
 // 小红书 1080×1440 HTML/CSS 视觉画布基础样式与兜底合成引擎。
 // 纯函数模块：不依赖 node:*，也不访问浏览器全局 DOM 对象，可同时在 Node 测试与浏览器运行。
 // 配色主题（XHS_STYLE_PRESETS）与页面自由 HTML/CSS 结构彻底正交：
@@ -2147,7 +2148,8 @@ function renderImageTag(card, defaultFitOverride = null) {
   const panX = typeof f.panX === 'number' && Number.isFinite(f.panX) ? Math.max(-400, Math.min(400, Math.round(f.panX))) : 0
   const panY = typeof f.panY === 'number' && Number.isFinite(f.panY) ? Math.max(-400, Math.min(400, Math.round(f.panY))) : 0
   const styleStr = buildImageFramingStyle({ fit, posX, posY, zoom, panX, panY })
-  return `<img class="cd-shot-img" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(card?.heading || '实拍配图')}" data-img-fit="${fit}" data-img-pos-x="${posX}" data-img-pos-y="${posY}" data-img-zoom="${zoom}" data-img-pan-x="${panX}" data-img-pan-y="${panY}" style="${styleStr}" />`
+  const referrerPolicy = isWechatImageUrl(imageUrl) ? ' referrerpolicy="no-referrer"' : ''
+  return `<img class="cd-shot-img" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(card?.heading || '实拍配图')}"${referrerPolicy} data-img-fit="${fit}" data-img-pos-x="${posX}" data-img-pos-y="${posY}" data-img-zoom="${zoom}" data-img-pan-x="${panX}" data-img-pan-y="${panY}" style="${styleStr}" />`
 }
 
 function renderImageOrSlot(card) {
