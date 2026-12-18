@@ -157,3 +157,159 @@ test('出图：原图放进模型留的图位；没留图位才追加到末尾',
   const fallback = await render('<div class="a"><h1>番茄钟</h1></div>')({ work: workWithOriginal, outline: outlineWithOriginal, page: outlineWithOriginal.pages[0], index: 0 })
   assert.match(fallback.html, /<h1>番茄钟<\/h1><figure class="ws-trusted-original">/)
 })
+
+test('Task 17b: 个人模板策划通道独立于用户诉求，带构图角色与节奏且允许模板构图相邻沿用；无模板时提示词不变', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { compilePersonalTemplateSnapshot } = await import('../src/xhs-template-compile.js')
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/xhs-personal-template.json', import.meta.url), 'utf8'))
+  const snapshot = compilePersonalTemplateSnapshot({ ...fixture, revision: 1, extraction: { status: 'basic', eligiblePages: 5, totalPages: 6 } })
+  const work = { input: { templateId: snapshot.id, prompt: '整理读书笔记' } }
+  const channels = { userRequest: '整理读书笔记' }
+
+  const withTpl = buildOutlinePrompt({ work, channels, templateSnapshot: snapshot })
+  const user = JSON.parse(withTpl.user)
+  assert.equal(user.userRequest, '整理读书笔记')
+  assert.ok(user.personalTemplate, '模板通道应作为独立字段')
+  assert.ok(user.personalTemplate.layouts.length >= 1)
+  assert.ok(user.personalTemplate.layouts.every(l => l.role && l.pattern))
+  assert.equal(user.personalTemplate.sharedCss, undefined)
+  assert.equal(user.personalTemplate.tweaks, undefined)
+  if (fixture.spec.rhythm) assert.equal(user.personalTemplate.rhythm, fixture.spec.rhythm)
+  assert.match(withTpl.system, /personalTemplate/)
+  assert.doesNotMatch(withTpl.system, /相邻页不重复/)
+
+  const noTpl = buildOutlinePrompt({ work: { input: { style: 'auto' } }, channels })
+  assert.equal(JSON.parse(noTpl.user).personalTemplate, undefined)
+  assert.match(noTpl.system, /相邻页不重复/)
+})
+
+test('Task 17b 衔接: 贴图有原图页向 templatePageGuide 传递 hasImage，且长 pattern 在大纲与相邻沿用校验中不截断', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { isIntentionalTemplateRepeat } = await import('../src/derive-shared.js')
+  const { canonicalizePage } = await import('../src/newspic-plan.js')
+  const { compilePersonalTemplateSnapshot } = await import('../src/xhs-template-compile.js')
+  const fixture = JSON.parse(await readFile(new URL('./fixtures/xhs-personal-template.json', import.meta.url), 'utf8'))
+  const longPattern = 'interior-header-badge-title-body-body-image-action-footer-meta'
+  assert.ok(longPattern.length > 48 && longPattern.length <= 80)
+
+  const snapshot = compilePersonalTemplateSnapshot({
+    ...fixture,
+    revision: 1,
+    extraction: { status: 'basic', eligiblePages: 5, totalPages: 6 },
+    spec: {
+      ...fixture.spec,
+      layouts: [
+        {
+          role: 'interior',
+          pattern: longPattern,
+          requiresImage: true,
+          regions: [
+            { slot: 'title', box: [0.06, 0.1, 0.88, 0.18] },
+            { slot: 'image', box: [0.06, 0.32, 0.88, 0.36] },
+            { slot: 'body', box: [0.06, 0.72, 0.88, 0.18] },
+          ],
+        },
+      ],
+      exemplars: [
+        {
+          role: 'interior',
+          kind: 'list',
+          pattern: longPattern,
+          requiresImage: true,
+          skeletonHtml: '<main class="cd-main"><h1>{{heading}}</h1><div class="cd-slot" data-xhs-slot="image"></div><p>{{item}}</p></main>',
+        },
+      ],
+    },
+  })
+
+  const p2 = canonicalizePage({ id: 'p2', kind: 'list', heading: '有图页', body: '内容', assetIds: ['r1'], layoutArchetype: longPattern }, 1)
+  const p3 = canonicalizePage({ id: 'p3', kind: 'list', heading: '无图页', body: '内容', assetIds: [], layoutArchetype: longPattern }, 2)
+  assert.equal(p2.layoutArchetype, longPattern)
+  assert.equal(isIntentionalTemplateRepeat({ card: p3, prevCard: p2, templateSnapshot: snapshot }), true)
+
+  const outline = outlineOf({
+    templateId: snapshot.id,
+    templateRevision: snapshot.revision,
+    templateSnapshot: snapshot,
+    pages: [pages[0], p2, p3],
+  })
+  const withImgPrompt = await buildNewspicCardPrompt({ work: workWithOriginal, outline, index: 1 })
+  const withImgGuide = JSON.parse(withImgPrompt.user).templatePageGuide
+  assert.equal(withImgGuide.hasImage, true)
+  assert.equal(withImgGuide.layouts.length, 1)
+  assert.equal(withImgGuide.exemplars.length, 1)
+
+  const noImgPrompt = await buildNewspicCardPrompt({ work: workWithOriginal, outline, index: 2 })
+  const noImgGuide = JSON.parse(noImgPrompt.user).templatePageGuide
+  assert.equal(noImgGuide.hasImage, false)
+  assert.equal(noImgGuide.layouts.length, 0)
+})
+
+test('Task 17a 来源定位: 支持同作品有效版本、跨作品跳回与从贴图作品跳回旧文章，并屏蔽已删版本', async () => {
+  const { hasPersonalTemplateSource, locatePersonalTemplateSource } = await import('../client/newspic-template-model.js')
+  const works = [
+    { id: 'nw_a', rev: 3, runSummaries: [{ id: 'run_1' }, { id: 'run_2' }] },
+    { id: 'nw_b', rev: 1, runSummaries: [{ id: 'run_b1' }] },
+  ]
+  const articles = [{ id: 'art_1' }, { id: 'art_migrated', xhsWorkId: 'nw_a' }]
+
+  // 同作品：已删版本不展示「查看来源」，存在版本展示
+  assert.equal(hasPersonalTemplateSource({ workId: 'nw_a', runId: 'run_deleted' }, {
+    isStandaloneWork: true,
+    currentId: 'nw_a',
+    currentRuns: [{ id: 'run_1' }, { id: 'run_2' }],
+    newspicWorks: works,
+  }), false)
+  assert.equal(hasPersonalTemplateSource({ workId: 'nw_a', runId: 'run_2' }, {
+    isStandaloneWork: true,
+    currentId: 'nw_a',
+    currentRuns: [{ id: 'run_1' }, { id: 'run_2' }],
+    newspicWorks: works,
+  }), true)
+
+  // 跨作品（在 nw_b 中定位 nw_a 的 run_2）：可定位并切到目标版本
+  assert.equal(hasPersonalTemplateSource({ workId: 'nw_a', runId: 'run_2' }, {
+    isStandaloneWork: true,
+    currentId: 'nw_b',
+    currentRuns: [{ id: 'run_b1' }],
+    newspicWorks: works,
+  }), true)
+  const calls = []
+  await locatePersonalTemplateSource({ source: { workId: 'nw_a', runId: 'run_2' } }, {
+    isStandaloneWork: true,
+    currentId: 'nw_b',
+    setStudioState: patch => calls.push(['state', patch]),
+    openWork: async id => {
+      calls.push(['openWork', id])
+      return { work: { id, rev: 4, activeRunId: 'run_1' } }
+    },
+    selectWorkRun: async args => calls.push(['selectWorkRun', args]),
+  })
+  assert.deepEqual(calls, [
+    ['state', { module: 'newspic' }],
+    ['openWork', 'nw_a'],
+    ['selectWorkRun', { workId: 'nw_a', expectedRev: 4, runId: 'run_2' }],
+  ])
+
+  // 在贴图画布中定位未迁移旧文章来源：切回稿面贴图视图并选中对应版本
+  const articleCalls = []
+  let currentArticle = null
+  await locatePersonalTemplateSource({ source: { articleId: 'art_1', runId: 'xr_old' } }, {
+    isStandaloneWork: true,
+    currentId: 'nw_b',
+    allArticles: articles,
+    getCurrentArticle: () => currentArticle,
+    selectArticle: async ({ id }) => {
+      articleCalls.push(['selectArticle', id])
+      currentArticle = articles.find(a => a.id === id) || null
+      return true
+    },
+    setStudioState: patch => articleCalls.push(['state', patch]),
+    selectArticleXhsRun: async args => articleCalls.push(['selectArticleXhsRun', args]),
+  })
+  assert.deepEqual(articleCalls, [
+    ['selectArticle', 'art_1'],
+    ['state', { module: 'paper', paperHome: false, view: 'newspic', editing: null }],
+    ['selectArticleXhsRun', { id: 'art_1', runId: 'xr_old' }],
+  ])
+})

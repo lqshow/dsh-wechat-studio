@@ -4,6 +4,8 @@ import { FROZEN_OUTLINE_KEYS } from './newspic-choices.js'
 import { buildNewspicPromptChannels, pageAssets } from './newspic-input.js'
 import { XHS_DECK_STYLES, XHS_STYLE_PRESETS, normalizeXhsArtDirection, normalizeXhsTweaks } from './derive-shared.js'
 import { XHS_DESIGN_STYLE_OPTIONS } from './xhs-style-kits.js'
+import { buildStage1TemplateChannel } from './xhs-template-compile.js'
+import { XHS_PERSONAL_TEMPLATE_LIMITS } from './xhs-template-shared.js'
 
 // 策划产出的整套视觉方向：客户端改大纲不能改掉
 const PLANNED_VISUAL_KEYS = Object.freeze(['deckStyle', 'tweaks', 'artDirection'])
@@ -35,7 +37,9 @@ export function canonicalizePage(page, index = 0) {
     emphasis: String(page?.emphasis ?? '').trim(),
     assetIds: Array.isArray(page?.assetIds) ? [...page.assetIds] : [],
     designIntent: String(page?.designIntent ?? '').trim(),
-    layoutArchetype: typeof page?.layoutArchetype === 'string' ? page.layoutArchetype.trim().slice(0, 48) : '',
+    layoutArchetype: typeof page?.layoutArchetype === 'string'
+      ? page.layoutArchetype.trim().slice(0, XHS_PERSONAL_TEMPLATE_LIMITS.maxPatternChars)
+      : '',
     locked: Boolean(page?.locked),
     showPageNumber: Boolean(page?.showPageNumber),
     dependsOnPosition: Boolean(page?.dependsOnPosition),
@@ -197,7 +201,7 @@ export async function planWorkOutline({
   // 先冻结模板/风格/品牌（已删除或版本冲突直接报错，不浪费模型调用），再在文件锁外执行耗时的模型策划请求
   const frozen = typeof freezeChoices === 'function' ? await freezeChoices(current) : {}
   await checkAbort()
-  const rawOutline = await callPlanner({ work: current, channels, mode })
+  const rawOutline = await callPlanner({ work: current, channels, mode, templateSnapshot: frozen?.templateSnapshot ?? null })
   const allowedAssetIds = new Set(refs.map(r => r.id).filter(Boolean))
   const outline = validateAndNormalizeOutline(
     { ...rawOutline, ...Object.fromEntries(FROZEN_OUTLINE_KEYS.map(k => [k, frozen?.[k] ?? null])), requestId: requestId || null },
@@ -271,7 +275,28 @@ function outlineVisualRule(input = {}) {
   return `- 整套视觉由你按内容题材与情绪定制：deckStyle 选 ${XHS_DECK_STYLES.join(' | ')}（人文随笔 / 深度复盘优先 editorial，技术工程优先 tech，强观点海报优先 bold）；tweaks.preset 从 ${XHS_STYLE_PRESETS.join(' | ')} 中按情绪挑，不必总是 claude。`
 }
 
-export function buildOutlinePrompt({ work, channels }) {
+// 策划只需构图骨架、节奏与母题；配色、字号与共享 CSS 由逐页设计按快照注入
+function templatePlanningChannel(templateSnapshot) {
+  const channel = buildStage1TemplateChannel(templateSnapshot)
+  if (!channel) return null
+  return {
+    name: channel.name,
+    deckStyle: channel.deckStyle,
+    layouts: channel.layouts.map(l => ({
+      role: l.role,
+      pattern: l.pattern,
+      ...(l.requiresImage ? { requiresImage: true } : {}),
+      slots: (l.regions || []).map(r => (r.optional ? `${r.slot}?` : r.slot)),
+    })),
+    ...(channel.motifs ? { motifs: channel.motifs } : {}),
+    ...(channel.rhythm ? { rhythm: channel.rhythm } : {}),
+    ...(channel.designLanguage ? { designLanguage: channel.designLanguage } : {}),
+    ...(channel.avoid ? { avoid: channel.avoid } : {}),
+  }
+}
+
+export function buildOutlinePrompt({ work, channels, templateSnapshot = null }) {
+  const personalTemplate = templatePlanningChannel(templateSnapshot)
   const originals = Array.isArray(channels?.originals) ? channels.originals : []
   const system = [
     '你是公众号贴图（逐页图文卡片）的内容策划。把用户的创作想法与事实资料拆成一套逐页卡片大纲，只做策划，不写 HTML。',
@@ -285,7 +310,9 @@ export function buildOutlinePrompt({ work, channels }) {
     '- designIntent 用一句话写这一页的版式意图和核心视觉锚点（例如"大字数据 + 对比色块 + 环形进度 SVG"），避免纯文字白板，不写具体文案。',
     outlineVisualRule(work?.input),
     '- artDirection（整套统一的视觉方向）：genre 视觉体裁、visualLanguage 排版骨相、continuity 内页共享规范（字号、边距、页码位置、主色用法）、rhythm 全套起承转合、endMood 尾页色调 light | tint | split | dark（非硬核题材选 light / tint / split）。',
-    '- 每页给 layoutArchetype：英文短横线命名的页型（如 editorial-hero、numbered-rows、split-compare、big-quote），相邻页不重复。',
+    personalTemplate
+      ? '- 已套用个人模板，见用户消息里的 personalTemplate（只作版式参考，不是事实资料）：每页 layoutArchetype 优先取同角色 layouts 的 pattern，有图的页选 requiresImage 构图；模板构图允许相邻页有意沿用；artDirection 的 rhythm、continuity 延续模板的 rhythm 与 motifs，按新内容变化母题位置与视角，不照搬旧文内容。'
+      : '- 每页给 layoutArchetype：英文短横线命名的页型（如 editorial-hero、numbered-rows、split-compare、big-quote），相邻页不重复。',
     '- 只输出一个 JSON 对象，不要解释：{"title":"","publishCopy":"发布正文 ≤ 200 字","tags":["…"],"deckStyle":"","tweaks":{"preset":""},"artDirection":{"genre":"","visualLanguage":"","continuity":"","rhythm":"","endMood":""},"pages":[{"kind":"","heading":"","body":"","emphasis":"","assetIds":[],"layoutArchetype":"","designIntent":""}]}',
   ].join('\n')
   const user = JSON.stringify({
@@ -293,6 +320,7 @@ export function buildOutlinePrompt({ work, channels }) {
     facts: (channels?.facts ?? []).map(f => ({ name: f.name, text: f.text, ...(f.note ? { note: f.note } : {}) })),
     ...(channels?.sourceText ? { sourceText: channels.sourceText } : {}),
     ...(channels?.styleRefs?.length ? { styleNotes: channels.styleRefs.map(r => r.note).filter(Boolean) } : {}),
+    ...(personalTemplate ? { personalTemplate } : {}),
   })
   return { system, user }
 }
@@ -302,8 +330,8 @@ export function buildOutlinePrompt({ work, channels }) {
  * 没有模型时 callModel 抛 NO_MODEL（Antigravity 下提示走对话协作），模型输出无法解析时报 502；绝不退回本地拼凑的假大纲。
  */
 export function createDefaultOutlinePlanner({ ctx = null, callModelFn = callModel } = {}) {
-  return async function defaultOutlinePlanner({ work, channels }) {
-    const { system, user } = buildOutlinePrompt({ work, channels })
+  return async function defaultOutlinePlanner({ work, channels, templateSnapshot = null }) {
+    const { system, user } = buildOutlinePrompt({ work, channels, templateSnapshot })
     const raw = await callModelFn(ctx, { system, user, task: 'newspic-plan', maxTokens: 6000 })
     const parsed = extractJson(raw)
     if (!parsed || !Array.isArray(parsed.pages) || !parsed.pages.length) {

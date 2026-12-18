@@ -1,7 +1,7 @@
 // 独立贴图的 Antigravity 零 Key 协作：对话里的账户模型按这里给的提示词策划、逐页出图，
 // 写回时把它的输出当作「模型返回」交给与有模型时完全相同的策划/渲染流程（冻结、校验、按页合并都不另写一套）。
 import { buildNewspicCardPrompt } from './derive.js'
-import { freezeGenerationChoices, restyleWork } from './newspic-choices.js'
+import { freezeGenerationChoices, peekTemplateSnapshot, restyleWork } from './newspic-choices.js'
 import { createDefaultPageRenderer, startRenderJob } from './newspic-jobs.js'
 import { buildOutlinePrompt, createDefaultOutlinePlanner, planWorkOutline, prepareOutlineChannels } from './newspic-plan.js'
 import { isImagePage } from './newspic-model.js'
@@ -66,7 +66,8 @@ export async function getNewspicCollabPrompt({ store, root, task, params = {} })
     work,
     hydrateInput: (w, sourceText) => hydrateNewspicInput({ store, work: w, sourceText }),
   })
-  const { system, user } = buildOutlinePrompt({ work, channels })
+  const templateSnapshot = await peekTemplateSnapshot(resolvedRoot, work?.input)
+  const { system, user } = buildOutlinePrompt({ work, channels, templateSnapshot })
   const mode = params.mode === 'review' ? 'review' : 'direct'
   const nextParams = { workId, mode }
   return {

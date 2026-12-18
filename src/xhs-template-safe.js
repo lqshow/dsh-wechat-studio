@@ -207,22 +207,50 @@ const SVG_RATIO_RE = /^(?:\d+\.?\d*|\.\d+)%?$/
 const SVG_DASHARRAY_RE = /^(?:none|(?:\d+\.?\d*|\.\d+)(?:px|%)?(?:[\s,]+(?:\d+\.?\d*|\.\d+)(?:px|%)?)*)$/
 const FOLIO_HINT_RE = /(?:^|\D)\d{1,2}\s*[/／]\s*\d{1,2}(?:\D|$)/
 
-export function createClassRenumberer() {
+const REDACTED_CLASS_RE = /^xt-c([1-9]\d{0,2})$/
+const MAX_PRESERVED_REDACTED_CLASS = 256
+
+export function maxRedactedClassIndex(...sources) {
+  let max = 0
+  const re = /\bxt-c([1-9]\d{0,2})\b/g
+  for (const src of sources) {
+    if (typeof src !== 'string' || !src.includes('xt-c')) continue
+    let m
+    while ((m = re.exec(src)) !== null) {
+      const n = Number(m[1])
+      if (n >= 1 && n <= MAX_PRESERVED_REDACTED_CLASS && n > max) max = n
+    }
+  }
+  return max
+}
+
+export function createClassRenumberer({ reservedMax = 0 } = {}) {
   const map = new Map()
-  let counter = 0
+  const generated = new Set()
+  const safeReserved = Number.isInteger(reservedMax) && reservedMax > 0
+    ? Math.min(reservedMax, MAX_PRESERVED_REDACTED_CLASS)
+    : 0
+  let counter = safeReserved
   return {
     map,
+    generated,
     mapToken(rawToken) {
       const token = String(rawToken || '').trim()
       if (!token) return ''
       if (BUILTIN_SAFE_CLASSES.has(token)) return token
-      // Preserve already-renumbered xt-cN tokens inside the same renumberer
-      for (const mapped of map.values()) {
-        if (mapped === token) return token
+      const redactedMatch = safeReserved > 0 ? REDACTED_CLASS_RE.exec(token) : null
+      if (redactedMatch && Number(redactedMatch[1]) <= safeReserved) {
+        map.set(token, token)
+        generated.add(token)
+        return token
       }
+      // Preserve already-renumbered xt-cN tokens inside the same renumberer
+      if (generated.has(token)) return token
       if (!map.has(token)) {
         counter += 1
-        map.set(token, `xt-c${counter}`)
+        const next = `xt-c${counter}`
+        map.set(token, next)
+        generated.add(next)
       }
       return map.get(token)
     },
@@ -364,7 +392,7 @@ function rewriteCompoundSelectorSegment(segment, renumberer, { allowUnmappedClas
         cleanClasses.push(`.${cls}`)
       } else if (renumberer.map.has(cls)) {
         cleanClasses.push(`.${renumberer.map.get(cls)}`)
-      } else if ([...renumberer.map.values()].includes(cls)) {
+      } else if (renumberer.generated ? renumberer.generated.has(cls) : [...renumberer.map.values()].includes(cls)) {
         cleanClasses.push(`.${cls}`)
       } else if (allowUnmappedClasses) {
         cleanClasses.push(`.${renumberer.mapToken(cls)}`)
@@ -1084,7 +1112,10 @@ export function parseHtmlToSafeNodeTable(rawHtml, { renumberer = null } = {}) {
       const trimmed = textChunk.replace(/&nbsp;|&#160;/gi, ' ').trim()
       if (!trimmed) continue
       if (stack.some(entry => entry.tag === 'svg')) continue
-      const slot = inferTextSlot(stack.slice(1), trimmed, siblingSlotCounts)
+      const exactPlaceholder = /^\{\{([a-z]+)\}\}$/.exec(trimmed)?.[1]
+      const slot = exactPlaceholder && TEMPLATE_TEXT_SLOTS.has(exactPlaceholder)
+        ? exactPlaceholder
+        : inferTextSlot(stack.slice(1), trimmed, siblingSlotCounts)
       if (stack.some(entry => entry.tag === 'header' || /\bcd-header\b/i.test(entry.rawClass))) {
         siblingSlotCounts.headerText += 1
       }

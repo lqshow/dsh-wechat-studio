@@ -704,7 +704,7 @@ function buildXhsBatchCardsPrompt({ article, prepared, deck, batchIndices, userI
 }
 
 
-function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardIndex, cardPrompt = '', referenceImages = [], reason = '', skill = '' }) {
+function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardIndex, cardPrompt = '', referenceImages = [], reason = '', skill = '', hasOriginalImages = false }) {
   const targetCard = deck.cards[cardIndex]
   const templateSnapshot = deck.templateSnapshot || null
   const isPersonal = deck.mode === 'personal' || Boolean(templateSnapshot)
@@ -761,7 +761,7 @@ function buildSingleCardRedesignPrompt({ article, blocks, images, deck, cardInde
   const scopedImages = selectArticleImagesForCards(images, [effectiveTargetCard], { styleKitId: styleKit?.id })
   const templatePageGuide = templateSnapshot
     ? buildTemplatePageGuide(templateSnapshot, effectiveTargetCard, {
-      hasImage: Boolean(effectiveTargetCard.imageUrl || scopedImages.length > 0),
+      hasImage: Boolean(hasOriginalImages || effectiveTargetCard.imageUrl || scopedImages.length > 0),
     })
     : null
   const user = JSON.stringify({
@@ -1046,6 +1046,7 @@ export async function buildNewspicCardPrompt({ work, outline, index, root = null
     cardIndex: index,
     cardPrompt,
     skill,
+    hasOriginalImages: originalCount > 0,
   })
 }
 

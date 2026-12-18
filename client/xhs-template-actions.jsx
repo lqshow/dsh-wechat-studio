@@ -12,6 +12,20 @@ function nextConfirmOperationId() {
   return `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
 }
 
+function resolveCollectErrorMessage(err) {
+  if (
+    err
+    && Number.isInteger(err.status)
+    && err.status >= 400
+    && err.status < 500
+    && typeof err.message === 'string'
+    && err.message.trim()
+  ) {
+    return err.message.trim()
+  }
+  return '未能保存模板，请检查存储空间后重试'
+}
+
 export function isCollectibleXhsRun(runPayload) {
   if (!runPayload || typeof runPayload !== 'object') return false
   const cards = Array.isArray(runPayload.cards) ? runPayload.cards : []
@@ -49,10 +63,10 @@ export async function runTemplateCollectFlow({
   const res = await collectFn({
     operationId: activeOpId,
     onSourceConflict,
-    source: {
-      articleId: frozen.articleId,
-      runId: frozen.runId,
-    },
+    // 独立贴图作品的画布里 articleId 即作品 id，来源按作品提交
+    source: frozen.sourceKind === 'work'
+      ? { workId: frozen.articleId, runId: frozen.runId }
+      : { articleId: frozen.articleId, runId: frozen.runId },
     extraction: prepared.extraction,
     spec: prepared.spec,
     previews: prepared.previews,
@@ -86,6 +100,7 @@ export async function runTemplateCollectFlow({
 
 export function XhsTemplateCollectButton({
   articleId,
+  sourceKind = 'article',
   run,
   runOrder = 1,
   xhsRuns = [],
@@ -168,6 +183,7 @@ export function XhsTemplateCollectButton({
           styleSource,
           palette,
         })
+      frozen = { ...frozen, sourceKind }
     } catch (err) {
       onNotice?.({
         type: 'error',
@@ -250,7 +266,7 @@ export function XhsTemplateCollectButton({
           ? '已收藏到我的模板 · 本地可用'
           : '已收藏到我的模板',
       })
-    } catch {
+    } catch (err) {
       onCaptureState?.(slotKey, {
         articleId: frozen.articleId,
         runId: frozen.runId,
@@ -262,7 +278,7 @@ export function XhsTemplateCollectButton({
         type: 'error',
         articleId: frozen.articleId,
         runId: frozen.runId,
-        message: '未能保存模板，请检查存储空间后重试',
+        message: resolveCollectErrorMessage(err),
       })
     }
   }
@@ -357,12 +373,12 @@ export function XhsTemplateCollectBanner({
         canUndo: outcome.canUndo === true,
         message: '已另存为新模板',
       })
-    } catch {
+    } catch (err) {
       onNotice?.({
         type: 'error',
         articleId: notice.articleId,
         runId: notice.runId,
-        message: '未能保存模板，请检查存储空间后重试',
+        message: resolveCollectErrorMessage(err),
       })
     } finally {
       setBusyAction(false)

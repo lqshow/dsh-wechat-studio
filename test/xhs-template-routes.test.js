@@ -211,3 +211,42 @@ test('Task 10: 个人模板宿主路由完整协议（收藏/列表/详情/预�
   // 9. 全过程日志零原文泄漏
   assert.doesNotMatch(logs.join('\n'), /ONLY_719/)
 })
+
+test('Task 17a: 贴图作品版本可收藏为个人模板，来源记为 workId 并按作品去重', async t => {
+  const { root, store, request } = await setup()
+  t.after(async () => {
+    resetPersonalTemplateCaches(root)
+    await rm(root, { recursive: true, force: true })
+  })
+  const { NewspicStore } = await import('../src/newspic-store.js')
+  const ns = new NewspicStore(store.root)
+  const work = await ns.create({ title: '贴图作品' })
+  const mkRun = (id, mode) => ({ id, createdAt: '2026-12-17T10:00:00.000Z', payload: { mode, deckStyle: 'editorial', cards: [{ kind: 'cover', heading: '封面' }] } })
+  await ns.saveRun(work.id, { allowUnchecked: true, run: mkRun('xr_auto', 'auto') })
+  await ns.saveRun(work.id, { allowUnchecked: true, run: mkRun('xr_kit', 'kit'), setActive: false })
+
+  const spec = JSON.parse(await readFile(FIXTURE_URL, 'utf8')).spec
+  const payload = (runId, operationId) => ({
+    operationId,
+    onSourceConflict: 'check',
+    source: { workId: work.id, runId },
+    extraction: { eligiblePages: 5, totalPages: 6, referencePage: 2 },
+    spec,
+    previews: renderTemplatePreviews(spec),
+  })
+
+  const created = await request('xhs-templates', payload('xr_auto', 'op_work_1'))
+  assert.equal(created.status, 201)
+  const detail = await request(`xhs-templates/item?id=${created.body.id}`)
+  assert.equal(detail.status, 200)
+  const again = await request('xhs-templates', payload('xr_auto', 'op_work_2'))
+  assert.equal(again.status, 200)
+  assert.equal(again.body.id, created.body.id)
+
+  const kit = await request('xhs-templates', payload('xr_kit', 'op_work_3'))
+  assert.equal(kit.status, 400)
+  const missing = await request('xhs-templates', payload('xr_missing', 'op_work_4'))
+  assert.equal(missing.status, 404)
+  const both = await request('xhs-templates', { ...payload('xr_auto', 'op_work_5'), source: { workId: work.id, articleId: 'a1', runId: 'xr_auto' } })
+  assert.equal(both.status, 400)
+})

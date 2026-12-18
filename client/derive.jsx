@@ -58,6 +58,7 @@ import {
   getState,
   importLibraryImageAction,
   takePendingNewspicImage,
+  loadNewspicWorks,
   loadPortableMarkdown,
   loadXhsTemplateDetail,
   loadXhsTemplates,
@@ -96,7 +97,12 @@ import {
 } from './xhs-card-html.js'
 import { freezeXhsTemplateCapture } from './xhs-template-capture.js'
 import { XhsTemplateCollectBanner, XhsTemplateCollectButton } from './xhs-template-actions.jsx'
-import { buildStyleInputKey, XhsPersonalTemplateLibrary } from './xhs-template-library.jsx'
+import {
+  buildStyleInputKey,
+  hasPersonalTemplateSource,
+  locatePersonalTemplateSource,
+  XhsPersonalTemplateLibrary,
+} from './xhs-template-library.jsx'
 import {
   annotateArtboardDom,
   applyDomImageFraming,
@@ -1071,6 +1077,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   const xhsTemplateCaptures = useStudio(s => s.xhsTemplateCaptures || {})
   const xhsTemplatesState = useStudio(s => s.xhsTemplates)
   const allArticles = useStudio(s => s.data?.articles || [])
+  const newspicWorks = useStudio(s => s.newspicWorks)
   const personalTemplates = xhsTemplatesState?.templates ?? []
   const [collectNotice, setCollectNotice] = React.useState(null)
   const [stylePickerTab, setStylePickerTab] = React.useState('builtin')
@@ -3074,6 +3081,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             onClick={() => {
               setStylePickerTab('personal')
               void loadXhsTemplates()
+              if (!Array.isArray(newspicWorks)) void loadNewspicWorks({ includeArchived: true }).catch(() => {})
             }}
           >
             我的模板（{personalTemplates.length}）
@@ -3094,15 +3102,28 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
           onLoadDetail={loadXhsTemplateDetail}
           onRename={renameXhsPersonalTemplate}
           onDelete={deleteXhsPersonalTemplate}
-          hasSource={src => Boolean(src?.articleId && allArticles.some(a => a.id === src.articleId))}
+          hasSource={src => hasPersonalTemplateSource(src, {
+            isStandaloneWork: Boolean(article.isStandaloneWork),
+            currentId: article.isStandaloneWork ? (article.workId || article.id) : article.id,
+            currentRuns: xhsRuns,
+            allArticles,
+            newspicWorks,
+          })}
           onLocateSource={tpl => {
-            if (!tpl?.source?.articleId) return
             setPromptPopoverOpen(false)
-            if (tpl.source.articleId !== article.id) {
-              void act('articles/select', { id: tpl.source.articleId })
-            } else if (tpl.source.runId) {
-              void selectXhsRun({ id: article.id, runId: tpl.source.runId })
-            }
+            void locatePersonalTemplateSource(tpl, {
+              isStandaloneWork: Boolean(article.isStandaloneWork),
+              currentId: article.isStandaloneWork ? (article.workId || article.id) : article.id,
+              currentRev: article.rev,
+              activeRunId,
+              getCurrentArticle: () => getState().data?.current ?? null,
+              selectArticle: payload => act('articles/select', payload),
+              setStudioState: patch => setState(patch),
+              selectArticleXhsRun: payload => selectXhsRun(payload),
+              openWork: (workId, opts) => openNewspicWork(workId, opts),
+              selectWorkRun: payload => selectNewspicRunAction(payload),
+              onError: (err, fallback) => toast(err?.message || fallback, true),
+            })
           }}
         />
       ) : (
@@ -3364,6 +3385,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
 
             {activeRun ? (
               <XhsTemplateCollectButton
+                sourceKind={article.isStandaloneWork ? 'work' : 'article'}
                 articleId={article.id}
                 run={activeRun}
                 runOrder={activeRunOrder}
@@ -3430,6 +3452,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
             setStylePickerTab('personal')
             setPromptPopoverOpen(true)
             void loadXhsTemplates()
+            if (!Array.isArray(newspicWorks)) void loadNewspicWorks({ includeArchived: true }).catch(() => {})
           }}
           onUndo={async ({ id, articleId: undoArticleId, runId: undoRunId }) => {
             // 撤销只针对刚建的这条记录：后台提炼或改名会推高修订号，这里不做修订校验，并按真实结果提示
@@ -3770,6 +3793,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                       </span>
                     </button>
                     <XhsTemplateCollectButton
+                      sourceKind={article.isStandaloneWork ? 'work' : 'article'}
                       articleId={article.id}
                       run={run}
                       runOrder={order}
@@ -4208,6 +4232,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                             </span>
                             <div className="ws-cd-compare-row-actions">
                               <XhsTemplateCollectButton
+                                sourceKind={article.isStandaloneWork ? 'work' : 'article'}
                                 articleId={article.id}
                                 run={run}
                                 runOrder={runOrder}

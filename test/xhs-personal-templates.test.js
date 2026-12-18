@@ -254,3 +254,138 @@ test('损坏包（坏 JSON）与孤儿目录（缺 template.json）返回 422 �
   assert.equal(left.some(name => name.startsWith('.staging-') || name.startsWith('.trash-')), false)
   await assert.rejects(() => deletePersonalTemplate(root, { id: orphan }), err => err.status === 404)
 })
+
+test('Task 17c: 读取外来 template.json 重新脱敏，正常模板读取幂等；增强回写只收白名单文本', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xhs-pt-resan-'))
+  t.after(async () => {
+    resetPersonalTemplateCaches(root)
+    await rm(root, { recursive: true, force: true })
+  })
+  const { applyPersonalTemplateEnhancement } = await import('../src/xhs-personal-templates.js')
+  const spec = await loadFixtureSpec()
+  const created = await createPersonalTemplate(root, makeCaptureInput(spec, { operationId: 'op_resan_1' }))
+  const file = join(root, 'xhs-templates', created.id, 'template.json')
+  const onDisk = JSON.parse(await readFile(file, 'utf8'))
+
+  // 正常模板：读取结果与落盘一致
+  const clean = await getPersonalTemplate(root, created.id)
+  assert.deepEqual(clean.spec, onDisk.spec)
+
+  // 外来篡改：样板塞正文、title、外链图；语义字段塞外链与长数字
+  const tampered = structuredClone(onDisk)
+  tampered.spec.exemplars = [{
+    role: 'interior',
+    pattern: 'list-title-body',
+    skeletonHtml: '<main class="cd-main"><h1 title="王小明 13800138000">ONLY_719 正文</h1><img src="https://private.invalid/a.png"></main>',
+  }]
+  tampered.spec.motifs = [
+    { name: '远山', variation: '近浓远淡', evidence: [1], confidence: 'high' },
+    { name: '见 https://private.invalid/qr', variation: 'x', evidence: [1], confidence: 'low' },
+  ]
+  tampered.spec.rhythm = '<b>ONLY_719</b>'
+  await writeFile(file, JSON.stringify(tampered), 'utf8')
+  const reread = await getPersonalTemplate(root, created.id)
+  const text = JSON.stringify(reread)
+  for (const bad of ['ONLY_719', '13800138000', '王小明', 'private.invalid', '<b>']) {
+    assert.equal(text.includes(bad), false, `读取后不应保留 ${bad}`)
+  }
+  assert.deepEqual(reread.spec.motifs.map(m => m.name), ['远山'])
+  const listed = (await listPersonalTemplates(root)).templates ?? []
+  assert.equal(JSON.stringify(listed).includes('private.invalid'), false)
+
+  // 增强回写：外链、标记与长数字被丢弃，合法字段保留；含外链的建议名不采用
+  await writeFile(file, JSON.stringify(onDisk), 'utf8')
+  const enhanced = await applyPersonalTemplateEnhancement(root, {
+    id: created.id,
+    fingerprint: onDisk.source.fingerprint,
+    suggestedName: '访问 https://private.invalid',
+    patchSpec: {
+      motifs: [
+        { name: '归舟', variation: '舟随水路移动', evidence: [2], confidence: 'medium' },
+        { name: '<script>x</script>', variation: 'y', evidence: [1], confidence: 'low' },
+      ],
+      rhythm: '开篇见山，末页横景收束',
+      designLanguage: '联系 13800138000',
+      avoid: ['整页红字', 'www.private.invalid'],
+    },
+  })
+  assert.equal(enhanced.name, onDisk.name)
+  assert.deepEqual(enhanced.spec.motifs.map(m => m.name), ['归舟'])
+  assert.equal(enhanced.spec.rhythm, '开篇见山，末页横景收束')
+  assert.equal(enhanced.spec.designLanguage, undefined)
+  assert.deepEqual(enhanced.spec.avoid, ['整页红字'])
+
+  // 增强回写：合法 ASCII 节奏箭头与 #hex 色号不被误杀，HTML 注释尾箭头仍拒绝
+  const arrowEnhanced = await applyPersonalTemplateEnhancement(root, {
+    id: created.id,
+    fingerprint: onDisk.source.fingerprint,
+    patchSpec: {
+      rhythm: '开篇见山 -> 内页展开 => 末页收束',
+      designLanguage: '暖白纸底 #10231F 配松烟墨',
+      avoid: ['整页 #FF0000 纯红底', '隐藏注释 --> 注入'],
+    },
+  })
+  assert.equal(arrowEnhanced.spec.rhythm, '开篇见山 → 内页展开 → 末页收束')
+  assert.equal(arrowEnhanced.spec.designLanguage, '暖白纸底 #10231F 配松烟墨')
+  assert.deepEqual(arrowEnhanced.spec.avoid, ['整页 #FF0000 纯红底'])
+
+  // 外来脏模板：含未授权 CSS 变量、超长原文样板与脏名称时可脱敏降级而不误报 422，且脏名称被替换
+  const dirtyExternal = structuredClone(onDisk)
+  dirtyExternal.name = '联系 13800138000 https://private.invalid'
+  dirtyExternal.nameCustomized = true
+  dirtyExternal.spec.sharedCss = '.xhs-artboard .xt-c1 { color: red; } .xhs-artboard .xt-c2 { color: blue; border-color: var(--leaked-token); }'
+  dirtyExternal.spec.exemplars = [{
+    role: 'interior',
+    pattern: 'list-title-body',
+    skeletonHtml: `<main class="cd-main"><div class="xt-c2">${'ONLY_719 '.repeat(500)}</div></main>`,
+  }]
+  await writeFile(file, JSON.stringify(dirtyExternal), 'utf8')
+  const recovered = await getPersonalTemplate(root, created.id)
+  assert.equal(recovered.name.includes('13800138000'), false)
+  assert.equal(recovered.name.includes('private.invalid'), false)
+  assert.equal(recovered.nameCustomized, false)
+  assert.equal(JSON.stringify(recovered).includes('ONLY_719'), false)
+  assert.equal(JSON.stringify(recovered).includes('--leaked-token'), false)
+  // .xt-c1 与 .xt-c2 不应二次重编号撞成同一个 .xt-c1
+  assert.match(recovered.spec.sharedCss, /\.xt-c1\b/)
+  assert.match(recovered.spec.sharedCss, /\.xt-c2\b/)
+
+  // 幂等性：nodeTable 产出的 {{action}} / {{folio}} 及 wireframe {{badge}} 二次读取不退化为 {{item}}
+  const slotSpec = structuredClone(spec)
+  slotSpec.layouts = [{
+    role: 'cover',
+    pattern: 'cover-badge-title',
+    regions: [
+      { slot: 'badge', box: [0.06, 0.08, 0.3, 0.06] },
+      { slot: 'title', box: [0.06, 0.2, 0.88, 0.24] },
+    ],
+  }, ...slotSpec.layouts]
+  slotSpec.exemplars = [
+    {
+      role: 'cover',
+      pattern: 'cover-badge-title',
+      skeletonHtml: '',
+    },
+    {
+      role: 'end',
+      nodeTable: {
+        kind: 'root',
+        tag: 'root',
+        children: [
+          { kind: 'element', tag: 'div', attrs: { class: 'cta-btn' }, children: [{ kind: 'slot', slot: 'action' }] },
+          { kind: 'element', tag: 'footer', attrs: {}, children: [{ kind: 'slot', slot: 'folio' }] },
+        ],
+      },
+    },
+  ]
+  const slotCreated = await createPersonalTemplate(root, makeCaptureInput(slotSpec, {
+    operationId: 'op_resan_slots',
+    source: { articleId: 'art_slots', runId: 'r1' },
+  }))
+  const slotDisk = JSON.parse(await readFile(join(root, 'xhs-templates', slotCreated.id, 'template.json'), 'utf8'))
+  const slotRead = await getPersonalTemplate(root, slotCreated.id)
+  assert.deepEqual(slotRead.spec, slotDisk.spec)
+  assert.match(slotRead.spec.exemplars[0].skeletonHtml, /\{\{badge\}\}/)
+  assert.match(slotRead.spec.exemplars[1].skeletonHtml, /\{\{action\}\}/)
+  assert.match(slotRead.spec.exemplars[1].skeletonHtml, /\{\{folio\}\}/)
+})

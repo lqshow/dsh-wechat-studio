@@ -39,3 +39,87 @@ export async function freezeTemplateSelection(choice = {}, adapter = null) {
 export function resolveTemplateSnapshotForExport(runOrOutline) {
   return runOrOutline?.templateSnapshot ? structuredClone(runOrOutline.templateSnapshot) : null
 }
+
+export function hasPersonalTemplateSource(src, {
+  isStandaloneWork = false,
+  currentId = '',
+  currentRuns = [],
+  allArticles = [],
+  newspicWorks = null,
+} = {}) {
+  if (src?.workId) {
+    if (isStandaloneWork && src.workId === currentId) {
+      return !src.runId || currentRuns.some(r => r?.id === src.runId)
+    }
+    const targetWork = Array.isArray(newspicWorks) ? newspicWorks.find(w => w?.id === src.workId) : null
+    return Boolean(
+      targetWork
+      && (!src.runId || !Array.isArray(targetWork.runSummaries) || targetWork.runSummaries.some(r => r?.id === src.runId)),
+    )
+  }
+  if (src?.articleId) {
+    const targetArticle = Array.isArray(allArticles) ? allArticles.find(a => a?.id === src.articleId) : null
+    if (!targetArticle) return false
+    if (!isStandaloneWork && src.articleId === currentId && src.runId) {
+      return currentRuns.some(r => r?.id === src.runId)
+    }
+    return true
+  }
+  return false
+}
+
+export async function locatePersonalTemplateSource(tpl, {
+  isStandaloneWork = false,
+  currentId = '',
+  currentRev = 1,
+  activeRunId = '',
+  getCurrentArticle = () => null,
+  selectArticle,
+  setStudioState,
+  selectArticleXhsRun,
+  openWork,
+  selectWorkRun,
+  onError,
+} = {}) {
+  const src = tpl?.source
+  if (!src) return false
+  if (src.workId) {
+    const targetWorkId = src.workId
+    const targetRunId = src.runId || ''
+    try {
+      if (isStandaloneWork && targetWorkId === currentId) {
+        if (targetRunId && targetRunId !== activeRunId) {
+          await selectWorkRun?.({ workId: targetWorkId, expectedRev: currentRev, runId: targetRunId })
+        }
+        return true
+      }
+      setStudioState?.({ module: 'newspic' })
+      const opened = await openWork?.(targetWorkId, { includeRuns: true })
+      if (targetRunId && opened?.work && opened.work.activeRunId !== targetRunId) {
+        await selectWorkRun?.({ workId: targetWorkId, expectedRev: opened.work.rev, runId: targetRunId })
+      }
+      return true
+    } catch (err) {
+      onError?.(err, isStandaloneWork && targetWorkId === currentId ? '切换版本失败' : '定位来源作品失败')
+      return false
+    }
+  }
+  if (!src.articleId) return false
+  const targetArticleId = src.articleId
+  const targetRunId = src.runId || ''
+  if (isStandaloneWork || targetArticleId !== currentId) {
+    if (getCurrentArticle()?.id !== targetArticleId) {
+      const ok = await selectArticle?.({ id: targetArticleId })
+      if (!ok) return false
+    }
+    setStudioState?.({ module: 'paper', paperHome: false, view: 'newspic', editing: null })
+    if (targetRunId && !getCurrentArticle()?.xhsWorkId) {
+      await selectArticleXhsRun?.({ id: targetArticleId, runId: targetRunId })?.catch?.(() => {})
+    }
+    return true
+  }
+  if (targetRunId && targetRunId !== activeRunId) {
+    await selectArticleXhsRun?.({ id: currentId, runId: targetRunId })
+  }
+  return true
+}
