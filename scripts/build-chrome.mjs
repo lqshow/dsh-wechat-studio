@@ -95,7 +95,7 @@ const common = {
   jsx: 'transform',
   jsxFactory: 'React.createElement',
   jsxFragment: 'React.Fragment',
-  loader: { '.css': 'text', '.webp': 'dataurl', '.svg': 'dataurl' },
+  loader: { '.css': 'text', '.webp': 'dataurl', '.svg': 'dataurl', '.wasm': 'binary' },
   minify: true,
   legalComments: 'none',
   logLevel: 'silent',

@@ -22,6 +22,8 @@ test('build:chrome produces a valid MV3 dist-chrome bundle with zero node: leaks
   assert.ok(manifest.host_permissions.every(h => !h.startsWith('https://*.')))
   assert.ok(!JSON.stringify(manifest).includes('<all_urls>'))
   assert.ok(!pkg.files.includes('dist-chrome') && !pkg.files.includes('chrome'))
+  assert.match(manifest.content_security_policy?.extension_pages || '', /script-src 'self' 'wasm-unsafe-eval'/)
+  assert.doesNotMatch(manifest.content_security_policy.extension_pages, /'unsafe-(?:eval|inline)'/)
 
   for (const jsFile of ['studio.js', 'layout-preview.js', 'background.js']) {
     const code = readFileSync(join(outDir, jsFile), 'utf8')

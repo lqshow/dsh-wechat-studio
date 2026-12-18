@@ -12,6 +12,8 @@
     "./client": "./dist/client.js",
     "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/zh.json": "./locale/zh.json",
+    "./locale/en.json": "./locale/en.json",
     "./package.json": "./package.json"
   },
   "dsh": {
@@ -59,6 +61,7 @@
     "stage:obsidian": "node scripts/stage-obsidian-release.mjs"
   },
   "devDependencies": {
+    "@jsquash/webp": "^1.5.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "buffer": "^6.0.3",
     "esbuild": "^0.28.2",
@@ -90,6 +93,10 @@
     "vendor",
     "icon.svg",
     "cordis.patch.yml",
+    "locale",
+    "docs/DETAIL.zh.md",
+    "docs/DETAIL.md",
+    "docs/detail",
     "README.md",
     "LICENSE"
   ]

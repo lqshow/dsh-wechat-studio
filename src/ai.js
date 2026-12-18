@@ -355,6 +355,79 @@ export function extractJson(text) {
   return null
 }
 
+export function isTruncatedFinish(kind) {
+  return kind === 'max-tokens' || kind === 'length' || kind === 'max_tokens'
+}
+
+/**
+ * 调用模型并解析 JSON，遇到长度截断、空输出或残缺 JSON 时按 budgets 阶梯扩容重试。
+ * 兼容深度思考模型把较小 maxTokens 消耗在 reasoning 阶段导致正文为空或截断的场景。
+ */
+export async function callJsonModel(ctx, {
+  system,
+  user,
+  task,
+  budgets = [6000, 12000],
+  signal,
+  parse,
+  label = '结果',
+  callModelImpl = callModel,
+}) {
+  const list = Array.isArray(budgets) && budgets.length ? budgets : [6000, 12000]
+  let lastReason = '模型输出不是合法 JSON'
+  let lastTruncated = false
+  let lastEmpty = false
+  let lastBudget = list[0]
+
+  for (let attempt = 0; attempt < list.length; attempt += 1) {
+    const maxTokens = list[attempt]
+    lastBudget = maxTokens
+    let finishKind
+    const retryNote = attempt === 0
+      ? ''
+      : (lastTruncated || lastEmpty)
+        ? '\n\n上次输出因思考或内容过长被长度上限截断，未能给出完整 JSON。请精简思考与措辞，直接并严格只输出一个完整闭合的 JSON 对象，不要解释。'
+        : '\n\n上次输出未能解析出符合要求的 JSON。请严格按照要求字段，只输出一个完整合法的 JSON 对象，不要附带多余说明或输出多个版本。'
+    const raw = await callModelImpl(ctx, {
+      system,
+      user: `${user}${retryNote}`,
+      task,
+      maxTokens,
+      signal,
+      onFinish: kind => { finishKind = kind },
+    })
+    const trimmed = String(raw ?? '').trim()
+    const truncated = isTruncatedFinish(finishKind)
+    const parsed = trimmed ? extractJson(trimmed) : null
+    if (parsed !== null) {
+      const result = parse(parsed, raw)
+      if (result) return result
+      lastReason = truncated
+        ? `输出达到长度上限（${maxTokens} tokens）被截断`
+        : '返回的 JSON 缺少必需字段或结构不符'
+    } else if (!trimmed) {
+      lastReason = truncated
+        ? `思考或输出达到长度上限（${maxTokens} tokens）被截断，正文为空`
+        : '返回了空内容（思考型模型可能耗尽了输出额度）'
+    } else if (truncated) {
+      lastReason = `思考或输出达到长度上限（${maxTokens} tokens）被截断`
+    } else {
+      lastReason = '输出不是合法 JSON'
+    }
+    lastTruncated = truncated
+    lastEmpty = !trimmed
+    if (attempt + 1 >= list.length) break
+  }
+
+  const hint = lastTruncated || lastEmpty
+    ? `；可在模型设置中为该场景切换非深度思考模型后重试`
+    : ''
+  const err = new Error(`模型没有给出可用的${label}（${lastReason}${hint}）`)
+  err.code = lastTruncated ? 'MODEL_OUTPUT_TRUNCATED' : 'MODEL_INVALID_JSON'
+  err.maxTokens = lastBudget
+  throw err
+}
+
 /** 模型常把整篇包在 ```markdown 里，或者在前面加一句「好的，以下是……」。 */
 export function cleanMarkdown(text) {
   let out = String(text ?? '').trim()

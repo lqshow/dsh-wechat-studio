@@ -11,15 +11,19 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const OUT = join(ROOT, 'dist-obsidian')
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const DIST_IMAGE_OPS = join(ROOT, 'dist/image-ops.mjs')
+const DIST_WEBP_OPS = join(ROOT, 'dist/webp-ops.mjs')
 
-// src/wechat.js 为裸 Node 宿主动态引入预打包的 dist/image-ops.mjs（含 createRequire(import.meta.url)）；
-// CJS 打包进 Obsidian 时直接回指源码 src/image-ops.js，避免 empty-import-meta 导致压缩 >1MB 图片时崩溃。
+// src/wechat.js 为裸 Node 宿主动态引入预打包的 dist/*-ops.mjs（含 createRequire(import.meta.url)）；
+// CJS 打包进 Obsidian 时直接回指源码，避免 empty-import-meta 导致图片处理崩溃。
 const imageOpsSourcePlugin = {
   name: 'obsidian-image-ops-source',
   setup(b) {
-    b.onResolve({ filter: /image-ops\.mjs$/ }, args => {
-      if (args.resolveDir && resolve(args.resolveDir, args.path) === DIST_IMAGE_OPS) {
-        return { path: join(ROOT, 'src/image-ops.js') }
+    b.onResolve({ filter: /(?:image|webp)-ops\.mjs$/ }, args => {
+      if (!args.resolveDir) return undefined
+      const target = resolve(args.resolveDir, args.path)
+      if (target === DIST_IMAGE_OPS) return { path: join(ROOT, 'src/image-ops.js') }
+      if (target === DIST_WEBP_OPS) {
+        return { path: join(ROOT, 'src/webp-ops.js'), namespace: 'file' }
       }
       return undefined
     })
@@ -38,6 +42,7 @@ await build({
   target: 'chrome120',
   external: ['obsidian', 'electron', ...builtinModules, ...builtinModules.map(m => `node:${m}`)],
   plugins: [imageOpsSourcePlugin],
+  loader: { '.wasm': 'binary' },
   logLevel: 'warning',
 })
 copyFileSync(join(ROOT, 'obsidian/styles.css'), join(OUT, 'styles.css'))

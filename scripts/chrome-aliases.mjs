@@ -32,6 +32,7 @@ export const CHROME_ALIASES = {
   [at('dist/unpdf.mjs')]: shim('unpdf'),
   [at('dist/image-crop.mjs')]: at('src/image-crop.js'),
   [at('dist/image-ops.mjs')]: at('src/image-ops.js'),
+  [at('dist/webp-ops.mjs')]: at('src/webp-ops.js'),
   [at('dist/docx-text.mjs')]: shim('docx-text'),
 }
 

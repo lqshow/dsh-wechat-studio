@@ -519,6 +519,23 @@ test('sanitizeXhsCardHtml 严格执行标签、属性、图片 URL 与内联样�
   assert.ok(withLocalImg.includes(bigDataUri), '本地截图 data URL 不应被 HTML 预算截断')
 })
 
+test('sanitizeXhsCardHtml 只对公众号图床强制 no-referrer，第三方图片保留合法的原策略', () => {
+  const qpic = 'https://mmbiz.qpic.cn/mmbiz_jpg/example/0?from=appmsg'
+  const clean = sanitizeXhsCardHtml(`<div class="card"><img src="${qpic}" alt="公众号图" referrerpolicy="unsafe-url" onerror="bad()" /></div>`)
+  assert.ok(clean.includes(`src="${qpic}"`))
+  assert.ok(clean.includes('referrerpolicy="no-referrer"'))
+  assert.doesNotMatch(clean, /unsafe-url|onerror/)
+  assert.equal(sanitizeXhsCardHtml(clean), clean, '再次清洗应保持幂等')
+
+  const thirdParty = sanitizeXhsCardHtml('<img src="https://cdn.example.com/a.png" referrerpolicy="origin" />')
+  assert.ok(thirdParty.includes('referrerpolicy="origin"'))
+  assert.equal(sanitizeXhsCardHtml('<img src="https://cdn.example.com/a.png" referrerpolicy="unsafe-url" />').includes('referrerpolicy'), false)
+
+  const relativeWechat = sanitizeXhsCardHtml('<img src="//mmbiz.qpic.cn/mmbiz_png/demo/0" referrerpolicy="origin" />')
+  assert.ok(relativeWechat.includes('src="https://mmbiz.qpic.cn/mmbiz_png/demo/0"'))
+  assert.ok(relativeWechat.includes('referrerpolicy="no-referrer"'))
+})
+
 test('computeDomTopologySignature 忽略 class/文本准确识别同构版式并区分不同拓扑', () => {
   const cardA = '<div class="cd-header"><h2>标题A</h2></div><div class="cd-main"><div class="alpha"><p>一</p><p>二</p></div></div>'
   const cardB = '<div class="custom-hd"><h2>完全不同的标题B</h2></div><div class="custom-bd"><div class="beta" style="padding:12px"><p>三</p><p>四</p></div></div>'

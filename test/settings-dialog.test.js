@@ -397,9 +397,16 @@ test('describeImageHostStatus: 右上角显示当前生效的图床，切换未�
   const cloud = { ...BASE_SETTINGS, imageHost: 'cloudinary', cloudinary: { cloudName: 'demo', apiKey: 'k', apiSecretSet: true } }
   assert.deepEqual(describeImageHostStatus(cloud, null), { tone: 'ok', label: '当前生效：Cloudinary' })
   assert.deepEqual(describeImageHostStatus(cloud, 'r2'), { tone: 'pending', label: '保存后生效：Cloudflare R2' })
+  assert.deepEqual(describeImageHostStatus(cloud, 'wechat'), { tone: 'pending', label: '保存后生效：微信公众号图床' })
   const r2 = { ...cloud, imageHost: 'r2', r2: { accountId: 'a', accessKeyId: 'k', bucket: 'b', publicBaseUrl: 'https://x', secretAccessKeySet: true } }
   assert.deepEqual(describeImageHostStatus(r2, 'r2'), { tone: 'ok', label: '当前生效：Cloudflare R2' })
   assert.deepEqual(describeImageHostStatus({ ...r2, r2: { ...r2.r2, bucket: '' } }), { tone: 'muted', label: '当前选中：Cloudflare R2 · 待完善' })
+
+  const wechat = { ...cloud, imageHost: 'wechat', mp: { ...BASE_SETTINGS.mp, appSecretSet: true } }
+  assert.deepEqual(describeImageHostStatus(wechat), { tone: 'ok', label: '当前生效：微信公众号图床' })
+  assert.deepEqual(describeImageHostStatus({ ...wechat, mp: { ...wechat.mp, appSecretSet: false } }), { tone: 'muted', label: '当前选中：微信公众号图床 · 待完善' })
+  assert.equal(computeReadinessSummary(wechat).byPage.storage, true)
+  assert.equal(computeReadinessSummary({ ...wechat, mp: { ...wechat.mp, appId: '' } }).byPage.storage, false)
 })
 
 test('palette preview marks only the appearance page dirty and can be reverted independently', () => {

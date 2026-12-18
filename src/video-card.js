@@ -1,4 +1,5 @@
 // 公众号视频装裱卡（```video 代码块）：纯函数、无运行时依赖、100% 公众号白名单内联样式与 SVG。
+import { isWechatImageUrl } from './wechat-image-url.js'
 
 export const VIDEO_CARD_STYLES = [
   {
@@ -273,7 +274,8 @@ function renderApertureInner(card, slotStyle, previewSlotHtml = '') {
     const bgCss = slotStyle?.bg ? `background:${slotStyle.bg};` : ''
     const borderCss = slotStyle?.border ? `border:1px solid ${slotStyle.border};` : (slotStyle?.borderBottom ? `border-bottom:1px solid ${slotStyle.borderBottom};` : '')
     const radiusCss = slotStyle?.radius ? `border-radius:${slotStyle.radius};overflow:hidden;` : ''
-    return `<p style="margin:0;line-height:0;${bgCss}${borderCss}${radiusCss}box-sizing:border-box;"><img src="${esc(card.poster)}" style="display:block;width:100%;height:auto;vertical-align:top;"/></p>`
+    const referrer = isWechatImageUrl(card.poster) ? ' referrerpolicy="no-referrer"' : ''
+    return `<p style="margin:0;line-height:0;${bgCss}${borderCss}${radiusCss}box-sizing:border-box;"><img src="${esc(card.poster)}"${referrer} style="display:block;width:100%;height:auto;vertical-align:top;"/></p>`
   }
   if (previewSlotHtml) return previewSlotHtml
   return videoSlotPlaceholderHtml(card, slotStyle)

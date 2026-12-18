@@ -1,6 +1,6 @@
 // 成稿流水线：写正文 → 出标题；对话改稿；按朱雀报告改标红段。
 // 任务在 Host 里跑，关掉页面不会中断；同一篇文章同时只跑一个任务。
-import { callModel, cleanMarkdown, extractJson, loadSkill } from './ai.js'
+import { callJsonModel, callModel, cleanMarkdown, extractJson, loadSkill } from './ai.js'
 import { applyOps, discardSnapshot, fixGroups, fixPlan, HOOK_IDS, numbered, setBody, snapshot, toMarkdown, touch } from './article.js'
 import { BANNER_STYLES, bannerGuide, bannerRules, DEFAULT_BANNER, normalizeSpec } from './banner.js'
 import { checkBanner, detectionText } from './layout.js'
@@ -179,10 +179,17 @@ export class Pipeline {
       const sections = extractH2Sections(article)
       if (!sections.length) throw new Error('正文里还没有二级标题（##），先分好小节再生成。')
       const user = buildSectionSubtitlePrompt(article, sections)
-      const raw = await callModel(this.ctx, { system: SECTION_SUBTITLE_RULES, user, task: 'subtitles', maxTokens: 2000 })
-      const parsed = extractJson(raw)
-      const subtitleMap = extractSubtitleMap(parsed, sections)
-      if (!subtitleMap.size) throw new Error('模型没有给出可用的小节英文副标题')
+      const subtitleMap = await callJsonModel(this.ctx, {
+        system: SECTION_SUBTITLE_RULES,
+        user,
+        task: 'subtitles',
+        budgets: [6000, 12000],
+        label: '小节英文副标题',
+        parse: parsed => {
+          const map = extractSubtitleMap(parsed, sections)
+          return map.size ? map : null
+        },
+      })
       await this.store.update(state => {
         const target = state.articles.find(a => a.id === articleId)
         if (!target) return
@@ -206,13 +213,20 @@ export class Pipeline {
     const user = cleanAttempt
       ? `${toMarkdown(article)}\n\n# 本次拟标题要试的改法（作者主动勾选）\n${cleanAttempt}`
       : toMarkdown(article)
-    const raw = await callModel(this.ctx, { system, user, task: 'titles', maxTokens: 3000 })
-    const parsed = extractJson(raw)
-    const seen = new Set()
-    const list = (Array.isArray(parsed?.titles) ? parsed.titles : [])
-      .map(row => ({ text: String(typeof row === 'string' ? row : row?.text ?? '').trim().slice(0, 80), hook: HOOK_IDS.includes(row?.hook) ? row.hook : null }))
-      .filter(v => v.text && !seen.has(v.text) && seen.add(v.text)).slice(0, 8)
-    if (!list.length) throw new Error('模型没有给出可用的标题')
+    const { parsed, list } = await callJsonModel(this.ctx, {
+      system,
+      user,
+      task: 'titles',
+      budgets: [6000, 12000],
+      label: '标题',
+      parse: candidate => {
+        const seen = new Set()
+        const rows = (Array.isArray(candidate?.titles) ? candidate.titles : [])
+          .map(row => ({ text: String(typeof row === 'string' ? row : row?.text ?? '').trim().slice(0, 80), hook: HOOK_IDS.includes(row?.hook) ? row.hook : null }))
+          .filter(v => v.text && !seen.has(v.text) && seen.add(v.text)).slice(0, 8)
+        return rows.length ? { parsed: candidate, list: rows } : null
+      },
+    })
     await this.store.update(state => {
       const target = state.articles.find(a => a.id === articleId)
       if (!target) return
@@ -379,12 +393,22 @@ export class Pipeline {
       if (!BANNER_STYLES[style]) return
       const system = `${bannerGuide(await loadSkill('banner', this.skillsDir), style)}\n\n${bannerRules(style)}`
       const body = toMarkdown(article).slice(0, 30000)
-      const ask = async user => normalizeSpec(extractJson(await callModel(this.ctx, { system, user, task: 'banner', maxTokens: 3000 })), style)
-      let spec = await ask(body)
-      if (!spec) throw new Error('模型没有给出可用的横幅规格')
+      let spec = await callJsonModel(this.ctx, {
+        system,
+        user: body,
+        task: 'banner',
+        budgets: [6000, 12000],
+        label: '横幅规格',
+        parse: parsed => normalizeSpec(parsed, style),
+      })
       let warnings = await checkBanner(spec)
       if (warnings.length) {
-        const retry = await ask(`${body}\n\n# 你上一次写的规格\n${JSON.stringify(spec)}\n\n# 横幅脚本检查出的问题，逐条改掉，其余不动\n${warnings.map(w => `- ${w}`).join('\n')}`)
+        const retry = normalizeSpec(extractJson(await callModel(this.ctx, {
+          system,
+          user: `${body}\n\n# 你上一次写的规格\n${JSON.stringify(spec)}\n\n# 横幅脚本检查出的问题，逐条改掉，其余不动\n${warnings.map(w => `- ${w}`).join('\n')}`,
+          task: 'banner',
+          maxTokens: 8000,
+        })), style)
         if (retry) {
           const again = await checkBanner(retry)
           if (again.length < warnings.length) {

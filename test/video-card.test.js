@@ -151,6 +151,9 @@ test('十款装裱可往返编辑，模拟成片仅用于预览，真实封面�
     const poster = renderVideoCardHtml({ ...card, poster: 'https://example.org/a.png' }, {}, preview)
     assert.doesNotMatch(poster, /模拟成片|删掉此行/)
     assert.match(poster, /<img src="https:\/\/example\.org\/a\.png"/)
+    assert.doesNotMatch(poster, /referrerpolicy=/)
+    const wechatPoster = renderVideoCardHtml({ ...card, poster: 'https://mmbiz.qpic.cn/mmbiz_png/demo/0?wx_fmt=png' }, {}, preview)
+    assert.match(wechatPoster, /<img src="https:\/\/mmbiz\.qpic\.cn\/mmbiz_png\/demo\/0\?wx_fmt=png" referrerpolicy="no-referrer"/)
   }
 })
 

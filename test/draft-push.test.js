@@ -572,12 +572,14 @@ test('补传失败素材：持久化复用已传成功的微信图床缓存，�
     assert.equal(snap2.current.draftJob.images[0].cached, true)
     assert.equal(snap2.current.draftJob.images[1].status, 'done')
 
-    // 验证 isWechatImageUrl 与 contentImageUrls 同时识别 mmbiz.qpic.cn 和新版 mmecoa.qpic.cn
+    // 验证 isWechatImageUrl 与 contentImageUrls 识别所有 qpic/qlogo 历史及未来子域
     assert.equal(isWechatImageUrl('http://mmecoa.qpic.cn/sz_mmecoa_png/abc/0?from=appmsg'), true)
     assert.equal(isWechatImageUrl('https://mmbiz.qpic.cn/mmbiz_png/abc/0'), true)
+    assert.equal(isWechatImageUrl('http://legacy.qpic.cn/legacy/a.png'), true)
+    assert.equal(isWechatImageUrl('https://future.qlogo.cn/avatar/0'), true)
     assert.equal(isWechatImageUrl('https://res.cloudinary.com/demo/image.png'), false)
     assert.deepEqual(
-      contentImageUrls('<img src="http://mmecoa.qpic.cn/a.png"><img src="https://mmbiz.qpic.cn/b.png"><img src="https://res.cloudinary.com/c.png">'),
+      contentImageUrls('<img src="http://mmecoa.qpic.cn/a.png"><img src="https://mmbiz.qpic.cn/b.png"><img src="http://legacy.qpic.cn/legacy.png"><img src="https://res.cloudinary.com/c.png">'),
       ['https://res.cloudinary.com/c.png'],
     )
   } finally {

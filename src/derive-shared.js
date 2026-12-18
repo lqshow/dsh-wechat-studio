@@ -1,4 +1,5 @@
 import { contentFingerprint } from './content-fingerprint.js'
+import { isWechatImageUrl, normalizeWechatImageUrl } from './wechat-image-url.js'
 import { normalizePersonalTemplateSnapshot } from './xhs-template-shared.js'
 import { normalizeVisualMatch } from './xhs-visual-match.js'
 export const DERIVE_PLATFORMS = ['thread', 'xhs']
@@ -76,7 +77,7 @@ const SVG_CANONICAL_TAGS = {
 const VOID_HTML_TAGS = new Set(['br', 'hr', 'img', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'])
 
 const ALLOWED_HTML_ATTRS = new Set([
-  'id', 'class', 'style', 'src', 'alt', 'title', 'width', 'height',
+  'id', 'class', 'style', 'src', 'alt', 'title', 'width', 'height', 'referrerpolicy',
   'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'word-spacing', 'text-decoration', 'writing-mode',
   'text-anchor', 'dominant-baseline', 'alignment-baseline', 'dx', 'dy',
   'colspan', 'rowspan', 'viewbox', 'preserveaspectratio',
@@ -88,6 +89,11 @@ const ALLOWED_HTML_ATTRS = new Set([
   'offset', 'stop-color', 'stop-opacity',
   'd', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'fr',
   'x', 'y', 'x1', 'y1', 'x2', 'y2', 'points', 'opacity', 'transform',
+])
+
+const ALLOWED_REFERRER_POLICIES = new Set([
+  'no-referrer', 'no-referrer-when-downgrade', 'origin', 'origin-when-cross-origin',
+  'same-origin', 'strict-origin', 'strict-origin-when-cross-origin',
 ])
 
 const SVG_CANONICAL_ATTRS = {
@@ -263,6 +269,8 @@ export function sanitizeCardImageUrl(url) {
   if (typeof url !== 'string') return ''
   const s = url.trim()
   if (!s) return ''
+  const wechatUrl = normalizeWechatImageUrl(s)
+  if (wechatUrl) return wechatUrl
   if (
     s.startsWith('https://') ||
     /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(s) ||
@@ -438,6 +446,7 @@ export function sanitizeXhsCardHtml(rawHtml) {
     if (slash) return `</${emitTag}>`
 
     const cleanAttrs = []
+    let imageSrc = ''
     const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
     let m
     while ((m = attrRe.exec(rawAttrs)) !== null) {
@@ -447,11 +456,11 @@ export function sanitizeXhsCardHtml(rawHtml) {
       if (lowerAttr.startsWith('on')) continue
       const allowed = ALLOWED_HTML_ATTRS.has(lowerAttr) || /^data-(?:xhs|img)-[a-z0-9-]+$/i.test(lowerAttr) || NEWSPIC_GUARD_ATTR_RE.test(lowerAttr)
       if (!allowed) continue
-
       if (lowerAttr === 'src') {
         if (lowerTag !== 'img') continue
         const safeUrl = sanitizeCardImageUrl(val)
         if (!safeUrl) continue
+        imageSrc = safeUrl
         cleanAttrs.push(`src="${safeUrl.replace(/"/g, '&quot;')}"`)
       } else if (lowerAttr === 'href' || lowerAttr === 'xlink:href') {
         if (lowerTag !== 'use') continue
@@ -474,6 +483,10 @@ export function sanitizeXhsCardHtml(rawHtml) {
         const safeStyle = sanitizeInlineStyle(val)
         if (!safeStyle) continue
         cleanAttrs.push(`style="${safeStyle.replace(/"/g, '&quot;')}"`)
+      } else if (lowerAttr === 'referrerpolicy') {
+        const policy = String(val).trim().toLowerCase()
+        if (!ALLOWED_REFERRER_POLICIES.has(policy)) continue
+        cleanAttrs.push(`referrerpolicy="${policy}"`)
       } else {
         const safeVal = String(val).replace(/[<>"]/g, '').replace(CONTROL_CHARS_GLOBAL, '').trim()
         if (Object.hasOwn(SVG_STRICT_ATTR_PATTERNS, lowerAttr) && !SVG_STRICT_ATTR_PATTERNS[lowerAttr].test(safeVal)) {
@@ -482,6 +495,12 @@ export function sanitizeXhsCardHtml(rawHtml) {
         const emitName = SVG_CANONICAL_ATTRS[lowerAttr] || lowerAttr
         cleanAttrs.push(`${emitName}="${safeVal}"`)
       }
+    }
+    if (lowerTag === 'img' && imageSrc && isWechatImageUrl(imageSrc)) {
+      // 公众号图床有 Referer 防盗链；第三方图片保留调用方提供的合法策略。
+      const existing = cleanAttrs.findIndex(attr => attr.startsWith('referrerpolicy='))
+      if (existing !== -1) cleanAttrs.splice(existing, 1)
+      cleanAttrs.push('referrerpolicy="no-referrer"')
     }
     const attrText = cleanAttrs.length ? ` ${cleanAttrs.join(' ')}` : ''
     const closing = selfClose || VOID_HTML_TAGS.has(lowerTag) ? ' /' : ''

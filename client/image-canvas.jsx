@@ -7,6 +7,7 @@ import { ANNOTATION_COLORS, applyResize, canvasReducer, createCanvasState, hitTe
 import { drawLayers, drawSelection, flattenToPng } from './canvas-render.js'
 import { cardKind, KIND_LABELS } from './library-model.js'
 import { apiUrl } from './runtime.js'
+import { wechatReferrerPolicy } from './image-referrer.js'
 import { confirmAction, libraryPost, postJson, setState, toast, uploadLibraryImage, useStudio } from './state.js'
 
 const TOOLS = [
@@ -812,6 +813,8 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
     setCompare({
       beforeUrl: apiUrl(beforeItem.url),
       afterUrl: apiUrl(afterItem.url),
+      beforePolicy: wechatReferrerPolicy(beforeItem.url),
+      afterPolicy: wechatReferrerPolicy(afterItem.url),
       afterAssetId: afterItem.kind === 'asset' ? afterItem.ref.assetId : null,
       beforeVer: `v${beforeIdx + 1}`,
       beforeLabel: beforeItem.origin ? (ORIGIN_LABELS[beforeItem.origin] || beforeItem.origin) : '原图',
@@ -877,8 +880,10 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
       heading,
       articleTitle: cleanDisplayTitle(card.articleTitle) || '这篇文章',
       liveUrl: apiUrl(liveItem.url),
+      livePolicy: wechatReferrerPolicy(liveItem.url),
       liveVer,
       targetUrl: apiUrl(targetItem.url),
+      targetPolicy: wechatReferrerPolicy(targetItem.url),
       targetVer,
       targetLabel,
     }
@@ -977,12 +982,12 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
             <p>《{applyPopData.articleTitle}》会改用 {applyPopData.targetVer}。{applyPopData.liveVer} 留在版本链里，想换回来点一下就行。</p>
             <div className="ws-canvas-pop-swap">
               <figure>
-                <img src={applyPopData.liveUrl} alt={applyPopData.liveVer} />
+                <img src={applyPopData.liveUrl} alt={applyPopData.liveVer} referrerPolicy={applyPopData.livePolicy} />
                 <figcaption>{applyPopData.liveVer} · 现在</figcaption>
               </figure>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
               <figure>
-                <img src={applyPopData.targetUrl} alt={applyPopData.targetVer} />
+                <img src={applyPopData.targetUrl} alt={applyPopData.targetVer} referrerPolicy={applyPopData.targetPolicy} />
                 <figcaption>{applyPopData.targetVer} · {applyPopData.targetLabel}</figcaption>
               </figure>
             </div>
@@ -1117,9 +1122,10 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
               onPointerUp={() => { compareDrag.current = false }}
               onPointerCancel={() => { compareDrag.current = false }}
             >
-              <img src={compare.beforeUrl} alt="修改前" draggable={false} />
+              <img src={compare.beforeUrl} alt="修改前" draggable={false} referrerPolicy={compare.beforePolicy} />
               <img
                 src={compare.afterUrl}
+                referrerPolicy={compare.afterPolicy}
                 alt="修改后"
                 draggable={false}
                 className="ws-canvas-compare-after"
@@ -1325,7 +1331,7 @@ export function ImageCanvas({ card, initialEdit = null, onClose }) {
               <li key={item.key} className={`ws-canvas-ver${isCurrent ? ' is-on' : ''}`}>
                 <button type="button" className="ws-canvas-ver-pick" disabled={!isAsset || isDeveloping || submittingEdit} onClick={() => switchVersion(item)}>
                   <span className="ws-canvas-ver-thumb">
-                    <img src={apiUrl(item.url)} alt="" loading="lazy" />
+                    <img src={apiUrl(item.url)} alt="" loading="lazy" referrerPolicy={wechatReferrerPolicy(item.url)} />
                   </span>
                   <div className="ws-canvas-ver-meta">
                     <div className="ws-canvas-ver-top">

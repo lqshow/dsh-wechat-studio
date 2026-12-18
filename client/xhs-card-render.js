@@ -2,7 +2,8 @@ import { balanceXhsArtboard } from './xhs-card-balance.js'
 import { renderCardAmbientDecor } from './xhs-card-decor.js'
 import { openCardAnimation, renderCardGif, setCardAnimationFrame } from './xhs-card-gif.js'
 import { readXhsProofPage } from './xhs-free-layout.js'
-import { apiUrl } from './runtime.js'
+import { wechatImageFetchUrl } from './runtime.js'
+import { protectWechatImages } from './image-referrer.js'
 // 在 1080×1440 逻辑画布上排版，以 2 倍像素密度导出 PNG。
 // 优先使用 SVG <foreignObject> 将 HTML/CSS 画布直接光栅化，
 // 自动将外部图片内联为 DataURL 以避免 Canvas 污染；若极端环境不支持 foreignObject，则无缝回退到 Canvas 2D 指令渲染。
@@ -57,7 +58,7 @@ export function freezeOrthogonalWritingModes(artboard) {
 
 function loadExternalImage(url, timeoutMs = 2500, cache = true) {
   if (!url) return Promise.resolve(null)
-  const resolvedUrl = apiUrl(url)
+  const resolvedUrl = wechatImageFetchUrl(url)
   if (cache && imageCache.has(resolvedUrl)) return imageCache.get(resolvedUrl)
 
   const promise = new Promise(resolve => {
@@ -71,9 +72,7 @@ function loadExternalImage(url, timeoutMs = 2500, cache = true) {
       resolve(result)
     }
     const timer = setTimeout(() => finish(null), timeoutMs)
-    if (/^https?:\/\//i.test(resolvedUrl)) {
-      img.crossOrigin = 'anonymous'
-    }
+    if (/^https?:\/\//i.test(resolvedUrl)) img.crossOrigin = 'anonymous'
     img.onload = () => finish(img)
     img.onerror = () => finish(null)
     img.src = resolvedUrl
@@ -85,7 +84,7 @@ function loadExternalImage(url, timeoutMs = 2500, cache = true) {
 
 async function inlineImageUrl(url) {
   if (!url) return ''
-  const resolvedUrl = apiUrl(url)
+  const resolvedUrl = wechatImageFetchUrl(url)
   if (resolvedUrl.startsWith('data:')) return resolvedUrl
   if (inlinedUrlCache.has(resolvedUrl)) return inlinedUrlCache.get(resolvedUrl)
 
@@ -147,6 +146,7 @@ function createShadowArtboardElements(card, opts = {}) {
     artDirection: resolved.artDirection || null,
   })
   artboard.innerHTML = decorSvg ? `${decorSvg}${html}` : html
+  protectWechatImages(artboard)
   host.appendChild(artboard)
   return { host, styleEl, artboard, decorSvg, html }
 }
@@ -264,8 +264,9 @@ export async function measureOffscreenXhsCard(card, opts = {}) {
   const { host, artboard } = createShadowArtboardElements(card, opts)
   for (const imgEl of artboard.querySelectorAll('img')) {
     const rawSrc = imgEl.getAttribute('src') || ''
-    if (rawSrc) imgEl.setAttribute('src', apiUrl(rawSrc))
+    if (rawSrc) imgEl.setAttribute('src', wechatImageFetchUrl(rawSrc))
   }
+  protectWechatImages(artboard)
   const mounted = mountOffscreenMeasurementHost(host)
   try {
     await waitForArtboardReady(artboard, {
@@ -354,6 +355,7 @@ async function prepareHtmlArtboard(card, opts, animations) {
         artboard.dataset.fallbackApplied = '1'
         styleEl.textContent = buildCardStyleText({ customCss: opts.customCss || '', pageCss: '' })
         artboard.innerHTML = decorSvg ? `${decorSvg}${fallbackHtml}` : fallbackHtml
+        protectWechatImages(artboard)
         await hydrateArtboardImages()
         await waitForArtboardReady(artboard)
         finalReport = balanceXhsArtboard(artboard, balanceSheet)

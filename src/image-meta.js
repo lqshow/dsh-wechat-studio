@@ -28,6 +28,60 @@ export function jpegDimensions(image) {
   return null
 }
 
+// WebP 头解析：用于公众号正文图片在解码前判断动图与像素上限。
+// 只认 RIFF/WEBP 顶层 chunk，不依赖 libwebp；对截断/畸形文件返回 null。
+export function webpDimensions(image) {
+  if (!Buffer.isBuffer(image) || image.length < 16) return null
+  if (image.toString('ascii', 0, 4) !== 'RIFF' || image.toString('ascii', 8, 12) !== 'WEBP') return null
+  let extended = null
+  let offset = 12
+  while (offset + 8 <= image.length) {
+    const id = image.toString('ascii', offset, offset + 4)
+    const size = image.readUInt32LE(offset + 4)
+    const data = offset + 8
+    if (data + size > image.length) return null
+    if (id === 'VP8X' && size >= 10) {
+      const flags = image[data]
+      extended = {
+        format: 'webp',
+        width: 1 + image.readUIntLE(data + 4, 3),
+        height: 1 + image.readUIntLE(data + 7, 3),
+        animated: Boolean(flags & 0x02),
+      }
+      offset = data + size + (size & 1)
+      continue
+    }
+    if ((id === 'ANIM' || id === 'ANMF') && extended) {
+      extended.animated = true
+      offset = data + size + (size & 1)
+      continue
+    }
+    if (id === 'VP8 ' && size >= 10) {
+      if (image[data + 3] !== 0x9d || image[data + 4] !== 0x01 || image[data + 5] !== 0x2a) return null
+      if (extended) return extended
+      return {
+        format: 'webp',
+        width: image.readUInt16LE(data + 6) & 0x3fff,
+        height: image.readUInt16LE(data + 8) & 0x3fff,
+        animated: false,
+      }
+    }
+    if (id === 'VP8L' && size >= 5) {
+      if (image[data] !== 0x2f) return null
+      const bits = image.readUInt32LE(data + 1)
+      if (extended) return extended
+      return {
+        format: 'webp',
+        width: (bits & 0x3fff) + 1,
+        height: ((bits >>> 14) & 0x3fff) + 1,
+        animated: false,
+      }
+    }
+    offset = data + size + (size & 1)
+  }
+  return extended
+}
+
 export function detectImageFormat(image) {
   if (!Buffer.isBuffer(image) || image.length < 8) return null
   if (image.toString('hex', 0, 8) === '89504e470d0a1a0a') return 'png'

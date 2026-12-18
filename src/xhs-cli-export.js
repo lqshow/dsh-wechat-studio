@@ -135,6 +135,7 @@ function buildCardDocumentHtml(card, {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=1080, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
 <style data-main-style="1">
 html, body {
   margin: 0;
@@ -260,6 +261,7 @@ export function buildXhsDeckPreviewHtml(payload, {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
 <title>${escapeHtml(payload?.title || '小红书图文预览')}</title>
 <style>
 * { box-sizing: border-box; }

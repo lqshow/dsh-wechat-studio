@@ -10,7 +10,7 @@ import { createMcpRuntime, detectLegacyIsolatedData, invokeHandler, resolveAntig
 import { detectAgyBinary, parseAgyModelsOutput, parseAgyStreamLine } from '../antigravity/agy-runner.mjs'
 import { createAntigravityDownloader, parseContentDispositionFilename } from '../antigravity/download.mjs'
 import { rewritePreviewFields } from '../antigravity/rewrite.mjs'
-import { apiUrl, getApiBase, getApiTransport, getHostBridge, getHostKind, normalizeApiUrl, normalizeHtmlAssetUrls, resolveHtmlAssetUrls, setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
+import { apiUrl, getApiBase, getApiTransport, getHostBridge, getHostKind, normalizeApiUrl, normalizeHtmlAssetUrls, resolveHtmlAssetUrls, setApiBase, setApiTransport, setHostBridge, setHostKind, wechatImageFetchUrl } from '../client/runtime.js'
 import { createHandler } from '../src/host.js'
 import { acquireJobLeaseSync, createJobOwner, disposeJobOwner, readActiveJobLeaseSync } from '../src/job-lease.js'
 import { PREP_EMPTY } from '../src/prep.js'
@@ -147,10 +147,14 @@ test('client/runtime.js 默认保持 DSH 相对路径与原生 fetch 行为完�
     assert.equal(apiUrl('wechat-studio/cover/image?id=1'), 'wechat-studio/cover/image?id=1')
     assert.equal(apiUrl('https://res.cloudinary.com/demo/image.png'), 'https://res.cloudinary.com/demo/image.png')
     assert.equal(apiUrl('data:image/png;base64,AAA'), 'data:image/png;base64,AAA')
+    const qpic = 'https://mmbiz.qpic.cn/mmbiz_png/demo/0?wx_fmt=png&from=appmsg'
+    assert.equal(wechatImageFetchUrl(qpic), `wechat-studio/wechat-image?url=${encodeURIComponent(qpic)}`)
+    assert.equal(wechatImageFetchUrl('https://res.cloudinary.com/demo/image.png'), 'https://res.cloudinary.com/demo/image.png')
 
     setApiBase('http://127.0.0.1:43210/abc/wechat-studio/')
     assert.equal(apiUrl('cover/image?id=1'), 'http://127.0.0.1:43210/abc/wechat-studio/cover/image?id=1')
     assert.equal(apiUrl('wechat-studio/prep/assets?id=x'), 'http://127.0.0.1:43210/abc/wechat-studio/prep/assets?id=x')
+    assert.equal(wechatImageFetchUrl(qpic), `http://127.0.0.1:43210/abc/wechat-studio/wechat-image?url=${encodeURIComponent(qpic)}`)
     assert.equal(normalizeApiUrl('http://127.0.0.1:43210/abc/wechat-studio/cover/image?id=1'), 'wechat-studio/cover/image?id=1')
 
     const rawCardHtml = '<div class="cd-shot"><img src="wechat-studio/cover/image?id=a1&amp;asset=c1" alt="封面" /></div>'

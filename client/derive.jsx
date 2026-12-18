@@ -12,7 +12,9 @@ import { resolveDraftPushView } from './draft-push-model.js'
 import { fitGrid, fitPreview, newspicActionLabel, planNewspicIncrementalPush, workRunNewspicReceipt } from './xhs-editor-model.js'
 import React from 'react'
 import { compressReferenceImageFile, extractClipboardImageFiles, loadBrowserImage } from './image-input.js'
-import { apiUrl, getHostKind, resolveHtmlAssetUrls } from './runtime.js'
+import { apiUrl, getHostKind, resolveHtmlAssetUrls, wechatImageFetchUrl } from './runtime.js'
+import { protectWechatImages } from './image-referrer.js'
+import { isWechatImageUrl } from '../src/wechat-image-url.js'
 import { animateValues, SlidingTabs, useDirection, usePresence, usePresenceValue } from './motion.jsx'
 import {
   DERIVE_LIMITS,
@@ -748,7 +750,8 @@ function XhsImageCropModal({ src, onCancel, onApply, initialAspect = 'free', com
               ref={imgRef}
               src={src}
               alt="待剪裁图片"
-              crossOrigin={/^https?:\/\//i.test(src) ? 'anonymous' : undefined}
+              crossOrigin={/^https?:\/\//i.test(src) && !isWechatImageUrl(src) ? 'anonymous' : undefined}
+              referrerPolicy={isWechatImageUrl(src) ? 'no-referrer' : undefined}
               draggable={false}
               onLoad={handleImageLoad}
               onError={() => setError('图片加载失败，无法剪裁。')}
@@ -846,6 +849,7 @@ function XhsArtboardShadow({ visualMatch, html, fallbackHtml = '', decorSvg = ''
     const combinedHtml = decorSvg ? `${decorSvg}${html}` : html
     if (rootEl.dataset.renderedHtml !== combinedHtml || rootEl.dataset.fallbackApplied === '1') {
       rootEl.innerHTML = resolveHtmlAssetUrls(combinedHtml)
+      protectWechatImages(rootEl)
       rootEl.dataset.renderedHtml = combinedHtml
       rootEl.dataset.fallbackApplied = '0'
     }
@@ -862,6 +866,7 @@ function XhsArtboardShadow({ visualMatch, html, fallbackHtml = '', decorSvg = ''
         if (fallbackStyleText) styleEl.textContent = fallbackStyleText
         const combinedFallback = decorSvg ? `${decorSvg}${fallbackHtml}` : fallbackHtml
         rootEl.innerHTML = resolveHtmlAssetUrls(combinedFallback)
+        protectWechatImages(rootEl)
         finalReport = balanceXhsArtboard(rootEl, balanceSheet)
       }
       if (finalReport) {
@@ -2217,7 +2222,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
   // 图片不是 3:4 时先按 3:4 裁切，裁好的图再进贴图素材池
   const placePageImage = async (target, asset) => {
     if (!pageFitLabel(asset.width, asset.height).fits) {
-      setPageCrop({ ...target, runId: activeRunId, src: apiUrl(asset.url) })
+      setPageCrop({ ...target, runId: activeRunId, src: wechatImageFetchUrl(asset.url) })
       return
     }
     await commitPageImage(target, asset)
@@ -5165,7 +5170,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                           className={`ws-xe-img-tile${active ? ' is-on' : ''}`}
                           onClick={() => applyImageToCard(active ? '' : img.url, img.caption)}
                         >
-                          <img src={apiUrl(img.url)} alt="" />
+                          <img src={apiUrl(img.url)} alt="" referrerPolicy={isWechatImageUrl(img.url) ? 'no-referrer' : undefined} />
                         </button>
                       )
                     })}
@@ -5208,7 +5213,7 @@ function XhsPanel({ article, brand, newspic, pending, onGenerate, onDelete }) {
                       type="button"
                       className="ws-xe-btn is-outline"
                       disabled={!selectedCard.imageUrl && !inspector?.imageSrc}
-                      onClick={() => setCropImageSrc(apiUrl(activeImageSrc))}
+                      onClick={() => setCropImageSrc(wechatImageFetchUrl(activeImageSrc))}
                     >
                       {cropIcon}
                       剪裁

@@ -1,4 +1,6 @@
 // MV3 manifest generator (spec 5.1). Exact hosts only: no wildcard-subdomain entries in host_permissions.
+import { WECHAT_IMAGE_HOSTS } from '../src/wechat-image-url.js'
+
 export const IMAGE_RESULT_ORIGINS = Object.freeze({
   ark: ['https://*.volces.com/*'],
   bailian: ['https://*.aliyuncs.com/*'],
@@ -19,6 +21,10 @@ export function buildChromeManifest({ version, gdriveClientId = '' }) {
     action: { default_title: '打开工作台' },
     background: { service_worker: 'background.js', type: 'module' },
     side_panel: { default_path: 'sidepanel.html' },
+    // Static WebP conversion embeds a WebAssembly module in the extension bundle.
+    content_security_policy: {
+      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
+    },
     permissions: ['storage', 'unlimitedStorage', 'sidePanel', 'contextMenus'],
     optional_permissions: ['identity'],
     ...(cleanGDriveClientId
@@ -44,6 +50,9 @@ export function buildChromeManifest({ version, gdriveClientId = '' }) {
       'https://api.cloudinary.com/*',
       'https://res.cloudinary.com/*',
       'https://r2.cloudnative101.net/*',
+      // 公众号图床图片需要由 MV3 background 代取，才能避开 qpic.cn 对本地源/扩展源的 CORS 拦截。
+      // The shared URL helper uses the same allow-list, so unsupported hosts are rejected up front.
+      ...WECHAT_IMAGE_HOSTS.map(host => `https://${host}/*`),
       'https://ai-gateway.edgeone.link/*',
       'https://api.weixin.qq.com/*',
       'https://www.googleapis.com/*',
