@@ -5,6 +5,7 @@ import { buildNewspicPromptChannels, pageAssets } from './newspic-input.js'
 import { XHS_DECK_STYLES, XHS_STYLE_PRESETS, normalizeXhsArtDirection, normalizeXhsTweaks } from './derive-shared.js'
 import { XHS_DESIGN_STYLE_OPTIONS } from './xhs-style-kits.js'
 import { buildStage1TemplateChannel } from './xhs-template-compile.js'
+import { XHS_PERSONAL_TEMPLATE_LIMITS } from './xhs-template-shared.js'
 
 // 策划产出的整套视觉方向：客户端改大纲不能改掉
 const PLANNED_VISUAL_KEYS = Object.freeze(['deckStyle', 'tweaks', 'artDirection'])
@@ -36,7 +37,9 @@ export function canonicalizePage(page, index = 0) {
     emphasis: String(page?.emphasis ?? '').trim(),
     assetIds: Array.isArray(page?.assetIds) ? [...page.assetIds] : [],
     designIntent: String(page?.designIntent ?? '').trim(),
-    layoutArchetype: typeof page?.layoutArchetype === 'string' ? page.layoutArchetype.trim().slice(0, 48) : '',
+    layoutArchetype: typeof page?.layoutArchetype === 'string'
+      ? page.layoutArchetype.trim().slice(0, XHS_PERSONAL_TEMPLATE_LIMITS.maxPatternChars)
+      : '',
     locked: Boolean(page?.locked),
     showPageNumber: Boolean(page?.showPageNumber),
     dependsOnPosition: Boolean(page?.dependsOnPosition),

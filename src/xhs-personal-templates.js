@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import * as nodeFs from 'node:fs/promises'
 import { join } from 'node:path'
+import { charCount } from './derive-shared.js'
 import { withFileLock } from './store.js'
 import {
   PREVIEW_ROLES,
@@ -14,6 +15,7 @@ import {
 export { PREVIEW_SVG_CSP }
 import {
   createClassRenumberer,
+  maxRedactedClassIndex,
   rebuildSafeExemplar,
   sanitizeTemplateCss,
 } from './xhs-template-safe.js'
@@ -261,29 +263,70 @@ export function resetPersonalTemplateCaches(root = null) {
   }
 }
 
-// 磁盘上的 template.json 可能来自手改、备份恢复或云同步：读取时按收藏入口同一套规则重新脱敏
-function resanitizeRecord(record) {
-  return normalizePersonalTemplateRecord({ ...record, spec: sanitizeIncomingSpec(record.spec, { keepSemantic: true }) })
+// 磁盘上的 template.json 可能来自手改、备份恢复或云同步：先按收藏入口同一套规则重新脱敏，再执行单次契约规范化
+function resanitizeRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw httpError(400, '个人模板记录格式无效。')
+  }
+  const cleanSpec = sanitizeIncomingSpec(raw.spec, { keepSemantic: true })
+  const hasRawName = typeof raw.name === 'string' && raw.name.trim() !== ''
+  const cleanedName = hasRawName ? cleanSemanticText(raw.name) : ''
+  const replaceUnsafeName = hasRawName && !cleanedName
+  return normalizePersonalTemplateRecord({
+    ...raw,
+    name: replaceUnsafeName ? generateFallbackTemplateName(cleanSpec) : (cleanedName || raw.name),
+    ...(replaceUnsafeName ? { nameCustomized: false } : {}),
+    spec: cleanSpec,
+  })
 }
 
-// 语义文本（母题、节奏等）只接受纯描述：拒绝标记、链接、CSS/脚本痕迹与长数字（电话、统计值）
+// 语义文本（母题、节奏等）只接受纯描述：拒绝标记、链接、CSS/脚本痕迹与长数字（电话、统计值）；
+// 允许合法 #hex 色号，并将无标签文本里的 ASCII 流程箭头（-> / =>）归一为 →，避免模型描述节奏时被 > 误伤。
 const UNSAFE_SEMANTIC_RE = /[<>{}`]|https?:|www\.|\/\/|@import|javascript:|\d{5,}/i
-const isSafeSemanticText = v => typeof v === 'string' && v.trim() !== '' && !UNSAFE_SEMANTIC_RE.test(v)
+const SAFE_HEX_COLOR_TOKEN_RE = /#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})(?![0-9a-z_-])/gi
+
+function cleanSemanticText(v) {
+  if (typeof v !== 'string') return ''
+  const trimmed = v.trim()
+  if (!trimmed || trimmed.includes('<')) return ''
+  const normalized = trimmed.replace(/(?<!-)\s*(?:->|=>)\s*/g, ' → ').trim()
+  const withoutHex = normalized.replace(SAFE_HEX_COLOR_TOKEN_RE, '#hex')
+  return UNSAFE_SEMANTIC_RE.test(withoutHex) ? '' : normalized
+}
 
 function sanitizeSemanticFields(src = {}) {
   const out = {}
   if (Array.isArray(src.motifs)) {
-    const motifs = src.motifs.filter(m => m && typeof m === 'object'
-      && isSafeSemanticText(m.name)
-      && (m.variation == null || isSafeSemanticText(m.variation)))
-    if (motifs.length) out.motifs = motifs
+    const motifs = []
+    for (const m of src.motifs) {
+      if (!m || typeof m !== 'object') continue
+      const name = cleanSemanticText(m.name)
+      if (!name || charCount(name) > XHS_PERSONAL_TEMPLATE_LIMITS.maxMotifNameChars) continue
+      const hasVar = m.variation != null && String(m.variation).trim() !== ''
+      const variation = hasVar ? cleanSemanticText(m.variation) : ''
+      if (hasVar && (!variation || charCount(variation) > XHS_PERSONAL_TEMPLATE_LIMITS.maxMotifVariationChars)) continue
+      motifs.push({ ...m, name, ...(variation ? { variation } : {}) })
+    }
+    if (motifs.length) out.motifs = motifs.slice(0, XHS_PERSONAL_TEMPLATE_LIMITS.maxMotifs)
   }
-  for (const key of ['rhythm', 'designLanguage']) {
-    if (isSafeSemanticText(src[key])) out[key] = src[key]
+  const maxByScalar = {
+    rhythm: XHS_PERSONAL_TEMPLATE_LIMITS.maxRhythmChars,
+    designLanguage: XHS_PERSONAL_TEMPLATE_LIMITS.maxDesignLanguageChars,
   }
-  for (const key of ['tags', 'avoid']) {
+  for (const [key, maxLen] of Object.entries(maxByScalar)) {
+    const clean = cleanSemanticText(src[key])
+    if (clean && charCount(clean) <= maxLen) out[key] = clean
+  }
+  const listLimits = {
+    tags: [XHS_PERSONAL_TEMPLATE_LIMITS.maxTagChars, XHS_PERSONAL_TEMPLATE_LIMITS.maxTags],
+    avoid: [XHS_PERSONAL_TEMPLATE_LIMITS.maxAvoidChars, XHS_PERSONAL_TEMPLATE_LIMITS.maxAvoidItems],
+  }
+  for (const [key, [maxItemChars, maxItems]] of Object.entries(listLimits)) {
     if (Array.isArray(src[key])) {
-      const items = src[key].filter(isSafeSemanticText)
+      const items = src[key]
+        .map(cleanSemanticText)
+        .filter(item => item && charCount(item) <= maxItemChars)
+        .slice(0, maxItems)
       if (items.length) out[key] = items
     }
   }
@@ -294,7 +337,14 @@ function sanitizeIncomingSpec(rawSpec, { keepSemantic = false } = {}) {
   if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
     throw httpError(400, '模板 spec 格式无效。')
   }
-  const renumberer = createClassRenumberer()
+  const rawExemplars = Array.isArray(rawSpec.exemplars) ? rawSpec.exemplars : []
+  const reservedMax = maxRedactedClassIndex(
+    rawSpec.sharedCss,
+    ...rawExemplars.flatMap(ex => (ex && typeof ex === 'object'
+      ? [ex.skeletonHtml, ex.pageCss, ex.nodeTable ? JSON.stringify(ex.nodeTable) : '']
+      : [])),
+  )
+  const renumberer = createClassRenumberer({ reservedMax })
   const rawLayouts = Array.isArray(rawSpec.layouts) ? rawSpec.layouts : []
   // pattern / topology 由服务端按结构词表重写，原文或模型自造词不得落盘
   const structPattern = l => filterStructSignature(l?.pattern, XHS_PERSONAL_TEMPLATE_LIMITS.maxPatternChars)
@@ -306,7 +356,6 @@ function sanitizeIncomingSpec(rawSpec, { keepSemantic = false } = {}) {
       ...(l.topology != null ? { topology: filterStructSignature(l.topology, XHS_PERSONAL_TEMPLATE_LIMITS.maxTopologyChars) } : {}),
     }
     : l))
-  const rawExemplars = Array.isArray(rawSpec.exemplars) ? rawSpec.exemplars : []
   const cleanExemplars = rawExemplars.map(ex => {
     if (!ex || typeof ex !== 'object') return ex
     const rawMatch = rawLayouts.findIndex(l => l && l.role === ex.role && (!ex.pattern || l.pattern === ex.pattern))
@@ -368,7 +417,7 @@ async function readTemplateDir(fs, templatesDirReal, dirName) {
     if (parsed?.id !== dirName) {
       return { warning: `个人模板 ${dirName} 的 ID 与目录不匹配，已跳过。` }
     }
-    const record = resanitizeRecord(normalizePersonalTemplateRecord(parsed))
+    const record = resanitizeRecord(parsed)
     return { record, dirReal }
   } catch {
     return { warning: `个人模板 ${dirName} 的 template.json 损坏或不符合契约，已跳过。` }
@@ -453,7 +502,7 @@ export async function getPersonalTemplate(root, id, { fs: fsOpt = null } = {}) {
   }
   if (parsed?.id !== id) throw corrupt()
   try {
-    return resanitizeRecord(normalizePersonalTemplateRecord(parsed))
+    return resanitizeRecord(parsed)
   } catch {
     throw corrupt()
   }
@@ -763,9 +812,10 @@ export async function applyPersonalTemplateEnhancement(root, {
     if (!current) return null
     if (fingerprint && current.source.fingerprint !== fingerprint) return null
     // 模型回写只收白名单语义字段，标记、链接与长数字一律丢弃；建议名同样复核
+    const safeSuggested = cleanSemanticText(suggestedName)
     const nextName = current.nameCustomized
       ? current.name
-      : (isSafeSemanticText(suggestedName) ? suggestedName.trim() : current.name)
+      : (safeSuggested && charCount(safeSuggested) <= XHS_PERSONAL_TEMPLATE_LIMITS.maxNameChars ? safeSuggested : current.name)
     const nextSpec = {
       ...current.spec,
       ...sanitizeSemanticFields(patchSpec && typeof patchSpec === 'object' ? patchSpec : {}),

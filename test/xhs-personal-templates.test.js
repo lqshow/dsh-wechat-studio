@@ -314,4 +314,78 @@ test('Task 17c: 读取外来 template.json 重新脱敏，正常模板读取幂�
   assert.equal(enhanced.spec.rhythm, '开篇见山，末页横景收束')
   assert.equal(enhanced.spec.designLanguage, undefined)
   assert.deepEqual(enhanced.spec.avoid, ['整页红字'])
+
+  // 增强回写：合法 ASCII 节奏箭头与 #hex 色号不被误杀，HTML 注释尾箭头仍拒绝
+  const arrowEnhanced = await applyPersonalTemplateEnhancement(root, {
+    id: created.id,
+    fingerprint: onDisk.source.fingerprint,
+    patchSpec: {
+      rhythm: '开篇见山 -> 内页展开 => 末页收束',
+      designLanguage: '暖白纸底 #10231F 配松烟墨',
+      avoid: ['整页 #FF0000 纯红底', '隐藏注释 --> 注入'],
+    },
+  })
+  assert.equal(arrowEnhanced.spec.rhythm, '开篇见山 → 内页展开 → 末页收束')
+  assert.equal(arrowEnhanced.spec.designLanguage, '暖白纸底 #10231F 配松烟墨')
+  assert.deepEqual(arrowEnhanced.spec.avoid, ['整页 #FF0000 纯红底'])
+
+  // 外来脏模板：含未授权 CSS 变量、超长原文样板与脏名称时可脱敏降级而不误报 422，且脏名称被替换
+  const dirtyExternal = structuredClone(onDisk)
+  dirtyExternal.name = '联系 13800138000 https://private.invalid'
+  dirtyExternal.nameCustomized = true
+  dirtyExternal.spec.sharedCss = '.xhs-artboard .xt-c1 { color: red; } .xhs-artboard .xt-c2 { color: blue; border-color: var(--leaked-token); }'
+  dirtyExternal.spec.exemplars = [{
+    role: 'interior',
+    pattern: 'list-title-body',
+    skeletonHtml: `<main class="cd-main"><div class="xt-c2">${'ONLY_719 '.repeat(500)}</div></main>`,
+  }]
+  await writeFile(file, JSON.stringify(dirtyExternal), 'utf8')
+  const recovered = await getPersonalTemplate(root, created.id)
+  assert.equal(recovered.name.includes('13800138000'), false)
+  assert.equal(recovered.name.includes('private.invalid'), false)
+  assert.equal(recovered.nameCustomized, false)
+  assert.equal(JSON.stringify(recovered).includes('ONLY_719'), false)
+  assert.equal(JSON.stringify(recovered).includes('--leaked-token'), false)
+  // .xt-c1 与 .xt-c2 不应二次重编号撞成同一个 .xt-c1
+  assert.match(recovered.spec.sharedCss, /\.xt-c1\b/)
+  assert.match(recovered.spec.sharedCss, /\.xt-c2\b/)
+
+  // 幂等性：nodeTable 产出的 {{action}} / {{folio}} 及 wireframe {{badge}} 二次读取不退化为 {{item}}
+  const slotSpec = structuredClone(spec)
+  slotSpec.layouts = [{
+    role: 'cover',
+    pattern: 'cover-badge-title',
+    regions: [
+      { slot: 'badge', box: [0.06, 0.08, 0.3, 0.06] },
+      { slot: 'title', box: [0.06, 0.2, 0.88, 0.24] },
+    ],
+  }, ...slotSpec.layouts]
+  slotSpec.exemplars = [
+    {
+      role: 'cover',
+      pattern: 'cover-badge-title',
+      skeletonHtml: '',
+    },
+    {
+      role: 'end',
+      nodeTable: {
+        kind: 'root',
+        tag: 'root',
+        children: [
+          { kind: 'element', tag: 'div', attrs: { class: 'cta-btn' }, children: [{ kind: 'slot', slot: 'action' }] },
+          { kind: 'element', tag: 'footer', attrs: {}, children: [{ kind: 'slot', slot: 'folio' }] },
+        ],
+      },
+    },
+  ]
+  const slotCreated = await createPersonalTemplate(root, makeCaptureInput(slotSpec, {
+    operationId: 'op_resan_slots',
+    source: { articleId: 'art_slots', runId: 'r1' },
+  }))
+  const slotDisk = JSON.parse(await readFile(join(root, 'xhs-templates', slotCreated.id, 'template.json'), 'utf8'))
+  const slotRead = await getPersonalTemplate(root, slotCreated.id)
+  assert.deepEqual(slotRead.spec, slotDisk.spec)
+  assert.match(slotRead.spec.exemplars[0].skeletonHtml, /\{\{badge\}\}/)
+  assert.match(slotRead.spec.exemplars[1].skeletonHtml, /\{\{action\}\}/)
+  assert.match(slotRead.spec.exemplars[1].skeletonHtml, /\{\{folio\}\}/)
 })
