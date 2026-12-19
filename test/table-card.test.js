@@ -482,3 +482,43 @@ test('regression fix: 表格单元格兼容旧 <u>下划线</u> 与 ++下划线+
   assert.match(html, /border-bottom:1\.5px solid #0A0B01;padding-bottom:1px;">新下划线<\/span>/)
   assert.doesNotMatch(html, /&lt;u&gt;/)
 })
+
+test('wechat css reset: 显式清零微信默认 table margin、全四边 cell border 与偶数行底色，避免同步后多出上下线和竖线', () => {
+  const spec = {
+    style: 'warm',
+    headers: ['项目', '模型与规格', '实测消耗'],
+    alignments: ['left', 'left', 'right'],
+    rows: [
+      ['客厅 F1 单修镜 4', '1K 图 + Seedance 2.6 首尾帧', '**272 Tapies**'],
+      ['橘猫车神前传动画', 'Kling 4.5 Preview （480p / 1080p）', '**374 / 1,496 Tapies**'],
+    ],
+    emphasisCol: 2,
+  }
+  const html = renderTableCardHtml(spec, { st: 'std', ...TOK })
+
+  // 1. <table> 必须显式 margin:0;border:none; 覆盖微信默认 table { margin-bottom: 10px }
+  assert.match(html, /<table style="[^"]*margin:0;[^"]*border:none;/)
+  // 2. <tr> 显式清零微信默认斑马纹/边框
+  assert.match(html, /<tr style="border:none;background:transparent;">/)
+  // 3. 每个 <th> 必须显式清零上左右三边（避免微信默认 th { border: 1px solid #DDD } 渗出）
+  const ths = html.match(/<th style="[^"]*">/g) ?? []
+  assert.equal(ths.length, 3)
+  for (const th of ths) {
+    assert.match(th, /border-top:none;/)
+    assert.match(th, /border-left:none;/)
+    assert.match(th, /border-right:none;/)
+  }
+  // 4. 每个 <td> 必须显式声明四边 border，末行显式 border-bottom:none; 且非透明底色
+  const tds = html.match(/<td style="[^"]*">/g) ?? []
+  assert.equal(tds.length, 6)
+  for (const td of tds) {
+    assert.match(td, /border-top:none;/)
+    assert.match(td, /border-left:none;/)
+    assert.match(td, /border-right:none;/)
+    assert.match(td, /background:#FFFFFF;/)
+  }
+  // 末行 3 个 <td> 必须显式 border-bottom:none;（否则微信默认 td { border: 1px solid #DDD } 会多画一条底线）
+  for (const td of tds.slice(3)) {
+    assert.match(td, /border-bottom:none;/)
+  }
+})

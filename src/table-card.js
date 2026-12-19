@@ -490,8 +490,8 @@ function estimateColMinWidth(colIdx, headers, rows) {
     if (len > maxLen) maxLen = len
   }
   if (headers.length <= 3) {
-    if (colIdx === 0) return maxLen > 8 ? '116px' : '92px'
-    if (colIdx === headers.length - 1) return maxLen > 12 ? '132px' : '104px'
+    if (colIdx === 0) return maxLen >= 8 ? '152px' : '96px'
+    if (colIdx === headers.length - 1) return maxLen > 12 ? '136px' : '104px'
     return '148px'
   }
   if (colIdx === 0) return '114px'
@@ -861,14 +861,18 @@ export function renderTableCardHtml(spec, theme = DEFAULT_THEME, options = {}) {
     const padR = j === colCount - 1 ? `${skin.edgeExtra}px` : headPadX
     const bg = isSpot ? T.soft : skin.thBg
     const color = isSpot ? T.main : skin.thColor
-    const extra = isSpot ? `border-top:2.5px solid ${T.main};font-weight:700;` : ''
+    const borderTop = isSpot ? `2.5px solid ${T.main}` : 'none'
+    const extra = isSpot ? 'font-weight:700;' : ''
     const minW = estimateColMinWidth(j, headers, rows)
-    return `<th style="padding:${headPadTop} ${padR} ${headPadBot} ${padL};text-align:${align};background:${bg};color:${color};border-bottom:${skin.thBorder};${skin.thFont}white-space:nowrap;vertical-align:middle;min-width:${minW};${extra}">${renderCellInline(h, inlineOpts)}</th>`
+    return `<th style="padding:${headPadTop} ${padR} ${headPadBot} ${padL};text-align:${align};background:${bg};color:${color};border-top:${borderTop};border-left:none;border-right:none;border-bottom:${skin.thBorder};${skin.thFont}white-space:nowrap;vertical-align:middle;min-width:${minW};${extra}">${renderCellInline(h, inlineOpts)}</th>`
   }).join('')
+
+  const baseCellBg = style === 'editorial' ? 'transparent' : (style === 'noir' ? '#14171C' : '#FFFFFF')
 
   const bodyHtml = rows.map((row, rIdx) => {
     const isLastRow = rIdx === rows.length - 1
     const isTotalRow = hasTotal && isLastRow
+    const isBeforeTotal = hasTotal && rIdx === rows.length - 2
     const isZebra = !isTotalRow && skin.zebraBg && rIdx % 2 === 1
 
     const tds = Array.from({ length: colCount }, (_, j) => {
@@ -880,13 +884,13 @@ export function renderTableCardHtml(spec, theme = DEFAULT_THEME, options = {}) {
       const padL = j === 0 ? `${skin.edgeExtra}px` : bodyPadX
       const padR = j === colCount - 1 ? `${skin.edgeExtra}px` : bodyPadX
 
-      const bg = isTotalRow ? skin.totalBg : (isSpot ? T.soft : (isZebra ? skin.zebraBg : 'transparent'))
+      const bg = isTotalRow ? skin.totalBg : (isSpot ? T.soft : (isZebra ? skin.zebraBg : baseCellBg))
       const color = isTotalRow ? skin.boldColor : (isEm || isSpot ? skin.emColor : (j === 0 ? skin.firstColor : skin.tdColor))
       const weight = isTotalRow ? '700' : (isEm ? '700' : (j === 0 ? skin.firstWeight : '400'))
 
-      let borderCss = ''
-      if (isTotalRow) borderCss = `border-top:${skin.totalBorder};`
-      else if (!isLastRow) borderCss = `border-bottom:${skin.rowBorder};`
+      const borderTop = isTotalRow ? skin.totalBorder : 'none'
+      const borderBottom = (!isLastRow && !isBeforeTotal) ? skin.rowBorder : 'none'
+      const borderCss = `border-top:${borderTop};border-left:none;border-right:none;border-bottom:${borderBottom};`
 
       const numCss = numeric ? "font-variant-numeric:tabular-nums;font-feature-settings:'tnum' 1;" : ''
       const plainCell = String(cell).replace(/(\*\*|==|`|~~)/g, '')
@@ -897,7 +901,7 @@ export function renderTableCardHtml(spec, theme = DEFAULT_THEME, options = {}) {
 
       return `<td style="padding:${bodyPadTop} ${padR} ${bodyPadBot} ${padL};text-align:${align};background:${bg};color:${color};font-weight:${weight};${borderCss}vertical-align:middle;line-height:1.65;${numCss}${nowrapCss}">${renderCellInline(cell, cellInlineOpts)}</td>`
     }).join('')
-    return `<tr>${tds}</tr>`
+    return `<tr style="border:none;background:transparent;">${tds}</tr>`
   }).join('')
 
   let noteHtml = ''
@@ -910,9 +914,9 @@ export function renderTableCardHtml(spec, theme = DEFAULT_THEME, options = {}) {
     }
   }
 
-  const tableEl = `<section style="overflow-x:auto;-webkit-overflow-scrolling:touch;">`
-    + `<table style="width:100%;border-collapse:separate;border-spacing:0;font-family:${SANS};font-size:14px;line-height:1.65;">`
-    + `<thead><tr>${thHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></section>`
+  const tableEl = `<section style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0;padding:0;">`
+    + `<table style="margin:0;padding:0;width:100%;border:none;border-collapse:separate;border-spacing:0;font-family:${SANS};font-size:14px;line-height:1.65;">`
+    + `<thead><tr style="border:none;background:transparent;">${thHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></section>`
 
   if (style === 'editorial') {
     return `<section style="${skin.outer}">${captionHtml}<section style="${skin.frame}">${tableEl}</section>${noteHtml}</section>`
