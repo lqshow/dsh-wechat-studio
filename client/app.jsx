@@ -49,7 +49,7 @@ import { CoverJobProgress, CoverProofPlate } from './cover-progress.jsx'
 import { resolveCoverProgress } from './cover-progress-model.js'
 import { SkillsView } from './skills-page.jsx'
 import { isSvgCardText, SvgCardBlock, SvgCardsPane } from './svg-cards.jsx'
-import { isTableCardText, parseTableCardBlock, TableCardBlock } from './table-card.jsx'
+import { isModalEditableTable, isTableCardText, parseTableCardBlock, TableCardBlock, TableCardInsert } from './table-card.jsx'
 import { isVideoCardText, VideoCardBlock, VideoCardInsert } from './video-card.jsx'
 import { TodayStrip, useMinuteNow } from './today.jsx'
 import { formatDeskDateline } from './today-model.js'
@@ -1720,8 +1720,36 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
     const el = ref.current
     if (!el) return
     const { selectionStart: start, selectionEnd: end } = el
-    if (['image', 'long', 'gallery', 'video', 'prompt', 'promptbox', 'promptmin'].includes(id)) {
+    if (['image', 'long', 'gallery', 'video', 'table', 'prompt', 'promptbox', 'promptmin'].includes(id)) {
       if (menu.current) menu.current.open = false
+      if (id === 'table') {
+        const wholeBlock = start === end && isTableCardText(draft.text)
+        const nextCard = wholeBlock
+          ? { id, start: 0, end: draft.text.length, selection: draft.text }
+          : { id, start, end, selection: draft.text.slice(start, end) }
+        if (wholeBlock) {
+          const editable = isModalEditableTable(parseTableCardBlock(draft.text))
+          if (!editable.ok) {
+            toast(editable.reason, true)
+            return
+          }
+        }
+        setState({
+          tableCardModal: {
+            card: nextCard,
+            layoutStyle: layoutPreferences?.style,
+            palette,
+            onClose: () => { setState({ tableCardModal: null }); focusRange(nextCard.start, nextCard.end) },
+            onInsert: markdown => {
+              const next = formatSelection(draft.text, nextCard.start, nextCard.end, nextCard.id, markdown)
+              if (next.text.length > 20000) throw new Error('插入后会超过这一段的 20000 字符上限。')
+              setState({ tableCardModal: null })
+              applyFormat(next)
+            },
+          },
+        })
+        return
+      }
       if (id === 'video') {
         const nextCard = start === end && isVideoCardText(draft.text)
           ? { id, start: 0, end: draft.text.length, selection: draft.text }
@@ -1851,7 +1879,7 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
                       </div>
                       <div className="ws-fp-grid">
                         {group.items.map(([id, label]) => {
-                          const opensModal = ['prompt', 'promptbox', 'promptmin', 'image', 'long', 'gallery', 'video'].includes(id)
+                          const opensModal = ['prompt', 'promptbox', 'promptmin', 'image', 'long', 'gallery', 'video', 'table'].includes(id)
                           return (
                             <button
                               type="button"
@@ -2341,6 +2369,22 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
                   </div> : isTableCardText(block.text) ? <div className="ws-block ws-svg-block">
                     <BlockBody block={block} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette}
+                      onEdit={busy ? null : () => setState({
+                        tableCardModal: {
+                          card: { id: 'table', start: 0, end: block.text.length, selection: block.text },
+                          layoutStyle: article.effectiveLayoutPreferences?.style,
+                          palette: article.xhsPalette,
+                          onClose: () => setState({ tableCardModal: null }),
+                          onInsert: async markdown => {
+                            if (markdown !== block.text) {
+                              const ok = await act('block/update', { id: article.id, blockId: block.id, text: markdown, expectedText: block.text })
+                              if (!ok) throw new Error('保存失败，请稍后重试。')
+                              trackParagraphDraft(article.id, block.id, null)
+                            }
+                            setState({ tableCardModal: null })
+                          },
+                        },
+                      })}
                       onEditSource={busy ? null : () => openParagraph(article.id, block.id)} />
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
                   </div> : <button type="button" className="ws-block" disabled={busy} title="点一下直接改这一段" onClick={() => openParagraph(article.id, block.id)}>
@@ -5078,7 +5122,7 @@ function PaperModule({ data }) {
     const onKeyDown = event => {
       if (view !== 'paper' || !article?.blocks?.length) return
       const state = getState()
-      if (state.dialog || state.quickCaptureOpen || state.confirmDialog || state.videoCardModal || state.manualCopy != null || event.defaultPrevented || event.isComposing) return
+      if (state.dialog || state.quickCaptureOpen || state.confirmDialog || state.videoCardModal || state.tableCardModal || state.manualCopy != null || event.defaultPrevented || event.isComposing) return
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault()
         setSearchOpen(true)
@@ -5794,6 +5838,7 @@ export function Studio({ onOpenPlugin }) {
   const customCoverWizard = useStudio(s => s.customCoverWizard)
   const customInlineWizard = useStudio(s => s.customInlineWizard)
   const videoCardModal = useStudio(s => s.videoCardModal)
+  const tableCardModal = useStudio(s => s.tableCardModal)
   const revisionBlockId = useStudio(s => s.revisionBlockId)
   const reimportArticleId = useStudio(s => s.reimportArticleId)
   const paperSession = useStudio(s => s.paperSession)
@@ -5860,6 +5905,7 @@ export function Studio({ onOpenPlugin }) {
       {customCoverWizard?.open ? <CustomCoverStyleWizard /> : null}
       {customInlineWizard?.open ? <CustomInlineStyleWizard /> : null}
       {videoCardModal ? <VideoCardInsert {...videoCardModal} Icon={Icon} /> : null}
+      {tableCardModal ? <TableCardInsert {...tableCardModal} Icon={Icon} /> : null}
       {dialog === 'settings' ? <SettingsDialog onOpenPlugin={onOpenPlugin} /> : null}
       {dialog === 'sponsor' ? <SponsorDialog /> : null}
       {dialog === 'model' || dialog?.type === 'model' ? <ModelDialog initialSlot={dialog?.slot ?? 'default'} /> : null}
