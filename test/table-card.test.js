@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { blockKind, createArticle, isCheckable, plainOf } from '../src/article.js'
+import { toPortableMarkdown } from '../src/derive-markdown.js'
+import { plainMd, renderFragment } from '../vendor/layout/layout.js'
 import {
   TABLE_CARD_STYLES,
   TABLE_CARD_STYLE_IDS,
@@ -235,4 +238,81 @@ test('renderTableCardHtml 输出 6 套公众号白名单内联 HTML：无荧光�
   )
   assert.match(edDark, /border-top:2px solid #E8E4DC;/)
   assert.match(edDark, /color:#F3F0EA;/)
+})
+
+test('article.js 正确识别带指令的表格块并在 plainOf 中剥离指令行', () => {
+  const md = [
+    '<!-- table style=editorial caption="实测数据" em=2 -->',
+    '| 项目 | 消耗 |',
+    '| :--- | ---: |',
+    '| 镜 1 | **272 Tapies** |',
+  ].join('\n')
+  assert.equal(blockKind(md), 'table')
+  assert.equal(isCheckable(md), false)
+  assert.doesNotMatch(plainOf(md), /<!--\s*table/)
+})
+
+test('toPortableMarkdown 剥离表格指令、保留表题表注并降级行内扩展语法', () => {
+  const md = [
+    '# 标题',
+    '',
+    '<!-- table style=compare caption="模型横评" note="按中位数统计" em=2 -->',
+    '| 指标 | Seedance 2.6 |',
+    '| :--- | ---: |',
+    '| 综合 | ==胜出== ++稳定++ |',
+  ].join('\n')
+  const article = createArticle({ markdown: md })
+  const exported = toPortableMarkdown(article, { target: 'blog' })
+  assert.doesNotMatch(exported.markdown, /<!--\s*table/)
+  assert.match(exported.markdown, /\*\*模型横评\*\*/)
+  assert.match(exported.markdown, /\| 指标 \| Seedance 2\.6 \|/)
+  assert.match(exported.markdown, /\*\*胜出\*\* \*\*稳定\*\*/)
+  assert.match(exported.markdown, /> 按中位数统计/)
+})
+
+test('layout.js 支持单表指令、列对齐、转义竖线、外链脚注与暗色文章保护', () => {
+  const md = [
+    '# 测试',
+    '',
+    '<!-- table style=compare caption="横评" note="单位：Tapies" em=3 -->',
+    '| 项目 | 规格 | 消耗 |',
+    '| :--- | :---: | ---: |',
+    '| 客厅 | 480p \\| 720p [官网](https://factory.ai) | **272 Tapies** |',
+    '',
+    '<!-- table style=warm -->',
+    '| 显式浅卡 | 数值 |',
+    '| :--- | ---: |',
+    '| 保持白底 | **100** |',
+    '',
+    '<!-- table style=editorial -->',
+    '| 透明三线 | 数值 |',
+    '| :--- | ---: |',
+    '| 暗底亮墨 | **200** |',
+    '',
+    '| 默认无指令表 | 数值 |',
+    '| :--- | ---: |',
+    '| 自动适配 | 300 |',
+  ].join('\n')
+
+  // 1. 浅色文章验证指令、对齐、转义竖线与外链脚注
+  const stdRes = renderFragment(md, { style: 'std', theme: 'orange', outro: 'false' })
+  assert.doesNotMatch(stdRes.html, /<!--\s*table/)
+  assert.doesNotMatch(stdRes.html, /\uE000/)
+  assert.match(stdRes.html, />480p \| 720p/)
+  assert.match(stdRes.html, /text-align:center;/)
+  assert.match(stdRes.html, /text-align:right;/)
+  assert.match(stdRes.html, /\[1\]<\/sup>/)
+  assert.match(stdRes.html, /https:\/\/factory\.ai/)
+
+  // 2. 暗色（dark / noir）文章：无指令表自动 noir、显式 warm 保持白底不被 darkFix/noirFix 破坏、editorial 翻亮墨
+  for (const darkStyle of ['dark', 'noir']) {
+    const res = renderFragment(md, { style: darkStyle, theme: 'navy', outro: 'false' })
+    assert.doesNotMatch(res.html, /\uE000/, `${darkStyle} 不应残留内部哨兵`)
+    assert.match(res.html, /background:#FFFFFF;[^>]*>[\s\S]*?显式浅卡/, `${darkStyle} 下显式 warm 应保持纯白卡片底`)
+    assert.match(res.html, /border-top:2px solid #E8E4DC;[\s\S]*?透明三线/, `${darkStyle} 下 editorial 应切为象牙亮墨`)
+    assert.match(res.html, /background:#14171C;[\s\S]*?默认无指令表/, `${darkStyle} 下无指令表格应默认 noir 皮肤`)
+  }
+
+  // 3. plainMd 剥离指令注释
+  assert.doesNotMatch(plainMd(md), /<!--\s*table/)
 })

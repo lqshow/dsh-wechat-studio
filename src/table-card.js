@@ -494,7 +494,7 @@ function renderCellInline(raw, opts) {
   )
   // 2. 链接先收起，支持 layout.js 注入脚注回调
   s = s.replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?\)/g, (_, label, url) => {
-    if (typeof renderLink === 'function') return put(renderLink(label, url))
+    if (typeof renderLink === 'function') return put(renderLink(label, url, { linkColor, linkLine, isDark }))
     const safeUrl = /^https?:\/\//i.test(url) ? esc(url) : ''
     if (safeUrl && url.includes('mp.weixin.qq.com')) {
       return put(`<a href="${safeUrl}" style="color:${linkColor};text-decoration:none;border-bottom:1px solid ${linkLine};">${esc(label)}</a>`)
