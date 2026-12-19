@@ -104,6 +104,11 @@ function splitPipeRow(line) {
   let cur = ''
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]
+    if (ch === '\\' && i + 1 < s.length && s[i + 1] === '\\') {
+      cur += '\\'
+      i += 1
+      continue
+    }
     if (ch === '\\' && i + 1 < s.length && s[i + 1] === '|') {
       cur += '|'
       i += 1
@@ -269,6 +274,7 @@ export function resolveEffectiveTableStyle(spec, layoutStyle = 'std') {
 function escapeCellForMarkdown(cell) {
   return String(cell ?? '')
     .replace(/[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\\\')
     .replace(/\|/g, '\\|')
     .trim()
 }
@@ -463,6 +469,16 @@ export function parsePastedTable(rawText, rawHtml = '') {
   }
 
   return null
+}
+
+export function tryImportClipboardTable(rawText, rawHtml = '') {
+  try {
+    const table = parsePastedTable(rawText, rawHtml)
+    if (!table) return { status: 'ignore' }
+    return { status: 'table', table }
+  } catch (err) {
+    return { status: 'error', error: err?.message || '粘贴的表格超出支持范围。' }
+  }
 }
 
 function estimateColMinWidth(colIdx, headers, rows) {
@@ -781,16 +797,19 @@ export function renderTableCardHtml(spec, theme = DEFAULT_THEME, options = {}) {
     renderLink: options.renderLink,
   }
 
-  // 可选表题
+  // 可选表题（色点直接用 6×6 内联 SVG，避免公众号编辑器吞掉空 <span>）
   let captionHtml = ''
   if (caption) {
+    const dotSvg = style === 'editorial'
+      ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 6" width="6" height="6" style="display:inline-block;vertical-align:1px;margin-right:8px;"><rect width="6" height="6" fill="${skin.dotColor}"/></svg>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6 6" width="6" height="6" style="display:inline-block;vertical-align:1px;margin-right:8px;"><rect width="6" height="6" rx="3" fill="${skin.dotColor}"/></svg>`
     if (style === 'editorial') {
       captionHtml = `<p style="margin:0 0 10px;font-family:${SANS};font-size:14px;font-weight:700;color:${skin.captionColor};letter-spacing:0.01em;line-height:1.45;">`
-        + `<span style="display:inline-block;width:6px;height:6px;background:${skin.dotColor};margin-right:8px;vertical-align:1px;"></span>${esc(caption)}</p>`
+        + `${dotSvg}${esc(caption)}</p>`
     } else {
       captionHtml = `<section style="padding:13px ${skin.edgeExtra}px 11px;background:${skin.captionBg};border-bottom:${skin.captionRule};">`
         + `<p style="margin:0;font-family:${SANS};font-size:13.5px;font-weight:700;color:${skin.captionColor};letter-spacing:0.01em;line-height:1.4;">`
-        + `<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${skin.dotColor};margin-right:8px;vertical-align:1px;"></span>${esc(caption)}</p></section>`
+        + `${dotSvg}${esc(caption)}</p></section>`
     }
   }
 

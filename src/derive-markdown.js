@@ -2,7 +2,7 @@ import { blockKind, parseMarkdownGallery, parseMarkdownImage } from './article.j
 import { MARKDOWN_TARGETS } from './derive-shared.js'
 import { feishuImageUrls } from './markdown-images.js'
 import { parseSvgCardBlock } from './svg-cards.js'
-import { formatTableCardMarkdown, parseTableCardBlock } from './table-card.js'
+import { formatTableCardMarkdown, isTableDirectiveLine, parseTableCardBlock } from './table-card.js'
 import { parseVideoCardBlock } from './video-card.js'
 
 const CTA_BLOCK_RE = /^(点个?赞|在看|转发|设为[「"“]?星标|关注我|点击.{0,6}阅读原文)/
@@ -194,7 +194,7 @@ export function portableBlocks(article, { target = 'blog', fixedLines = [] } = {
       }
     }
 
-    const keptLines = raw.split('\n').filter(line => !fixedSet.has(line.trim()))
+    const keptLines = raw.split('\n').filter(line => !fixedSet.has(line.trim()) && !isTableDirectiveLine(line))
     let text = keptLines.join('\n').trim()
     if (!text) return
     text = transformInlineSyntax(text)

@@ -15,6 +15,7 @@ import {
   isModalEditableTable,
   formatTableCardMarkdown,
   parsePastedTable,
+  tryImportClipboardTable,
   resolveEffectiveTableStyle,
   renderTableCardHtml,
 } from '../src/table-card.js'
@@ -340,4 +341,90 @@ test('editor-format：插入菜单包含高级表格，cardMarkdown 与 formatSe
   assert.equal(reparsed.style, 'editorial')
   assert.equal(reparsed.caption, '对比')
   assert.deepEqual(reparsed.alignments, ['left', 'right'])
+})
+
+test('review fix: splitPipeRow 与 layout.js 正确处理末尾反斜杠加分隔符 \\\\| 不误合列', () => {
+  const md = [
+    '| 路径 | 说明 |',
+    '| :--- | :--- |',
+    '| C:\\\\dir\\\\| 正常第二列 |',
+  ].join('\n')
+  const parsed = parseTableCardBlock(md)
+  assert.ok(parsed)
+  assert.deepEqual(parsed.rows[0], ['C:\\dir\\', '正常第二列'])
+
+  const roundtrip = formatTableCardMarkdown(parsed)
+  assert.deepEqual(parseTableCardBlock(roundtrip).rows[0], ['C:\\dir\\', '正常第二列'])
+
+  const res = renderFragment(md, { style: 'std', theme: 'orange', outro: 'false' })
+  assert.match(res.html, />C:\\dir\\<\/td>/)
+  assert.match(res.html, />正常第二列<\/td>/)
+})
+
+test('review fix: 表题色点直接输出内联 SVG 而非易被微信清除的空 <span></span>', () => {
+  const html = renderTableCardHtml(
+    {
+      style: 'warm',
+      caption: '实测一览',
+      headers: ['甲', '乙'],
+      alignments: ['left', 'right'],
+      rows: [['一', '10']],
+    },
+    { st: 'std', ...TOK },
+  )
+  assert.doesNotMatch(html, /<span style="[^"]*"><\/span>/)
+  assert.match(html, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 6 6" width="6" height="6"/)
+})
+
+test('review fix: tryImportClipboardTable 放行单单元格/单行粘贴，仅拦截真正多行列或超限表格', () => {
+  // 单单元格 Excel HTML -> shouldIntercept = false，放行给普通输入框
+  assert.deepEqual(
+    tryImportClipboardTable('单个数值', '<table><tr><td>单个数值</td></tr></table>'),
+    { status: 'ignore' },
+  )
+  // 单行双列 -> shouldIntercept = false
+  assert.deepEqual(
+    tryImportClipboardTable('一\t二', '<table><tr><td>一</td><td>二</td></tr></table>'),
+    { status: 'ignore' },
+  )
+  // 多行多列 -> status = 'table'
+  const ok = tryImportClipboardTable('甲\t乙\n1\t2', '<table><tr><td>甲</td><td>乙</td></tr><tr><td>1</td><td>2</td></tr></table>')
+  assert.equal(ok.status, 'table')
+  assert.equal(ok.table.headers.length, 2)
+  // 超限 13 列 -> status = 'error'
+  const tooWide = [
+    Array.from({ length: 13 }, (_, i) => `C${i}`).join('\t'),
+    Array.from({ length: 13 }, (_, i) => `V${i}`).join('\t'),
+  ].join('\n')
+  const errRes = tryImportClipboardTable(tooWide, '')
+  assert.equal(errRes.status, 'error')
+  assert.match(errRes.error, /12/)
+})
+
+test('review fix: layout.js 表格外链严格校验 http(s) 与 mp.weixin.qq.com 域名，不输出 javascript: 链接', () => {
+  const md = [
+    '| 类型 | 链接 |',
+    '| :--- | :--- |',
+    '| 恶意 | [点我](javascript:alert//mp.weixin.qq.com) |',
+    '| 伪装 | [伪装](https://evil.com/?r=mp.weixin.qq.com) |',
+    '| 官链 | [文章](https://mp.weixin.qq.com/s/demo123) |',
+  ].join('\n')
+  const res = renderFragment(md, { style: 'std', theme: 'orange', outro: 'false' })
+  assert.doesNotMatch(res.html, /href="javascript:/i)
+  assert.doesNotMatch(res.html, /href="https:\/\/evil\.com/)
+  assert.match(res.html, /<a href="https:\/\/mp\.weixin\.qq\.com\/s\/demo123"/)
+})
+
+test('review fix: toPortableMarkdown 剥离孤立的 <!-- table ... --> 指令行不外泄到博客/知乎导出', () => {
+  const md = [
+    '# 标题',
+    '',
+    '<!-- table style=compare caption="孤立指令" -->',
+    '',
+    '| A | B |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+  ].join('\n')
+  const exported = toPortableMarkdown(createArticle({ markdown: md }), { target: 'blog' })
+  assert.doesNotMatch(exported.markdown, /<!--\s*table/)
 })

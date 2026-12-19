@@ -1727,8 +1727,9 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
         const nextCard = wholeBlock
           ? { id, start: 0, end: draft.text.length, selection: draft.text }
           : { id, start, end, selection: draft.text.slice(start, end) }
-        if (wholeBlock) {
-          const editable = isModalEditableTable(parseTableCardBlock(draft.text))
+        const existingTable = parseTableCardBlock(nextCard.selection)
+        if (existingTable) {
+          const editable = isModalEditableTable(existingTable)
           if (!editable.ok) {
             toast(editable.reason, true)
             return

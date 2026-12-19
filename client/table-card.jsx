@@ -10,6 +10,7 @@ import {
   resolveEffectiveTableStyle,
   TABLE_CARD_STYLES,
   TABLE_LIMITS,
+  tryImportClipboardTable,
 } from '../src/table-card.js'
 import { useDialogClose } from './motion.jsx'
 import { copyRichText } from './state.js'
@@ -368,12 +369,12 @@ export function TableCardInsert({ card, layoutStyle, palette, onInsert, onClose,
     if (!data) return
     const html = data.getData('text/html')
     const text = data.getData('text/plain')
-    const hasHtmlTable = /<table\b[\s\S]*?<\/table>/i.test(html)
-    const hasMultiLineTable = text.includes('\n') && (text.includes('\t') || /^\|.*\|/m.test(text))
-    if (!hasHtmlTable && !hasMultiLineTable) return
-    // 在粘贴导入框内或任意单元格粘贴整张外部表格时直接解析导入
+    const res = tryImportClipboardTable(text, html)
+    if (res.status === 'ignore') return
     event.preventDefault()
-    handlePasteImport(text, html, hasHtmlTable ? '表格剪贴板' : '多行文本')
+    if (res.status === 'error') { setError(res.error); return }
+    const hasHtmlTable = /<table\b[\s\S]*?<\/table>/i.test(html)
+    applyImportedTable(res.table, hasHtmlTable ? '表格剪贴板' : '多行文本')
   }
 
   const updateHeader = (colIdx, val) => {
@@ -656,12 +657,14 @@ export function TableCardInsert({ card, layoutStyle, palette, onInsert, onClose,
                       placeholder="从 Excel、飞书文档、Notion 或 Markdown 复制表格后粘贴到这里…"
                       onChange={e => setPasteRaw(e.target.value)}
                       onPaste={e => {
+                        e.stopPropagation()
                         const html = e.clipboardData?.getData('text/html') ?? ''
                         const text = e.clipboardData?.getData('text/plain') ?? ''
-                        if (html || text) {
-                          e.preventDefault()
-                          handlePasteImport(text, html, '粘贴导入')
-                        }
+                        const res = tryImportClipboardTable(text, html)
+                        if (res.status === 'ignore') return
+                        e.preventDefault()
+                        if (res.status === 'error') { setError(res.error); return }
+                        applyImportedTable(res.table, '粘贴导入')
                       }}
                     />
                     <div className="ws-table-paste-actions">

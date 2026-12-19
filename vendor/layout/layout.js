@@ -450,13 +450,36 @@ const TABLE_START_SENTINEL = '\uE000TABLE_CARD\uE001'
 const TABLE_END_SENTINEL = '\uE000/TABLE_CARD\uE001'
 const stripTableSentinels = h => h.split(TABLE_START_SENTINEL).join('').split(TABLE_END_SENTINEL).join('')
 
+function isSafeWechatArticleUrl(raw) {
+  try {
+    const parsed = new URL(String(raw ?? '').trim())
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false
+    const host = parsed.hostname.toLowerCase()
+    return host === 'mp.weixin.qq.com' || host.endsWith('.mp.weixin.qq.com')
+  } catch {
+    return false
+  }
+}
+
+function isSafeHttpUrl(raw) {
+  try {
+    const parsed = new URL(String(raw ?? '').trim())
+    return ['http:', 'https:'].includes(parsed.protocol)
+  } catch {
+    return false
+  }
+}
+
 function tableCardBlock(rawText, T, notes) {
   const parsed = parseTableCardBlock(rawText)
   if (!parsed) return ''
   const html = renderTableCardHtml(parsed, T, {
     renderLink: (label, url, { linkColor, linkLine }) => {
-      if (url.includes('mp.weixin.qq.com')) {
+      if (isSafeWechatArticleUrl(url)) {
         return `<a href="${esc(url)}" style="color:${linkColor};text-decoration:none;border-bottom:1px solid ${linkLine};">${esc(label)}</a>`
+      }
+      if (!isSafeHttpUrl(url)) {
+        return `<span style="color:${linkColor};border-bottom:1px solid ${linkLine};">${esc(label)}</span>`
       }
       notes.push([label, url])
       return `<span style="color:${linkColor};border-bottom:1px solid ${linkLine};">${esc(label)}</span><sup style="color:${linkColor};font-size:11px;">[${notes.length}]</sup>`
@@ -1677,7 +1700,7 @@ const VIDEO_RE = re(String.raw`^\[([^\]]+\.(?:mp4|mov|m4v|webm|avi|gif))\]$`, 'i
 const TEMP_IMG = re(String.raw`authcode|feishu\.cn|larksuite\.com|larkoffice\.com|feishucdn|/space/api/box`, 'i')
 const CJK = String.raw`[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]`
 
-const ESC_TABLE_RE = re(String.raw`\\([\\` + '`' + String.raw`*_{}\[\]()#+\-.!>~=])`)
+const ESC_TABLE_RE = re(String.raw`\\([` + '`' + String.raw`*_{}\[\]()#+\-.!>~=])`)
 
 /** 去 BOM、统一换行；去掉飞书导出的转义反斜杠（代码块、行内代码、表格指令与表格中的转义竖线不动） */
 function cleanMd(md) {
