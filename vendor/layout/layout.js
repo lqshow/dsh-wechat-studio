@@ -1680,9 +1680,7 @@ const VIDEO_RE = re(String.raw`^\[([^\]]+\.(?:mp4|mov|m4v|webm|avi|gif))\]$`, 'i
 const TEMP_IMG = re(String.raw`authcode|feishu\.cn|larksuite\.com|larkoffice\.com|feishucdn|/space/api/box`, 'i')
 const CJK = String.raw`[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]`
 
-const ESC_TABLE_RE = re(String.raw`\\([` + '`' + String.raw`*_{}\[\]()#+\-.!>~=])`)
-
-/** 去 BOM、统一换行；去掉飞书导出的转义反斜杠（代码块、行内代码、表格指令与表格中的转义竖线不动） */
+/** 去 BOM、统一换行；去掉飞书导出的转义反斜杠（代码块、行内代码、表格指令与紧邻竖线的反斜杠串不动） */
 function cleanMd(md) {
   md = lstrip(md, '\ufeff').split('\r\n').join('\n').split('\r').join('\n')
   const out = []
@@ -1691,8 +1689,10 @@ function cleanMd(md) {
     const trimmed = strip(ln)
     if (trimmed.startsWith('```')) { fence = !fence; out.push(ln); continue }
     if (fence || isTableDirectiveLine(trimmed) || (trimmed.startsWith('<[') && isGalleryOpening(trimmed))) { out.push(ln); continue }
-    const escRe = trimmed.includes('|') ? ESC_TABLE_RE : ESC_RE
-    out.push(re('(`[^`]*`)').split(ln).map((seg, k) => (k % 2 ? seg : escRe.sub(m => m[1], seg))).join(''))
+    const cleanSeg = seg => (trimmed.includes('|')
+      ? seg.split(/(\\+\|)/).map((part, idx) => (idx % 2 ? part : ESC_RE.sub(m => m[1], part))).join('')
+      : ESC_RE.sub(m => m[1], seg))
+    out.push(re('(`[^`]*`)').split(ln).map((seg, k) => (k % 2 ? seg : cleanSeg(seg))).join(''))
   }
   return out.join('\n')
 }

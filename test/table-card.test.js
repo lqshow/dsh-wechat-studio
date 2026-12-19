@@ -347,7 +347,7 @@ test('review fix: splitPipeRow 与 layout.js 正确处理末尾反斜杠加分�
   const md = [
     '| 路径 | 说明 |',
     '| :--- | :--- |',
-    '| C:\\\\dir\\\\| 正常第二列 |',
+    '| C:\\dir\\\\| 正常第二列 |',
   ].join('\n')
   const parsed = parseTableCardBlock(md)
   assert.ok(parsed)
@@ -520,5 +520,43 @@ test('wechat css reset: 显式清零微信默认 table margin、全四边 cell b
   // 末行 3 个 <td> 必须显式 border-bottom:none;（否则微信默认 td { border: 1px solid #DDD } 会多画一条底线）
   for (const td of tds.slice(3)) {
     assert.match(td, /border-bottom:none;/)
+  }
+})
+
+test('backslash fix: 飞书导出的 \\+ / \\. 转义在稿面渲染、弹窗往返保存与排版输出中均不显示反斜杠也不加倍', () => {
+  const md = [
+    '| 项目 | 模型与规格 | 实测消耗 |',
+    '| :--- | :--- | ---: |',
+    '| 客厅 F1 单修镜 4 | 1K 图 \\+ Seedance 2\\.6 首尾帧 | 272 Tapies |',
+    '| 橘猫车神前传动画 | Kling 4\\.5 Preview （480p / 1080p） | 374 / 1,496 Tapies |',
+  ].join('\n')
+
+  // 1. 直接 renderTableCardHtml（稿面预览 / 弹窗预览 / 直接复制）不显示 \+ 和 \.
+  const parsed = parseTableCardBlock(md)
+  const directHtml = renderTableCardHtml(parsed, { st: 'std', ...TOK })
+  assert.match(directHtml, />1K 图 \+ Seedance 2\.6 首尾帧<\/td>/)
+  assert.match(directHtml, />Kling 4\.5 Preview （480p \/ 1080p）<\/td>/)
+  assert.doesNotMatch(directHtml, /\\\+|\\\./)
+
+  // 2. 弹窗切皮肤保存（formatTableCardMarkdown）不把 \+ / \. 翻倍成 \\+ / \\.
+  const saved = formatTableCardMarkdown({ ...parsed, style: 'editorial' }, { explicitStyle: true })
+  assert.doesNotMatch(saved, /\\\\\+|\\\\\./)
+
+  // 3. 保存后再走 layout.js 整篇排版，输出依然干净无反斜杠
+  const layoutRes = renderFragment(saved, { style: 'std', theme: 'orange', outro: 'false' })
+  assert.match(layoutRes.html, />1K 图 \+ Seedance 2\.6 首尾帧<\/td>/)
+  assert.match(layoutRes.html, />Kling 4\.5 Preview （480p \/ 1080p）<\/td>/)
+  assert.doesNotMatch(layoutRes.html, /\\\+|\\\./)
+
+  // 4. 随机反斜杠与竖线组合往返不丢字符不串列
+  const cases = ['a|b', 'a\\|b', 'a\\\\|b', 'C:\\dir\\', 'C:\\dir\\|end', '2\\.6 \\+ 4\\.5', '||', '\\|\\|']
+  for (const val of cases) {
+    const out = formatTableCardMarkdown({
+      headers: ['甲', '乙'],
+      alignments: ['left', 'left'],
+      rows: [[val, 'ok']],
+    })
+    const back = parseTableCardBlock(out)
+    assert.deepEqual(back.rows[0], [val, 'ok'], `roundtrip failed for: ${val}`)
   }
 })

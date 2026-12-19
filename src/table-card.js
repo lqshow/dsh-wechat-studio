@@ -99,27 +99,42 @@ function escapeDirectiveQuote(raw) {
 function splitPipeRow(line) {
   let s = String(line ?? '').trim()
   if (s.startsWith('|')) s = s.slice(1)
-  if (s.endsWith('|') && !/(?:^|[^\\])(?:\\\\)*\\\|$/.test(s)) s = s.slice(0, -1)
+  if (s.endsWith('|')) {
+    let bs = 0
+    for (let k = s.length - 2; k >= 0 && s[k] === '\\'; k--) bs += 1
+    if (bs % 2 === 0) s = s.slice(0, -1)
+  }
   const cells = []
   let cur = ''
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i]
-    if (ch === '\\' && i + 1 < s.length && s[i + 1] === '\\') {
-      cur += '\\'
-      i += 1
+  let i = 0
+  while (i < s.length) {
+    if (s[i] === '\\') {
+      let j = i
+      while (j < s.length && s[j] === '\\') j += 1
+      if (j < s.length && s[j] === '|') {
+        const count = j - i
+        cur += '\\'.repeat(Math.floor(count / 2))
+        if (count % 2 === 1) {
+          cur += '|'
+        } else {
+          cells.push(cur.trim())
+          cur = ''
+        }
+        i = j + 1
+        continue
+      }
+      cur += s.slice(i, j)
+      i = j
       continue
     }
-    if (ch === '\\' && i + 1 < s.length && s[i + 1] === '|') {
-      cur += '|'
-      i += 1
-      continue
-    }
-    if (ch === '|') {
+    if (s[i] === '|') {
       cells.push(cur.trim())
       cur = ''
+      i += 1
       continue
     }
-    cur += ch
+    cur += s[i]
+    i += 1
   }
   cells.push(cur.trim())
   return cells
@@ -272,11 +287,11 @@ export function resolveEffectiveTableStyle(spec, layoutStyle = 'std') {
 }
 
 function escapeCellForMarkdown(cell) {
+  // 仅对紧邻 `|` 的反斜杠串与 `|` 本身做表分隔符转义，不误伤 `\.` / `\+` 等 Markdown 转义或路径反斜杠
   return String(cell ?? '')
     .replace(/[\r\n]+/g, ' ')
-    .replace(/\\/g, '\\\\')
-    .replace(/\|/g, '\\|')
     .trim()
+    .replace(/(\\*)\|/g, (_, bs) => '\\'.repeat(bs.length * 2 + 1) + '|')
 }
 
 export function formatTableCardMarkdown(spec, options = {}) {
@@ -548,6 +563,8 @@ function renderCellInline(raw, opts) {
     }
     return put(`<span style="color:${linkColor};border-bottom:1px solid ${linkLine};">${esc(label)}</span>`)
   })
+  // 3.5. Markdown 标点转义（如飞书导入的 \+ \. \- \_）先收起，既还原字面符号又不触发行内格式化
+  s = s.replace(/\\([*_{}[\]()#+\-.!>~=])/g, (_, ch) => put(esc(ch)))
   // 4. 转义剩余文本
   s = esc(s)
   // 5. ==微胶囊标签==
