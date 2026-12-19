@@ -428,3 +428,57 @@ test('review fix: toPortableMarkdown 剥离孤立的 <!-- table ... --> 指令�
   const exported = toPortableMarkdown(createArticle({ markdown: md }), { target: 'blog' })
   assert.doesNotMatch(exported.markdown, /<!--\s*table/)
 })
+
+test('regression fix: 表格单元格内联图片 ![alt](url) 正常渲染为 <img> 且不进入参考链接', () => {
+  const md = [
+    '| 方案 | 截图 |',
+    '| --- | --- |',
+    '| A | ![界面](https://mmbiz.qpic.cn/demo.png) |',
+    '| B | ![带括号\\[1\\]](<https://mmbiz.qpic.cn/demo2.png> "long") |',
+  ].join('\n')
+
+  const direct = renderTableCardHtml(parseTableCardBlock(md), { st: 'std', ...TOK })
+  assert.match(direct, /<img src="https:\/\/mmbiz\.qpic\.cn\/demo\.png" style="max-width:100%;vertical-align:middle;"\/>/)
+  assert.match(direct, /<img src="https:\/\/mmbiz\.qpic\.cn\/demo2\.png" style="max-width:100%;vertical-align:middle;"\/>/)
+  assert.doesNotMatch(direct, /!<span/)
+
+  const res = renderFragment(md, { style: 'std', theme: 'orange', outro: 'false' })
+  assert.match(res.html, /<img src="https:\/\/mmbiz\.qpic\.cn\/demo\.png"/)
+  assert.doesNotMatch(res.html, /参考链接/)
+  assert.doesNotMatch(res.html, /\[1\]<\/sup>/)
+})
+
+test('regression fix: 直接调用 renderTableCardHtml 同样严格校验微信域名，防参数或子域伪装绕过', () => {
+  const spec = {
+    style: 'warm',
+    headers: ['类型', '链接'],
+    alignments: ['left', 'left'],
+    rows: [
+      ['参数伪装', '[伪装1](https://evil.com/?r=mp.weixin.qq.com)'],
+      ['子域伪装', '[伪装2](https://mp.weixin.qq.com.evil.com/)'],
+      ['恶意协议', '[伪装3](javascript:alert//mp.weixin.qq.com)'],
+      ['正品官链', '[官链](https://mp.weixin.qq.com/s/valid123)'],
+    ],
+  }
+  const html = renderTableCardHtml(spec, { st: 'std', ...TOK })
+  assert.doesNotMatch(html, /href="https:\/\/evil\.com/)
+  assert.doesNotMatch(html, /href="https:\/\/mp\.weixin\.qq\.com\.evil\.com/)
+  assert.doesNotMatch(html, /href="javascript:/i)
+  assert.match(html, /<a href="https:\/\/mp\.weixin\.qq\.com\/s\/valid123"/)
+})
+
+test('regression fix: 表格单元格兼容旧 <u>下划线</u> 与 ++下划线++ 语法', () => {
+  const spec = {
+    style: 'warm',
+    headers: ['写法', '效果'],
+    alignments: ['left', 'left'],
+    rows: [
+      ['HTML', '<u>旧下划线</u>'],
+      ['扩展', '++新下划线++'],
+    ],
+  }
+  const html = renderTableCardHtml(spec, { st: 'std', ...TOK })
+  assert.match(html, /border-bottom:1\.5px solid #0A0B01;padding-bottom:1px;">旧下划线<\/span>/)
+  assert.match(html, /border-bottom:1\.5px solid #0A0B01;padding-bottom:1px;">新下划线<\/span>/)
+  assert.doesNotMatch(html, /&lt;u&gt;/)
+})

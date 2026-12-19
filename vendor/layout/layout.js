@@ -6,7 +6,7 @@ import { esc, escQ, fixed, floatStr, round, pad, chars, len, slice, dumps, strip
 import { re } from './pyre.js'
 import * as B from './banner.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, isGalleryOpening, parseGalleryBlock } from '../../src/gallery.js'
-import { isTableDirectiveLine, parseTableCardBlock, renderTableCardHtml } from '../../src/table-card.js'
+import { isSafeHttpUrl, isSafeWechatArticleUrl, isTableDirectiveLine, parseTableCardBlock, renderTableCardHtml } from '../../src/table-card.js'
 import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.js'
 import { deriveCustomTheme } from '../../src/custom-theme.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
@@ -449,26 +449,6 @@ function listBlock(items, T, notes) {
 const TABLE_START_SENTINEL = '\uE000TABLE_CARD\uE001'
 const TABLE_END_SENTINEL = '\uE000/TABLE_CARD\uE001'
 const stripTableSentinels = h => h.split(TABLE_START_SENTINEL).join('').split(TABLE_END_SENTINEL).join('')
-
-function isSafeWechatArticleUrl(raw) {
-  try {
-    const parsed = new URL(String(raw ?? '').trim())
-    if (!['http:', 'https:'].includes(parsed.protocol)) return false
-    const host = parsed.hostname.toLowerCase()
-    return host === 'mp.weixin.qq.com' || host.endsWith('.mp.weixin.qq.com')
-  } catch {
-    return false
-  }
-}
-
-function isSafeHttpUrl(raw) {
-  try {
-    const parsed = new URL(String(raw ?? '').trim())
-    return ['http:', 'https:'].includes(parsed.protocol)
-  } catch {
-    return false
-  }
-}
 
 function tableCardBlock(rawText, T, notes) {
   const parsed = parseTableCardBlock(rawText)

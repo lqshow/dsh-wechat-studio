@@ -498,6 +498,33 @@ function estimateColMinWidth(colIdx, headers, rows) {
   return maxLen > 14 ? '146px' : '96px'
 }
 
+export function isSafeHttpUrl(raw) {
+  try {
+    const parsed = new URL(String(raw ?? '').trim())
+    return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+  } catch {
+    return false
+  }
+}
+
+export function isSafeWechatArticleUrl(raw) {
+  try {
+    const parsed = new URL(String(raw ?? '').trim())
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return false
+    const host = parsed.hostname.toLowerCase()
+    return host === 'mp.weixin.qq.com' || host.endsWith('.mp.weixin.qq.com')
+  } catch {
+    return false
+  }
+}
+
+function isSafeImageSrc(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s) return false
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return isSafeHttpUrl(s)
+  return !s.startsWith('//')
+}
+
 function renderCellInline(raw, opts) {
   const { boldColor, codeBg, codeColor, pillBg, pillColor, linkColor, linkLine, isDark, renderLink } = opts
   let s = String(raw ?? '').trim()
@@ -508,34 +535,38 @@ function renderCellInline(raw, opts) {
   s = s.replace(/`([^`]+)`/g, (_, m) =>
     put(`<code style="font-family:${MONO};font-size:12.5px;background:${codeBg};color:${codeColor};padding:1.5px 6px;border-radius:4px;white-space:nowrap;">${esc(m)}</code>`),
   )
-  // 2. 链接先收起，支持 layout.js 注入脚注回调
+  // 2. 行内图片先于链接收起，避免 ![alt](url) 被误判为外链
+  s = s.replace(/!\[((?:\\.|[^\]\\])*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g, (full, _alt, url) => {
+    if (!isSafeImageSrc(url)) return put(esc(full))
+    return put(`<img src="${esc(url)}" style="max-width:100%;vertical-align:middle;"/>`)
+  })
+  // 3. 链接收起，支持 layout.js 注入脚注回调，并与 layout.js 共享严格域名校验
   s = s.replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?\)/g, (_, label, url) => {
     if (typeof renderLink === 'function') return put(renderLink(label, url, { linkColor, linkLine, isDark }))
-    const safeUrl = /^https?:\/\//i.test(url) ? esc(url) : ''
-    if (safeUrl && url.includes('mp.weixin.qq.com')) {
-      return put(`<a href="${safeUrl}" style="color:${linkColor};text-decoration:none;border-bottom:1px solid ${linkLine};">${esc(label)}</a>`)
+    if (isSafeWechatArticleUrl(url)) {
+      return put(`<a href="${esc(url)}" style="color:${linkColor};text-decoration:none;border-bottom:1px solid ${linkLine};">${esc(label)}</a>`)
     }
     return put(`<span style="color:${linkColor};border-bottom:1px solid ${linkLine};">${esc(label)}</span>`)
   })
-  // 3. 转义剩余文本
+  // 4. 转义剩余文本
   s = esc(s)
-  // 4. ==微胶囊标签==
+  // 5. ==微胶囊标签==
   s = s.replace(/==(?=\S)(.+?)(?<=\S)==/g, (_, m) =>
     put(`<span style="display:inline-block;margin-left:5px;padding:1.5px 7px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:0.02em;vertical-align:1px;background:${pillBg};color:${pillColor};white-space:nowrap;">${m}</span>`),
   )
-  // 5. **加粗** -> 纯墨色/主题色 Crisp Bold，绝不用正文荧光笔底色
+  // 6. **加粗** -> 纯墨色/主题色 Crisp Bold，绝不用正文荧光笔底色
   s = s.replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, (_, m) =>
     `<strong style="font-weight:700;color:${boldColor};">${m}</strong>`,
   )
-  // 6. ++下划线++
-  s = s.replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+/g, (_, m) =>
-    `<span style="border-bottom:1.5px solid ${linkColor};padding-bottom:1px;">${m}</span>`,
+  // 7. ++下划线++ 与 <u>下划线</u>
+  s = s.replace(/\+\+(?=\S)(.+?)(?<=\S)\+\+|&lt;u&gt;(.+?)&lt;\/u&gt;/g, (_, a, b) =>
+    `<span style="border-bottom:1.5px solid ${linkColor};padding-bottom:1px;">${a || b}</span>`,
   )
-  // 7. ~~删除线~~
+  // 8. ~~删除线~~
   s = s.replace(/~~(?=\S)(.+?)(?<=\S)~~/g, (_, m) =>
     `<span style="text-decoration:line-through;color:${isDark ? '#646D7A' : '#A1A1AA'};">${m}</span>`,
   )
-  // 8. *斜体/轻强调*
+  // 9. *斜体/轻强调*
   s = s.replace(/(?<![*\w])\*(?![\s*])(.+?)(?<![\s*])\*(?![*\w])/g, (_, m) =>
     `<em style="font-style:normal;color:${linkColor};">${m}</em>`,
   )
