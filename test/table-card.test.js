@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { cardMarkdown, formatSelection, insertFormats } from '../client/editor-format.js'
 import { blockKind, createArticle, isCheckable, plainOf } from '../src/article.js'
 import { toPortableMarkdown } from '../src/derive-markdown.js'
 import { plainMd, renderFragment } from '../vendor/layout/layout.js'
@@ -315,4 +316,28 @@ test('layout.js 支持单表指令、列对齐、转义竖线、外链脚注与�
 
   // 3. plainMd 剥离指令注释
   assert.doesNotMatch(plainMd(md), /<!--\s*table/)
+})
+
+test('editor-format：插入菜单包含高级表格，cardMarkdown 与 formatSelection 支持表格往返', () => {
+  const mediaGroup = insertFormats.find(g => g.label === '媒体与分隔')
+  assert.ok(mediaGroup)
+  assert.ok(mediaGroup.items.some(([id, label]) => id === 'table' && label === '高级表格'))
+
+  const formatted = formatSelection('前文', 2, 2, 'table')
+  const parsedDefault = parseTableCardBlock(formatted.text.replace(/^前文\n\n/, ''))
+  assert.ok(parsedDefault)
+  assert.equal(parsedDefault.headers.length, 3)
+
+  const md = cardMarkdown('table', '', {
+    style: 'editorial',
+    caption: '对比',
+    headers: ['项目', '数值'],
+    alignments: ['left', 'right'],
+    rows: [['A', '**10**']],
+    emphasisCol: 1,
+  })
+  const reparsed = parseTableCardBlock(md)
+  assert.equal(reparsed.style, 'editorial')
+  assert.equal(reparsed.caption, '对比')
+  assert.deepEqual(reparsed.alignments, ['left', 'right'])
 })

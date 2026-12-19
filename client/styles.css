@@ -5914,6 +5914,16 @@ dialog.ws-dialog.is-closing::backdrop {
 .ws-paper-video-stage > section { margin: 0 !important; }
 .ws-paper-video-stage.is-dark { padding: 12px; background: #0f1117; border-radius: 16px; }
 
+/* ---------- 高级表格卡（稿纸展示） ---------- */
+.ws-paper-table { display: grid; gap: 6px; cursor: default; }
+.ws-paper-table-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ws-paper-table-actions { display: inline-flex; align-items: center; gap: 10px; }
+.ws-paper-table-actions .ws-link { font-size: 12px; padding: 0; }
+.ws-paper-table-actions .ws-link:disabled { opacity: 0.45; cursor: not-allowed; text-decoration: none; }
+.ws-paper-table-stage { border-radius: 12px; min-width: 0; }
+.ws-paper-table-stage > section { margin: 0 !important; }
+.ws-paper-table-stage.is-dark { padding: 12px; background: #0f1117; border-radius: 14px; }
+
 .ws-video-dialog {
   width: 100%;
   max-width: 1160px;
@@ -16310,6 +16320,10 @@ dialog.ws-prm-dialog {
 .ws-fp-ico.is-promptmin {
   background: color-mix(in srgb, var(--accent) 10%, #ffffff);
   color: var(--accent);
+}
+.ws-fp-ico.is-table {
+  background: #f5f2ea;
+  color: #5a4632;
 }
 .ws-fp-pill-glyph {
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
