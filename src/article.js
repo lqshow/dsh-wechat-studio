@@ -1,6 +1,7 @@
 import { contentFingerprint } from './content-fingerprint.js'
 import { DEFAULT_BANNER } from './banner.js'
 import { parseGalleryBlock } from './gallery.js'
+import { isTableCardText, isTableDirectiveLine } from './table-card.js'
 
 // 文章模型：Markdown 按段切成块，所有修改都落到某一块上，改一段不会碰到别的段。
 let counter = 0
@@ -179,7 +180,7 @@ export function blockKind(text) {
   const clean = unescapeMarkdown(text).trim()
   if (parseMarkdownImage(text) || parseMarkdownGallery(text) || /^\[[^\]]+\.(mp4|mov|gif)\]\s*$/i.test(clean) || /^\[视频[^\]]*\]\s*$/.test(clean)) return 'media'
   if (/^\[(?:图|动图|截图|可补|可选|GIF)[：:][^\]]*\]\s*$/i.test(clean) || /^【(?:待补|可补)[：:][^】]*】\s*$/.test(clean)) return 'placeholder'
-  if (/^\|.*\|\s*$/m.test(text) && /^\|?\s*:?-{2,}/m.test(text)) return 'table'
+  if (isTableCardText(text)) return 'table'
   if (/^\s*([-*+]|\d+[.)])\s/.test(text)) return 'list'
   if (/^(-{3,}|\*{3,})\s*$/.test(text)) return 'rule'
   return 'para'
@@ -190,6 +191,9 @@ export function plainOf(text) {
   if (parseMarkdownGallery(text)) return ''
   return unescapeMarkdown(
     String(text)
+      .split('\n')
+      .filter(line => !isTableDirectiveLine(line))
+      .join('\n')
       .replace(/!\[(?:\\.|[^\]\\])*\]\([^)]*\)/g, '')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/^\s*>\s?(\[![A-Z]+\]\s*)?/gm, '')

@@ -6,6 +6,7 @@ import { esc, escQ, fixed, floatStr, round, pad, chars, len, slice, dumps, strip
 import { re } from './pyre.js'
 import * as B from './banner.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, isGalleryOpening, parseGalleryBlock } from '../../src/gallery.js'
+import { isSafeHttpUrl, isSafeWechatArticleUrl, isTableDirectiveLine, parseTableCardBlock, renderTableCardHtml } from '../../src/table-card.js'
 import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.js'
 import { deriveCustomTheme } from '../../src/custom-theme.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
@@ -445,30 +446,26 @@ function listBlock(items, T, notes) {
   return '<section style="margin:0 0 22px;">' + rows.join('') + '</section>'
 }
 
-function table(rows, T, notes) {
-  const st = T.st, head = ix(rows, 0), n = head.length
-  if (ART_ST.includes(st)) return artTable(rows, T, notes)
-  const body = rows.slice(1).map(r => [...r, ...Array(n).fill('')].slice(0, n))
-  if (st === 'neo') {
-    const th = head.map(c => `<th style="padding:12px 14px;font-weight:800;text-align:left;font-size:12px;letter-spacing:1px;background:${T.soft};color:${T.main};border-bottom:1px solid ${T.tint};">${inline(c, T, notes)}</th>`).join('')
-    const tb = body.map(r => '<tr>' + r.map((c, j) => `<td style="padding:12px 14px;color:${j === 0 ? INK : BODY};font-weight:${j === 0 ? 700 : 400};border-top:1px solid #F1F2F4;">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
-    return `<section style="margin:28px 0;border:1px solid ${T.tint};border-radius:14px;overflow:hidden;background:#FFFFFF;box-shadow:0 10px 30px rgba(17,24,39,0.06);"><section style="overflow-x:auto;">`
-      + `<table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.7;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section></section>`
-  }
-  if (st === 'dark') {
-    const th = head.map(c => `<th style="padding:11px 13px;font-weight:800;text-align:left;font-size:13px;background:#1A2029;color:${T.line};border-bottom:1px solid #2A313C;">${inline(c, T, notes)}</th>`).join('')
-    const tb = body.map(r => '<tr>' + r.map((c, j) => `<td style="padding:11px 13px;color:${j === 0 ? '#FFFFFF' : '#C5CCD6'};font-weight:${j === 0 ? 700 : 400};border-top:1px solid #2A313C;">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
-    return `<section style="margin:26px 0;border:1px solid #2A313C;border-radius:14px;overflow:hidden;background:#151A21;"><section style="overflow-x:auto;">`
-      + `<table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.7;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section></section>`
-  }
-  let hs, cs
-  if (['mag', 'min'].includes(st)) [hs, cs] = [`border-bottom:2px solid ${INK};color:${INK};`, `border-bottom:1px solid ${BORDER};`]
-  else if (st === 'geek') [hs, cs] = [`background:#0B0B0C;color:#FFFFFF;border:1px solid #0B0B0C;font-family:${MONO};`, `border:1px solid ${BORDER};`]
-  else if (st === 'bold') [hs, cs] = [`background:${T.main};color:#FFFFFF;border:1px solid ${T.main};`, `border:1px solid ${T.tint};`]
-  else [hs, cs] = [`background:${T.soft};color:${INK};border:1px solid ${BORDER};`, `border:1px solid ${BORDER};`]
-  const th = head.map(c => `<th style="padding:10px 12px;font-weight:700;text-align:left;${hs}">${inline(c, T, notes)}</th>`).join('')
-  const tb = body.map(r => '<tr>' + r.map(c => `<td style="padding:10px 12px;color:${BODY};${cs}">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
-  return `<section style="margin:24px 0;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.7;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section>`
+const TABLE_START_SENTINEL = '\uE000TABLE_CARD\uE001'
+const TABLE_END_SENTINEL = '\uE000/TABLE_CARD\uE001'
+const stripTableSentinels = h => h.split(TABLE_START_SENTINEL).join('').split(TABLE_END_SENTINEL).join('')
+
+function tableCardBlock(rawText, T, notes) {
+  const parsed = parseTableCardBlock(rawText)
+  if (!parsed) return ''
+  const html = renderTableCardHtml(parsed, T, {
+    renderLink: (label, url, { linkColor, linkLine }) => {
+      if (isSafeWechatArticleUrl(url)) {
+        return `<a href="${esc(url)}" style="color:${linkColor};text-decoration:none;border-bottom:1px solid ${linkLine};">${esc(label)}</a>`
+      }
+      if (!isSafeHttpUrl(url)) {
+        return `<span style="color:${linkColor};border-bottom:1px solid ${linkLine};">${esc(label)}</span>`
+      }
+      notes.push([label, url])
+      return `<span style="color:${linkColor};border-bottom:1px solid ${linkLine};">${esc(label)}</span><sup style="color:${linkColor};font-size:11px;">[${notes.length}]</sup>`
+    },
+  })
+  return `${TABLE_START_SENTINEL}${html}${TABLE_END_SENTINEL}`
 }
 
 function hr(T) {
@@ -786,7 +783,7 @@ function xAuthor(T, meta) {
 
 /** 暗夜：没写分支的组件（正文列表、表格、图注、小标题等）在深色底上要换成浅色字。SVG 里的颜色不动 */
 function darkFix(h) {
-  const parts = re(String.raw`(<svg[\s\S]*?</svg>)`).split(h)
+  const parts = re(String.raw`(<svg[\s\S]*?</svg>|\uE000TABLE_CARD\uE001[\s\S]*?\uE000/TABLE_CARD\uE001)`).split(h)
   const rep = [['color:#111827', 'color:#FFFFFF'], ['color:#3F3F46', 'color:#C5CCD6'], ['color:#1F2937', 'color:#E6EAF0'], ['color:#374151', 'color:#E6EAF0'],
     ['color:#6B7280', 'color:#8B95A3'], ['color:#94A3B8', 'color:#6B7685'], ['background:#FFFFFF', `background:${DK_PANEL}`],
     ['background:#F8FAFC', `background:${DK_PANEL}`], ['border:1px solid #E5E7EB', `border:1px solid ${DK_BORDER}`],
@@ -1134,26 +1131,6 @@ function artListBlock(items, T, notes) {
   return '<section style="margin:0 0 22px;">' + rows.join('') + '</section>'
 }
 
-function artTable(rows, T, notes) {
-  const st = T.st, head = ix(rows, 0), n = head.length
-  const body = rows.slice(1).map(r => [...r, ...Array(n).fill('')].slice(0, n))
-  if (st === 'noir') {
-    const th = head.map(c => `<th style="padding:11px 13px;font-weight:700;text-align:left;font-size:12.5px;letter-spacing:1px;background:#1E1B18;color:${NOIR_GOLD};border-bottom:1px solid #2E2A25;font-family:${SERIF_CN};">${inline(c, T, notes)}</th>`).join('')
-    const tb = body.map(r => '<tr>' + r.map((c, j) => `<td style="padding:11px 13px;color:${j === 0 ? NOIR_INK : NOIR_BODY};font-weight:${j === 0 ? 700 : 400};border-top:1px solid #272420;">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
-    return `<section style="margin:28px 0;border:1px solid ${NOIR_BORDER};border-radius:4px;overflow:hidden;background:#161412;"><section style="overflow-x:auto;">`
-      + `<table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.75;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section></section>`
-  }
-  const cfg = {
-    muse: { wrap: 'border-top:1.5px solid #1C1B19;border-bottom:1.5px solid #1C1B19;', hs: `background:#F6F4EF;color:#161513;font-family:${SERIF_CN};letter-spacing:1px;border-bottom:1px solid #DCD8CE;`, cs: 'border-top:1px solid #ECEAE4;color:#1F1E1C;', c0: '#161513' },
-    swiss: { wrap: 'border:1.5px solid #111111;', hs: `background:#111111;color:#FFFFFF;font-family:${MONO};font-size:12.5px;letter-spacing:1px;`, cs: 'border-top:1px solid #D4D4D8;color:#1A1A1C;', c0: '#0E0E0F' },
-    press: { wrap: 'border-top:2px solid #1C1917;border-bottom:2px solid #1C1917;', hs: `background:#EFE9DC;color:#1C1917;font-family:${SERIF_CN};border-bottom:1px solid #1C1917;`, cs: 'border-top:1px solid #DFD8C8;color:#292524;', c0: '#1C1917' },
-    song: { wrap: `border-top:2px solid ${T.main};border-bottom:2px solid ${T.main};`, hs: `background:#F4EFE3;color:${T.main};font-family:${SERIF_CN};letter-spacing:1px;border-bottom:1px solid ${T.line};`, cs: 'border-top:1px solid #E5DEC9;color:#26221E;', c0: '#1F1B18' },
-  }[st]
-  const th = head.map(c => `<th style="padding:11px 13px;font-weight:700;text-align:left;${cfg.hs}">${inline(c, T, notes)}</th>`).join('')
-  const tb = body.map(r => '<tr>' + r.map((c, j) => `<td style="padding:11px 13px;${cfg.cs}${j === 0 ? `color:${cfg.c0};font-weight:700;` : ''}">${inline(c, T, notes)}</td>`).join('') + '</tr>').join('')
-  return `<section style="margin:26px 0;${cfg.wrap}overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:14px;line-height:1.75;"><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></section>`
-}
-
 function artHr(T) {
   const st = T.st, M = T.main, L = T.line
   if (st === 'muse') return `<section style="margin:44px 0;text-align:center;line-height:0;">${museRuleSvg(M)}</section>`
@@ -1186,7 +1163,7 @@ function artAuthor(T, meta) {
 
 /** 黑金：没写分支的组件（参考链接、视频占位、虚线滑动卡等）在暖黑曜石底上换成象牙白字。SVG 不动 */
 function noirFix(h) {
-  const parts = re(String.raw`(<svg[\s\S]*?</svg>)`).split(h)
+  const parts = re(String.raw`(<svg[\s\S]*?</svg>|\uE000TABLE_CARD\uE001[\s\S]*?\uE000/TABLE_CARD\uE001)`).split(h)
   const rep = [['color:#111827', `color:${NOIR_INK}`], ['color:#3F3F46', `color:${NOIR_BODY}`], ['color:#1F2937', '#E6E1D9'], ['color:#374151', '#E6E1D9'],
     ['color:#6B7280', `color:${NOIR_MUTE}`], ['color:#94A3B8', '#78726A'], ['color:#888888', `color:${NOIR_MUTE}`],
     ['background:#FFFFFF', `background:${NOIR_PANEL}`], ['background:#F8FAFC', `background:${NOIR_PANEL}`],
@@ -1280,6 +1257,7 @@ export function plainMd(md) {
       continue
     }
     if (fence) { buf.push(ln); continue }
+    if (isTableDirectiveLine(s)) continue
     if (s.startsWith('<')) {
       if (parseGalleryBlock(s)) continue
       if (isGalleryOpening(s)) {
@@ -1702,15 +1680,19 @@ const VIDEO_RE = re(String.raw`^\[([^\]]+\.(?:mp4|mov|m4v|webm|avi|gif))\]$`, 'i
 const TEMP_IMG = re(String.raw`authcode|feishu\.cn|larksuite\.com|larkoffice\.com|feishucdn|/space/api/box`, 'i')
 const CJK = String.raw`[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]`
 
-/** 去 BOM、统一换行；去掉飞书导出的转义反斜杠（代码块和行内代码里不动） */
+/** 去 BOM、统一换行；去掉飞书导出的转义反斜杠（代码块、行内代码、表格指令与紧邻竖线的反斜杠串不动） */
 function cleanMd(md) {
   md = lstrip(md, '\ufeff').split('\r\n').join('\n').split('\r').join('\n')
   const out = []
   let fence = false
   for (const ln of md.split('\n')) {
-    if (strip(ln).startsWith('```')) { fence = !fence; out.push(ln); continue }
-    if (fence || (strip(ln).startsWith('<[') && isGalleryOpening(strip(ln)))) { out.push(ln); continue }
-    out.push(re('(`[^`]*`)').split(ln).map((seg, k) => (k % 2 ? seg : ESC_RE.sub(m => m[1], seg))).join(''))
+    const trimmed = strip(ln)
+    if (trimmed.startsWith('```')) { fence = !fence; out.push(ln); continue }
+    if (fence || isTableDirectiveLine(trimmed) || (trimmed.startsWith('<[') && isGalleryOpening(trimmed))) { out.push(ln); continue }
+    const cleanSeg = seg => (trimmed.includes('|')
+      ? seg.split(/(\\+\|)/).map((part, idx) => (idx % 2 ? part : ESC_RE.sub(m => m[1], part))).join('')
+      : ESC_RE.sub(m => m[1], seg))
+    out.push(re('(`[^`]*`)').split(ln).map((seg, k) => (k % 2 ? seg : cleanSeg(seg))).join(''))
   }
   return out.join('\n')
 }
@@ -1922,15 +1904,18 @@ function render(md, T, meta, stat = null) {
       }
       emit(listBlock(items, T, notes)); continue
     }
-    if (s.includes('|') && i + 1 < lines.length && re(String.raw`^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$`).match(strip(lines[i + 1])) && lines[i + 1].includes('|')) {
+    const tableSepRe = re(String.raw`^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$`)
+    const hasTableDir = isTableDirectiveLine(s) && i + 2 < lines.length && strip(lines[i + 1]).includes('|') && lines[i + 2].includes('|') && tableSepRe.match(strip(lines[i + 2]))
+    const isBareTable = s.includes('|') && i + 1 < lines.length && tableSepRe.match(strip(lines[i + 1])) && lines[i + 1].includes('|')
+    if (hasTableDir || isBareTable) {
       flush()
-      const rows = []
+      const blockLines = []
+      if (hasTableDir) { blockLines.push(lines[i]); i++ }
       while (i < lines.length && lines[i].includes('|') && strip(lines[i])) {
-        const r = re(String.raw`^\||\|$`).sub('', strip(lines[i])).split('|').map(c => strip(c))
-        if (!r.every(c => re(String.raw`^:?-+:?$`).match(c))) rows.push(r)
+        blockLines.push(lines[i])
         i++
       }
-      emit(table(rows, T, notes)); continue
+      emit(tableCardBlock(blockLines.join('\n'), T, notes)); continue
     }
     para.push(s); i++
   }
@@ -2271,6 +2256,7 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
     rendered[k] = fixEmpty(render(md, { ...TOK, st: k, r: STYLES[k].r }, Object.assign(Object.create(null), meta), k === style ? stat : {}))
     if (k === 'dark') rendered[k] = darkFix(rendered[k])
     else if (k === 'noir') rendered[k] = noirFix(rendered[k])
+    rendered[k] = stripTableSentinels(rendered[k])
     if (k !== style) WARN.length = n
   }
   const styles = Object.fromEntries(Object.keys(STYLES).map(k => [k, rendered[k]]))
@@ -2373,6 +2359,7 @@ export function renderFragment(source, { banner: bannerSpec, customColor, style:
   let body = fixEmpty(render(md, { ...TOK, st: style, r: STYLES[style].r }, Object.assign(Object.create(null), meta), stat))
   if (style === 'dark') body = darkFix(body)
   else if (style === 'noir') body = noirFix(body)
+  body = stripTableSentinels(body)
   const pal = themeTable[theme]
   for (const [k, tok] of Object.entries(TOK)) body = body.split(tok).join(pal[k])
   let bannerHtml = ''

@@ -1,3 +1,4 @@
+import { formatTableCardMarkdown } from '../src/table-card.js'
 import { formatVideoCardMarkdown } from '../src/video-card.js'
 
 export const emphasisFormats = [
@@ -15,7 +16,7 @@ export const insertFormats = [
     ['bash', '终端 · bash'], ['text', '终端 · text'],
     ['prompt', '长提示词 · 黑标签'], ['promptbox', '长提示词 · 虚线框'], ['promptmin', '长提示词 · 极简虚线'],
   ] },
-  { label: '媒体与分隔', items: [['image', '图片与图注'], ['long', '长图卡'], ['gallery', '横滑图集'], ['video', '视频装裱卡'], ['rule', '分隔线']] },
+  { label: '媒体与分隔', items: [['image', '图片与图注'], ['long', '长图卡'], ['gallery', '横滑图集'], ['video', '视频装裱卡'], ['table', '高级表格'], ['rule', '分隔线']] },
 ]
 
 function normalizeImageUrl(raw) {
@@ -29,6 +30,10 @@ export function cardMarkdown(id, title, value) {
   if (id === 'video') {
     const spec = value && typeof value === 'object' ? value : { title: title || value }
     return formatVideoCardMarkdown(spec)
+  }
+  if (id === 'table') {
+    const spec = value && typeof value === 'object' ? value : {}
+    return formatTableCardMarkdown(spec, { explicitStyle: spec.explicitStyle, layoutStyle: spec.layoutStyle })
   }
   if (id === 'gallery') {
     const rawItems = Array.isArray(value)
@@ -85,6 +90,18 @@ export function formatSelection(text, start, end, id, card) {
       model: '1080P · 24FPS',
       duration: '00:30',
       spec: 'REC.709',
+    })
+    from = to = body.length
+  } else if (id === 'table') {
+    body = formatTableCardMarkdown({
+      style: 'warm',
+      headers: ['项目', '说明', '数值'],
+      alignments: ['left', 'left', 'right'],
+      rows: [
+        ['方案一', '默认配置示例', '**120**'],
+        ['方案二', '进阶优化示例', '**260**'],
+      ],
+      emphasisCol: 2,
     })
     from = to = body.length
   } else if (id === 'gallery') {
