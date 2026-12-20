@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps'
 import { Studio } from '../client/app.jsx'
 import { apiUrl, setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
-import { act, copyText, openNewspicWork, refresh, setState, syncArticleChanges, toast, useStudio } from '../client/state.js'
+import { act, copyText, openNewspicWork, refresh, seedOnboarding, setState, syncArticleChanges, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { createAntigravityDownloader } from './download.mjs'
 import { buildTransportError, rewritePreviewFields } from './rewrite.mjs'
@@ -305,6 +305,13 @@ function AntigravityShell({ app }) {
         assetBase = `${String(boot.previewBaseUrl).replace(/\/+$/, '')}/wechat-studio/`
         setApiBase(assetBase)
         setApiTransport(createAntigravityTransport(app, () => assetBase))
+        const initialTarget = pendingLaunchRef.current
+        const skipIfTargetModule = initialTarget?.workId ? 'newspic' : (initialTarget?.module || '')
+        const onboarded = await seedOnboarding({ skipIfTargetModule })
+        if (!active) return
+        if (onboarded.seeded && !initialTarget?.module && !initialTarget?.articleId && !initialTarget?.workId) {
+          setState({ module: 'paper', paperHome: false, view: 'paper', editing: null })
+        }
         isReady = true
         setReady(true)
 

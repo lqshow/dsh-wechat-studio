@@ -2,7 +2,7 @@
 import React from 'react'
 import iconUrl from '../icon.svg'
 import { Studio } from './app.jsx'
-import { refresh, useStudio } from './state.js'
+import { refresh, seedOnboarding, setState, useStudio } from './state.js'
 import css from './styles.css'
 
 const PANEL_ID = 'wechat-studio'
@@ -11,7 +11,15 @@ const LABEL = '公众号成稿台'
 function Panel({ onOpenPlugin }) {
   const uiSkin = useStudio(s => s.uiSkinPreview ?? s.uiSkin)
   const uiPalette = useStudio(s => s.uiPalettePreview ?? s.uiPalette)
-  React.useEffect(() => { refresh() }, [])
+  React.useEffect(() => {
+    let alive = true
+    void seedOnboarding().then(({ seeded, loaded }) => {
+      if (!alive) return
+      if (seeded) setState({ module: 'paper', paperHome: false, view: 'paper', editing: null })
+      else if (!loaded) void refresh()
+    })
+    return () => { alive = false }
+  }, [])
   return (
     <div className="ws-root" data-ui-skin={uiSkin} data-ui-palette={uiPalette}>
       <style>{css}</style>

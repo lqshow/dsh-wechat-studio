@@ -85,6 +85,7 @@ import { normalizeReviewTopic, REFERENCE_STATES, referenceKey } from './review-g
 import { applyRule, buildInsights, enrichRows, EXPERIMENT_RESULTS, importData, INSIGHTS_EMPTY, previewRule } from './insights.js'
 import { acquireJobLeaseSync, busyLeaseMessage, createJobOwner, disposeJobOwner, hasAnyActiveJobLeaseSync, readActiveJobLeaseSync } from './job-lease.js'
 import { Pipeline } from './pipeline.js'
+import { seedWorkspaceOnboardingOnce } from './onboarding.js'
 import { runPreflight } from './preflight.js'
 import {
   addBag,
@@ -3570,6 +3571,15 @@ export async function route(deps, req, res) {
         })
       }
       return ok()
+    }
+    case 'onboarding/seed': {
+      const result = await seedWorkspaceOnboardingOnce({
+        store,
+        prepStore,
+        selection,
+        skipIfTargetModule: typeof body?.skipIfTargetModule === 'string' ? body.skipIfTargetModule : '',
+      })
+      return json(res, 200, { ...(await snap()), ...result })
     }
     case 'articles/new': {
       const hasBody = typeof body.markdown === 'string' && body.markdown.trim()

@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { Studio } from '../client/app.jsx'
 import { createPermissionRetry } from '../client/chrome-model-dialog-model.js'
 import { setApiBase, setApiTransport, setHostBridge, setHostKind } from '../client/runtime.js'
-import { downloadBlob, refresh, toast, useStudio } from '../client/state.js'
+import { downloadBlob, refresh, setState, toast, useStudio } from '../client/state.js'
 import css from '../client/styles.css'
 import { exportWorkspaceBackup, inspectWorkspaceBackup, restoreWorkspaceBackup } from '../src/backup.js'
 import { createCloudApi } from '../src/cloud-api.js'
@@ -212,7 +212,13 @@ async function boot() {
 
   await waitForServiceWorkerReady(navigator.serviceWorker, { timeoutMs: 1500 })
   const targetModule = new URLSearchParams(location.search).get('module') || ''
-  await engine.seedOnboarding(chrome.storage.local, { skipIfTargetModule: targetModule }).catch(err => console.warn('示例稿初始化失败', err))
+  const seeded = await engine.seedOnboarding(chrome.storage.local, { skipIfTargetModule: targetModule }).catch(err => {
+    console.warn('示例稿初始化失败', err)
+    return false
+  })
+  if (seeded && !targetModule) {
+    setState({ module: 'paper', paperHome: false, view: 'paper', editing: null })
+  }
 }
 
 function Shell() {

@@ -591,6 +591,18 @@ export async function syncArticleChanges(revision, isActive) {
   return result.revision
 }
 
+export async function seedOnboarding({ skipIfTargetModule = '' } = {}) {
+  const sequence = ++stateRequest
+  try {
+    const data = await postJson('onboarding/seed', { skipIfTargetModule })
+    const loaded = Array.isArray(data?.articles)
+    if (loaded && sequence === stateRequest) accept(data)
+    return { seeded: Boolean(data?.seeded), articleId: data?.articleId ?? null, loaded }
+  } catch {
+    return { seeded: false, articleId: null, loaded: false }
+  }
+}
+
 export async function refresh() {
   const sequence = ++stateRequest
   try {

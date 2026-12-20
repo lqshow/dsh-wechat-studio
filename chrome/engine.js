@@ -3,6 +3,7 @@ import { createHandler } from '../src/host.js'
 import { reconcileInterruptedWorkJobs } from '../src/newspic-jobs.js'
 import { NewspicStore } from '../src/newspic-store.js'
 import { PREP_EMPTY } from '../src/prep.js'
+import { SAMPLE_ARTICLE } from '../src/sample-article.js'
 import { JsonStore, Store } from '../src/store.js'
 import { createChromeFetch } from './fetch-adapter.js'
 import { createChromeCtx } from './llm-adapter.js'
@@ -14,21 +15,6 @@ const ROOT = '/workspace'
 const ONBOARDED_KEY = 'ws_onboarded_v1'
 const NO_MODEL_MESSAGE = '请先在「AI 模型 → 服务商与密钥」里添加服务商和 API Key'
 const SRC_NO_MODEL_MESSAGE = '当前没有可用模型，请先在 DeepSeek Harness 里配置好模型'
-const SAMPLE_ARTICLE = {
-  title: '欢迎使用公众号成稿台（示例稿）',
-  titles: false,
-  markdown: [
-    '# 欢迎使用公众号成稿台（示例稿）',
-    '这是一篇示例稿，不用填任何 API Key 就能先体验排版与复制。',
-    '## 先试试这几步',
-    '- 在「排版」里切换几套公众号主题，看看手机预览效果',
-    '- 点「一键复制」，粘贴进公众号编辑器',
-    '- 试试生成小红书卡片',
-    '> 好内容值得好排版。',
-    '## 接下来',
-    '在模型设置里添加一个文本模型服务商，就能开始写稿、改稿。删掉这篇示例稿后不会再自动生成。',
-  ].join('\n\n'),
-}
 
 async function bodyChunks(body) {
   if (body == null) return []
