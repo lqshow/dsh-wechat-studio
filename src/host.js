@@ -4243,7 +4243,7 @@ export async function route(deps, req, res) {
         const article = mustFind(state, body.id)
         mustActive(article, '归档稿件不能修改正文，请先恢复。')
         notBusy(pipeline, article.id)
-        const value = String(body.text ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 20000)
+        const value = cleanImportedMarkdown(String(body.text ?? '')).trim().slice(0, 20000)
         if (!value) throw Object.assign(new Error('请输入正文内容。'), { status: 400 })
         const pieces = splitMarkdown(value, { bodyOnly: true }).blocks
         const texts = pieces.length ? pieces : [value]
@@ -4329,7 +4329,7 @@ export async function route(deps, req, res) {
         if (typeof body.expectedText === 'string' && block.text !== body.expectedText) {
           throw Object.assign(new Error('这一段已有新版本，未保存的编辑已保留。'), { status: 409 })
         }
-        const value = String(body.text ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 20000)
+        const value = cleanImportedMarkdown(String(body.text ?? '')).trim().slice(0, 20000)
         if (value === block.text) return
         snapshot(article, '手动改稿')
         if (!value) article.blocks = article.blocks.filter(b => b !== block)
@@ -5161,7 +5161,7 @@ export async function route(deps, req, res) {
           insertedText = `[截图：${caption}]`
         }
       } else {
-        insertedText = String(note.text ?? '').replace(/\r\n?/g, '\n').trim()
+        insertedText = cleanImportedMarkdown(String(note.text ?? '')).trim()
         if (!insertedText) throw Object.assign(new Error('纸条内容为空，无法插入。'), { status: 400 })
       }
 

@@ -70,6 +70,22 @@ function StyleSwatchThumb({ styleId, accent }) {
       </svg>
     )
   }
+  if (styleId === 'minimal') {
+    return (
+      <svg className="ws-video-mini is-minimal" viewBox="0 0 68 42" aria-hidden="true">
+        <rect width="68" height="42" fill="#23252C" />
+        <rect width="68" height="8.5" fill={accent} />
+        <rect width="68" height="8.5" fill="#0A0C10" opacity=".18" />
+        <path d="M26 0H36L32 8.5H22Z" fill="#FFFFFF" opacity=".16" />
+        <path d="M5 4.25H13" stroke="#FFFFFF" strokeOpacity=".7" strokeWidth="1.2" strokeLinecap="round" />
+        <path d="M16 2.8V5.7" stroke="#FFFFFF" strokeOpacity=".35" strokeWidth="0.7" />
+        <path d="M19 4.25H34" stroke="#FFFFFF" strokeOpacity=".95" strokeWidth="1.3" strokeLinecap="round" />
+        <path d="M52 4.25H63" stroke="#FFFFFF" strokeOpacity=".65" strokeWidth="1.2" strokeLinecap="round" />
+        <path d="M0 42L19 25 35 34 46 27 68 42Z" fill="#3B3F4C" />
+        <circle cx="51" cy="20" r="3" fill="#E8EAF0" opacity=".75" />
+      </svg>
+    )
+  }
   const dark = ['monitor', 'reel', 'blueprint'].includes(styleId)
   const pen = dark ? '#e6edf7' : '#383935'
   return (
@@ -142,7 +158,7 @@ export function VideoCardInsert({ card, layoutStyle, palette, onInsert, onClose,
   const initialTitle = existing?.title ?? (selectedTitle || columnTitle)
   const [previousTitle, setPreviousTitle] = React.useState(null)
 
-  const [style, setStyle] = React.useState(existing?.style ?? 'cinema')
+  const [style, setStyle] = React.useState(existing?.style ?? 'minimal')
   const [index, setIndex] = React.useState(existing ? existing.index : 'CASE 01')
   const [title, setTitle] = React.useState(initialTitle)
   const [model, setModel] = React.useState(existing ? existing.model : '1080P · 60FPS')

@@ -12,7 +12,7 @@ import feltPreview from './assets/cover-styles/felt.webp'
 import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '../src/cover-styles.js'
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
-import { cardMarkdown, emphasisFormats, formatSelection, insertFormats } from './editor-format.js'
+import { cardMarkdown, emphasisFormats, formatSelection, insertCleanedPaste, insertFormats } from './editor-format.js'
 import { ColophonSlipModal } from './colophon-slip.jsx'
 import { act, checkCloudBannerOnStartup, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dismissCloudBanner, dispatchAntigravityCollab, getState, loadCoverStyles, loadInsights, loadLayout, loadRevisions, loadSettings, loadVersion, mutateGrowth, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, rememberLayoutPreview, replaceArticleText, retryAssetCleanup, runCloudBannerAction, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
 import { describeCloudBanner } from './cloud-sync-model.js'
@@ -1805,13 +1805,27 @@ function Editor({ articleId, block, number, layoutPreferences, palette, busy, is
     const data = event.clipboardData
     const item = [...(data?.items ?? [])].find(item => item.kind === 'file' && item.type.startsWith('image/'))
     const file = item?.getAsFile() ?? [...(data?.files ?? [])].find(file => file.type.startsWith('image/'))
-    if (!file) return
-    event.preventDefault()
-    if (menu.current) menu.current.open = false
+    if (file) {
+      event.preventDefault()
+      if (menu.current) menu.current.open = false
+      const el = ref.current
+      const start = el.selectionStart
+      const end = el.selectionEnd
+      setCard({ id: 'image', start, end, selection: draft.text.slice(start, end), file })
+      return
+    }
+    const rawText = data?.getData?.('text/plain')
     const el = ref.current
-    const start = el.selectionStart
-    const end = el.selectionEnd
-    setCard({ id: 'image', start, end, selection: draft.text.slice(start, end), file })
+    const start = el.selectionStart ?? draft.text.length
+    const end = el.selectionEnd ?? draft.text.length
+    const result = insertCleanedPaste(draft.text, start, end, rawText, 20000)
+    if (!result) return
+    event.preventDefault()
+    if (result.truncated) {
+      toast(result.inserted ? '这一段最多可编辑 20000 个字符，超出部分已截断。' : '这一段已达 20000 字符上限，无法继续粘贴。', true)
+    }
+    if (result.text !== draft.text) edit(result.text)
+    focusRange(result.caret, result.caret)
   }
   return (
     <div className="ws-editor" onKeyDown={event => {
