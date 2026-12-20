@@ -6436,6 +6436,7 @@ dialog.ws-dialog.is-closing::backdrop {
 .ws-video-mini.is-ticket { background: #e8ebf7; }
 .ws-video-mini.is-ink { background: #f2f2e6; border-radius: 0; }
 .ws-video-mini.is-blueprint { background: #173a68; border-radius: 2px; }
+.ws-video-mini.is-minimal { background: #23252c; overflow: hidden; }
 
 .ws-video-stage-col {
   min-width: 0;

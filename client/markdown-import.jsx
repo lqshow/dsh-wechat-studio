@@ -49,6 +49,21 @@ export function MarkdownImportFields({ Icon, value, onChange, locked, reading, o
     setDragging(false)
     void readFiles(event.dataTransfer.files)
   }
+  const handlePaste = event => {
+    if (disabled) return
+    const raw = event.clipboardData?.getData?.('text/plain')
+    if (!raw) return
+    const cleaned = cleanImportedMarkdown(raw)
+    if (cleaned === raw) return
+    event.preventDefault()
+    const el = event.currentTarget
+    const start = el.selectionStart ?? value.length
+    const end = el.selectionEnd ?? value.length
+    const next = value.slice(0, start) + cleaned + value.slice(end)
+    onChange(next)
+    const caret = start + cleaned.length
+    requestAnimationFrame(() => el.setSelectionRange(caret, caret))
+  }
   const preview = React.useMemo(() => {
     if (!value.trim()) return null
     const { title, blocks } = splitMarkdown(value)
@@ -119,6 +134,7 @@ export function MarkdownImportFields({ Icon, value, onChange, locked, reading, o
               value={value}
               placeholder={'粘贴 Markdown 正文，或直接把 .md 文件拖到这里…\n\n支持 # 一级标题、正文段落、图片、横滑图集与飞书外链图片自动转存。'}
               onChange={event => onChange(event.target.value)}
+              onPaste={handlePaste}
             />
             {dragging ? (
               <div className="ws-new-drop-overlay" aria-hidden="true">
@@ -212,7 +228,7 @@ export function MarkdownImportFields({ Icon, value, onChange, locked, reading, o
           }} />
         </div>
         <textarea id={`${inputId}-markdown`} required readOnly={disabled} rows={preview ? 12 : 8} value={value}
-          placeholder="粘贴 Markdown，或把 .md 文件拖到这里" onChange={event => onChange(event.target.value)} />
+          placeholder="粘贴 Markdown，或把 .md 文件拖到这里" onChange={event => onChange(event.target.value)} onPaste={handlePaste} />
         {fileName ? <p className="ws-import-file-name" title={fileName}>已载入 {fileName}</p> : null}
         {fileError ? <p className="ws-warn" role="alert">{fileError}</p> : null}
       </div>

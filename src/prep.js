@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { callJsonModel, callModel, extractJson, isTruncatedFinish } from './ai.js'
-import { createArticle, newId, setSchedule, touch } from './article.js'
+import { cleanImportedMarkdown, createArticle, newId, setSchedule, touch } from './article.js'
 import { detectImageFormat, MAX_LOCAL_IMAGE } from './cloudinary.js'
 import { imageHost, transferFeishuImages, uploadLocalImage } from './image-host.js'
 import { feishuImageUrls, markdownImageDestinations, replaceFeishuImages } from './markdown-images.js'
@@ -1291,7 +1291,7 @@ export async function promoteBag({
       id: step1.articleId,
       topic: step1.topic,
       material: step1.material,
-      markdown: mode === 'import' ? markdown : '',
+      markdown: mode === 'import' ? cleanImportedMarkdown(markdown) : '',
       sourceBagId: step1.bagId,
       sponsoredSnapshot: step1.sponsoredSnapshot,
     })

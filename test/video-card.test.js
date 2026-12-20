@@ -53,7 +53,7 @@ test('video-card 拒绝非 HTTP(S) 或带凭证的 poster 并转义 HTML', () =>
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
 })
 
-test('video-card 全部 10 套风格在 15 套排版皮肤下输出公众号合规 HTML 且含 data-video-slot', () => {
+test('video-card 全部 11 套风格在 15 套排版皮肤下输出公众号合规 HTML 且含 data-video-slot', () => {
   for (const style of VIDEO_CARD_STYLE_IDS) {
     const md = `# 标题\n\n${formatVideoCardMarkdown({
       style,
@@ -100,8 +100,8 @@ test('video-card 在朱雀纯文本中剔除并在通用 Markdown 导出中优�
   assert.equal(exported.warnings.length, 1)
 })
 
-test('video-card 全部 10 套风格联动 15 套主题色、兼容缺省字段与暗夜模式，且动态硬件风含 SMIL 动效', () => {
-  assert.deepEqual(VIDEO_CARD_STYLES.map(s => s.name), ['原色钛金属', '典藏白页', '悬浮视窗', '导演监视器', '田野磁带机', '放映暗盒', '月相银幕', '水墨长卷', '工程蓝图', '松影剧场'])
+test('video-card 全部 11 套风格联动 15 套主题色、兼容缺省字段与暗夜模式，且动态硬件风含 SMIL 动效', () => {
+  assert.deepEqual(VIDEO_CARD_STYLES.map(s => s.name), ['极简色条', '原色钛金属', '典藏白页', '悬浮视窗', '导演监视器', '田野磁带机', '放映暗盒', '月相银幕', '水墨长卷', '工程蓝图', '松影剧场'])
   for (const style of VIDEO_CARD_STYLE_IDS) {
     for (const [themeKey, palette] of Object.entries(THEMES)) {
       const html = renderVideoCardHtml({
@@ -116,8 +116,8 @@ test('video-card 全部 10 套风格联动 15 套主题色、兼容缺省字段�
       assert.ok(html.includes(palette.main), `${style}/${themeKey} 应联动主题色 ${palette.main}`)
       assert.doesNotMatch(html, /position\s*:\s*absolute/i, `${style}/${themeKey} 不应使用公众号不稳定的绝对定位`)
       assert.doesNotMatch(html, /<defs|<clipPath|<linearGradient|<radialGradient/i, `${style}/${themeKey} 不应包含公众号禁用的 SVG 特性`)
-      if (['monitor', 'field', 'reel'].includes(style)) {
-        assert.match(html, /<animate(?:Transform)?\b/, `${style} 动态硬件装裱应包含白名单 SMIL 动效`)
+      if (['monitor', 'field', 'reel', 'minimal'].includes(style)) {
+        assert.match(html, /<animate(?:Transform)?\b/, `${style} 动态装裱应包含白名单 SMIL 动效`)
       }
     }
 
@@ -177,4 +177,29 @@ test('旧票根稿件在整篇排版和公众号导出中都使用月相银幕',
     assert.match(html.slice(0, slot), /CASE 01.*1080P/)
     assert.match(html.slice(slot), /删掉此行.*月色.*00:30/)
   }
+})
+
+test('极简色条顶栏颜色随配色变化，瑞士分栏排版且无说明时底部贴边收尾', () => {
+  const card = parseVideoCardBlock([
+    '```video minimal',
+    'index: 视频',
+    'title: 《开会以为关了麦》',
+    'model: Seedance 2.6',
+    'duration: 20 秒',
+    '```',
+  ].join('\n'))
+  assert.equal(card.style, 'minimal')
+
+  const inkHtml = renderVideoCardHtml(card, { st: 'std', ...THEMES.ink })
+  assert.match(inkHtml, /background-color:#1A1D23;/)
+  assert.match(inkHtml, />视频<[\s\S]*?>《开会以为关了麦》<[\s\S]*?>Seedance 2\.6<[\s\S]*?>20 秒</)
+  // 无 note 时，data-video-slot 后直接闭合外层 section，无额外底部栏
+  assert.match(inkHtml, /data-video-slot="《开会以为关了麦》"[\s\S]*?<\/section><\/section>$/)
+
+  const orangeHtml = renderVideoCardHtml(card, { st: 'std', ...THEMES.orange })
+  assert.match(orangeHtml, /background-color:#C9643E;/)
+  assert.notEqual(inkHtml, orangeHtml)
+
+  const withNote = renderVideoCardHtml({ ...card, note: '一镜到底直出' }, { st: 'std', ...THEMES.orange })
+  assert.match(withNote, /一镜到底直出/)
 })

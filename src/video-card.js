@@ -3,6 +3,13 @@ import { isWechatImageUrl } from './wechat-image-url.js'
 
 export const VIDEO_CARD_STYLES = [
   {
+    id: 'minimal',
+    name: '极简色条',
+    en: 'MINIMAL',
+    tag: '流光顶栏 · 随配色变化',
+    desc: '纤细主题色顶栏自带循环流光扫过，搭配全出血圆角视频框，顶栏颜色随文章配色自动变化',
+  },
+  {
     id: 'cinema',
     name: '原色钛金属',
     en: 'TITANIUM',
@@ -875,6 +882,73 @@ function renderPineCard(card, T, previewSlotHtml) {
     + '</section>'
 }
 
+// 11. 极简色条 · Minimal（id: minimal）— 哑光主题色流光顶栏 + 瑞士分栏排版 + 全出血圆角视频框
+function minimalSheenSvg() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="96" viewBox="0 0 600 96" preserveAspectRatio="none" style="display:block;width:100%;height:96px;">`
+    + `<g>`
+    + `<animateTransform attributeName="transform" type="translate" values="-220 0;740 0;740 0" keyTimes="0;0.38;1" calcMode="spline" keySplines="0.35 0 0.2 1;0 0 1 1" dur="5.4s" repeatCount="indefinite"/>`
+    + `<path d="M36 0H188L152 96H0Z" fill="#FFFFFF" opacity="0.035"/>`
+    + `<path d="M62 0H162L126 96H26Z" fill="#FFFFFF" opacity="0.05"/>`
+    + `<path d="M86 0H138L102 96H50Z" fill="#FFFFFF" opacity="0.065"/>`
+    + `<path d="M104 0H120L84 96H68Z" fill="#FFFFFF" opacity="0.085"/>`
+    + `</g>`
+    + `</svg>`
+}
+
+function renderMinimalCard(card, T, previewSlotHtml) {
+  const isDark = T.st === 'dark' || T.st === 'noir'
+  const barShadow = isDark
+    ? '0 4px 14px rgba(0,0,0,0.34),inset 0 1px 0 rgba(255,255,255,0.16)'
+    : '0 2px 8px rgba(15,18,24,0.08),inset 0 1px 0 rgba(255,255,255,0.18)'
+  const slotBg = isDark ? '#141518' : '#F5F6F8'
+  const slotBorder = isDark ? '#2A2B32' : '#E7E9EE'
+  const slotInk = isDark ? '#8E8E93' : '#7A7D85'
+  const noteInk = isDark ? '#9A9DA6' : '#6B707A'
+  const slotName = card.title || card.index || '极简色条视频框'
+  const cleanSans = "'SF Pro Text','PingFang SC','Hiragino Sans GB','Noto Sans SC',-apple-system,BlinkMacSystemFont,'Microsoft YaHei',sans-serif"
+
+  const indexHtml = card.index
+    ? `<span style="font-family:${MONO};font-size:10px;font-weight:500;letter-spacing:1.1px;color:rgba(255,255,255,0.72);line-height:1.2;flex-shrink:0;">${esc(card.index)}</span>`
+    : ''
+  const titleDividerCss = card.index ? 'border-left:1px solid rgba(255,255,255,0.28);padding-left:8px;' : ''
+  const titleHtml = card.title
+    ? `<span style="${titleDividerCss}font-family:${cleanSans};font-size:11.5px;font-weight:400;letter-spacing:0.35px;color:rgba(255,255,255,0.95);line-height:1.35;overflow-wrap:anywhere;">${esc(card.title)}</span>`
+    : ''
+  const leftInner = indexHtml || titleHtml
+    ? `${indexHtml}${titleHtml}`
+    : `<span style="font-family:${cleanSans};font-size:11.5px;font-weight:400;letter-spacing:0.35px;color:rgba(255,255,255,0.92);line-height:1.35;">视频</span>`
+
+  const techParts = [card.model, card.spec].filter(Boolean).join(' · ')
+  const rightInner = [
+    techParts
+      ? `<span style="font-family:${MONO};font-size:10px;font-weight:400;letter-spacing:0.55px;color:rgba(255,255,255,0.64);line-height:1.3;">${esc(techParts)}</span>`
+      : '',
+    card.duration
+      ? `<span style="font-family:${MONO};font-size:10px;font-weight:500;letter-spacing:0.7px;color:rgba(255,255,255,0.88);line-height:1.3;font-variant-numeric:tabular-nums;">${esc(card.duration)}</span>`
+      : '',
+  ].filter(Boolean).join(`<span style="color:rgba(255,255,255,0.32);font-size:10px;line-height:1;">·</span>`)
+
+  const noteHtml = card.note
+    ? `<p style="margin:6px 2px 0;font-family:${cleanSans};font-size:12px;line-height:1.6;color:${noteInk};text-align:left;-webkit-font-smoothing:antialiased;">${esc(card.note)}</p>`
+    : ''
+
+  return `<section style="margin:24px 0;padding:0;text-align:left;">`
+    + `<section style="margin-bottom:4px;border-radius:8px;background-color:${T.main};background-image:linear-gradient(135deg,rgba(10,12,16,0.22) 0%,rgba(10,12,16,0.07) 50%,rgba(10,12,16,0.25) 100%);box-shadow:${barShadow};overflow:hidden;">`
+    + `<section style="height:0;overflow:visible;line-height:0;font-size:0;pointer-events:none;">${minimalSheenSvg()}</section>`
+    + `<section style="display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;padding:6px 14px;-webkit-font-smoothing:antialiased;">`
+    + `<section style="display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;">${leftInner}</section>`
+    + (rightInner
+      ? `<section style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;max-width:100%;flex-wrap:wrap;">${rightInner}</section>`
+      : '')
+    + `</section>`
+    + `</section>`
+    + `<section data-video-slot="${esc(slotName)}" style="border-radius:8px;overflow:hidden;font-size:0;line-height:0;">`
+    + renderApertureInner(card, { bg: slotBg, color: slotInk, pad: '58px 18px', border: slotBorder, radius: '8px' }, previewSlotHtml)
+    + `</section>`
+    + noteHtml
+    + `</section>`
+}
+
 export function renderVideoCardHtml(rawCard, theme = {}, options = {}) {
   const card = normalizeVideoCard(rawCard)
   const T = { ...DEFAULT_THEME, ...(theme || {}) }
@@ -886,6 +960,7 @@ export function renderVideoCardHtml(rawCard, theme = {}, options = {}) {
   if (card.style === 'classic') return renderPineCard(card, T, previewSlotHtml)
   if (card.style === 'reel') return renderReelCard(card, T, previewSlotHtml)
   if (card.style === 'ticket') return renderLunaCard(card, T, previewSlotHtml)
+  if (card.style === 'minimal') return renderMinimalCard(card, T, previewSlotHtml)
   if (['ink', 'blueprint'].includes(card.style)) return renderPrintCard(card, T, previewSlotHtml)
   return renderTitaniumCard(card, T, previewSlotHtml)
 }

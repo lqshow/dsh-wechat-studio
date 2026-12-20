@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { cleanImportedMarkdown, createArticle, revisionChanges } from '../src/article.js'
+import { insertCleanedPaste } from '../client/editor-format.js'
 import { applyMarkdownReimport, planMarkdownReimport } from '../src/markdown-reimport.js'
 
 const CARD = '```svg-steps 审稿流程\n第一步 | 导入\n第二步 | 检查\n第三步 | 完成\n```'
@@ -211,6 +212,36 @@ test('cleanImportedMarkdown 清理飞书冗余转义反斜杠，同时不激活�
   ].join('\n'))
 
   const article = createArticle({ markdown: '# 旧标题\n\n旧段落' })
-  const plan = planMarkdownReimport(article, '# 标题\n\n\\#纳米 Work\n\n\\[demo\\.mp4\\]')
-  assert.deepEqual(plan.entries.map(e => e.text), ['#纳米 Work', '[demo.mp4]'])
+  const plan = planMarkdownReimport(article, '# 标题\n\n\\#纳米 Work\n\n\\[demo\\.mp4\\]\n\n\\[客厅F1\\_橘猫漂移赛\\_1080p终版\\.mp4\\]')
+  assert.deepEqual(plan.entries.map(e => e.text), ['#纳米 Work', '[demo.mp4]', '[客厅F1_橘猫漂移赛_1080p终版.mp4]'])
+})
+
+test('insertCleanedPaste 在接近或达到 20000 字上限时只截断粘贴内容，不删除光标后原文', () => {
+  // 1. 段落已满 20000 字，在开头粘贴 A\.B：原文末尾 3 字必须完整保留
+  const full = 'a'.repeat(19997) + 'XYZ'
+  const atLimit = insertCleanedPaste(full, 0, 0, 'A\\.B', 20000)
+  assert.equal(atLimit.text, full)
+  assert.equal(atLimit.text.endsWith('XYZ'), true)
+  assert.equal(atLimit.inserted, '')
+  assert.equal(atLimit.truncated, true)
+  assert.equal(atLimit.caret, 0)
+
+  // 2. 剩余 2 字空间，在开头粘贴 A\.B（清理后 3 字）：只截断粘贴内容为 A.，后文完整保留
+  const nearLimit = 'a'.repeat(19995) + 'XYZ'
+  const partial = insertCleanedPaste(nearLimit, 0, 0, 'A\\.B', 20000)
+  assert.equal(partial.text.length, 20000)
+  assert.equal(partial.text.startsWith('A.'), true)
+  assert.equal(partial.text.endsWith('XYZ'), true)
+  assert.equal(partial.inserted, 'A.')
+  assert.equal(partial.truncated, true)
+  assert.equal(partial.caret, 2)
+
+  // 3. 选中尾部 3 字替换为 A\.B：选区腾出的空间可完整容纳清理后的 A.B
+  const replaced = insertCleanedPaste(full, 19997, 20000, 'A\\.B', 20000)
+  assert.equal(replaced.text, 'a'.repeat(19997) + 'A.B')
+  assert.equal(replaced.truncated, false)
+  assert.equal(replaced.caret, 20000)
+
+  // 4. 无冗余转义时返回 null，交由浏览器原生粘贴处理
+  assert.equal(insertCleanedPaste('hello', 0, 0, 'world', 20000), null)
 })

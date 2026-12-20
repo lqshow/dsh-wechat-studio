@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { skillSources } from './ai.js'
-import { createArticle, listMeta, splitMarkdown, toMarkdown } from './article.js'
+import { cleanImportedMarkdown, createArticle, listMeta, splitMarkdown, toMarkdown } from './article.js'
 import { createStandaloneCtx, resolveStandaloneLlmConfig } from './cli-llm.js'
 import { COVER_FORMATS, COVER_PROVIDERS, COVER_RESOLUTIONS, providerFormats, providerMeta } from './cover-options.js'
 import { buildCoverPromptRequest } from './cover-prompt.js'
@@ -590,7 +590,7 @@ async function handleArticles(argv, io) {
     const markdown = await readTextFile(file, 'Markdown 文件', io)
     if (!markdown.trim()) throw new UsageError('Markdown 文件为空。')
     const store = new Store(resolveDataDir(values, io.env))
-    const article = createArticle({ markdown })
+    const article = createArticle({ markdown: cleanImportedMarkdown(markdown) })
     await store.update(state => {
       if (state.lastLayoutPreferences) article.layoutPreferences = { ...state.lastLayoutPreferences }
       state.articles.push(article)
@@ -681,7 +681,7 @@ async function handleDetect(argv, io, secrets) {
   if (key) secrets.push(key)
   if (!key) throw new UsageError(`缺少朱雀 API Key，请通过 --key、环境变量 ${ENV_ZHUQUE_KEY} 或工作区设置配置。`)
   const endpoint = String(values.endpoint ?? settings.zhuqueEndpoint ?? DEFAULT_ENDPOINT).trim() || DEFAULT_ENDPOINT
-  const article = createArticle({ markdown })
+  const article = createArticle({ markdown: cleanImportedMarkdown(markdown) })
   const text = await detectionText(markdown, settings.fixedLines)
   const metrics = analyzeSyntaxMetrics(text)
   const result = await detect(text, { key, endpoint, fetchImpl: io.fetchImpl })
@@ -1564,7 +1564,7 @@ async function resolveXhsTargetArticle(input, store, io, { persistImport = true 
   }
   const markdown = await readTextFile(input, 'Markdown 文件或稿件 ID', io)
   if (!markdown.trim()) throw new UsageError('Markdown 内容为空。')
-  const candidate = createArticle({ markdown })
+  const candidate = createArticle({ markdown: cleanImportedMarkdown(markdown) })
   const candidateHash = articleSourceHash(candidate)
   // 若工作区已有正文内容完全一致的未归档稿件，直接复用，避免同一本地 .md 反复跑 CLI 产生大量重复草稿
   const matched = state.articles.find(a => !a.archivedAt && articleSourceHash(a) === candidateHash)

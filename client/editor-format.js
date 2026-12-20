@@ -1,3 +1,4 @@
+import { cleanImportedMarkdown } from '../src/article.js'
 import { formatTableCardMarkdown } from '../src/table-card.js'
 import { formatVideoCardMarkdown } from '../src/video-card.js'
 
@@ -129,4 +130,34 @@ export function formatSelection(text, start, end, id, card) {
   const left = !inline && before.trim() ? before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n' : ''
   const right = !inline && after.trim() ? after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n' : ''
   return { text: before + left + body + right + after, start: start + left.length + from, end: start + left.length + to }
+}
+
+function sliceSafe(str, max) {
+  if (max <= 0) return ''
+  if (str.length <= max) return str
+  let cut = max
+  const last = str.charCodeAt(cut - 1)
+  if (last >= 0xD800 && last <= 0xDBFF) cut -= 1
+  return str.slice(0, cut)
+}
+
+/** 清理粘贴文本中的飞书/Notion 冗余转义；超长时只截断待插入内容，始终保留插入点后的原文。 */
+export function insertCleanedPaste(text, start, end, rawPaste, maxLength = 20000) {
+  if (!rawPaste) return null
+  const cleaned = cleanImportedMarkdown(rawPaste)
+  if (cleaned === rawPaste) return null
+  const src = String(text ?? '')
+  const from = Math.max(0, Math.min(start ?? src.length, src.length))
+  const to = Math.max(from, Math.min(end ?? from, src.length))
+  const before = src.slice(0, from)
+  const after = src.slice(to)
+  const remaining = Math.max(0, maxLength - before.length - after.length)
+  const inserted = sliceSafe(cleaned, remaining)
+  const truncated = inserted.length < cleaned.length
+  return {
+    text: before + inserted + after,
+    caret: from + inserted.length,
+    inserted,
+    truncated,
+  }
 }
