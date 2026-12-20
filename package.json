@@ -1,6 +1,6 @@
 {
   "name": "dsh-wechat-studio",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "公众号成稿台（WeChat Studio）：本地优先的微信公众号与小红书创作、质检、暗房生图、出版级排版与数据复盘工作台（支持 Chrome 扩展、Obsidian、Antigravity MCP、DeepSeek Harness 与 CLI）。",
   "type": "module",
   "main": "src/host.js",
