@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { isHostLocal } from '../src/backup.js'
 import { createHandler } from '../src/host.js'
 import { renderLayout, renderWechatHtml } from '../src/layout.js'
@@ -186,3 +190,78 @@ test('onboarding/seed: existing workspace with prep notes or sync config is neve
     await rm(syncDir, { recursive: true, force: true })
   }
 })
+
+test('README.md guard: local links, raw GitHub asset paths, internal anchors, and zero-key CLI examples stay valid', async () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+  const readme = await readFile(join(repoRoot, 'README.md'), 'utf8')
+
+  // 1. All raw.githubusercontent.com/.../main/<path> assets exist in repo
+  for (const match of readme.matchAll(/https:\/\/raw\.githubusercontent\.com\/lqshow\/dsh-wechat-studio\/main\/([^")\s]+)/g)) {
+    assert.equal(existsSync(join(repoRoot, match[1])), true, `missing raw asset in repo: ${match[1]}`)
+  }
+
+  // 2. All relative Markdown & HTML href targets exist in repo
+  for (const match of readme.matchAll(/(?:\]\(|href=")([^"#)\s]+)(?:#[^")\s]*)?[)"]/g)) {
+    const target = match[1]
+    if (/^(?:https?:|mailto:)/i.test(target)) continue
+    assert.equal(existsSync(join(repoRoot, target)), true, `missing relative doc/asset link: ${target}`)
+  }
+
+  // 3. All internal #anchor links resolve to either an explicit <a id="..."> or a GFM heading slug
+  const validAnchors = new Set()
+  for (const m of readme.matchAll(/<a\s+id="([^"]+)"/g)) validAnchors.add(m[1])
+  for (const m of readme.matchAll(/^#{1,6}\s+(.+)$/gm)) {
+    const slug = m[1]
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .replace(/\s/g, '-')
+    validAnchors.add(slug)
+  }
+  for (const match of readme.matchAll(/(?:\]\(|href=")#([^")\s]+)[)"]/g)) {
+    assert.equal(validAnchors.has(match[1]), true, `broken internal anchor in README.md: #${match[1]}`)
+  }
+
+  // 4. No unescaped <placeholder> redirection traps in CLI quick-reference examples
+  for (const match of readme.matchAll(/`wechat-studio [^`]+`/g)) {
+    assert.doesNotMatch(match[0], /<[a-zA-Z]+>/, `CLI example contains shell redirection placeholder: ${match[0]}`)
+  }
+
+  // 5. Smoke-execute the README's zero-key CLI examples in an isolated temp workspace
+  const execFileAsync = promisify(execFile)
+  const cliBin = join(repoRoot, 'bin/wechat-studio.js')
+  const tmpDir = await mkdtemp(join(tmpdir(), 'ws-readme-cli-'))
+  try {
+    const mdPath = join(tmpDir, 'article.md')
+    const outHtml = join(tmpDir, 'preview.html')
+    const dataDir = join(tmpDir, 'data')
+    await writeFile(mdPath, SAMPLE_ARTICLE.markdown, 'utf8')
+
+    const runCli = async args => {
+      const { stdout } = await execFileAsync(process.execPath, [cliBin, ...args, '--data-dir', dataDir, '--json'], {
+        cwd: tmpDir,
+        timeout: 15000,
+      })
+      return JSON.parse(stdout)
+    }
+
+    const checkRes = await runCli(['check', mdPath])
+    assert.equal(checkRes.ok, true)
+    assert.equal(checkRes.passed, false)
+    assert.equal(checkRes.counts.blocking, 1)
+    assert.equal(checkRes.counts.warn, 2)
+
+    const layoutRes = await runCli(['layout', mdPath, '--style', 'swiss', '--theme', 'forest', '--out', outHtml])
+    assert.equal(layoutRes.ok, true)
+    assert.equal(existsSync(outHtml), true)
+
+    const deriveRes = await runCli(['derive', 'xhs', mdPath, '--prompt-only'])
+    assert.equal(deriveRes.ok, true)
+    assert.equal(deriveRes.promptOnly, true)
+    assert.ok(typeof deriveRes.system === 'string' && deriveRes.system.length > 50)
+    assert.ok(typeof deriveRes.user === 'string' && deriveRes.user.length > 50)
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+

@@ -71,7 +71,7 @@
 
 | 方式 | 适用场景 | 操作步骤 |
 | --- | --- | --- |
-| **Obsidian 社区插件市场** *（上架审核通过后）* | 绝大多数用户 | **设置 → 第三方插件 → 浏览** → 搜索 **WeChat Studio** → 安装并启用 |
+| **Obsidian 社区插件市场** | 绝大多数用户 | **设置 → 第三方插件 → 浏览** → 搜索 **WeChat Studio** → 安装并启用 |
 | **BRAT 插件** *（立即可用、自动更新）* | 抢先体验与自动升级 | 安装 [BRAT](https://github.com/TfTHacker/obsidian42-brat) → **Add Beta plugin** → 输入 `lqshow/wechat-studio-obsidian` |
 | **Release 手动安装** | 离线环境 / 固定版本 | 从 [Releases](https://github.com/lqshow/wechat-studio-obsidian/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<vault>/.obsidian/plugins/wechat-studio/` |
 

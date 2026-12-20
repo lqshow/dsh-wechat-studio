@@ -71,7 +71,7 @@ Works immediately with **no API keys** for live preview and rich-text copy. Nati
 
 | Method | Best For | Steps |
 | --- | --- | --- |
-| **Community Plugins** *(after review)* | Most users | **Settings → Community plugins → Browse** → search **WeChat Studio** → Install & Enable |
+| **Community Plugins** | Most users | **Settings → Community plugins → Browse** → search **WeChat Studio** → Install & Enable |
 | **BRAT** *(auto-updates now)* | Early adopters | Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) → **Add Beta plugin** → enter `lqshow/wechat-studio-obsidian` |
 | **Manual Release** | Offline / pinned setup | Download `main.js`, `manifest.json`, `styles.css` from [Releases](https://github.com/lqshow/wechat-studio-obsidian/releases) into `<vault>/.obsidian/plugins/wechat-studio/` |
 
