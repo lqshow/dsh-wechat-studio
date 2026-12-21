@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cleanMarkdown, extractJson, loadSkill } from '../src/ai.js'
 import { applyOps, fixPlan, HOOK_IDS, newId, numbered, setBody, snapshot, toMarkdown, touch } from '../src/article.js'
-import { BANNER_STYLES, bannerGuide, bannerRules, DEFAULT_BANNER, normalizeSpec } from '../src/banner.js'
+import { BANNER_STYLES, bannerGuide, bannerRules, DEFAULT_BANNER_GENERATION_STYLE, normalizeSpec, resolveBannerStyle } from '../src/banner.js'
 import { COVER_FORMATS, COVER_PROVIDER_META, COVER_RESOLUTIONS, INLINE_IMAGE_SIZES, MAX_COVER_COUNT, providerFormats, providerMeta } from '../src/cover-options.js'
 import { buildCoverPromptRequest, finalizeCoverPrompt, findBlocked, loadCoverBlocklist } from '../src/cover-prompt.js'
 import { CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, isCustomStyleId } from '../src/cover-styles.js'
@@ -945,9 +945,10 @@ export async function getCollabPrompt({ store, prepStore = null, root, skillsDir
   }
 
   if (task === 'banner') {
+    const resolvedStyle = resolveBannerStyle(article)
     const style = typeof params.style === 'string' && BANNER_STYLES[params.style]
       ? params.style
-      : (article.bannerStyle && BANNER_STYLES[article.bannerStyle] ? article.bannerStyle : DEFAULT_BANNER)
+      : (BANNER_STYLES[resolvedStyle] ? resolvedStyle : DEFAULT_BANNER_GENERATION_STYLE)
     const system = `${bannerGuide(await loadSkill('banner', resolvedSkillsDir), style)}\n\n${bannerRules(style)}`
     const user = toMarkdown(article).slice(0, 30000)
     return {
@@ -1829,15 +1830,17 @@ export async function applyCollabResult({ store, prepStore = null, root, invokeH
     if (!parsed) throw fail('task="banner" 需要合法的横幅规格 JSON。', 400)
     const initial = await store.read()
     const targetArticle = findArticle(initial, articleId, resolveArticleId)
+    const resolvedStyle = resolveBannerStyle(targetArticle)
     const style = typeof params.style === 'string' && BANNER_STYLES[params.style]
       ? params.style
-      : (targetArticle.bannerStyle && BANNER_STYLES[targetArticle.bannerStyle] ? targetArticle.bannerStyle : DEFAULT_BANNER)
+      : (BANNER_STYLES[resolvedStyle] ? resolvedStyle : DEFAULT_BANNER_GENERATION_STYLE)
     const spec = normalizeSpec(parsed, style)
     if (!spec) throw fail('横幅规格格式不符合要求，请按 studio_get_prompt 指定的字段重新生成。', 400)
     const warnings = await checkBanner(spec)
     const out = await store.update(state => {
       const target = findArticle(state, targetArticle.id, resolveArticleId)
       assertCollabNotBusy(resolvedRoot, target.id, ['pipeline'])
+      target.bannerStyle = style
       target.banners = { ...(target.banners ?? {}), [style]: { spec, warnings, at: new Date().toISOString() } }
       touch(target)
       recordCollabCompletion(state, { task, articleId: target.id })

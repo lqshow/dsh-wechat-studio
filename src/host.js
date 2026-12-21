@@ -6,7 +6,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { callModel, defaultSelection, listModels, modelInfo, modelOverride, modelSlotOverrides, modelStatus, modelVisionSupport, setModelOverride, setModelSlotOverrides, skillSources } from './ai.js'
-import { BANNER_CHOICES, BANNER_STYLES, DEFAULT_BANNER } from './banner.js'
+import { BANNER_CHOICES, BANNER_STYLES, resolveBannerStyle } from './banner.js'
 import { blockKind, cleanImportedMarkdown, clearSchedule, correctPublishedAt, createArticle, fixPlan, HOOK_IDS, isCheckable, layoutFingerprint, listMeta, markPublished, newId, revisionChanges, setSchedule, snapshot, splitMarkdown, toMarkdown, touch, undo, unpublish } from './article.js'
 import { MAX_LOCAL_IMAGE } from './cloudinary.js'
 import { imageHost, transferFeishuImages, uploadInlineImage, uploadLocalImage } from './image-host.js'
@@ -199,7 +199,7 @@ async function readJson(req, limit = MAX_JSON) {
 }
 
 function bannerView(article) {
-  const style = article.bannerStyle ?? DEFAULT_BANNER
+  const style = resolveBannerStyle(article)
   const saved = article.banners?.[style]
   return {
     style,
@@ -1832,6 +1832,7 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     draftJob: activeDraft,
     newspicJob: activeNewspic,
     imageImport: activeImage ?? article.imageImport ?? null,
+    pendingFeishuImages: feishuImageUrls(article.blocks).length,
     inlineDiagrams: inlineDiagramView(article, store, ownerId),
     inlineDiagramJob: activeDiagram,
     inlineDiagramMessage: article.inlineMessage ?? null,
@@ -2487,7 +2488,7 @@ export async function route(deps, req, res) {
     }
     if (path === 'layout') {
       const settings = await readSettings(store.root)
-      const style = article.bannerStyle ?? DEFAULT_BANNER
+      const style = resolveBannerStyle(article)
       const banner = style === 'none' ? null : article.banners?.[style]?.spec ?? null
       const studioOptions = {
         banner: bannerView(article), followCard: article.followCard === true,
@@ -3489,10 +3490,12 @@ export async function route(deps, req, res) {
         token: plan.token, currentTitle: article.title, incomingTitle: plan.incomingTitle, finalTitle: plan.finalTitle,
         changed: plan.changed, bodyChanged: plan.bodyChanged, kept: plan.kept, removed: plan.removed, added: plan.added,
         removedMedia: plan.removedMedia, transfers: plan.bodyChanged ? feishuImageUrls(plan.entries).length : 0,
-        bannerReview: Boolean(article.banners?.[article.bannerStyle ?? DEFAULT_BANNER]),
+        bannerReview: Boolean(article.banners?.[resolveBannerStyle(article)]),
       })
     }
     case 'articles/reimport': {
+      const settings = await readSettings(store.root)
+      const canTransferImages = Boolean(imageHost(settings))
       const result = await store.update(state => {
         const article = mustFind(state, body.id)
         assertCanReimport(deps, article)
@@ -3503,13 +3506,13 @@ export async function route(deps, req, res) {
         }
         if (!plan.changed) throw importConflict('与当前稿件一致，无需覆盖。')
         const applied = applyMarkdownReimport(article, plan)
-        if (applied.urls.length) {
+        if (canTransferImages && applied.urls.length) {
           article.imageImport = { error: '图片转存中断，可以重试。', remaining: applied.urls.length }
         }
         article.notice = { text: '已覆盖正文，可在改稿对比查看，或用顶部撤销恢复。', at: new Date().toISOString() }
         return applied
       })
-      startImageImport(deps, result.article, result.urls)
+      if (canTransferImages) startImageImport(deps, result.article, result.urls)
       return ok()
     }
     case 'articles/duplicate': {
@@ -3589,7 +3592,9 @@ export async function route(deps, req, res) {
       const attemptNote = String(body.attemptNote ?? '').trim().slice(0, 400)
       const attemptId = typeof body.attemptId === 'string' && body.attemptId.trim() ? body.attemptId.trim() : ''
       const article = createArticle({ topic: body.topic, reviewTopic, material: body.material, markdown })
-      const urls = hasBody ? feishuImageUrls(article.blocks) : []
+      const settings = await readSettings(store.root)
+      const canTransferImages = Boolean(imageHost(settings))
+      const urls = hasBody && canTransferImages ? feishuImageUrls(article.blocks) : []
       if (urls.length) article.imageImport = { error: '图片转存中断，可以重试。', remaining: urls.length }
       let claimedAttemptRollback = null
       if (attemptId) {
@@ -3655,9 +3660,9 @@ export async function route(deps, req, res) {
         }
         throw err
       }
-      startImageImport(deps, article, urls)
+      if (urls.length) startImageImport(deps, article, urls)
       if (!hasBody) pipeline.draft(article.id, { attemptNote })
-      else if (!article.titles.length && body.titles !== false) pipeline.titles(article.id, { attemptNote })
+      else if (!article.titles.length && body.titles !== false && modelInfo(ctx, 'titles')) pipeline.titles(article.id, { attemptNote })
       return ok()
     }
     case 'cover/select': {
@@ -4423,7 +4428,7 @@ export async function route(deps, req, res) {
     }
     case 'banner/generate': {
       const article = mustFind(await store.read(), body.id)
-      if ((article.bannerStyle ?? DEFAULT_BANNER) === 'none') throw Object.assign(new Error('当前设置是不要横幅'), { status: 400 })
+      if (resolveBannerStyle(article) === 'none') throw Object.assign(new Error('当前设置是不要横幅'), { status: 400 })
       if (!article.blocks.length) throw Object.assign(new Error('先有正文，才能做横幅'), { status: 400 })
       pipeline.banner(article.id)
       return ok()
@@ -5279,7 +5284,7 @@ export async function route(deps, req, res) {
           fetchImpl: deps.fetchImpl,
         })
         warnings = imageTransfer.warnings ?? []
-        if (article && !article.titles.length && body.titles !== false && !pipeline.job(promoted.articleId)) {
+        if (article && !article.titles.length && body.titles !== false && modelInfo(ctx, 'titles') && !pipeline.job(promoted.articleId)) {
           pipeline.titles?.(promoted.articleId)
         }
       } else if (promoted.mode === 'ai') {

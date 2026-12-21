@@ -1,7 +1,7 @@
 // 复盘：导入公众号后台导出 → 按标题对上稿面 → 聚合对比 → 提炼规则。
 // 只算导出里真有的指标；单篇阅读是导出窗口内的合计，不是历史总阅读。
 import { blockKind, HOOKS, HOOK_IDS, plainOf } from './article.js'
-import { BANNER_STYLES } from './banner.js'
+import { BANNER_STYLES, resolveBannerStyle } from './banner.js'
 import { STYLE_NAMES, THEME_NAMES } from './layout.js'
 import { resolveExperimentPair } from './review-growth/comparison.js'
 import { isDecisionStale } from './review-growth/decisions.js'
@@ -243,6 +243,7 @@ export function enrichRows(state, drafts, { workPublications = [] } = {}) {
     const manualHook = state.hooks[row.key]
     const hook = targetType === 'work' ? null : (manualHook ?? draft?.hook ?? null)
     const skin = draft?.layoutPreferences ?? null
+    const banner = draft ? resolveBannerStyle(draft) : null
     return {
       ...row,
       targetType,
@@ -253,8 +254,8 @@ export function enrichRows(state, drafts, { workPublications = [] } = {}) {
       hook,
       hookSource: targetType === 'work' ? null : (manualHook ? 'manual' : draft?.hook ? 'draft' : null),
       hookName: hook ? `${hook} • ${HOOKS[hook] ?? hook}` : null,
-      banner: draft?.bannerStyle ?? null,
-      bannerName: draft?.bannerStyle ? bannerName(draft.bannerStyle) : null,
+      banner,
+      bannerName: banner ? bannerName(banner) : null,
       skin,
       skinName: skin ? `${STYLE_NAMES[skin.style] ?? skin.style} · ${THEME_NAMES[skin.theme] ?? skin.theme}` : null,
       coverId: draft?.cover?.id ?? null,

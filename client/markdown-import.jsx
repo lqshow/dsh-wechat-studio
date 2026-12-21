@@ -3,7 +3,7 @@ import { cleanImportedMarkdown, plainOf, splitMarkdown } from '../src/article.js
 import { countMarkdownImages, feishuImageUrls } from '../src/markdown-images.js'
 import { AnimatedNumber } from './motion.jsx'
 
-export function MarkdownImportFields({ Icon, value, onChange, locked, reading, onReadingChange, studio = false }) {
+export function MarkdownImportFields({ Icon, value, onChange, locked, reading, onReadingChange, studio = false, imageHostReady = true }) {
   const [dragging, setDragging] = React.useState(false)
   const [fileName, setFileName] = React.useState('')
   const [fileError, setFileError] = React.useState('')
@@ -192,7 +192,9 @@ export function MarkdownImportFields({ Icon, value, onChange, locked, reading, o
                 <Icon name={preview.transfers ? 'upload' : 'check'} size={14} />
                 <span>
                   {preview.transfers
-                    ? `${preview.transfers} 张飞书图片将在导入后后台自动转存`
+                    ? (imageHostReady
+                      ? `${preview.transfers} 张飞书图片将在导入后后台自动转存`
+                      : `检测到 ${preview.transfers} 张飞书图片，未配置图床，导入后将保留原链接`)
                     : `共 ${preview.blocks} 个内容块，无待转存飞书图片，可直接放上稿面`}
                 </span>
               </div>
@@ -241,7 +243,9 @@ export function MarkdownImportFields({ Icon, value, onChange, locked, reading, o
             <div><dt>正文图片</dt><dd><AnimatedNumber value={preview.images} /></dd></div>
           </dl>
           <p className="ws-import-transfer"><Icon name="upload" />{preview.transfers
-            ? `${preview.transfers} 张飞书图片将在导入后后台转存`
+            ? (imageHostReady
+              ? `${preview.transfers} 张飞书图片将在导入后后台转存`
+              : `检测到 ${preview.transfers} 张飞书图片，未配置图床，将保留原链接`)
             : '没有需要转存的飞书图片'}</p>
         </> : <p className="ws-muted">载入 Markdown 后，在这里查看标题、字数和图片。</p>}
       </aside>

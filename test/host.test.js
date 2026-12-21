@@ -417,6 +417,7 @@ test('流水线：横幅超字数时让模型照着问题改一次', async () =>
   const services = { llm, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } }
   const pipeline = new Pipeline({ ctx: { get: name => services[name] }, store })
   const article = createArticle({ markdown: MD })
+  article.bannerStyle = 'poster'
   await store.update(state => { state.articles.push(article) })
   await pipeline.banner(article.id)
   const saved = (await store.read()).articles[0]
@@ -1189,4 +1190,111 @@ test('cover/square-focus 持久化 1:1 裁切焦点，并在 state.current 与�
   const fresh = await call('state')
   assert.equal(fresh.body.current.coverSquareFocus, 0)
   assert.equal(fresh.body.articles[0].coverSquareFocus, 0)
+})
+
+test('导入 Markdown 时未配置图床不自动转存飞书图，未配置模型不自动出标题', async () => {
+  const { route } = await import('../src/host.js')
+  const store = new Store(mkdtempSync(join(tmpdir(), 'ws-import-guards-')))
+  const url = 'https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=skip-me'
+  const source = '# 测试文章\n\n![图](' + url + ')\n\n正文内容。'
+  let titlesCalled = 0
+  let fetchCalled = 0
+  const deps = {
+    ctx: { get: () => null },
+    store,
+    pipeline: { job: () => null, draft() {}, titles() { titlesCalled++ } },
+    fetchImpl: async () => { fetchCalled++; throw new Error('不应触发图床请求') },
+  }
+  const call = async (path, payload) => {
+    const req = {
+      url: '/wechat-studio/' + path,
+      method: payload !== undefined ? 'POST' : 'GET',
+      async *[Symbol.asyncIterator]() { if (payload !== undefined) yield Buffer.from(JSON.stringify(payload)) },
+    }
+    const res = { statusCode: 200, setHeader() {}, end(value) { this.body = JSON.parse(value) } }
+    await route(deps, req, res)
+    return res
+  }
+
+  const created = await call('articles/new', { markdown: source })
+  assert.equal(created.statusCode, 200)
+  assert.equal(created.body.current.imageImport, null)
+  assert.equal(created.body.current.pendingFeishuImages, 1)
+  assert.equal(titlesCalled, 0)
+  assert.equal(fetchCalled, 0)
+  assert.ok(toMarkdown((await store.read()).articles[0]).includes(url))
+
+  const nextSource = '# 测试文章\n\n![图](' + url + ')\n\n改写后的正文。'
+  const preview = await call('articles/reimport/preview', { id: created.body.current.id, markdown: nextSource, updateTitle: false })
+  const reimported = await call('articles/reimport', {
+    id: created.body.current.id,
+    markdown: nextSource,
+    updateTitle: false,
+    token: preview.body.token,
+  })
+  assert.equal(reimported.statusCode, 200)
+  assert.equal(reimported.body.current.imageImport, null)
+  assert.equal(reimported.body.current.pendingFeishuImages, 1)
+  assert.equal(fetchCalled, 0)
+
+  // 后续补配图床后，点击立即转存（images/retry）可完成转存并清零 pendingFeishuImages
+  const cdn = 'https://res.cloudinary.com/demo/image/upload/later.png'
+  await updateSettings(store.root, { cloudinary: { cloudName: 'demo', apiKey: 'key', apiSecret: 'secret' } })
+  deps.fetchImpl = async () => { fetchCalled++; return Response.json({ secure_url: cdn }) }
+  await call('images/retry', { id: created.body.current.id })
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const polled = await call('state')
+    if (!polled.body.current.imageImport?.total) {
+      assert.equal(polled.body.current.imageImport, null)
+      assert.equal(polled.body.current.pendingFeishuImages, 0)
+      break
+    }
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(fetchCalled, 1)
+  assert.ok(toMarkdown((await store.read()).articles[0]).includes(cdn))
+})
+
+test('开头横幅默认值与历史兼容：新稿默认关闭，历史已有 poster 横幅的稿件继续展示，显式关闭仍生效', async () => {
+  const { route } = await import('../src/host.js')
+  const { resolveBannerStyle } = await import('../src/banner.js')
+  const store = new Store(mkdtempSync(join(tmpdir(), 'ws-banner-compat-')))
+  const fresh = createArticle({ markdown: '# 新稿\n\n正文。' })
+  const legacy = createArticle({ markdown: '# 历史稿\n\n正文。' })
+  legacy.banners = { poster: { spec: POSTER, warnings: [], at: '2026-01-01T00:00:00.000Z' } }
+  const explicitlyOff = createArticle({ markdown: '# 显式关闭\n\n正文。' })
+  explicitlyOff.bannerStyle = 'none'
+  explicitlyOff.banners = { poster: { spec: POSTER, warnings: [], at: '2026-01-01T00:00:00.000Z' } }
+
+  assert.equal(resolveBannerStyle(fresh), 'none')
+  assert.equal(resolveBannerStyle(legacy), 'poster')
+  assert.equal(resolveBannerStyle(explicitlyOff), 'none')
+
+  await store.update(state => {
+    state.articles.push(fresh, legacy, explicitlyOff)
+    state.currentId = fresh.id
+  })
+  const deps = { ctx: { get: () => null }, store, pipeline: { job: () => null } }
+  const call = async (path, payload) => {
+    const req = {
+      url: '/wechat-studio/' + path,
+      method: payload !== undefined ? 'POST' : 'GET',
+      async *[Symbol.asyncIterator]() { if (payload !== undefined) yield Buffer.from(JSON.stringify(payload)) },
+    }
+    const res = { statusCode: 200, setHeader() {}, end(value) { this.body = JSON.parse(value) } }
+    await route(deps, req, res)
+    return res
+  }
+
+  const s1 = await call('state')
+  assert.equal(s1.body.current.banner.style, 'none')
+  assert.equal(s1.body.current.banner.ready, true)
+  assert.equal(s1.body.articles.find(a => a.id === fresh.id).bannerStatus, 'off')
+  assert.equal(s1.body.articles.find(a => a.id === legacy.id).bannerStatus, 'ready')
+  assert.equal(s1.body.articles.find(a => a.id === explicitlyOff.id).bannerStatus, 'off')
+
+  await call('articles/select', { id: legacy.id })
+  const s2 = await call('state')
+  assert.equal(s2.body.current.banner.style, 'poster')
+  assert.equal(s2.body.current.banner.ready, true)
 })

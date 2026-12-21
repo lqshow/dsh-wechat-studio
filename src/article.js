@@ -1,5 +1,5 @@
 import { contentFingerprint } from './content-fingerprint.js'
-import { DEFAULT_BANNER } from './banner.js'
+import { resolveBannerStyle } from './banner.js'
 import { parseGalleryBlock } from './gallery.js'
 import { isTableCardText, isTableDirectiveLine } from './table-card.js'
 
@@ -469,7 +469,7 @@ export function articleExcerpt(article, maxLen = 96) {
 }
 
 export function listMeta(article) {
-  const style = article.bannerStyle ?? DEFAULT_BANNER
+  const style = resolveBannerStyle(article)
   const chars = article.blocks.reduce((sum, block) => sum + plainOf(block.text).length, 0)
   const historyLen = Array.isArray(article.history) ? article.history.length : 0
   const revisionCount = Math.max(Number.isFinite(article.revisionCount) ? article.revisionCount : 0, historyLen)

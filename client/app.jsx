@@ -2439,7 +2439,6 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
 function LayoutView({ article, brand, mp }) {
   const pending = useStudio(s => s.pending)
   const layout = useStudio(s => s.layout)
-  const tried = useStudio(s => s.bannerTried)
   const [previewMode, setPreviewMode] = React.useState('article')
   const [info, setInfo] = React.useState(null) // 最近一次成功读到的 studioLayout.info()
   const [ready, setReady] = React.useState(false) // 当前 iframe 的接口是否就绪
@@ -2539,14 +2538,6 @@ function LayoutView({ article, brand, mp }) {
     return ok
   }
   React.useEffect(() => { if (layout?.key) setPicked(null) }, [layout?.key])
-  const banner = article.banner
-  const tryKey = `${article.id}:${banner.style}`
-  // 第一次打开排版、当前风格还没有横幅时，自动做一次；失败了不再自动重试
-  React.useEffect(() => {
-    if (banner.ready || article.job || tried[tryKey] || !article.blocks.length) return
-    setState(s => ({ bannerTried: { ...s.bannerTried, [tryKey]: true } }))
-    act('banner/generate', {}, { quiet: true })
-  }, [banner.ready, article.job, tryKey])
   React.useEffect(() => { if (!layout && article.job?.kind !== 'banner') loadLayout() }, [layout, article.id, article.job?.kind])
   let content
   if (article.job?.kind === 'banner' && !layout?.html) content = <div className="ws-center"><span className="ws-shimmer">先按文章做开头横幅，做好就排版…</span></div>
@@ -4147,6 +4138,7 @@ function TitleCandidatesSection({ article, busy, generating, onPicked }) {
 export function NewDialog() {
   const hasPersonalWriterStyle = useStudio(s => s.data?.personalStyleScopes?.writer ?? s.data?.hasPersonalStyle)
   const hasDirectModel = useStudio(s => Boolean(s.data?.model))
+  const cloudinaryReady = useStudio(s => Boolean(s.data?.cloudinaryReady))
   const insights = useStudio(s => s.insights)
   const savedDraft = React.useMemo(() => getState().newDialogDraft, [])
   const [tab, setTab] = React.useState(savedDraft?.tab ?? 'paste')
@@ -4276,6 +4268,7 @@ export function NewDialog() {
               reading={reading}
               onReadingChange={handleReadingChange}
               studio
+              imageHostReady={cloudinaryReady}
             />
           ) : (
             <div className="ws-new-split">
@@ -4447,6 +4440,7 @@ export function NewDialog() {
 const MAX_REIMPORT_JSON = 2_000_000
 
 function ReimportDialog({ article }) {
+  const cloudinaryReady = useStudio(s => Boolean(s.data?.cloudinaryReady))
   const [markdown, setMarkdown] = React.useState('')
   const [updateTitle, setUpdateTitle] = React.useState(false)
   const [plan, setPlan] = React.useState(null)
@@ -4563,7 +4557,7 @@ function ReimportDialog({ article }) {
           </div>
           <button type="button" className="ws-icon-btn" aria-label="关闭" disabled={Boolean(busy)} onClick={close}><Icon name="close" /></button>
         </div>
-        <MarkdownImportFields Icon={Icon} value={markdown} onChange={changeMarkdown} locked={locked} reading={reading} onReadingChange={handleReadingChange} />
+        <MarkdownImportFields Icon={Icon} value={markdown} onChange={changeMarkdown} locked={locked} reading={reading} onReadingChange={handleReadingChange} imageHostReady={cloudinaryReady} />
         <div className="ws-reimport-options">
           <p className="ws-muted ws-small">默认只替换正文；新文件的 front matter 不会写入稿件配置。文章 ID、封面、排期、排版配置和改稿聊天保留。</p>
           {incomingTitle && incomingTitle !== article.title ? (
@@ -4583,7 +4577,14 @@ function ReimportDialog({ article }) {
               <div><dt>新增</dt><dd><AnimatedNumber value={plan.added} /> 块</dd></div>
             </dl>
             <p className="ws-muted ws-small">没有可安全复用 ID 的内容按移出＋新增计算。旧摘要、标题候选和朱雀检查结果会在正文变化后清空。</p>
-            {plan.transfers ? <p className="ws-import-transfer"><Icon name="upload" />{plan.transfers} 张飞书图片将在覆盖后后台转存</p> : null}
+            {plan.transfers ? (
+              <p className="ws-import-transfer">
+                <Icon name="upload" />
+                {cloudinaryReady
+                  ? `${plan.transfers} 张飞书图片将在覆盖后后台转存`
+                  : `检测到 ${plan.transfers} 张飞书图片，未配置图床，覆盖后将保留原链接`}
+              </p>
+            ) : null}
             {plan.bannerReview ? <p className="ws-warn">原有横幅样式和内容会保留，请复查旧横幅文案。</p> : null}
             {plan.removedMedia.length ? (
               <div className="ws-reimport-media">
@@ -5308,6 +5309,11 @@ function PaperModule({ data }) {
             <progress aria-label="飞书图片转存进度" value={article.imageImport.done} max={article.imageImport.total} />
             <p className="ws-muted ws-small">正文已导入，可以继续编辑。</p>
           </div>
+        </div>
+      ) : article.pendingFeishuImages > 0 && data.cloudinaryReady ? (
+        <div className="ws-banner" role="status">
+          <span>正文中还有 {article.pendingFeishuImages} 张飞书图片尚未转存到图床。</span>
+          <button type="button" className="ws-btn" onClick={() => act('images/retry')}>立即转存</button>
         </div>
       ) : null}
       {article.notice ? (

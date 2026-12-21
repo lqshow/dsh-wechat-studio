@@ -2225,3 +2225,41 @@ test('Task 18：个人准则与整体规律统一写入通道（只读预览、�
   assert.equal([...plan.mergedJson.keys()].some(p => p.startsWith('skills/')), false)
   assert.deepEqual(await (await import('../src/writing-style.js')).readAppliedPrinciplesMap(join(syncRoot, 'skills')), { writer: [], headline: [] })
 })
+
+test('复盘横幅维度：新稿默认不要横幅记为「不要横幅」，历史隐式 poster 记为「大字海报」，未关联稿件才记为「未记录」', () => {
+  const freshDraft = createArticle({ markdown: '# 新稿默认无横幅\n\n正文。' })
+  const legacyPosterDraft = createArticle({ markdown: '# 历史隐式海报\n\n正文。' })
+  legacyPosterDraft.banners = {
+    poster: {
+      spec: { style: 'poster', poster: { kicker: '记录', title1: '历史', title2: '海报', subtitle: '副标题' } },
+      warnings: [],
+      at: '2026-01-01T00:00:00.000Z',
+    },
+  }
+  const state = {
+    ...INSIGHTS_EMPTY,
+    tendency: {
+      importedAt: '2026-10-20T00:00:00.000Z',
+      window: { from: '2026-10-01', to: '2026-10-20' },
+      days: [],
+      articles: [
+        { key: '2026-10-01|新稿默认无横幅', title: '新稿默认无横幅', publishedAt: '2026-10-01', reads: 1200, shares: 20 },
+        { key: '2026-10-02|历史隐式海报', title: '历史隐式海报', publishedAt: '2026-10-02', reads: 2400, shares: 40 },
+        { key: '2026-10-03|未关联外部稿', title: '未关联外部稿', publishedAt: '2026-10-03', reads: 800, shares: 10 },
+      ],
+    },
+  }
+  const view = buildInsights(state, [freshDraft, legacyPosterDraft], { range: 'all' })
+  const byTitle = new Map(view.articles.map(a => [a.title, a]))
+  assert.equal(byTitle.get('新稿默认无横幅').banner, 'none')
+  assert.equal(byTitle.get('新稿默认无横幅').bannerName, '不要横幅')
+  assert.equal(byTitle.get('历史隐式海报').banner, 'poster')
+  assert.equal(byTitle.get('历史隐式海报').bannerName, '大字海报')
+  assert.equal(byTitle.get('未关联外部稿').banner, null)
+  assert.equal(byTitle.get('未关联外部稿').bannerName, null)
+
+  const bannerGroups = new Map(view.compare.banner.map(g => [g.id, g]))
+  assert.equal(bannerGroups.get('none')?.name, '不要横幅')
+  assert.equal(bannerGroups.get('poster')?.name, '大字海报')
+  assert.equal(bannerGroups.get(null)?.name, '未记录')
+})

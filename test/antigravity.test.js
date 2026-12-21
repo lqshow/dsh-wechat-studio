@@ -3921,3 +3921,107 @@ test('Antigravity 协作：小红书整套 6000 / 单页 3000 保留多行格式
   assert.equal(parsedUser.designPrompt, longDesignPrompt)
   assert.equal(parsedUser.userInstruction, longCardPrompt)
 })
+
+test('Antigravity 协作：新稿默认关闭横幅，但未指定 style 时生成横幅仍兜底 poster 风格', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'ws-ag-banner-fallback-'))
+  const runtime = await createMcpRuntime({ dataDir, env: {} })
+  t.after(async () => {
+    await runtime.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+
+  const created = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_apply_edits',
+      arguments: { action: 'new', markdown: '# 默认无横幅新稿\n\n正文一段。' },
+    },
+  })
+  assert.equal(created.isError, undefined)
+  const articleId = created.structuredContent.articleId
+
+  const prompt = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_get_prompt', arguments: { task: 'banner', articleId } },
+  })
+  assert.equal(prompt.isError, undefined, prompt.content?.[0]?.text)
+  assert.equal(prompt.structuredContent.style, 'poster')
+
+  const applied = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_apply_result',
+      arguments: {
+        task: 'banner',
+        articleId,
+        result: {
+          style: 'poster',
+          poster: {
+            kicker: '实测记录',
+            title1: '默认关闭横幅',
+            title2: '按需生成体验',
+            subtitle: '未指定风格时兜底大字海报',
+          },
+        },
+      },
+    },
+  })
+  assert.equal(applied.isError, undefined, applied.content?.[0]?.text)
+  assert.equal(applied.structuredContent.style, 'poster')
+
+  // 对新稿直接写入非 poster 风格（如 card）时，也必须同步生效到 current.banner.style 与实际排版 HTML
+  const created2 = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_apply_edits',
+      arguments: { action: 'new', markdown: '# 标题卡新稿\n\n正文内容。' },
+    },
+  })
+  assert.equal(created2.isError, undefined)
+  const cardArticleId = created2.structuredContent.articleId
+
+  const appliedCard = await runtime.handleRequest({
+    method: 'tools/call',
+    params: {
+      name: 'studio_apply_result',
+      arguments: {
+        task: 'banner',
+        articleId: cardArticleId,
+        params: { style: 'card' },
+        result: {
+          style: 'card',
+          card: {
+            kicker: '方法拆解',
+            title1: '标题卡生效测试',
+            title2: '写回即生效',
+            subtitle: '同步到排版预览',
+          },
+        },
+      },
+    },
+  })
+  assert.equal(appliedCard.isError, undefined, appliedCard.content?.[0]?.text)
+  assert.equal(appliedCard.structuredContent.style, 'card')
+
+  const stateRes = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_api', arguments: { method: 'GET', path: 'state' } },
+  })
+  const stateBody = stateRes.structuredContent.body
+  assert.equal(stateBody.current.id, cardArticleId)
+  assert.equal(stateBody.current.banner.style, 'card')
+  assert.equal(stateBody.current.banner.ready, true)
+
+  const layoutRes = await runtime.handleRequest({
+    method: 'tools/call',
+    params: { name: 'studio_api', arguments: { method: 'GET', path: `layout?id=${encodeURIComponent(cardArticleId)}` } },
+  })
+  assert.equal(layoutRes.structuredContent.ok, true, JSON.stringify(layoutRes.structuredContent))
+  const html = layoutRes.structuredContent.body.html
+  const match = html.match(/const D=(\{[^\n]*\});?\n/)
+  assert.ok(match, '排版 HTML 应包含内嵌数据 D')
+  const layoutData = JSON.parse(match[1])
+  assert.equal(layoutData.studio_options.banner.style, 'card')
+  assert.equal(layoutData.studio_options.banner.ready, true)
+  assert.ok(Object.values(layoutData.banners ?? {}).some(v => String(v).includes('标题卡生效测试')) || JSON.stringify(layoutData).includes('标题卡生效测试'))
+})

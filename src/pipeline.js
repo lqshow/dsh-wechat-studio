@@ -2,7 +2,7 @@
 // 任务在 Host 里跑，关掉页面不会中断；同一篇文章同时只跑一个任务。
 import { callJsonModel, callModel, cleanMarkdown, extractJson, loadSkill } from './ai.js'
 import { applyOps, discardSnapshot, fixGroups, fixPlan, HOOK_IDS, numbered, setBody, snapshot, toMarkdown, touch } from './article.js'
-import { BANNER_STYLES, bannerGuide, bannerRules, DEFAULT_BANNER, normalizeSpec } from './banner.js'
+import { BANNER_STYLES, bannerGuide, bannerRules, normalizeSpec, resolveBannerStyle } from './banner.js'
 import { checkBanner, detectionText } from './layout.js'
 import { removeInlineImages } from './inline-assets.js'
 import { acquireJobLeaseSync, createJobOwner, readActiveJobLeaseSync } from './job-lease.js'
@@ -389,7 +389,7 @@ export class Pipeline {
   banner(articleId) {
     return this.start(articleId, 'banner', '做开头横幅', async () => {
       const article = await this.article(articleId)
-      const style = article.bannerStyle ?? DEFAULT_BANNER
+      const style = resolveBannerStyle(article)
       if (!BANNER_STYLES[style]) return
       const system = `${bannerGuide(await loadSkill('banner', this.skillsDir), style)}\n\n${bannerRules(style)}`
       const body = toMarkdown(article).slice(0, 30000)

@@ -273,6 +273,7 @@ test('POST prep/bags/promote supports blank, ai (idempotent retry), import (with
   let uploadCount = 0
   let failUploads = false
   const { root, store, prepStore, deps, request, draftCalls, titleCalls, activeJobs } = setup(t, {
+    ctx: makeLlmContext(() => ''),
     fetchImpl: async () => {
       uploadCount += 1
       if (failUploads) return new Response(null, { status: 500 })
@@ -344,6 +345,20 @@ test('POST prep/bags/promote supports blank, ai (idempotent retry), import (with
   assert.ok(cloudArticle.blocks[1].text.includes('https://res.cloudinary.com/demo/image/upload/'))
   const cachedNote = (await prepStore.read()).notes.find(n => n.id === cloudNote.id)
   assert.match(cachedNote.image.cloudinaryUrl, /^https:\/\/res\.cloudinary\.com\//)
+
+  // 3b. Import mode WITHOUT model configured: skips automatic pipeline.titles even when body.titles is omitted
+  const prevCtx = deps.ctx
+  deps.ctx = { get: () => null }
+  try {
+    const noModelBag = (await request('prep/bags', { body: { title: '无模型导入袋' } })).body.bag
+    const noModelImport = await request('prep/bags/promote', {
+      body: { bagId: noModelBag.id, mode: 'import', markdown: '# 无模型标题\n\n正文内容。' },
+    })
+    assert.equal(noModelImport.status, 200)
+    assert.deepEqual(titleCalls, [cloudImport.body.articleId])
+  } finally {
+    deps.ctx = prevCtx
+  }
 
   // 4. Import mode when Cloudinary upload fails: keeps local path + returns explicit warnings, creates 1 article
   failUploads = true

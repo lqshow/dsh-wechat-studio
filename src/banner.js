@@ -15,7 +15,14 @@ export const BANNER_STYLES = {
   bento: { name: '灵动方格', desc: '苹果风方格矩阵与数据/分叉/范式开关', from: '## 风格十二', to: '## 设计规则' },
 }
 export const BANNER_CHOICES = [...Object.keys(BANNER_STYLES), 'none']
-export const DEFAULT_BANNER = 'poster'
+export const DEFAULT_BANNER = 'none'
+export const DEFAULT_BANNER_GENERATION_STYLE = 'poster'
+
+/** 解析文章实际生效的横幅风格；历史文章若已有默认生成的 poster 横幅且未显式关闭，则保留展示。 */
+export function resolveBannerStyle(article) {
+  return article?.bannerStyle
+    ?? (article?.banners?.poster?.spec ? DEFAULT_BANNER_GENERATION_STYLE : DEFAULT_BANNER)
+}
 
 function section(skill, from, to) {
   const start = skill.indexOf(from)

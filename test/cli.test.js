@@ -364,7 +364,10 @@ test('离线确定性子命令：layout、svg-card、articles、insights', async
     assert.equal(imported.title, '测试文章标题')
 
     // 全局选项放在二级子命令前也能正常解析
-    await new Store(dir).update(state => { state.articles[0].banners = { poster: { spec: {} } } })
+    await new Store(dir).update(state => {
+      state.articles[0].bannerStyle = 'poster'
+      state.articles[0].banners = { poster: { spec: {} } }
+    })
     const listIo = makeIo()
     assert.equal(await runCli(['articles', '--json', '--data-dir', dir, 'list'], listIo), 0)
     const listed = JSON.parse(listIo.read().out)
