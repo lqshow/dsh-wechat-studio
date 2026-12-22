@@ -567,12 +567,17 @@ export function createCanvasStage(canvas) {
       if (dims.width > 0 && dims.height > 0) {
         const eased = easeInOutQuad(sceneProgress)
         const baseScale = Math.max(frameW / dims.width, frameH / dims.height)
-        const kenBurnsScale = baseScale * (1.0 + 0.12 * eased)
+        // Overscan by 6% so ±16px horizontal and ±9px vertical Ken Burns pan never expose frame edges.
+        const kenBurnsScale = baseScale * (1.06 + 0.12 * eased)
         const drawW = dims.width * kenBurnsScale
         const drawH = dims.height * kenBurnsScale
+        const maxPanX = Math.max(0, (drawW - frameW) / 2)
+        const maxPanY = Math.max(0, (drawH - frameH) / 2)
         const panDir = (scene.index ?? 0) % 2 === 0 ? 1 : -1
-        const panX = panDir * (eased - 0.5) * 32
-        const panY = (0.5 - eased) * 18
+        const rawPanX = panDir * (eased - 0.5) * 32
+        const rawPanY = (0.5 - eased) * 18
+        const panX = Math.max(-maxPanX, Math.min(maxPanX, rawPanX))
+        const panY = Math.max(-maxPanY, Math.min(maxPanY, rawPanY))
         const drawX = frameX + (frameW - drawW) / 2 + panX
         const drawY = frameY + (frameH - drawH) / 2 + panY
         targetCtx.drawImage(asset, drawX, drawY, drawW, drawH)
