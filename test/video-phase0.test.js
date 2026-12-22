@@ -630,3 +630,126 @@ test('createMp4Muxer converts Annex-B H.264 chunks into AVCC and extracts avcC f
   assert.equal(sampleLen, 8) // 4-byte AVCC len + 4-byte IDR NALU
   assert.deepEqual(Array.from(mp4.subarray(sampleOff, sampleOff + sampleLen)), [0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21])
 })
+
+test('createMp4Muxer preserves 256-511B AVCC chunk starting with 00 00 01 28 when decoderConfig.description is supplied', () => {
+  const muxer = createMp4Muxer({
+    width: 1080,
+    height: 1440,
+    fps: 24,
+    sampleRate: 44100,
+    channels: 2,
+  })
+  const mockAvcC = new Uint8Array([
+    0x01, 0x64, 0x00, 0x28, 0xff, // lengthSizeMinusOne = 3 (4-byte lengths)
+    0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28,
+    0x01, 0x00, 0x02, 0x68, 0xee,
+  ])
+  // 4-byte AVCC prefix 00 00 01 28 (= 296 byte NALU) mimics an Annex-B 3-byte start code + PPS byte (0x28 & 0x1f === 8).
+  const naluLen = 0x0128
+  const avccFrame = new Uint8Array(4 + naluLen)
+  avccFrame[0] = 0x00
+  avccFrame[1] = 0x00
+  avccFrame[2] = 0x01
+  avccFrame[3] = 0x28
+  avccFrame[4] = 0x41 // non-IDR slice
+  for (let i = 5; i < avccFrame.length; i += 1) {
+    avccFrame[i] = (i * 17) & 0xff
+  }
+
+  muxer.addVideoChunk({ data: avccFrame, type: 'key', timestamp: 0, duration: 41667 }, {
+    decoderConfig: { description: mockAvcC },
+  })
+  const mp4 = muxer.finalize()
+  const topBoxes = parseIsoBoxes(mp4)
+  const moov = topBoxes.find(b => b.type === 'moov')
+  const trak = parseIsoBoxes(mp4, moov.payloadStart, moov.payloadEnd).find(b => b.type === 'trak')
+  const mdia = parseIsoBoxes(mp4, trak.payloadStart, trak.payloadEnd).find(b => b.type === 'mdia')
+  const minf = parseIsoBoxes(mp4, mdia.payloadStart, mdia.payloadEnd).find(b => b.type === 'minf')
+  const stbl = parseIsoBoxes(mp4, minf.payloadStart, minf.payloadEnd).find(b => b.type === 'stbl')
+  const stsd = parseIsoBoxes(mp4, stbl.payloadStart, stbl.payloadEnd).find(b => b.type === 'stsd')
+  const stco = parseIsoBoxes(mp4, stbl.payloadStart, stbl.payloadEnd).find(b => b.type === 'stco')
+  const stsz = parseIsoBoxes(mp4, stbl.payloadStart, stbl.payloadEnd).find(b => b.type === 'stsz')
+
+  const avc1 = parseIsoBoxes(mp4, stsd.payloadStart + 8, stsd.payloadEnd)[0]
+  const avcC = parseIsoBoxes(mp4, avc1.payloadStart + 78, avc1.payloadEnd).find(b => b.type === 'avcC')
+  assert.deepEqual(Array.from(avcC.data), Array.from(mockAvcC), 'must keep decoder-provided avcC unchanged')
+
+  const dv = new DataView(mp4.buffer, mp4.byteOffset, mp4.byteLength)
+  const sampleOff = dv.getUint32(stco.payloadStart + 8, false)
+  const sampleLen = dv.getUint32(stsz.payloadStart + 12, false)
+  assert.equal(sampleLen, avccFrame.byteLength, 'must preserve full AVCC chunk length without stripping prefix')
+  assert.deepEqual(Array.from(mp4.subarray(sampleOff, sampleOff + sampleLen)), Array.from(avccFrame))
+})
+
+test('createMp4Muxer compensates B-frame ctts shift in edts/elst media_time and preserves audioPrimingSamples', () => {
+  const muxer = createMp4Muxer({
+    width: 1080,
+    height: 1440,
+    fps: 24,
+    sampleRate: 44100,
+    channels: 2,
+    audioPrimingSamples: 2112,
+  })
+  const mockAvcC = new Uint8Array([
+    0x01, 0x64, 0x00, 0x28, 0xff,
+    0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28,
+    0x01, 0x00, 0x02, 0x68, 0xee,
+  ])
+  const makeAvcc = (tag) => new Uint8Array([0, 0, 0, 2, tag, 0x88])
+  // Decode order with B-frame reordering: I(0), P(2), B(1), P(3)
+  muxer.addVideoChunk({ data: makeAvcc(0x65), type: 'key', timestamp: 0, duration: 41667 }, {
+    decoderConfig: { description: mockAvcC },
+  })
+  muxer.addVideoChunk({ data: makeAvcc(0x41), type: 'delta', timestamp: 83333, duration: 41667 })
+  muxer.addVideoChunk({ data: makeAvcc(0x01), type: 'delta', timestamp: 41667, duration: 41667 })
+  muxer.addVideoChunk({ data: makeAvcc(0x41), type: 'delta', timestamp: 125000, duration: 41667 })
+
+  const mockAsc = new Uint8Array([0x12, 0x10])
+  for (let i = 0; i < 6; i += 1) {
+    muxer.addAudioChunk(
+      { data: new Uint8Array([0x21, 0x10, i]), type: 'key', timestamp: Math.round((i * 1024 * 1_000_000) / 44100), duration: 23220 },
+      i === 0 ? { decoderConfig: { description: mockAsc } } : undefined,
+    )
+  }
+
+  const mp4 = muxer.finalize()
+  const dv = new DataView(mp4.buffer, mp4.byteOffset, mp4.byteLength)
+  const moov = parseIsoBoxes(mp4).find(b => b.type === 'moov')
+  const traks = parseIsoBoxes(mp4, moov.payloadStart, moov.payloadEnd).filter(b => b.type === 'trak')
+  assert.equal(traks.length, 2)
+
+  // Inspect video edts/elst and ctts
+  const vChildren = parseIsoBoxes(mp4, traks[0].payloadStart, traks[0].payloadEnd)
+  const vEdts = vChildren.find(b => b.type === 'edts')
+  const vElst = parseIsoBoxes(mp4, vEdts.payloadStart, vEdts.payloadEnd).find(b => b.type === 'elst')
+  const vSegDurMs = dv.getUint32(vElst.payloadStart + 8, false)
+  const vMediaTime = dv.getInt32(vElst.payloadStart + 12, false)
+  assert.equal(vSegDurMs, Math.round((15000 * 1000) / 90000), 'video playback duration must not be shortened')
+  assert.equal(vMediaTime, 3750, 'video elst media_time must compensate ctts shift (1 frame = 3750 ticks)')
+
+  const vMdia = vChildren.find(b => b.type === 'mdia')
+  const vMinf = parseIsoBoxes(mp4, vMdia.payloadStart, vMdia.payloadEnd).find(b => b.type === 'minf')
+  const vStbl = parseIsoBoxes(mp4, vMinf.payloadStart, vMinf.payloadEnd).find(b => b.type === 'stbl')
+  const ctts = parseIsoBoxes(mp4, vStbl.payloadStart, vStbl.payloadEnd).find(b => b.type === 'ctts')
+  assert.ok(ctts, 'reordered video must include ctts box')
+  const cttsCount = dv.getUint32(ctts.payloadStart + 4, false)
+  const expandedCtts = []
+  for (let i = 0; i < cttsCount; i += 1) {
+    const sampleCount = dv.getUint32(ctts.payloadStart + 8 + i * 8, false)
+    const sampleOffset = dv.getUint32(ctts.payloadStart + 12 + i * 8, false)
+    for (let j = 0; j < sampleCount; j += 1) expandedCtts.push(sampleOffset)
+  }
+  assert.deepEqual(expandedCtts, [3750, 7500, 0, 3750])
+  // Effective presentation times (DTS + CTTS - media_time) must equal [0, 7500, 3750, 11250]
+  assert.deepEqual(
+    expandedCtts.map((offset, i) => i * 3750 + offset - vMediaTime),
+    [0, 7500, 3750, 11250],
+  )
+
+  // Inspect audio edts/elst priming offset
+  const aChildren = parseIsoBoxes(mp4, traks[1].payloadStart, traks[1].payloadEnd)
+  const aEdts = aChildren.find(b => b.type === 'edts')
+  const aElst = parseIsoBoxes(mp4, aEdts.payloadStart, aEdts.payloadEnd).find(b => b.type === 'elst')
+  const aMediaTime = dv.getInt32(aElst.payloadStart + 12, false)
+  assert.equal(aMediaTime, 2112, 'audio elst media_time must reflect audioPrimingSamples')
+})

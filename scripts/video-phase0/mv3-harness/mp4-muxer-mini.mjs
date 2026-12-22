@@ -374,7 +374,7 @@ function computeTrackTiming(samples, timescale, defaultDurationTicks) {
   }
 
   const basePtsUs = sortedPts[0]
-  const mediaTimeTicks = basePtsUs < 0
+  let mediaTimeTicks = basePtsUs < 0
     ? Math.round((-basePtsUs * timescale) / 1_000_000)
     : 0
 
@@ -409,7 +409,10 @@ function computeTrackTiming(samples, timescale, defaultDurationTicks) {
       return ptsTick - dtsTicks[i]
     })
     const minOffset = Math.min(...rawOffsets)
-    cttsOffsets = rawOffsets.map(v => v - minOffset)
+    const cttsShift = minOffset < 0 ? -minOffset : 0
+    cttsOffsets = rawOffsets.map(v => v + cttsShift)
+    // Compensate the non-negative ctts v0 shift in edts/elst media_time so PTS stays aligned at t=0.
+    mediaTimeTicks += cttsShift
   }
 
   return {
@@ -418,6 +421,28 @@ function computeTrackTiming(samples, timescale, defaultDurationTicks) {
     totalTicks,
     mediaTimeTicks,
   }
+}
+
+function getAvccLengthSize(avcC) {
+  if (!avcC || avcC.byteLength < 5) return 4
+  const size = (avcC[4] & 0x03) + 1
+  return size === 1 || size === 2 || size === 4 ? size : 4
+}
+
+function isValidAvccSample(bytes, lengthSize) {
+  if (!bytes || bytes.byteLength < lengthSize + 1) return false
+  let offset = 0
+  while (offset < bytes.byteLength) {
+    if (offset + lengthSize > bytes.byteLength) return false
+    let naluLen = 0
+    for (let i = 0; i < lengthSize; i += 1) {
+      naluLen = naluLen * 256 + bytes[offset + i]
+    }
+    if (naluLen <= 0) return false
+    offset += lengthSize + naluLen
+    if (offset > bytes.byteLength) return false
+  }
+  return offset === bytes.byteLength
 }
 
 function isAnnexB(bytes) {
@@ -536,16 +561,23 @@ export function createMp4Muxer({
   const audioSamples = []
   const annexBSpsList = []
   const annexBPpsList = []
+  let decoderProvidedAvcC = null
   let avcDescription = null
   let audioDescription = null
 
   function addVideoChunk(chunk, meta) {
     const desc = meta?.decoderConfig?.description
-    if (desc && !avcDescription) {
-      avcDescription = copyBytes(desc)
+    if (desc && !decoderProvidedAvcC) {
+      decoderProvidedAvcC = copyBytes(desc)
+      avcDescription = decoderProvidedAvcC
     }
     let bytes = extractChunkBytes(chunk)
-    if (isAnnexB(bytes)) {
+    // Prefer length-prefixed AVCC when decoderConfig.description is supplied so valid
+    // 256-511 B (0x00 0x00 0x01 xx) or 1 B (0x00 0x00 0x00 0x01) NALUs are never misread as Annex-B.
+    const isAvcc = decoderProvidedAvcC
+      ? isValidAvccSample(bytes, getAvccLengthSize(decoderProvidedAvcC))
+      : false
+    if (!isAvcc && isAnnexB(bytes)) {
       const nalus = splitAnnexBNalus(bytes)
       const avccParts = []
       for (let i = 0; i < nalus.length; i += 1) {
