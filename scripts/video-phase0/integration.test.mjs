@@ -250,9 +250,8 @@ test('Task 5 desktop renderer passes 10s canvas/dom, cache reuse, Scene 1 durati
     const killedPids = Array.isArray(abortErr.killedPids) ? abortErr.killedPids : []
     assert.ok(killedPids.length >= 2, `Expected >=2 killed PIDs, got ${JSON.stringify(killedPids)}`)
     assert.deepEqual(killedPids.filter(pid => !isPidDead(pid)), [])
-    if (abortErr.tempDir) {
-      assert.equal(await pathExists(abortErr.tempDir), false, `Abort tempDir leaked: ${abortErr.tempDir}`)
-    }
+    assert.ok(abortErr.tempDir, 'Expected AbortError to include tempDir metadata for cleanup verification')
+    assert.equal(await pathExists(abortErr.tempDir), false, `Abort tempDir leaked: ${abortErr.tempDir}`)
     const cacheEntries = await readdir(join(abortCacheDir, 'scenes')).catch(() => [])
     assert.deepEqual(cacheEntries.filter(name => /tmp|partial/i.test(name)), [])
     assert.equal(await pathExists(join(abortOutDir, 'video.mp4')), false)

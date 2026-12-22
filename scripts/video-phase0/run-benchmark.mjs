@@ -202,12 +202,15 @@ function buildMarkdownReport(data) {
     overallThresholdRows,
     decisionRows,
     recommendation,
-    leftoverTempDirs,
+    leftoverTempDirs = [],
+    workRootRemoved,
     totalElapsedMs,
   } = data
 
   const overallPass = checks.every(c => c.status === 'PASS')
     && overallThresholdRows.every(r => r.status === 'PASS')
+    && leftoverTempDirs.length === 0
+    && workRootRemoved !== false
 
   const lines = []
   lines.push('# Video Studio Phase 0 — 本地实测决策报告')
@@ -225,7 +228,12 @@ function buildMarkdownReport(data) {
   lines.push(`- **ffprobe**：\`${preflight.ffprobe.version || 'missing'}\` (\`${preflight.ffprobe.path || 'N/A'}\`)`)
   lines.push(`- **桌面无头浏览器**：\`${preflight.desktopBrowser.version || 'missing'}\` (\`${preflight.desktopBrowser.path || 'N/A'}\`)`)
   lines.push(`- **MV3 扩展实测浏览器**：${preflight.extensionBrowser ? `\`${preflight.extensionBrowser.version}\` (\`${preflight.extensionBrowser.kind}\`, \`${preflight.extensionBrowser.path}\`)` : '**无（未通过 `--load-extension` 实测探测）**'}`)
-  lines.push(`- **临时目录清理检查**：工作根目录已移除；运行结束后 \`wechat-studio-phase0-*\` / \`video-phase0-*\` 残留数 = \`${leftoverTempDirs.length}\`${leftoverTempDirs.length ? `（\`${leftoverTempDirs.join('`, `')}\`）` : ''}`)
+  const tempCleanupStatus = workRootRemoved === false
+    ? '工作根目录未移除（残留）'
+    : (leftoverTempDirs.length > 0
+        ? `检测到残留临时目录（workRootRemoved=${workRootRemoved ?? 'unknown'}）`
+        : '工作根目录已移除')
+  lines.push(`- **临时目录清理检查**：${tempCleanupStatus}；运行结束后 \`wechat-studio-phase0-*\` / \`video-phase0-*\` 残留数 = \`${leftoverTempDirs.length}\`${leftoverTempDirs.length ? `（\`${leftoverTempDirs.join('`, `')}\`）` : ''}`)
   lines.push('')
 
   lines.push('## 2. 10 项 Phase 0 验收标准总表')
@@ -456,9 +464,230 @@ function buildMarkdownReport(data) {
   return lines.join('\n')
 }
 
+export { buildMarkdownReport }
+
+export function evaluatePhase0ChecksAndMatrix({
+  preflight,
+  canvasVerify,
+  domVerify,
+  cacheKeyChecks,
+  desktopCanvas10s,
+  desktopDom10s,
+  desktopScene2Edit,
+  desktopScene1Shift,
+  desktopRounding,
+  desktop5x,
+  desktopAbort,
+  desktop90s,
+  mv3Canvas10s,
+  mv3Dom10s,
+  mv35x,
+  mv3Abort48,
+  mv390s,
+  desktopAvSyncMax,
+  mv3AvSyncMax,
+  desktopRssDelta,
+  overallThresholdRows,
+  leftoverTempDirs = [],
+  workRootRemoved = true,
+}) {
+  // Evaluate 10 acceptance checks truthfully
+  const mv3AllAvailable = preflight.extensionReady
+  const mv3SyncStatus = !mv3AllAvailable
+    ? 'SKIPPED'
+    : (mv3Canvas10s?.verify?.ok && mv3Dom10s?.verify?.ok && mv390s?.verify?.ok ? 'PASS' : 'FAIL')
+  const check3Status = (!desktopCanvas10s?.ok || !desktopDom10s?.ok || !desktopScene1Shift?.ok || !desktop90s?.ok)
+    ? 'FAIL'
+    : (mv3SyncStatus === 'PASS' ? 'PASS' : mv3SyncStatus)
+
+  const check7DesktopOk = desktop5x?.crashes === 0
+    && Number.isFinite(desktopRssDelta)
+    && desktopRssDelta <= PHASE0_THRESHOLDS.consecutive5xBrowserRssDeltaMb
+  const check7Mv3Status = !mv3AllAvailable
+    ? 'SKIPPED'
+    : (
+        mv35x?.status === 'PASS'
+        && Number.isFinite(mv35x?.rssDeltaVsSingleMb)
+        && mv35x.rssDeltaVsSingleMb <= PHASE0_THRESHOLDS.consecutive5xBrowserRssDeltaMb
+          ? 'PASS'
+          : 'FAIL'
+      )
+  const check7Status = !check7DesktopOk ? 'FAIL' : check7Mv3Status
+
+  const mv3CspViolationCount = (mv3Canvas10s?.cspViolations?.length ?? 0) + (mv3Dom10s?.cspViolations?.length ?? 0)
+  const check8Status = !mv3AllAvailable
+    ? 'SKIPPED'
+    : (mv3Canvas10s?.status === 'PASS' && mv3Dom10s?.status === 'PASS' ? 'PASS' : 'FAIL')
+
+  const check9Mv3Status = !mv3AllAvailable ? 'SKIPPED' : (mv3Abort48?.status === 'PASS' ? 'PASS' : 'FAIL')
+  const check9Status = !desktopAbort?.ok ? 'FAIL' : check9Mv3Status
+
+  const check10DesktopOk = Boolean(
+    desktop90s?.ok
+    && desktop90s?.render?.browserTreePeakRssMb <= PHASE0_THRESHOLDS.browserTreePeakRssMb90s
+    && desktop90s?.render?.ffmpegPeakRssMb <= PHASE0_THRESHOLDS.ffmpegPeakRssMb90s,
+  )
+  const check10Mv3Status = !mv3AllAvailable
+    ? 'SKIPPED'
+    : (
+        mv390s?.status === 'PASS'
+        && mv390s?.verify?.frameCount === 2160
+        && mv390s?.verify?.detectedAudioMarkersSec?.length === 18
+        && mv390s?.verify?.detectedVisualMarkersSec?.length === 18
+          ? 'PASS'
+          : 'FAIL'
+      )
+  const check10Status = !check10DesktopOk ? 'FAIL' : check10Mv3Status
+
+  const checks = [
+    {
+      id: 1,
+      title: 'Task 0 环境预检（Node/FFmpeg/ffprobe/扩展浏览器实测）',
+      status: preflight.status === 'PASS' ? 'PASS' : 'FAIL',
+      summary: `Desktop=\`${preflight.desktopReady}\`, Extension=\`${preflight.extensionReady}\`（\`${preflight.extensionBrowser?.version || 'none'}\`；共探测 \`${preflight.extensionProbeResults.length}\` 个候选）`,
+    },
+    {
+      id: 2,
+      title: '10s `1080×1440 @ 24fps` (240f) Canvas & DOM 桌面渲染',
+      status: desktopCanvas10s?.ok && desktopDom10s?.ok ? 'PASS' : 'FAIL',
+      summary: `Canvas: \`${desktopCanvas10s?.render?.elapsedMs} ms\`, RSS \`${desktopCanvas10s?.render?.browserTreePeakRssMb}/${desktopCanvas10s?.render?.ffmpegPeakRssMb} MB\`；DOM: \`${desktopDom10s?.render?.elapsedMs} ms\`, RSS \`${desktopDom10s?.render?.browserTreePeakRssMb}/${desktopDom10s?.render?.ffmpegPeakRssMb} MB\``,
+    },
+    {
+      id: 3,
+      title: 'AV-Sync 误差 `<= 1 frame`（Desktop + MV3, 10s & 90s）',
+      status: check3Status,
+      summary: `Desktop max=\`${fmt(desktopAvSyncMax)}\`f；MV3 max=\`${fmt(mv3AvSyncMax)}\`f；1 帧边界测试=\`${desktopRounding?.oneFrameLag?.ok}\` / 2 帧拒绝=\`${!desktopRounding?.twoFrameLag?.ok}\``,
+    },
+    {
+      id: 4,
+      title: '随机/反向 seek 确定性 + 首帧字体稳定性',
+      status: canvasVerify?.ok && domVerify?.ok && canvasVerify?.frame0Deterministic && domVerify?.frame0Deterministic ? 'PASS' : 'FAIL',
+      summary: `Canvas f0/rev=\`${canvasVerify?.frame0Deterministic}/${canvasVerify?.reverseSeekDeterministic}\`；DOM f0=\`${domVerify?.frame0Deterministic}\`（注：需 \`.p0-cue-chip\` \`translateZ(0)\` 规避 Skia AA 漂移）`,
+    },
+    {
+      id: 5,
+      title: 'SVG 属性驱动 vs SMIL 反向 seek & `foreignObject` 污染探测',
+      status: domVerify?.attrSvgReverseSeekExact && domVerify?.foreignObjectRasterize?.tainted === false ? 'PASS' : 'FAIL',
+      summary: `attrSVG=\`${domVerify?.attrSvgReverseSeekExact}\`, SMIL=\`${domVerify?.smilReverseSeekExact}\`, \`foreignObject\`=\`ok:${domVerify?.foreignObjectRasterize?.ok}/tainted:${domVerify?.foreignObjectRasterize?.tainted}/${fmt(domVerify?.foreignObjectRasterize?.elapsedMs, 'ms')}\``,
+    },
+    {
+      id: 6,
+      title: '单幕缓存命中（Scene 2 修改）+ Scene 1 时长顺延 (`3s→5s`) AV-Sync',
+      status: desktopScene2Edit?.ok && desktopScene1Shift?.ok && cacheKeyChecks?.ok ? 'PASS' : 'FAIL',
+      summary: `Scene 2 命中 \`${JSON.stringify(desktopScene2Edit?.render?.cacheHits)}\`（${desktopScene2Edit?.render?.elapsedMs}ms）；Scene 1 顺延 \`288f\`、标记 \`${JSON.stringify(desktopScene1Shift?.verify?.detectedAudioMarkersSec)}\``,
+    },
+    {
+      id: 7,
+      title: '连续 5 次 10s 导出（Desktop + MV3）崩溃 / 堆 / RSS 增量',
+      status: check7Status,
+      summary: `Desktop: crashes=\`${desktop5x?.crashes}\`, ΔRun5-1=\`${fmt(desktop5x?.rssDeltaRun5MinusRun1Mb, 'MB')}\`；MV3: heapΔ=\`${fmt(mv35x?.heapDeltaMb, 'MB')}\`, rssΔ=\`${fmt(mv35x?.rssDeltaVsSingleMb, 'MB')}\``,
+    },
+    {
+      id: 8,
+      title: '真实 Chrome MV3 扩展 WebCodecs（Canvas & DOM）+ 队列积压',
+      status: check8Status,
+      summary: mv3AllAvailable
+        ? `Canvas10s=\`${mv3Canvas10s?.status}\` (q=${mv3Canvas10s?.maxQueueBacklog})；DOM10s=\`${mv3Dom10s?.status}\` (q=${mv3Dom10s?.maxQueueBacklog}, ${mv3Dom10s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms)；CSP 违例=\`${mv3CspViolationCount}\``
+        : `SKIPPED (NOT PASS): ${preflight.blockers.join('; ')}`,
+    },
+    {
+      id: 9,
+      title: '中途取消进程树与临时目录清理（Desktop + MV3）',
+      status: check9Status,
+      summary: `Desktop abort@6: \`${desktopAbort?.killedPids?.length}\` PIDs 回收 / ${desktopAbort?.alivePids?.length ?? 'N/A'} 存活 / ${desktopAbort?.partialEntries?.length ?? 'N/A'} 残留；MV3 abort@48: \`encodersClosed=${mv3Abort48?.encodersClosed}\`, \`tempRemoved=${mv3Abort48?.stageTempDirRemoved}\``,
+    },
+    {
+      id: 10,
+      title: '90 秒长视频压测（2160 帧 / 18 标记点，Desktop + MV3）',
+      status: check10Status,
+      summary: `Desktop 90s: \`${desktop90s?.render?.elapsedMs}ms\`, RSS \`${desktop90s?.render?.browserTreePeakRssMb}/${desktop90s?.render?.ffmpegPeakRssMb}MB\`, sync=\`${desktop90s?.verify?.maxAvSyncFrames}f\`；MV3 90s: \`${mv390s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms\`, RSS \`${fmt(mv390s?.browserTreePeakRssMb, 'MB')}\`, q=\`${fmt(mv390s?.maxQueueBacklog)}\`, sync=\`${fmt(mv390s?.verify?.maxAvSyncFrames)}f\``,
+    },
+  ]
+
+  // Apply Phase 0 Failure Decision Matrix dynamically
+  const canvasPassedAll = Boolean(canvasVerify?.ok && desktopCanvas10s?.ok && desktop90s?.ok)
+  const domPassedAll = Boolean(domVerify?.ok && desktopDom10s?.ok)
+  const bothPassed = canvasPassedAll && domPassedAll
+  const onlyCanvasPassed = canvasPassedAll && !domPassedAll
+  const desktopPassed = checks.filter(c => [2, 6].includes(c.id)).every(c => c.status === 'PASS') && check10DesktopOk && check7DesktopOk && desktopAbort?.ok
+  const mv3Failed = (
+    check8Status !== 'PASS'
+    || check10Mv3Status !== 'PASS'
+    || check7Mv3Status !== 'PASS'
+    || check9Mv3Status !== 'PASS'
+    || mv3Abort48?.status !== 'PASS'
+    || mv3SyncStatus !== 'PASS'
+  )
+  const mv390sOverMem = typeof mv390s?.browserTreePeakRssMb === 'number' && mv390s.browserTreePeakRssMb > PHASE0_THRESHOLDS.browserTreePeakRssMb90s
+  const svgUnstable = !domVerify?.attrSvgReverseSeekExact || domVerify?.smilReverseSeekExact === false
+
+  const allChecksPassed = checks.every(c => c.status === 'PASS')
+  const allThresholdsPassed = overallThresholdRows.every(r => r.status === 'PASS')
+  const tempClean = leftoverTempDirs.length === 0 && workRootRemoved !== false
+  const overallPass = allChecksPassed && allThresholdsPassed && tempClean
+
+  const decisionRows = [
+    {
+      outcome: 'Canvas 2D 与 DOM/SVG hybrid 均通过全部 10 项',
+      decision: '按实测帧速度、维护成本与中文排版/视觉质量选型',
+      triggered: allChecksPassed && allThresholdsPassed && tempClean ? '是' : '否',
+      evidence: `Desktop 10s: Canvas \`${desktopCanvas10s?.render?.elapsedMs}ms\` vs DOM \`${desktopDom10s?.render?.elapsedMs}ms\`（**${desktopCanvas10s?.render?.elapsedMs && desktopDom10s?.render?.elapsedMs ? roundTo(desktopDom10s.render.elapsedMs / desktopCanvas10s.render.elapsedMs, 2) : 'N/A'}×** 快）；MV3 10s: Canvas \`${mv3Canvas10s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms\` vs DOM \`${mv3Dom10s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms\`；且 DOM 曾触发 Skia 圆角胶囊 AA 漂移`,
+    },
+    {
+      outcome: '仅 Canvas 2D 通过',
+      decision: '统一采用纯 Canvas 2D 作为核心 Block 与 DSL 渲染层',
+      triggered: onlyCanvasPassed ? '是' : '否',
+      evidence: onlyCanvasPassed ? 'DOM/SVG 验证存在失败项' : 'Canvas 与 DOM 均通过基准验证',
+    },
+    {
+      outcome: 'Desktop 通过，MV3 WebCodecs 扩展失败或跳过',
+      decision: '保留桌面端 MP4 管线；扩展聚焦编辑 + 预览 + 工程/轨道包导出',
+      triggered: desktopPassed && mv3Failed ? '是' : '否',
+      evidence: mv3Failed ? `MV3 存在未通过/跳过项（check8=${check8Status}, check7Mv3=${check7Mv3Status}, check9Mv3=${check9Mv3Status}, check10Mv3=${check10Mv3Status}, mv3Sync=${mv3SyncStatus}）` : 'Desktop 与 MV3 WebCodecs（10s/DOM/5×10s/abort/90s）全部实测 PASS',
+    },
+    {
+      outcome: 'Chrome 扩展 90s 内存超阈值',
+      decision: '扩展导出分辨率限制 720p 或在 Phase 3 实现分段分块编码',
+      triggered: mv390sOverMem ? '是' : '否',
+      evidence: `MV3 90s 树峰值 RSS = \`${fmt(mv390s?.browserTreePeakRssMb, 'MB')}\` vs 阈值 \`<= ${PHASE0_THRESHOLDS.browserTreePeakRssMb90s} MB\``,
+    },
+    {
+      outcome: 'SVG 随机/反向 seek 不稳定',
+      decision: 'Phase 1–2 的 SVG 动画限定为 Canvas 绘制或纯属性求值路径（不依赖 SMIL）',
+      triggered: svgUnstable ? '是' : '否',
+      evidence: `本次本地 Chromium 上 \`attrSvgReverseSeekExact=${domVerify?.attrSvgReverseSeekExact}\`, \`smilReverseSeekExact=${domVerify?.smilReverseSeekExact}\`（注：即使单版本 SMIL 通过，跨浏览器 SMIL 兼容仍弱于属性求值与 Canvas）`,
+    },
+  ]
+
+  const recommendation = []
+  if (overallPass && bothPassed && !mv3Failed && !mv390sOverMem) {
+    const deskSpeedup = roundTo(desktopDom10s.render.elapsedMs / desktopCanvas10s.render.elapsedMs, 2)
+    const mv3Speedup = (mv3Dom10s?.runs?.[0]?.elapsedMs && mv3Canvas10s?.runs?.[0]?.elapsedMs)
+      ? roundTo(mv3Dom10s.runs[0].elapsedMs / mv3Canvas10s.runs[0].elapsedMs, 2)
+      : 'N/A'
+    recommendation.push(
+      `**推荐主渲染层：纯 Canvas 2D（\`stage-canvas\` 同构架构）作为 Phase 1–3 主渲染与导出内核**；DOM/SVG 仅作为可选静态卡片素材预渲染或编辑态 UI 壳层。`,
+    )
+    recommendation.push(
+      `实测依据：① Desktop 10s 渲染 Canvas 比 DOM 快 **${deskSpeedup}×**（\`${desktopCanvas10s.render.elapsedMs}ms\` vs \`${desktopDom10s.render.elapsedMs}ms\`），RSS 低 **${roundTo(desktopDom10s.render.browserTreePeakRssMb - desktopCanvas10s.render.browserTreePeakRssMb, 1)} MB**；② MV3 10s WebCodecs 导出 Canvas 比 DOM \`foreignObject\` 快 **${mv3Speedup}×**（\`${mv3Canvas10s?.runs?.[0]?.elapsedMs}ms\` vs \`${mv3Dom10s?.runs?.[0]?.elapsedMs}ms\`），JS Heap 峰值低约 **${roundTo((mv3Dom10s?.peakJsHeapMb ?? 0) - (mv3Canvas10s?.peakJsHeapMb ?? 0), 1)} MB**；③ Canvas 2D 天然支持 \`OffscreenCanvas\` 与逐字节确定性（无需 DOM \`translateZ(0)\` 规避 Skia 圆角 AA 漂移）；④ **桌面端 FFmpeg + Chrome 扩展 MV3 WebCodecs 双轨成片方案均已验证可行**，90 秒 2160 帧全流程零漂移（\`0f\` 误差）、内存水位远低于阈值，但 Phase 1 需补测正式版 Google Chrome 的 \`AudioDecoder\` 与 \`elst\` 播放兼容性。`,
+    )
+  } else {
+    recommendation.push(
+      `**建议：暂缓全量放行，优先按上表命中分支处理失败/跳过项后再进入 Phase 1A。**`,
+    )
+    const reasons = checks.filter(c => c.status !== 'PASS').map(c => `#${c.id} (${statusLabel(c.status)})`)
+    if (!allThresholdsPassed) reasons.push('阈值越界')
+    if (!tempClean) reasons.push(`临时目录残留 (${leftoverTempDirs.length}, workRootRemoved=${workRootRemoved})`)
+    recommendation.push(`未通过/跳过项：${reasons.join(', ') || '未知'}。`)
+  }
+
+  return { checks, decisionRows, recommendation, overallPass }
+}
+
 export async function runPhase0Benchmark({ reportPath = DEFAULT_REPORT_PATH } = {}) {
   const startTotalMs = performance.now()
   const workRoot = await mkdtemp(join(tmpdir(), 'wechat-studio-phase0-bench-'))
+  let workRootRemoved = false
   const generatedAt = new Date().toISOString()
 
   let preflight = null
@@ -714,7 +943,7 @@ export async function runPhase0Benchmark({ reportPath = DEFAULT_REPORT_PATH } = 
     }
     const killedPids = Array.isArray(abortErr?.killedPids) ? abortErr.killedPids : []
     const alivePids = killedPids.filter(pid => !isPidDead(pid))
-    const tempDirRemoved = abortErr?.tempDir ? !(await pathExists(abortErr.tempDir)) : true
+    const tempDirRemoved = Boolean(abortErr?.tempDir) && !(await pathExists(abortErr.tempDir))
     const cacheEntries = await readdir(join(abortCacheDir, 'scenes')).catch(() => [])
     const partialEntries = cacheEntries.filter(name => /tmp|partial/i.test(name))
     const outputExists = await pathExists(join(abortOutDir, 'video.mp4'))
@@ -834,6 +1063,7 @@ export async function runPhase0Benchmark({ reportPath = DEFAULT_REPORT_PATH } = 
     }
   } finally {
     await removeDirWithRetry(workRoot)
+    workRootRemoved = !(await pathExists(workRoot))
   }
 
   const leftoverTempDirs = await listLeftoverPhase0TempDirs()
@@ -918,184 +1148,31 @@ export async function runPhase0Benchmark({ reportPath = DEFAULT_REPORT_PATH } = 
   const mv3ThresholdRows = evaluateThresholds(mv3Metrics, PHASE0_THRESHOLDS)
   const overallThresholdRows = evaluateThresholds(overallMetrics, PHASE0_THRESHOLDS)
 
-  // Evaluate 10 acceptance checks truthfully
-  const mv3AllAvailable = preflight.extensionReady
-  const mv3SyncStatus = !mv3AllAvailable
-    ? 'SKIPPED'
-    : (mv3Canvas10s?.verify?.ok && mv3Dom10s?.verify?.ok && mv390s?.verify?.ok ? 'PASS' : 'FAIL')
-  const check3Status = (!desktopCanvas10s?.ok || !desktopDom10s?.ok || !desktopScene1Shift?.ok || !desktop90s?.ok)
-    ? 'FAIL'
-    : (mv3SyncStatus === 'PASS' ? 'PASS' : mv3SyncStatus)
-
-  const check7DesktopOk = desktop5x?.crashes === 0
-    && desktopRssDelta !== null
-    && desktopRssDelta <= PHASE0_THRESHOLDS.consecutive5xBrowserRssDeltaMb
-  const check7Mv3Status = !mv3AllAvailable
-    ? 'SKIPPED'
-    : (
-        mv35x?.status === 'PASS'
-        && (mv35x?.rssDeltaVsSingleMb === null || mv35x.rssDeltaVsSingleMb <= PHASE0_THRESHOLDS.consecutive5xBrowserRssDeltaMb)
-          ? 'PASS'
-          : 'FAIL'
-      )
-  const check7Status = !check7DesktopOk ? 'FAIL' : check7Mv3Status
-
-  const check8Status = !mv3AllAvailable
-    ? 'SKIPPED'
-    : (mv3Canvas10s?.status === 'PASS' && mv3Dom10s?.status === 'PASS' ? 'PASS' : 'FAIL')
-
-  const check9Status = !desktopAbort?.ok
-    ? 'FAIL'
-    : (!mv3AllAvailable ? 'SKIPPED' : (mv3Abort48?.status === 'PASS' ? 'PASS' : 'FAIL'))
-
-  const check10DesktopOk = Boolean(
-    desktop90s?.ok
-    && desktop90s?.render?.browserTreePeakRssMb <= PHASE0_THRESHOLDS.browserTreePeakRssMb90s
-    && desktop90s?.render?.ffmpegPeakRssMb <= PHASE0_THRESHOLDS.ffmpegPeakRssMb90s,
-  )
-  const check10Mv3Status = !mv3AllAvailable
-    ? 'SKIPPED'
-    : (
-        mv390s?.status === 'PASS'
-        && mv390s?.verify?.frameCount === 2160
-        && mv390s?.verify?.detectedAudioMarkersSec?.length === 18
-        && mv390s?.verify?.detectedVisualMarkersSec?.length === 18
-          ? 'PASS'
-          : 'FAIL'
-      )
-  const check10Status = !check10DesktopOk ? 'FAIL' : check10Mv3Status
-
-  const checks = [
-    {
-      id: 1,
-      title: 'Task 0 环境预检（Node/FFmpeg/ffprobe/扩展浏览器实测）',
-      status: preflight.status === 'PASS' ? 'PASS' : 'FAIL',
-      summary: `Desktop=\`${preflight.desktopReady}\`, Extension=\`${preflight.extensionReady}\`（\`${preflight.extensionBrowser?.version || 'none'}\`；共探测 \`${preflight.extensionProbeResults.length}\` 个候选）`,
-    },
-    {
-      id: 2,
-      title: '10s `1080×1440 @ 24fps` (240f) Canvas & DOM 桌面渲染',
-      status: desktopCanvas10s?.ok && desktopDom10s?.ok ? 'PASS' : 'FAIL',
-      summary: `Canvas: \`${desktopCanvas10s?.render?.elapsedMs} ms\`, RSS \`${desktopCanvas10s?.render?.browserTreePeakRssMb}/${desktopCanvas10s?.render?.ffmpegPeakRssMb} MB\`；DOM: \`${desktopDom10s?.render?.elapsedMs} ms\`, RSS \`${desktopDom10s?.render?.browserTreePeakRssMb}/${desktopDom10s?.render?.ffmpegPeakRssMb} MB\``,
-    },
-    {
-      id: 3,
-      title: 'AV-Sync 误差 `<= 1 frame`（Desktop + MV3, 10s & 90s）',
-      status: check3Status,
-      summary: `Desktop max=\`${fmt(desktopAvSyncMax)}\`f；MV3 max=\`${fmt(mv3AvSyncMax)}\`f；1 帧边界测试=\`${desktopRounding?.oneFrameLag?.ok}\` / 2 帧拒绝=\`${!desktopRounding?.twoFrameLag?.ok}\``,
-    },
-    {
-      id: 4,
-      title: '随机/反向 seek 确定性 + 首帧字体稳定性',
-      status: canvasVerify?.ok && domVerify?.ok && canvasVerify?.frame0Deterministic && domVerify?.frame0Deterministic ? 'PASS' : 'FAIL',
-      summary: `Canvas f0/rev=\`${canvasVerify?.frame0Deterministic}/${canvasVerify?.reverseSeekDeterministic}\`；DOM f0=\`${domVerify?.frame0Deterministic}\`（注：需 \`.p0-cue-chip\` \`translateZ(0)\` 规避 Skia AA 漂移）`,
-    },
-    {
-      id: 5,
-      title: 'SVG 属性驱动 vs SMIL 反向 seek & `foreignObject` 污染探测',
-      status: domVerify?.attrSvgReverseSeekExact && domVerify?.foreignObjectRasterize?.tainted === false ? 'PASS' : 'FAIL',
-      summary: `attrSVG=\`${domVerify?.attrSvgReverseSeekExact}\`, SMIL=\`${domVerify?.smilReverseSeekExact}\`, \`foreignObject\`=\`ok:${domVerify?.foreignObjectRasterize?.ok}/tainted:${domVerify?.foreignObjectRasterize?.tainted}/${fmt(domVerify?.foreignObjectRasterize?.elapsedMs, 'ms')}\``,
-    },
-    {
-      id: 6,
-      title: '单幕缓存命中（Scene 2 修改）+ Scene 1 时长顺延 (`3s→5s`) AV-Sync',
-      status: desktopScene2Edit?.ok && desktopScene1Shift?.ok && cacheKeyChecks?.ok ? 'PASS' : 'FAIL',
-      summary: `Scene 2 命中 \`${JSON.stringify(desktopScene2Edit?.render?.cacheHits)}\`（${desktopScene2Edit?.render?.elapsedMs}ms）；Scene 1 顺延 \`288f\`、标记 \`${JSON.stringify(desktopScene1Shift?.verify?.detectedAudioMarkersSec)}\``,
-    },
-    {
-      id: 7,
-      title: '连续 5 次 10s 导出（Desktop + MV3）崩溃 / 堆 / RSS 增量',
-      status: check7Status,
-      summary: `Desktop: crashes=\`${desktop5x?.crashes}\`, ΔRun5-1=\`${fmt(desktop5x?.rssDeltaRun5MinusRun1Mb, 'MB')}\`；MV3: heapΔ=\`${fmt(mv35x?.heapDeltaMb, 'MB')}\`, rssΔ=\`${fmt(mv35x?.rssDeltaVsSingleMb, 'MB')}\``,
-    },
-    {
-      id: 8,
-      title: '真实 Chrome MV3 扩展 WebCodecs（Canvas & DOM）+ 队列积压',
-      status: check8Status,
-      summary: mv3AllAvailable
-        ? `Canvas10s=\`${mv3Canvas10s?.status}\` (q=${mv3Canvas10s?.maxQueueBacklog})；DOM10s=\`${mv3Dom10s?.status}\` (q=${mv3Dom10s?.maxQueueBacklog}, ${mv3Dom10s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms)；CSP 违例=\`0\``
-        : `SKIPPED (NOT PASS): ${preflight.blockers.join('; ')}`,
-    },
-    {
-      id: 9,
-      title: '中途取消进程树与临时目录清理（Desktop + MV3）',
-      status: check9Status,
-      summary: `Desktop abort@6: \`${desktopAbort?.killedPids?.length}\` PIDs 回收 / 0 存活 / 0 残留；MV3 abort@48: \`encodersClosed=${mv3Abort48?.encodersClosed}\`, \`tempRemoved=${mv3Abort48?.stageTempDirRemoved}\``,
-    },
-    {
-      id: 10,
-      title: '90 秒长视频压测（2160 帧 / 18 标记点，Desktop + MV3）',
-      status: check10Status,
-      summary: `Desktop 90s: \`${desktop90s?.render?.elapsedMs}ms\`, RSS \`${desktop90s?.render?.browserTreePeakRssMb}/${desktop90s?.render?.ffmpegPeakRssMb}MB\`, sync=\`${desktop90s?.verify?.maxAvSyncFrames}f\`；MV3 90s: \`${mv390s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms\`, RSS \`${fmt(mv390s?.browserTreePeakRssMb, 'MB')}\`, q=\`${fmt(mv390s?.maxQueueBacklog)}\`, sync=\`${fmt(mv390s?.verify?.maxAvSyncFrames)}f\``,
-    },
-  ]
-
-  // Apply Phase 0 Failure Decision Matrix dynamically
-  const canvasPassedAll = Boolean(canvasVerify?.ok && desktopCanvas10s?.ok && desktop90s?.ok)
-  const domPassedAll = Boolean(domVerify?.ok && desktopDom10s?.ok)
-  const bothPassed = canvasPassedAll && domPassedAll
-  const onlyCanvasPassed = canvasPassedAll && !domPassedAll
-  const desktopPassed = checks.filter(c => [2, 6].includes(c.id)).every(c => c.status === 'PASS') && check10DesktopOk && check7DesktopOk && desktopAbort?.ok
-  const mv3Failed = check8Status !== 'PASS' || check10Mv3Status !== 'PASS' || check7Mv3Status !== 'PASS'
-  const mv390sOverMem = typeof mv390s?.browserTreePeakRssMb === 'number' && mv390s.browserTreePeakRssMb > PHASE0_THRESHOLDS.browserTreePeakRssMb90s
-  const svgUnstable = !domVerify?.attrSvgReverseSeekExact || domVerify?.smilReverseSeekExact === false
-
-  const decisionRows = [
-    {
-      outcome: 'Canvas 2D 与 DOM/SVG hybrid 均通过全部 10 项',
-      decision: '按实测帧速度、维护成本与中文排版/视觉质量选型',
-      triggered: bothPassed && !mv3Failed ? '是' : '否',
-      evidence: `Desktop 10s: Canvas \`${desktopCanvas10s?.render?.elapsedMs}ms\` vs DOM \`${desktopDom10s?.render?.elapsedMs}ms\`（**${desktopCanvas10s?.render?.elapsedMs && desktopDom10s?.render?.elapsedMs ? roundTo(desktopDom10s.render.elapsedMs / desktopCanvas10s.render.elapsedMs, 2) : 'N/A'}×** 快）；MV3 10s: Canvas \`${mv3Canvas10s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms\` vs DOM \`${mv3Dom10s?.runs?.[0]?.elapsedMs ?? 'N/A'}ms\`；且 DOM 曾触发 Skia 圆角胶囊 AA 漂移`,
-    },
-    {
-      outcome: '仅 Canvas 2D 通过',
-      decision: '统一采用纯 Canvas 2D 作为核心 Block 与 DSL 渲染层',
-      triggered: onlyCanvasPassed ? '是' : '否',
-      evidence: onlyCanvasPassed ? 'DOM/SVG 验证存在失败项' : 'Canvas 与 DOM 均通过基准验证',
-    },
-    {
-      outcome: 'Desktop 通过，MV3 WebCodecs 扩展失败或跳过',
-      decision: '保留桌面端 MP4 管线；扩展聚焦编辑 + 预览 + 工程/轨道包导出',
-      triggered: desktopPassed && mv3Failed ? '是' : '否',
-      evidence: mv3Failed ? `MV3 存在未通过/跳过项（check8=${check8Status}, check7Mv3=${check7Mv3Status}, check10Mv3=${check10Mv3Status}）` : 'Desktop 与 MV3 WebCodecs（10s/DOM/5×10s/abort/90s）全部实测 PASS',
-    },
-    {
-      outcome: 'Chrome 扩展 90s 内存超阈值',
-      decision: '扩展导出分辨率限制 720p 或在 Phase 3 实现分段分块编码',
-      triggered: mv390sOverMem ? '是' : '否',
-      evidence: `MV3 90s 树峰值 RSS = \`${fmt(mv390s?.browserTreePeakRssMb, 'MB')}\` vs 阈值 \`<= ${PHASE0_THRESHOLDS.browserTreePeakRssMb90s} MB\``,
-    },
-    {
-      outcome: 'SVG 随机/反向 seek 不稳定',
-      decision: 'Phase 1–2 的 SVG 动画限定为 Canvas 绘制或纯属性求值路径（不依赖 SMIL）',
-      triggered: svgUnstable ? '是' : '否',
-      evidence: `本次本地 Chromium 上 \`attrSvgReverseSeekExact=${domVerify?.attrSvgReverseSeekExact}\`, \`smilReverseSeekExact=${domVerify?.smilReverseSeekExact}\`（注：即使单版本 SMIL 通过，跨浏览器 SMIL 兼容仍弱于属性求值与 Canvas）`,
-    },
-  ]
-
-  const overallPass = checks.every(c => c.status === 'PASS')
-    && overallThresholdRows.every(r => r.status === 'PASS')
-
-  const recommendation = []
-  if (overallPass && bothPassed && !mv3Failed && !mv390sOverMem) {
-    const deskSpeedup = roundTo(desktopDom10s.render.elapsedMs / desktopCanvas10s.render.elapsedMs, 2)
-    const mv3Speedup = (mv3Dom10s?.runs?.[0]?.elapsedMs && mv3Canvas10s?.runs?.[0]?.elapsedMs)
-      ? roundTo(mv3Dom10s.runs[0].elapsedMs / mv3Canvas10s.runs[0].elapsedMs, 2)
-      : 'N/A'
-    recommendation.push(
-      `**推荐主渲染层：纯 Canvas 2D（\`stage-canvas\` 同构架构）作为 Phase 1–3 主渲染与导出内核**；DOM/SVG 仅作为可选静态卡片素材预渲染或编辑态 UI 壳层。`,
-    )
-    recommendation.push(
-      `实测依据：① Desktop 10s 渲染 Canvas 比 DOM 快 **${deskSpeedup}×**（\`${desktopCanvas10s.render.elapsedMs}ms\` vs \`${desktopDom10s.render.elapsedMs}ms\`），RSS 低 **${roundTo(desktopDom10s.render.browserTreePeakRssMb - desktopCanvas10s.render.browserTreePeakRssMb, 1)} MB**；② MV3 10s WebCodecs 导出 Canvas 比 DOM \`foreignObject\` 快 **${mv3Speedup}×**（\`${mv3Canvas10s?.runs?.[0]?.elapsedMs}ms\` vs \`${mv3Dom10s?.runs?.[0]?.elapsedMs}ms\`），JS Heap 峰值低约 **${roundTo((mv3Dom10s?.peakJsHeapMb ?? 0) - (mv3Canvas10s?.peakJsHeapMb ?? 0), 1)} MB**；③ Canvas 2D 天然支持 \`OffscreenCanvas\` 与逐字节确定性（无需 DOM \`translateZ(0)\` 规避 Skia 圆角 AA 漂移）；④ **桌面端 FFmpeg + Chrome 扩展 MV3 WebCodecs 双轨成片方案均已验证可行**，90 秒 2160 帧全流程零漂移（\`0f\` 误差）、内存水位远低于阈值，但 Phase 1 需补测正式版 Google Chrome 的 \`AudioDecoder\` 与 \`elst\` 播放兼容性。`,
-    )
-  } else {
-    recommendation.push(
-      `**建议：暂缓全量放行，优先按上表命中分支处理失败/跳过项后再进入 Phase 1A。**`,
-    )
-    recommendation.push(
-      `未通过/跳过项：${checks.filter(c => c.status !== 'PASS').map(c => `#${c.id} (${statusLabel(c.status)})`).join(', ') || '阈值越界'}。`,
-    )
-  }
+  const { checks, decisionRows, recommendation, overallPass } = evaluatePhase0ChecksAndMatrix({
+    preflight,
+    canvasVerify,
+    domVerify,
+    cacheKeyChecks,
+    desktopCanvas10s,
+    desktopDom10s,
+    desktopScene2Edit,
+    desktopScene1Shift,
+    desktopRounding,
+    desktop5x,
+    desktopAbort,
+    desktop90s,
+    mv3Canvas10s,
+    mv3Dom10s,
+    mv35x,
+    mv3Abort48,
+    mv390s,
+    desktopAvSyncMax,
+    mv3AvSyncMax,
+    desktopRssDelta,
+    overallThresholdRows,
+    leftoverTempDirs,
+    workRootRemoved,
+  })
 
   const markdown = buildMarkdownReport({
     generatedAt,
@@ -1124,6 +1201,7 @@ export async function runPhase0Benchmark({ reportPath = DEFAULT_REPORT_PATH } = 
     decisionRows,
     recommendation,
     leftoverTempDirs,
+    workRootRemoved,
     totalElapsedMs,
   })
 
