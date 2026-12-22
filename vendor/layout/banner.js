@@ -255,21 +255,142 @@ function tw(s, size) {
 }
 
 // ---------------- fixed part: avatar + slogan ----------------
-function head(brand = null) {
+const CLAUSE_BREAK = new Set(['，', '。', '；', '！', '？', ',', '.', ';', '!', '?', '｜', '|'])
+const SOFT_BREAK = new Set(['、', '·', '：', ':', '/', ' '])
+const NO_LINE_START = new Set(['，', '。', '、', '；', '！', '？', '：', ',', '.', ';', '!', '?', ':', '）', ')', '】', ']', '》', '」', '”'])
+
+const _brandUnitW = ch => (ord(ch) > 255 ? 1.04 : /[A-Z]/.test(ch) ? 0.72 : 0.58)
+const _brandTextW = (s, size) => chars(pyStr(s)).reduce((a, ch) => a + _brandUnitW(ch) * size, 0)
+const _brandFit = (s, size, maxW) => Math.trunc(Math.min(size, size * maxW / Math.max(_brandTextW(s, size), 1)))
+
+function _truncateBrand(s, size, maxW) {
+  const cs = chars(pyStr(s).replace(/\s+/g, ' ').trim())
+  if (!cs.length) return ''
+  if (_brandTextW(cs.join(''), size) <= maxW) return cs.join('')
+  const budget = Math.max(0, maxW - _brandUnitW('…') * size)
+  let w = 0, out = ''
+  for (const ch of cs) {
+    const cw = _brandUnitW(ch) * size
+    if (w + cw > budget) break
+    out += ch
+    w += cw
+  }
+  return out.trimEnd() + '…'
+}
+
+/** 将超长品牌文案智能折成 1–2 行（优先在句读/顿号处换行），并守住最小可读字号。 */
+function _wrapBrandLines(text, size, maxW, { maxLines = 2, minSize = 14, singleShrink = 0.86 } = {}) {
+  const s = pyStr(text).replace(/\s+/g, ' ').trim()
+  if (!s) return { lines: [], size }
+  const singleFs = _brandFit(s, size, maxW)
+  if (maxLines <= 1 || singleFs >= Math.max(minSize, Math.round(size * singleShrink))) {
+    if (singleFs >= minSize) return { lines: [s], size: singleFs }
+    return { lines: [_truncateBrand(s, minSize, maxW)], size: minSize }
+  }
+  const cs = chars(s)
+  const prefix = [0]
+  for (const ch of cs) prefix.push(prefix[prefix.length - 1] + _brandUnitW(ch))
+  const total = prefix[prefix.length - 1]
+  const half = total / 2
+  const pickSplit = breakSet => {
+    let bestK = -1, bestDist = Infinity
+    for (let k = 1; k < cs.length; k++) {
+      if (breakSet && !breakSet.has(cs[k - 1])) continue
+      if (!breakSet && NO_LINE_START.has(cs[k])) continue
+      const w1 = prefix[k], w2 = total - w1
+      if (breakSet && (Math.max(w1, w2) > total * 0.72 || Math.min(w1, w2) < total * 0.22)) continue
+      const dist = Math.abs(w1 - half)
+      if (dist < bestDist) { bestDist = dist; bestK = k }
+    }
+    return bestK
+  }
+  for (const breakSet of [CLAUSE_BREAK, SOFT_BREAK, null]) {
+    const splitAt = pickSplit(breakSet)
+    if (splitAt < 0) continue
+    const l1 = cs.slice(0, splitAt).join('').trim()
+    const l2 = cs.slice(splitAt).join('').trim()
+    const fs = Math.min(size, _brandFit(l1, size, maxW), _brandFit(l2, size, maxW))
+    if (fs >= minSize) return { lines: [l1, l2].filter(Boolean), size: fs }
+  }
+
+  // 即使折成两行字号仍低于下限：第一行在 minSize 下尽量排满，第二行末尾加省略号。
+  const budgetUnits = maxW / minSize
+  let cut = 1
+  while (cut < cs.length && prefix[cut + 1] <= budgetUnits) cut += 1
+  let niceCut = -1
+  for (let k = cut; k >= Math.max(1, Math.floor(cut * 0.65)); k--) {
+    if (CLAUSE_BREAK.has(cs[k - 1]) || SOFT_BREAK.has(cs[k - 1])) { niceCut = k; break }
+  }
+  if (niceCut > 0) cut = niceCut
+  else if (cut < cs.length && NO_LINE_START.has(cs[cut]) && cut > 1) cut -= 1
+  const l1 = cs.slice(0, cut).join('').trim()
+  const l2 = _truncateBrand(cs.slice(cut).join('').trim(), minSize, maxW)
+  return { lines: [l1, l2].filter(Boolean), size: minSize }
+}
+
+function animatedCustomBrandLine(text, x, y, size, color, weight, idx) {
+  const ta = 0.1 + idx * 0.14
+  const td = 1.95 + idx * 0.06
+  return `<g opacity="0">${A('opacity', [0, 0, 1, 1, 0, 0], [0, ta, ta + 0.2, td, td + 0.28, D])}`
+    + `<g>${A(null, ['0 14', '0 14', '0 0', '0 0', '0 -8', '0 -8'], [0, ta, ta + 0.26, td, td + 0.28, D], EASE, 'translate')}`
+    + `<text x="${R(x)}" y="${R(y)}" font-size="${R(size)}" font-weight="${weight}" fill="${color}">${esc(text)}</text></g></g>`
+}
+
+export function isDefaultBrand(brand = null) {
+  const b = truthy(brand) ? brand : {}
+  const author = g(b, 'author', ''), slogan = g(b, 'slogan', '')
+  const original = SLOGAN.map(([ch]) => ch).join('')
+  return (author === '' || author === '林月半子的AI笔记') && (slogan === '' || slogan === original)
+}
+
+function head(brand = null, accent = OR) {
   const o = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${HH}" width="100%" style="display:block;width:100%;height:auto;max-width:${W}px;margin:0 auto;background:transparent;font-family:'PingFang SC',sans-serif">`,
     '<image x="4" y="18" width="216" height="190" preserveAspectRatio="xMidYMax meet" href="GIF_URL_HERE"/>']
   const original = SLOGAN.map(([ch]) => ch).join('')
   brand = truthy(brand) ? brand : {}
   const author = g(brand, 'author', ''), slogan = g(brand, 'slogan', '')
-  let lines
-  if ((author === '' || author === '林月半子的AI笔记') && (slogan === '' || slogan === original)) {
-    lines = [[original, 86, 3.0, SLOGAN_COLORS]]
-  } else {
-    const entries = [[author, 2.4, BODY], [slogan, 2.8, OR]].filter(([text]) => truthy(text))
-    lines = entries.map(([text, size, color], i) => [text, entries.length === 1 ? 86 : 59 + i * 55, size, Array(pyLen(text)).fill(color)])
+  if (isDefaultBrand(brand)) {
+    const rng = new PyRandom(3)
+    o.push(...animatedBrandLine(original, 86, 3.0, SLOGAN_COLORS, rng))
+    return o
   }
-  const rng = new PyRandom(3)
-  for (const [text, ty, size, colors] of lines) o.push(...animatedBrandLine(text, ty, size, colors, rng))
+  // 自定义品牌使用纯公众号安全 <text>（不含 defs/pattern/id/url(#...)），Slogan 跟随文章主色并支持自动折行。
+  const rawAccent = truthy(g(brand, 'accent')) ? pyStr(g(brand, 'accent')).trim() : ''
+  const accentColor = /^#[0-9a-fA-F]{3,8}$/.test(rawAccent) ? rawAccent : (/^#[0-9a-fA-F]{3,8}$/.test(accent) ? accent : OR)
+  const x = 248, maxW = W - x - 34
+  const authorStr = pyStr(author).trim(), sloganStr = pyStr(slogan).trim()
+  const rows = []
+  if (authorStr && sloganStr) {
+    const aWrap = _wrapBrandLines(authorStr, 32, maxW, { maxLines: 1, minSize: 22 })
+    const sWrap = _wrapBrandLines(sloganStr, 36, maxW, { maxLines: 2, minSize: 22 })
+    if (sWrap.lines.length <= 1) {
+      rows.push([aWrap.lines[0], 90, aWrap.size, BODY, 700])
+      rows.push([sWrap.lines[0], 148, sWrap.size, accentColor, 700])
+    } else {
+      const aSize = Math.min(aWrap.size, 30)
+      const sSize = Math.min(sWrap.size, 34)
+      rows.push([aWrap.lines[0], 66, aSize, BODY, 700])
+      rows.push([sWrap.lines[0], 118, sSize, accentColor, 700])
+      rows.push([sWrap.lines[1], 164, sSize, accentColor, 700])
+    }
+  } else if (authorStr) {
+    const aWrap = _wrapBrandLines(authorStr, 40, maxW, { maxLines: 2, minSize: 24 })
+    if (aWrap.lines.length <= 1) rows.push([aWrap.lines[0], 124, aWrap.size, BODY, 700])
+    else {
+      rows.push([aWrap.lines[0], 96, aWrap.size, BODY, 700])
+      rows.push([aWrap.lines[1], 148, aWrap.size, BODY, 700])
+    }
+  } else if (sloganStr) {
+    const sWrap = _wrapBrandLines(sloganStr, 42, maxW, { maxLines: 2, minSize: 24 })
+    if (sWrap.lines.length <= 1) rows.push([sWrap.lines[0], 124, sWrap.size, accentColor, 700])
+    else {
+      rows.push([sWrap.lines[0], 96, sWrap.size, accentColor, 700])
+      rows.push([sWrap.lines[1], 148, sWrap.size, accentColor, 700])
+    }
+  }
+  rows.forEach(([text, y, size, color, weight], idx) => {
+    o.push(animatedCustomBrandLine(text, x, y, size, color, weight, idx))
+  })
   return o
 }
 
@@ -302,14 +423,8 @@ function animatedBrandLine(text, ty, size, colors, rng) {
       const dx = rng.uniform(-26, 26), dy = rng.uniform(-38, 38), mx = x + cw / 2, my = ty + 8 * ps
       let p = `<path d="${runs.join('')}" fill="none" stroke="${colors[i]}" stroke-width="${fl(dot)}" stroke-dasharray="${fl(dot)} ${R(ps - dot)}"/>`
       if (!hexrows) {
-        // Fill the font outline with the same dot grid when no original bitmap exists.
-        const pattern = `brand-dot-${ty}-${i}`
-        const side = R(ps)
-        const radius = R(dot * 0.42)
-        p = `<defs><pattern id="${pattern}" patternUnits="userSpaceOnUse" width="${side}" height="${side}">`
-          + `<circle cx="${radius}" cy="${radius}" r="${radius}" fill="${colors[i]}"/></pattern></defs>`
-          + `<text x="${R(x)}" y="${R(ty + 14 * ps)}" font-size="${R(16 * ps)}" `
-          + `textLength="${R(cw)}" lengthAdjust="spacingAndGlyphs" fill="url(#${pattern})">${esc(ch)}</text>`
+        // Fallback without <defs>/<pattern>/id/url(#...) so WeChat never strips custom text.
+        p = `<text x="${R(x)}" y="${R(ty + 14 * ps)}" font-size="${R(16 * ps)}" font-weight="700" fill="${colors[i]}">${esc(ch)}</text>`
       }
       o.push(`<g opacity="0">${A('opacity', [0, 0, 1, 1, 0, 0], [0, ta, ta + 0.12, td, td + 0.35, D])}`
         + `<g>${A(null, ['0 0', '0 0', `${R(dx)} ${R(dy)}`, `${R(dx)} ${R(dy)}`], [0, td, td + 0.4, D], EASE, 'translate')}`
@@ -1311,15 +1426,23 @@ function buildCard(spec, themes) {
   o.push(fRise(0.6, `<text x="${L}" y="218" font-size="46" font-weight="800" fill="${M}">${esc(g(c, 'title2', ''))}</text>`))
   o.push(`<rect x="${L}" y="250" width="0" height="7" rx="3.5" fill="${M}">${Fz('width', [0, 0, 90, 90], [0, 0.85, 1.2, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
   o.push(fRise(1.0, `<text x="${L}" y="302" font-size="21" fill="${GRAY}">${esc(g(c, 'sub', ''))}</text>`, 10))
+  const renderCardBrand = (bx, authorTxt, sloganTxt, maxw) => {
+    const aStr = pyStr(authorTxt), sStr = pyStr(sloganTxt)
+    if (!truthy(sStr) || _brandTextW(sStr, 14) <= maxw) {
+      return _pt(bx, 352, aStr, _fit(aStr, 18, maxw), '#1F2937', 700)
+        + _pt(bx, 378, sStr, _fit(sStr, 14, maxw), '#9CA3AF', 400)
+    }
+    const wrap = _wrapBrandLines(sStr, 13, maxw, { maxLines: 2, minSize: 12 })
+    return _pt(bx, 344, aStr, _fit(aStr, 18, maxw), '#1F2937', 700)
+      + wrap.lines.map((ln, idx) => _pt(bx, 368 + idx * 19, ln, wrap.size, '#9CA3AF', 400)).join('')
+  }
   if (truthy(g(c, 'avatar', true))) {
     o.push(fPop(L + 36, 356, 1.2, `<circle cx="${L + 36}" cy="358" r="34" fill="${LT}"/><image x="${L - 6}" y="314" width="84" height="80" preserveAspectRatio="xMidYMax meet" href="GIF_URL_HERE"/>`))
     const author = g(c, 'author', '林月半子的AI笔记')
     const slogan = g(c, 'slogan', '我是林月半子，教你用AI干掉90%的重复劳动')
-    o.push(fRise(1.35, _pt(L + 86, 352, author, _fit(author, 18, 350), '#1F2937', 700)
-      + _pt(L + 86, 378, slogan, _fit(slogan, 14, 350), '#9CA3AF', 400), 8))
+    o.push(fRise(1.35, renderCardBrand(L + 86, author, slogan, 350), 8))
   } else if (truthy(g(spec, 'brand'))) {
-    o.push(fRise(1.35, _pt(L, 352, g(c, 'author', ''), _fit(g(c, 'author', ''), 18, 460), '#1F2937', 700)
-      + _pt(L, 378, g(c, 'slogan', ''), _fit(g(c, 'slogan', ''), 14, 460), '#9CA3AF', 400), 8))
+    o.push(fRise(1.35, renderCardBrand(L, g(c, 'author', ''), g(c, 'slogan', ''), 460), 8))
   } else {
     o.push(fRise(1.2, `<text x="${L}" y="372" font-size="15" letter-spacing="1" fill="#9CA3AF">${esc(g(c, 'foot', g(c, 'eyebrow', '')))}</text>`, 8))
   }
@@ -1372,19 +1495,31 @@ function buildPoster(spec, neo, themes) {
     o.push(`<rect x="64" y="330" width="0" height="12" rx="6" fill="${M}">${Fz('width', [0, 0, 110, 110], [0, 0.6, 1.0, TT], ['0 0 1 1', EASE, '0 0 1 1'])}</rect>`)
     ay = 404
   }
+  const renderPosterBrand = (bx, authorTxt, sloganTxt, maxw, authorWeight) => {
+    const hasAuthor = truthy(authorTxt), hasSlogan = truthy(sloganTxt)
+    if (!hasSlogan) {
+      return hasAuthor ? _pt(bx, ay + 12, authorTxt, _fit(authorTxt, 33, maxw), K, authorWeight) : ''
+    }
+    if (_brandTextW(sloganTxt, 18) <= maxw) {
+      return (hasAuthor ? _pt(bx, ay, authorTxt, _fit(authorTxt, 33, maxw), K, authorWeight) : '')
+        + _pt(bx, ay + 28, sloganTxt, _fit(sloganTxt, 18, maxw), K, 400)
+    }
+    const wrap = _wrapBrandLines(sloganTxt, 16, maxw, { maxLines: 2, minSize: 14 })
+    return (hasAuthor ? _pt(bx, ay - 6, authorTxt, _fit(authorTxt, 28, maxw), K, authorWeight) : '')
+      + wrap.lines.map((ln, idx) => _pt(bx, ay + 19 + idx * 21, ln, wrap.size, K, 400)).join('')
+  }
   if (truthy(g(c, 'avatar', true))) {
     const brand = g(spec, 'brand', {})
     const author = g(brand, 'author', g(c, 'author', '林月半子的AI笔记'))
     const slogan = g(brand, 'slogan')
     o.push(`<circle cx="96" cy="${ay}" r="34" fill="${LT}"/>`
       + `<image x="54" y="${ay - 44}" width="84" height="80" preserveAspectRatio="xMidYMax meet" href="GIF_URL_HERE"/>`
-      + _pt(146, truthy(slogan) ? ay : ay + 12, author, _fit(author, 33, 570), K, neo ? 900 : 800))
-    if (truthy(slogan)) o.push(_pt(146, ay + 28, slogan, _fit(slogan, 18, 570), K, 400))
+      + renderPosterBrand(146, author, slogan, 570, neo ? 900 : 800))
   } else if (truthy(g(spec, 'brand'))) {
     const brand = sub(spec, 'brand')
     const author = g(brand, 'author', ''), slogan = g(brand, 'slogan', '')
-    if (truthy(author)) o.push(_pt(60, truthy(slogan) ? ay : ay + 12, author, _fit(author, 33, 640), K, 800))
-    if (truthy(slogan)) o.push(_pt(60, ay + 28, slogan, _fit(slogan, 18, 640), K, 400))
+    const rendered = renderPosterBrand(60, author, slogan, 640, 800)
+    if (rendered) o.push(rendered)
   }
   // ---- 右栏 ----
   const X = 770, W_ = 400, top = neo ? 60 : 56
@@ -2114,8 +2249,10 @@ export function build(spec, themes = THEMES) {
   if (st === 'studio') return buildStudio(spec, themes)
   if (st === 'cinema') return buildCinema(spec, themes)
   if (st === 'bento') return buildBento(spec, themes)
-  const o = head(g(spec, 'brand'))
   const sc = sub(spec, 'scene')
+  const scTheme = g(sc, 'theme')
+  const accent = truthy(scTheme) && Object.hasOwn(themes, scTheme) ? themes[scTheme].main : OR
+  const o = head(g(spec, 'brand'), accent)
   o.push(`<g opacity="0">${A('opacity', [0, 0, 1, 1, 0, 0], [0, 2.3, 2.4, 6.7, 6.9, D])}`)
   o.push(...lookup(LAYOUTS, sub(sc, 'layout'))(sc))
   if (truthy(g(spec, 'caption'))) o.push(label(1236, 22, sub(spec, 'caption'), T0 + 0.3, 'end', 12))
@@ -2379,7 +2516,7 @@ export function checkSpec(spec, svgs) {
     for (const k of ['before_label', 'after_label', 'input_label', 'start_label', 'left_label', 'device_label']) lim(g(sc, k), 10, k)
   }
   for (const sv of svgs) {
-    if (PY_WS_ATTR.test(sv) || sv.includes('<style') || sv.includes('<script') || sv.includes('Gradient') || sv.includes('<use')) {
+    if (PY_WS_ATTR.test(sv) || sv.includes('<style') || sv.includes('<script') || sv.includes('<defs') || sv.includes('<pattern') || sv.includes('url(#') || sv.includes('Gradient') || sv.includes('<use')) {
       out.push('生成的 SVG 里有 id/class/style/script/渐变/use，公众号会吞掉'); break
     }
   }

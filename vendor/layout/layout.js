@@ -1720,7 +1720,7 @@ function check(md, htmlBody, banner, stat) {
   if (other.length) issues.push(`${other.length} 张图在外部图床，公众号会尝试转存，失败的要手动重传`)
   if (get(stat, '视频占位')) issues.push(`${stat['视频占位']} 处视频占位，需要在公众号里手动插视频或删掉`)
   const svgs = re(String.raw`<svg[\s\S]*?</svg>`).findall(htmlBody + (banner || ''))
-  const bad = svgs.filter(x => re(String.raw`\s(id|class)="`).search(x) || x.includes('<style') || x.includes('<script') || x.includes('Gradient'))
+  const bad = svgs.filter(x => re(String.raw`\s(id|class)="`).search(x) || x.includes('<style') || x.includes('<script') || x.includes('<defs') || x.includes('<pattern') || x.includes('url(#') || x.includes('Gradient'))
   if (bad.length) issues.push(`${bad.length} 个 SVG 含 id/class/style/script/渐变，公众号会吞掉，需要修`)
   if (get(stat, '动画卡', 0) > 3) issues.push(`动画卡有 ${stat['动画卡']} 张，超过 3 张会显得花，建议删到 3 张以内`)
   return [...issues, ...WARN]
@@ -2271,6 +2271,7 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
     if (THEMED_BANNERS.includes(bst) && (body === null || typeof body !== 'object' || Array.isArray(body))) {
       throw new PyError('AttributeError', `'${body === null ? 'NoneType' : Array.isArray(body) ? 'list' : typeof body}' object has no attribute 'get'`)
     }
+    const specBrand = spec.brand && typeof spec.brand === 'object' && !Array.isArray(spec.brand) ? spec.brand : null
     if (THEMED_BANNERS.includes(bst) && get(body, 'theme', 'all') === 'all') {
       const themes = { ...B.THEMES } // 标题卡 / 大字海报 / 潮酷 / 艺术横幅跟着配色换色
       for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft, mark: T.mark, noir: NOIR_ACCENTS[k] ?? T.line }
@@ -2283,6 +2284,12 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
       }))
       banner = perTheme(spec.style)
       if (spec.style === 'poster') bannerNeo = perTheme('neo') // 正文切到质感时，横幅自动换成质感版
+    } else if (!THEMED_BANNERS.includes(bst) && specBrand && !B.isDefaultBrand(specBrand)) {
+      banner = Object.fromEntries(Object.keys(themeTable).map(k => {
+        const sp = jsonCopy(spec)
+        sp.brand = { ...specBrand, accent: themeTable[k].main }
+        return [k, B.build(sp)]
+      }))
     } else {
       banner = { _: B.build(spec) }
     }
@@ -2370,6 +2377,7 @@ export function renderFragment(source, { banner: bannerSpec, customColor, style:
     const bst = get(spec, 'style')
     const key = bst === 'neo' ? 'poster' : (THEMED_BANNERS.includes(bst) ? bst : 'poster')
     const bBody = get(spec, key, {})
+    const specBrand = spec.brand && typeof spec.brand === 'object' && !Array.isArray(spec.brand) ? spec.brand : null
     if (THEMED_BANNERS.includes(bst) && get(bBody, 'theme', 'all') === 'all') {
       const themes = { ...B.THEMES }
       for (const [k, T] of Object.entries(themeTable)) themes[k] = { main: T.main, light: T.tint, line: T.line, border: T.tint, bg: T.soft, mark: T.mark, noir: NOIR_ACCENTS[k] ?? T.line }
@@ -2377,6 +2385,10 @@ export function renderFragment(source, { banner: bannerSpec, customColor, style:
       if (style === 'neo' && sp.style === 'poster') sp.style = 'neo'
       sp[key].theme = theme
       bannerHtml = B.build(sp, themes)
+    } else if (!THEMED_BANNERS.includes(bst) && specBrand && !B.isDefaultBrand(specBrand)) {
+      const sp = jsonCopy(spec)
+      sp.brand = { ...specBrand, accent: pal.main }
+      bannerHtml = B.build(sp)
     } else {
       bannerHtml = B.build(spec)
     }

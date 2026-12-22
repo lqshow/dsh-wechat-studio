@@ -356,7 +356,7 @@ const SAMPLES = {
   },
 }
 
-const FORBIDDEN = [/\s(id|class)="/, /<style\b/i, /<script\b/i, /Gradient/i, /<use\b/i, /clipPath/i, /<mask\b/i, /<filter\b/i, /data:image\//i]
+const FORBIDDEN = [/\s(id|class)="/, /<style\b/i, /<script\b/i, /<defs\b/i, /<pattern\b/i, /url\s*\(/i, /\btextLength="/i, /Gradient/i, /<use\b/i, /clipPath/i, /<mask\b/i, /<filter\b/i, /data:image\//i]
 
 test('BANNER_CHOICES contains all 11 styles + none (12 total) and guides slice cleanly', () => {
   assert.equal(BANNER_CHOICES.length, 12)
@@ -482,4 +482,147 @@ test('all 12 dynamic modes keep mobile-readable font sizes (>= 24px)', () => {
   const longRingVal = structuredClone(SAMPLES.bento_metrics)
   longRingVal.bento.ring_val = '100.00%'
   assert.ok(checkSpec(longRingVal, [build(longRingVal)]).some(msg => msg.includes('ring_val')), 'should flag ring_val > 3 width')
+})
+
+test('custom brand with long slogan renders WeChat-safe wrapped SVG without defs/pattern across scene, poster, neo, and card', () => {
+  const userBrand = {
+    author: '青梧示例数字科技工作室',
+    slogan: '青梧示例专注中小团队日常文档的整理、归档、排版一站式协作，每周更新效率方法与实战清单',
+  }
+  const maxBrand = {
+    author: '青梧示例数字科技工作室内容工程与效率研发测试专用超长品牌名',
+    slogan: '青梧示例专注中小团队日常文档的整理、归档、排版一站式协作，每周更新效率方法与实战清单，持续沉淀模板规范与复盘案例，帮助创作团队稳健提效少走弯路',
+  }
+  const sceneBase = {
+    slug: 'custom-scene',
+    title: '开头横幅 · 示例品牌',
+    caption: '效率实测',
+    scene: {
+      layout: 'pipeline',
+      processor: { prop: 'robot', label: '智能体' },
+      items: [{ icon: 'doc', label: '实战清单' }, { icon: 'chart', label: '耗时核算' }],
+    },
+  }
+  const posterBase = {
+    slug: 'custom-poster',
+    title: '开头横幅 · 大字海报',
+    style: 'poster',
+    poster: { eyebrow: '效率指南', title1: '文档整理排版', title2: '一站式协作', ask: '怎么提效', result: '清单到手' },
+  }
+  const neoBase = {
+    slug: 'custom-neo',
+    title: '开头横幅 · 质感',
+    style: 'neo',
+    poster: { eyebrow: '效率指南', title1: '文档整理排版', title2: '一站式协作', big: '01', tags: ['整理', '排版'] },
+  }
+  const cardBase = {
+    slug: 'custom-card',
+    title: '开头横幅 · 标题卡',
+    style: 'card',
+    card: {
+      eyebrow: '效率指南',
+      title1: '文档整理排版',
+      title2: '一站式协作',
+      sub: '每周更新效率方法',
+      right: 'steps',
+      steps: [{ label: '整理', desc: '目录清晰' }, { label: '排版', desc: '一键成稿' }],
+    },
+  }
+
+  for (const [label, base, minBrandFont] of [
+    ['scene', sceneBase, 22],
+    ['poster', posterBase, 14],
+    ['neo', neoBase, 14],
+    ['card', cardBase, 12],
+  ]) {
+    const spec = { ...structuredClone(base), brand: userBrand }
+    const svg = build(spec)
+    for (const bad of FORBIDDEN) {
+      assert.doesNotMatch(svg, bad, `${label} must not contain WeChat-forbidden ${bad}`)
+    }
+    assert.deepEqual(checkSpec(spec, [svg]), [], `${label} should pass checkSpec with custom long slogan`)
+    assert.ok(svg.includes(userBrand.author), `${label} should render author text directly`)
+    // Long 42-char slogan should wrap into 2 complete lines without losing characters
+    assert.ok(svg.includes('青梧示例专注中小团队日常文档'), `${label} should include first part of slogan`)
+    assert.ok(svg.includes('每周更新效率方法与实战清单'), `${label} should include second part of slogan`)
+    const textFonts = [...svg.matchAll(/<text[^>]*font-size="([0-9.]+)"[^>]*>(?:青梧示例专注|排版一站式|每周更新)/g)].map(m => Number(m[1]))
+    assert.ok(textFonts.length >= 2, `${label} should wrap 42-char slogan into 2 text lines`)
+    for (const fs of textFonts) {
+      assert.ok(fs >= minBrandFont, `${label} wrapped slogan font-size ${fs}px should be >= ${minBrandFont}px`)
+    }
+    if (label === 'scene') {
+      assert.ok(svg.length < 20_000, `scene banner with custom brand should stay compact, got ${svg.length} bytes`)
+    }
+
+    // Extreme 80-char slogan should stay readable (>= minBrandFont) and WeChat-safe
+    const extremeSpec = { ...structuredClone(base), brand: maxBrand }
+    const extremeSvg = build(extremeSpec)
+    for (const bad of FORBIDDEN) {
+      assert.doesNotMatch(extremeSvg, bad, `${label} extreme brand must not contain ${bad}`)
+    }
+    assert.deepEqual(checkSpec(extremeSpec, [extremeSvg]), [], `${label} extreme brand should pass checkSpec`)
+    const extremeSloganFonts = [...extremeSvg.matchAll(/<text[^>]*font-size="([0-9.]+)"[^>]*>青梧示例专注/g)].map(m => Number(m[1]))
+    assert.ok(extremeSloganFonts.length >= 1 && extremeSloganFonts[0] >= minBrandFont, `${label} extreme slogan font-size should be >= ${minBrandFont}px, got ${extremeSloganFonts[0]}`)
+  }
+
+  // End-to-end renderFragment & renderPage with scene banner + custom long brand should follow article theme main color
+  const frag = renderFragment('# 文档协作实操\n\n正文第一段。', {
+    style: 'std',
+    theme: 'blue',
+    banner: sceneBase,
+    brandAuthor: userBrand.author,
+    brandSlogan: userBrand.slogan,
+  })
+  assert.deepEqual(frag.issues, [], `renderFragment should have no issues: ${frag.issues.join('; ')}`)
+  assert.ok(frag.html.includes(userBrand.author))
+  assert.ok(frag.html.includes('每周更新效率方法与实战清单'))
+  assert.ok(frag.html.includes('fill="#2952B6">青梧示例专注'), 'scene custom slogan should follow blue theme main color #2952B6')
+  assert.ok(!frag.html.includes('fill="#C9643E">青梧示例专注'), 'scene custom slogan should not stay hardcoded orange under blue theme')
+
+  const fragCustom = renderFragment('# 文档协作实操\n\n正文第一段。', {
+    style: 'std',
+    theme: 'custom',
+    customColor: '#1E6F5C',
+    banner: sceneBase,
+    brandAuthor: userBrand.author,
+    brandSlogan: userBrand.slogan,
+  })
+  assert.ok(fragCustom.html.includes('fill="#1E6F5C">青梧示例专注'), 'scene custom slogan should follow custom theme color')
+
+  const page = renderPage('# 文档协作实操\n\n正文第一段。', {
+    style: 'std',
+    theme: 'teal',
+    banner: sceneBase,
+    brandAuthor: userBrand.author,
+    brandSlogan: userBrand.slogan,
+  })
+  assert.ok(page.html.includes('fill=\\"#0C7D6C\\">青梧示例专注') || page.html.includes('fill="#0C7D6C">青梧示例专注'), 'renderPage should include themed scene banner for teal')
+  assert.ok(page.html.includes('fill=\\"#2952B6\\">青梧示例专注') || page.html.includes('fill="#2952B6">青梧示例专注'), 'renderPage should include themed scene banner for live theme switching')
+
+  // Inline banner.brand without brandAuthor/brandSlogan options should also follow article theme main color
+  const inlineBrandScene = { ...structuredClone(sceneBase), brand: { author: '星野示例笔记', slogan: '专注工程化与效率复盘' } }
+  const inlineFrag = renderFragment('# 文档协作实操\n\n正文第一段。', {
+    style: 'std',
+    theme: 'blue',
+    banner: inlineBrandScene,
+  })
+  assert.deepEqual(inlineFrag.issues, [])
+  assert.ok(inlineFrag.html.includes('fill="#2952B6">专注工程化与效率复盘'), 'renderFragment with inline banner.brand should follow blue theme #2952B6')
+  assert.ok(!inlineFrag.html.includes('fill="#C9643E">专注工程化与效率复盘'), 'renderFragment with inline banner.brand should not fall back to orange')
+
+  const inlinePage = renderPage('# 文档协作实操\n\n正文第一段。', {
+    style: 'std',
+    theme: 'blue',
+    banner: inlineBrandScene,
+  })
+  assert.ok(inlinePage.html.includes('fill=\\"#2952B6\\">专注工程化与效率复盘') || inlinePage.html.includes('fill="#2952B6">专注工程化与效率复盘'), 'renderPage with inline banner.brand should generate blue themed banner')
+  assert.ok(inlinePage.html.includes('fill=\\"#0C7D6C\\">专注工程化与效率复盘') || inlinePage.html.includes('fill="#0C7D6C">专注工程化与效率复盘'), 'renderPage with inline banner.brand should generate per-theme banners')
+
+  // Edge cases: author-only and slogan-only custom brands in scene style
+  for (const partialBrand of [{ author: '青梧示例笔记' }, { slogan: userBrand.slogan }]) {
+    const spec = { ...structuredClone(sceneBase), brand: partialBrand }
+    const svg = build(spec)
+    for (const bad of FORBIDDEN) assert.doesNotMatch(svg, bad)
+    assert.deepEqual(checkSpec(spec, [svg]), [])
+  }
 })
