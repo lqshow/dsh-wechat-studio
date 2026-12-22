@@ -1,6 +1,7 @@
 import { contentFingerprint } from './content-fingerprint.js'
 import { resolveBannerStyle } from './banner.js'
 import { parseGalleryBlock } from './gallery.js'
+import { IMAGE_WIDTH_MAX, IMAGE_WIDTH_MIN, IMAGE_WIDTH_PRESETS, parseImageWidth, snapImageWidth } from './image-frame.js'
 import { isTableCardText, isTableDirectiveLine } from './table-card.js'
 
 // 文章模型：Markdown 按段切成块，所有修改都落到某一块上，改一段不会碰到别的段。
@@ -57,10 +58,31 @@ export function splitMarkdown(markdown, { bodyOnly = false } = {}) {
   return { front, title, blocks }
 }
 
+export { IMAGE_WIDTH_MAX, IMAGE_WIDTH_MIN, IMAGE_WIDTH_PRESETS, parseImageWidth, snapImageWidth }
+
+const IMAGE_WIDTH_STRIP_RE = /(?:^|\s)w=\d{1,3}%?(?=\s|$)/gi
+
 export function parseMarkdownImage(text) {
   const match = /^!\[((?:\\.|[^\]\\])*)\]\(<?([^\s>)]+)>?(?:\s+"([^"]*)")?\)\s*$/.exec(String(text ?? ''))
   if (!match) return null
-  return { caption: match[1].replace(/\\([\\\[\]])/g, '$1'), src: match[2], title: match[3] ?? '' }
+  const title = match[3] ?? ''
+  return { caption: match[1].replace(/\\([\\\[\]])/g, '$1'), src: match[2], title, width: parseImageWidth(title) }
+}
+
+export function updateMarkdownImageWidth(text, widthPct) {
+  const raw = String(text ?? '')
+  const match = /^(!\[(?:\\.|[^\]\\])*\]\()(<[^>\n]+>|[^\s>)]+)((?:\s+"([^"]*)")?)(\)\s*)$/.exec(raw)
+  if (!match) return raw
+  const [, head, dest, , existingTitle = '', tail] = match
+  const cleanedTitle = existingTitle.replace(IMAGE_WIDTH_STRIP_RE, ' ').replace(/\s+/g, ' ').trim()
+  const numeric = widthPct == null ? null : Math.round(Number(widthPct))
+  const clamped = Number.isFinite(numeric)
+    ? Math.min(IMAGE_WIDTH_MAX, Math.max(IMAGE_WIDTH_MIN, numeric))
+    : null
+  const nextTitle = clamped && clamped < IMAGE_WIDTH_MAX
+    ? (cleanedTitle ? `${cleanedTitle} w=${clamped}` : `w=${clamped}`)
+    : cleanedTitle
+  return nextTitle ? `${head}${dest} "${nextTitle}"${tail}` : `${head}${dest}${tail}`
 }
 
 export function parseMarkdownGallery(text) {

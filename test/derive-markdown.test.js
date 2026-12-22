@@ -143,3 +143,19 @@ test('空文章和代码块保护及非法 target 校验', () => {
     err => err.status === 400,
   )
 })
+
+test('外发独立图片转换图注，移除宽度并保留其他标题内容', () => {
+  const article = makeArticle(`# 配图
+
+![==重点==](https://img.example.com/a.png "w=60")
+
+![++提示++](https://img.example.com/b.png)
+
+![<u>说明</u>](https://img.example.com/c.png "原始标题 w=80%")`)
+  for (const target of ['blog', 'zhihu']) {
+    const { markdown } = toPortableMarkdown(article, { target })
+    assert.ok(markdown.includes('![**重点**](https://img.example.com/a.png)'))
+    assert.ok(markdown.includes('![**提示**](https://img.example.com/b.png)'))
+    assert.ok(markdown.includes('![**说明**](https://img.example.com/c.png "原始标题")'))
+  }
+})

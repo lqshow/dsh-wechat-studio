@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createArticle, parseImageWidth, parseMarkdownImage, snapImageWidth, updateMarkdownImageWidth } from '../src/article.js'
+import { toPortableMarkdown } from '../src/derive-markdown.js'
 import {
   IMAGE_FRAME_STYLE_IDS,
   normalizeImageFrame,
@@ -68,12 +70,11 @@ test('renderTabImageHtml 在亮色、暗夜和无图注模式下输出合规内�
   assert.match(plain, /data-image-frame="tab"/)
   assert.doesNotMatch(plain, /border-top:2\.5px/)
 
-  // 有标与无标模式均使用居中外层 + inline-block 自适应收缩卡片，图片不强撑 width:100% 且自带居中
+  // 有标与无标模式均默认满宽，图片铺满卡片内容区
   for (const html of [dual, plain]) {
     assert.match(html, /data-image-frame="tab" style="margin:26px 0;text-align:center;"/)
-    assert.match(html, /display:inline-block;max-width:100%;text-align:left;vertical-align:top;box-sizing:border-box;/)
-    assert.match(html, /display:block;max-width:100%;height:auto;margin:0 auto;vertical-align:top;border-radius:7px;/)
-    assert.doesNotMatch(html, /<img[^>]*[;"]width:100%/)
+    assert.match(html, /display:inline-block;width:100%;max-width:100%;text-align:left;vertical-align:top;box-sizing:border-box;/)
+    assert.match(html, /display:block;width:100%;max-width:100%;height:auto;margin:0 auto;vertical-align:top;border-radius:7px;/)
   }
 })
 
@@ -138,6 +139,69 @@ test('极简视窗顶栏紧凑，短标题单行，长说明保留在图下，�
         assert.ok(!bar.includes(note))
         assert.ok(image.includes(note))
       }
+    }
+  }
+})
+
+test('图片宽度语法解析、更新与全配图框（default / window / tab）及外发 Markdown 导出', () => {
+  assert.equal(parseImageWidth(''), null)
+  assert.equal(parseImageWidth('long'), null)
+  assert.equal(parseImageWidth('w=60'), 60)
+  assert.equal(parseImageWidth('w=65%'), 65)
+  assert.equal(parseImageWidth('w=10'), 25)
+  assert.equal(parseImageWidth('w=100'), null)
+
+  // 拖拽吸附：靠近常用档位（50/65/80/100 ±3%）优先吸附，其余按 5% 步进
+  assert.equal(snapImageWidth(48), 50)
+  assert.equal(snapImageWidth(52.5), 50)
+  assert.equal(snapImageWidth(63), 65)
+  assert.equal(snapImageWidth(78), 80)
+  assert.equal(snapImageWidth(97.5), 100)
+  assert.equal(snapImageWidth(72), 70)
+  assert.equal(snapImageWidth(15), 25)
+  assert.equal(snapImageWidth(0), 25)
+  assert.equal(snapImageWidth(-10), 25)
+  assert.equal(snapImageWidth(Number.NaN), 100)
+
+  const base = '![导出菜单](https://img.example.com/menu.png)'
+  const sized = updateMarkdownImageWidth(base, 60)
+  assert.equal(sized, '![导出菜单](https://img.example.com/menu.png "w=60")')
+  assert.equal(parseMarkdownImage(sized).width, 60)
+  assert.equal(updateMarkdownImageWidth(sized, 80), '![导出菜单](https://img.example.com/menu.png "w=80")')
+  assert.equal(updateMarkdownImageWidth(sized, 100), base)
+  assert.equal(updateMarkdownImageWidth('![带空格](<https://img.example.com/a b.png>)', 50), '![带空格](<https://img.example.com/a b.png> "w=50")')
+
+  // default / window / tab 三种配图框均按百分比居中缩放外层卡片或图片
+  const defaultFrag = renderFragment(`# T\n\n${sized}\n`, { outro: 'false', style: 'neo', theme: 'orange', imageFrame: 'default' })
+  assert.match(defaultFrag.html, /<img src="https:\/\/img\.example\.com\/menu\.png" style="display:inline-block;width:60%;max-width:100%;/)
+
+  const windowFrag = renderFragment(`# T\n\n${sized}\n`, { outro: 'false', style: 'neo', theme: 'orange', imageFrame: 'window' })
+  assert.match(windowFrag.html, /display:inline-block;width:60%;max-width:100%;text-align:left;/)
+  assert.match(windowFrag.html, /<img src="https:\/\/img\.example\.com\/menu\.png" style="display:block;width:100%;max-width:100%;/)
+
+  const tabFrag = renderFragment(`# T\n\n${sized}\n`, { outro: 'false', style: 'neo', theme: 'orange', imageFrame: 'tab' })
+  assert.match(tabFrag.html, /display:inline-block;width:60%;max-width:100%;text-align:left;/)
+  assert.match(tabFrag.html, /<img src="https:\/\/img\.example\.com\/menu\.png" style="display:block;width:100%;max-width:100%;/)
+
+  // 外发通用 Markdown 时自动去掉内部 w=60 宽度标记
+  const article = createArticle({ markdown: `# 测试\n\n${sized}` })
+  const exported = toPortableMarkdown(article, { target: 'blog' })
+  assert.ok(exported.markdown.includes(base))
+  assert.ok(!exported.markdown.includes('w=60'))
+})
+
+test('小图在 window / tab 下默认满宽，从 50% 切回 100% 后不按原图宽度收缩', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"></svg>'
+  const original = `![](data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')})`
+  const half = updateMarkdownImageWidth(original, 50)
+  const restored = updateMarkdownImageWidth(half, 100)
+  assert.equal(restored, original)
+  for (const imageFrame of ['window', 'tab']) {
+    for (const [markdown, width] of [[original, 100], [half, 50], [restored, 100]]) {
+      const { html } = renderFragment(`# T\n\n${markdown}\n`, { outro: 'false', imageFrame })
+      assert.ok(html.includes(`data-image-frame="${imageFrame}"`))
+      assert.ok(html.includes(`display:inline-block;width:${width}%;max-width:100%;text-align:left;`))
+      assert.match(html, /<img src="data:image\/svg\+xml;base64,[^"]+" style="display:block;width:100%;max-width:100%;height:auto;/)
     }
   }
 })

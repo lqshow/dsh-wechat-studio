@@ -1,4 +1,4 @@
-import { blockKind, cleanDisplayTitle, parseMarkdownImage, plainOf, splitMarkdown, unescapeMarkdown } from '../src/article.js'
+import { blockKind, cleanDisplayTitle, IMAGE_WIDTH_MAX, IMAGE_WIDTH_MIN, IMAGE_WIDTH_PRESETS, parseMarkdownImage, plainOf, snapImageWidth, splitMarkdown, unescapeMarkdown, updateMarkdownImageWidth } from '../src/article.js'
 import { composeReviewSeed, seedText } from '../src/review-growth/references.js'
 import { DEFAULT_GALLERY_LABEL, galleryColors, parseGalleryBlock } from '../src/gallery.js'
 import magentaPreview from './assets/cover-styles/magenta.webp'
@@ -119,9 +119,22 @@ function inline(text) {
   return parts
 }
 
-function PaperImage({ src, caption, long }) {
+function PaperImage({ src, caption, long, width = null, onResize = null, resizeDisabledReason = '', onEditSource = null }) {
   const [failed, setFailed] = React.useState(false)
+  const [dragWidth, setDragWidth] = React.useState(null)
+  const [pendingWidth, setPendingWidth] = React.useState(null)
+  const [saving, setSaving] = React.useState(false)
+  const containerRef = React.useRef(null)
+  const frameRef = React.useRef(null)
+  const suppressClickRef = React.useRef(false)
+  const dragCleanupRef = React.useRef(null)
   const description = caption && !/^image$/i.test(caption.trim()) ? caption : ''
+
+  React.useEffect(() => () => {
+    dragCleanupRef.current?.()
+    dragCleanupRef.current = null
+  }, [])
+
   let usable = false
   try {
     const url = new URL(src)
@@ -129,16 +142,201 @@ function PaperImage({ src, caption, long }) {
   } catch {
     // A local path or unfilled template has no browser-accessible source.
   }
+  const committedWidth = width ?? IMAGE_WIDTH_MAX
+  const displayWidth = dragWidth ?? pendingWidth ?? committedWidth
+  const interactive = Boolean(onResize && !long)
+  const resizeBlocked = Boolean(resizeDisabledReason)
+
+  const commitWidth = async nextWidth => {
+    if (!onResize || saving) return
+    if (resizeBlocked) {
+      toast(resizeDisabledReason, true)
+      return
+    }
+    const normalized = nextWidth >= IMAGE_WIDTH_MAX ? null : Math.min(IMAGE_WIDTH_MAX, Math.max(IMAGE_WIDTH_MIN, Math.round(nextWidth)))
+    const targetDisplay = normalized ?? IMAGE_WIDTH_MAX
+    if (targetDisplay === committedWidth) return
+    setPendingWidth(targetDisplay)
+    setSaving(true)
+    try {
+      await onResize(normalized)
+    } finally {
+      setPendingWidth(null)
+      setSaving(false)
+    }
+  }
+
+  const startDrag = (side, event) => {
+    if (!interactive || saving) return
+    if (resizeBlocked) {
+      event.preventDefault()
+      event.stopPropagation()
+      toast(resizeDisabledReason, true)
+      return
+    }
+    if (event.button !== 0 && event.pointerType === 'mouse') return
+    event.preventDefault()
+    event.stopPropagation()
+    const container = containerRef.current
+    const frame = frameRef.current
+    if (!container || !frame) return
+    const containerW = container.getBoundingClientRect().width
+    if (containerW <= 0) return
+    const startW = (committedWidth / 100) * containerW
+    const startX = event.clientX
+    const activePointerId = event.pointerId
+    const target = event.currentTarget
+    dragCleanupRef.current?.()
+    target.setPointerCapture?.(activePointerId)
+    let latest = committedWidth
+    let moved = false
+    let finished = false
+
+    const compute = clientX => {
+      const dx = clientX - startX
+      const nextPx = startW + side * 2 * dx
+      const rawPct = (nextPx / containerW) * 100
+      return snapImageWidth(rawPct)
+    }
+
+    const cleanup = () => {
+      if (finished) return
+      finished = true
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('keydown', onKeyDown)
+      try { target.releasePointerCapture?.(activePointerId) } catch { /* already released */ }
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null
+      setDragWidth(null)
+    }
+
+    const onMove = moveEvent => {
+      if (moveEvent.pointerId !== activePointerId) return
+      if (Math.abs(moveEvent.clientX - startX) >= 3) moved = true
+      latest = compute(moveEvent.clientX)
+      setDragWidth(latest)
+    }
+    const onUp = endEvent => {
+      if (endEvent.pointerId !== activePointerId) return
+      cleanup()
+      if (moved) {
+        suppressClickRef.current = true
+        setTimeout(() => { suppressClickRef.current = false }, 0)
+        void commitWidth(latest)
+      }
+    }
+    const onCancel = cancelEvent => {
+      if (cancelEvent.pointerId !== activePointerId) return
+      cleanup()
+      if (moved) {
+        suppressClickRef.current = true
+        setTimeout(() => { suppressClickRef.current = false }, 0)
+      }
+    }
+    const onKeyDown = keyEvent => {
+      if (keyEvent.key !== 'Escape') return
+      keyEvent.preventDefault()
+      cleanup()
+    }
+    dragCleanupRef.current = cleanup
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    window.addEventListener('keydown', onKeyDown)
+  }
+
   if (!usable || failed) {
-    return <div className="ws-media">
+    return <div className="ws-media" onClick={onEditSource || undefined}>
       <span className="ws-tag">{long ? '长图卡' : '图片'}</span> {description || (failed ? '图片加载失败' : '图片地址不可预览')}
       {description ? <span className="ws-media-hint">{failed ? '图片加载失败' : '图片地址不可预览'}</span> : null}
     </div>
   }
-  return <div className={`ws-paper-image${long ? ' is-long' : ''}`}>
-    <img src={src} alt={description || (long ? '正文长图' : '正文图片')} loading="lazy" decoding="async"
-      referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-    {description ? <span className="ws-paper-caption">{description}</span> : null}
+
+  const isSized = displayWidth < IMAGE_WIDTH_MAX
+  const proportional = !long
+  const snappedPreset = dragWidth != null && IMAGE_WIDTH_PRESETS.includes(dragWidth)
+  return <div
+    ref={containerRef}
+    className={`ws-paper-image${long ? ' is-long' : ''}${proportional ? ' is-proportional' : ''}${interactive ? ' is-resizable' : ''}${dragWidth != null ? ' is-dragging' : ''}${isSized ? ' is-sized' : ''}${resizeBlocked ? ' is-resize-blocked' : ''}`}
+  >
+    <div
+      ref={frameRef}
+      className="ws-paper-image-frame"
+      style={proportional ? { width: `${displayWidth}%` } : undefined}
+      onClick={event => {
+        if (suppressClickRef.current) { event.preventDefault(); event.stopPropagation(); return }
+        onEditSource?.()
+      }}
+    >
+      <img
+        src={src}
+        alt={description || (long ? '正文长图' : '正文图片')}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
+      {interactive ? <>
+        {!resizeBlocked ? <>
+          <span
+            role="slider"
+            tabIndex={-1}
+            aria-label="向左拖拽调整图片宽度"
+            aria-valuemin={IMAGE_WIDTH_MIN}
+            aria-valuemax={IMAGE_WIDTH_MAX}
+            aria-valuenow={displayWidth}
+            className="ws-paper-image-handle is-left"
+            onClick={e => e.stopPropagation()}
+            onPointerDown={e => startDrag(-1, e)}
+          />
+          <span
+            role="slider"
+            tabIndex={-1}
+            aria-label="向右拖拽调整图片宽度"
+            aria-valuemin={IMAGE_WIDTH_MIN}
+            aria-valuemax={IMAGE_WIDTH_MAX}
+            aria-valuenow={displayWidth}
+            className="ws-paper-image-handle is-right"
+            onClick={e => e.stopPropagation()}
+            onPointerDown={e => startDrag(1, e)}
+          />
+        </> : null}
+        {dragWidth != null ? (
+          <span className={`ws-paper-image-readout${snappedPreset ? ' is-snapped' : ''}`} aria-live="polite">{dragWidth}%</span>
+        ) : null}
+        <div className="ws-paper-image-bar" role="toolbar" aria-label="图片宽度" title={resizeBlocked ? resizeDisabledReason : undefined} onClick={e => e.stopPropagation()}>
+          {IMAGE_WIDTH_PRESETS.map(pct => (
+            <button
+              key={pct}
+              type="button"
+              className={`ws-paper-image-preset${displayWidth === pct ? ' is-on' : ''}`}
+              disabled={saving || resizeBlocked}
+              title={resizeBlocked ? resizeDisabledReason : undefined}
+              onClick={() => void commitWidth(pct)}
+            >
+              {pct}%
+            </button>
+          ))}
+          {onEditSource ? (
+            <button
+              type="button"
+              className="ws-paper-image-preset is-edit"
+              title="编辑图片 Markdown 与图注"
+              disabled={saving}
+              onClick={() => onEditSource()}
+            >
+              编辑
+            </button>
+          ) : null}
+        </div>
+        {isSized && dragWidth == null ? (
+          <span className="ws-paper-image-badge" aria-hidden="true">{displayWidth}%</span>
+        ) : null}
+      </> : null}
+    </div>
+    {description ? <span className="ws-paper-caption" onClick={onEditSource || undefined}>{description}</span> : null}
   </div>
 }
 
@@ -181,7 +379,7 @@ function PaperGallery({ gallery, layoutStyle, palette }) {
   </div>
 }
 
-function BlockBody({ block, articleId, layoutPreferences, palette, onEdit, onEditSource }) {
+function BlockBody({ block, articleId, layoutPreferences, palette, onEdit, onEditSource, onResizeImage, resizeDisabledReason = '' }) {
   const { kind, text } = block
   if (kind === 'code' && isSvgCardText(text)) return <SvgCardBlock articleId={articleId} block={block} layoutPreferences={layoutPreferences} />
   if (kind === 'code' && isVideoCardText(text)) return <VideoCardBlock text={text} layoutStyle={layoutPreferences?.style} palette={palette} onEdit={onEdit} />
@@ -225,7 +423,18 @@ function BlockBody({ block, articleId, layoutPreferences, palette, onEdit, onEdi
     const gallery = parseGalleryBlock(text)
     if (gallery) return <PaperGallery gallery={gallery} layoutStyle={layoutPreferences?.style} palette={palette} />
     const image = parseMarkdownImage(text)
-    if (image) return <PaperImage key={image.src} src={image.src} caption={image.caption} long={image.title.toLowerCase() === 'long'} />
+    if (image) {
+      return <PaperImage
+        key={image.src}
+        src={image.src}
+        caption={image.caption}
+        long={image.title.toLowerCase() === 'long'}
+        width={image.width}
+        onResize={onResizeImage}
+        resizeDisabledReason={resizeDisabledReason}
+        onEditSource={onEditSource}
+      />
+    }
     return <div className="ws-media">{unescapeMarkdown(text)}</div>
   }
   if (kind === 'rule') return <hr className="ws-rule" />
@@ -2402,7 +2611,27 @@ function Paper({ article, chars, reviewTarget, reviewPulse, searchMatchedIds }) 
                       })}
                       onEditSource={busy ? null : () => openParagraph(article.id, block.id)} />
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
-                  </div> : <button type="button" className="ws-block" disabled={busy} title="点一下直接改这一段" onClick={() => openParagraph(article.id, block.id)}>
+                  </div> : (() => {
+                    const standaloneImg = parseMarkdownImage(block.text)
+                    return standaloneImg && standaloneImg.title.toLowerCase() !== 'long'
+                  })() ? (() => {
+                    const hasUnsavedImageDraft = draftsFor(article.id).has(block.id)
+                    return <div className="ws-block ws-image-block">
+                      <BlockBody block={block} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette}
+                        resizeDisabledReason={hasUnsavedImageDraft ? '请先保存或取消当前图片的修改' : ''}
+                        onResizeImage={busy ? null : async widthPct => {
+                          if (draftsFor(article.id).has(block.id)) {
+                            toast('请先保存或取消当前图片的修改', true)
+                            return
+                          }
+                          const nextText = updateMarkdownImageWidth(block.text, widthPct)
+                          if (nextText === block.text) return
+                          await act('block/update', { id: article.id, blockId: block.id, text: nextText, expectedText: block.text })
+                        }}
+                        onEditSource={busy ? null : () => openParagraph(article.id, block.id)} />
+                      {hasUnsavedImageDraft ? <span className="ws-unsaved">有未保存的修改</span> : null}
+                    </div>
+                  })() : <button type="button" className="ws-block" disabled={busy} title="点一下直接改这一段" onClick={() => openParagraph(article.id, block.id)}>
                     <BlockBody block={block} layoutPreferences={article.effectiveLayoutPreferences} palette={article.xhsPalette} />
                     {draftsFor(article.id).has(block.id) ? <span className="ws-unsaved">有未保存的修改</span> : null}
                   </button>}

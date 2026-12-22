@@ -1,4 +1,4 @@
-import { blockKind, parseMarkdownGallery, parseMarkdownImage } from './article.js'
+import { blockKind, parseMarkdownGallery, parseMarkdownImage, updateMarkdownImageWidth } from './article.js'
 import { MARKDOWN_TARGETS } from './derive-shared.js'
 import { feishuImageUrls } from './markdown-images.js'
 import { parseSvgCardBlock } from './svg-cards.js'
@@ -182,7 +182,8 @@ export function portableBlocks(article, { target = 'blog', fixedLines = [] } = {
       return
     }
 
-    if (!parseMarkdownImage(trimmed)) {
+    const standaloneImage = parseMarkdownImage(trimmed)
+    if (!standaloneImage) {
       const video = VIDEO_PLACEHOLDER_RE.exec(trimmed)
       if (video) {
         warnings.push(`第 ${no} 段的视频需要在目标平台手动上传：${video[1]}`)
@@ -197,6 +198,7 @@ export function portableBlocks(article, { target = 'blog', fixedLines = [] } = {
     const keptLines = raw.split('\n').filter(line => !fixedSet.has(line.trim()) && !isTableDirectiveLine(line))
     let text = keptLines.join('\n').trim()
     if (!text) return
+    if (standaloneImage) text = updateMarkdownImageWidth(text, null)
     text = transformInlineSyntax(text)
     if (target === 'zhihu') text = convertZhihuCallouts(text)
     blocks.push({ id: block.id, text })

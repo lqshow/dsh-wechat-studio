@@ -10,7 +10,7 @@ import { isSafeHttpUrl, isSafeWechatArticleUrl, isTableDirectiveLine, parseTable
 import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.js'
 import { deriveCustomTheme } from '../../src/custom-theme.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
-import { normalizeImageFrame, renderImageFrameHtml } from '../../src/image-frame.js'
+import { IMAGE_WIDTH_MAX, IMAGE_WIDTH_MIN, normalizeImageFrame, parseImageWidth, renderImageFrameHtml } from '../../src/image-frame.js'
 
 const theme = (name, main, soft, tint, line, mark) => ({ name, main, soft, tint, line, mark })
 // 15 套配色：main 主色 / soft 浅底 / tint 色块 / line 线条 / mark 荧光笔
@@ -349,10 +349,11 @@ function callout(kind, textHtml, T) {
 
 const isPlainAlt = alt => ['image', 'img', '图片'].includes(alt.toLowerCase())
 
-function image(src, alt, T, imageFrame = 'default') {
+function image(src, alt, T, imageFrame = 'default', widthPct = null) {
   if (imageFrame !== 'default') {
-    return renderImageFrameHtml({ frame: imageFrame, src, alt, theme: T, captionHtml: note => caption(esc(note), T, 10, 0) })
+    return renderImageFrameHtml({ frame: imageFrame, src, alt, theme: T, widthPct, captionHtml: note => caption(esc(note), T, 10, 0) })
   }
+  const widthCss = Number.isInteger(widthPct) && widthPct >= IMAGE_WIDTH_MIN && widthPct < IMAGE_WIDTH_MAX ? `${widthPct}%` : '100%'
   const fr = {
     mag: 'border-radius:0;', geek: `border-radius:6px;border:1px solid ${BORDER};box-sizing:border-box;`, bold: 'border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.10);',
     muse: 'border-radius:0;padding:8px;background:#FFFFFF;border:1px solid #E6E3DC;box-sizing:border-box;',
@@ -363,10 +364,10 @@ function image(src, alt, T, imageFrame = 'default') {
   }[T.st] ?? 'border-radius:8px;'
   if (T.st === 'neo' || T.st === 'min') {
     const cap = alt && !isPlainAlt(alt) ? caption(esc(alt), T, 14, 0) : ''
-    return `<section style="margin:26px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:100%;max-width:100%;vertical-align:top;border-radius:14px;box-shadow:0 12px 32px rgba(17,24,39,0.10);"/>${cap}</section>`
+    return `<section style="margin:26px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:${widthCss};max-width:100%;vertical-align:top;border-radius:14px;box-shadow:0 12px 32px rgba(17,24,39,0.10);"/>${cap}</section>`
   }
   const cap = alt && !isPlainAlt(alt) ? caption(esc(alt), T, 8, 0) : ''
-  return `<section style="margin:24px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:100%;max-width:100%;vertical-align:top;${fr}"/>${cap}</section>`
+  return `<section style="margin:24px 0;text-align:center;"><img src="${src}" style="display:inline-block;width:${widthCss};max-width:100%;vertical-align:top;${fr}"/>${cap}</section>`
 }
 
 /** 横滑图集，含标签、总张数、滑动提示、图注与随图胶囊页码点。 */
@@ -1878,7 +1879,7 @@ function render(md, T, meta, stat = null) {
           }
         }
         const hasOwnCaption = Boolean(altText && !isPlainAlt(altText))
-        emit(image(mi[2], altText, T, imageFrame), !absorbedCaption, hasOwnCaption)
+        emit(image(mi[2], altText, T, imageFrame, parseImageWidth(g(mi, 3))), !absorbedCaption, hasOwnCaption)
       }
       i++; continue
     }

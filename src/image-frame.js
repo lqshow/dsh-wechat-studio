@@ -19,6 +19,38 @@ export const IMAGE_FRAME_STYLES = [
 ]
 
 export const IMAGE_FRAME_STYLE_IDS = IMAGE_FRAME_STYLES.map(item => item.id)
+export const IMAGE_WIDTH_MIN = 25
+export const IMAGE_WIDTH_MAX = 100
+export const IMAGE_WIDTH_PRESETS = [50, 65, 80, 100]
+
+const IMAGE_WIDTH_TOKEN_RE = /(?:^|\s)w=(\d{1,3})%?(?=\s|$)/i
+const IMAGE_WIDTH_PRESET_SNAP_RADIUS = 3
+
+export function parseImageWidth(title) {
+  const match = IMAGE_WIDTH_TOKEN_RE.exec(String(title ?? ''))
+  if (!match) return null
+  const value = Math.min(IMAGE_WIDTH_MAX, Math.max(IMAGE_WIDTH_MIN, Number(match[1])))
+  return value >= IMAGE_WIDTH_MAX ? null : value
+}
+
+/** 拖拽吸附：靠近常用档位（±3%）时轻微吸附到该档位，否则按 5% 步进取整。 */
+export function snapImageWidth(rawPct) {
+  const value = Number(rawPct)
+  const clamped = Number.isFinite(value)
+    ? Math.min(IMAGE_WIDTH_MAX, Math.max(IMAGE_WIDTH_MIN, value))
+    : IMAGE_WIDTH_MAX
+  for (const preset of IMAGE_WIDTH_PRESETS) {
+    if (Math.abs(clamped - preset) <= IMAGE_WIDTH_PRESET_SNAP_RADIUS) return preset
+  }
+  const stepped = Math.round(clamped / 5) * 5
+  return Math.min(IMAGE_WIDTH_MAX, Math.max(IMAGE_WIDTH_MIN, stepped))
+}
+
+// Markdown 省略宽度时等同于 100%，小图也铺满配图框内容区。
+function frameWidth(widthPct) {
+  return Number.isInteger(widthPct) && widthPct >= IMAGE_WIDTH_MIN && widthPct <= IMAGE_WIDTH_MAX
+    ? widthPct : IMAGE_WIDTH_MAX
+}
 
 const DEFAULT_THEME = {
   st: 'std',
@@ -74,7 +106,7 @@ export function parseImageFrameAlt(alt) {
  * 渲染「索引标签卡（Editorial Tab）」配图 HTML 片段。
  * 100% 公众号内联样式，支持全部 15 套主题色（通过 T.main 占位色或真实色）与暗夜风格。
  */
-export function renderTabImageHtml({ src, alt = '', theme = {}, captionHtml } = {}) {
+export function renderTabImageHtml({ src, alt = '', theme = {}, captionHtml, widthPct = null } = {}) {
   const T = { ...DEFAULT_THEME, ...theme }
   const isDark = T.st === 'dark' || T.st === 'noir'
   const frameBg = isDark ? '#1C212B' : '#F4F5F7'
@@ -86,8 +118,8 @@ export function renderTabImageHtml({ src, alt = '', theme = {}, captionHtml } = 
 
   const hasLabel = !parsed.isPlain && Boolean(parsed.label)
   const hasNote = !parsed.isPlain && Boolean(parsed.note)
-  const cardWrapStyle = 'display:inline-block;max-width:100%;text-align:left;vertical-align:top;box-sizing:border-box;'
-  const imgStyle = 'display:block;max-width:100%;height:auto;margin:0 auto;vertical-align:top;border-radius:7px;'
+  const cardWrapStyle = `display:inline-block;width:${frameWidth(widthPct)}%;max-width:100%;text-align:left;vertical-align:top;box-sizing:border-box;`
+  const imgStyle = `display:block;width:100%;max-width:100%;height:auto;margin:0 auto;vertical-align:top;border-radius:7px;`
 
   // 没有左凸耳短标时，不强行画空凸耳或默认编号，呈现同色系纯净细边圆角画框
   if (!hasLabel) {
@@ -214,7 +246,7 @@ function windowDotsSvg([c1, c2, c3]) {
  * 渲染「极简视窗（Editorial Window）」配图 HTML 片段。
  * 建筑级单色三点顶栏 + 留白地址条 + 全出血无冗余内边距图像视口，100% 公众号内联样式与 SVG。
  */
-export function renderWindowImageHtml({ src, alt = '', theme = {}, captionHtml } = {}) {
+export function renderWindowImageHtml({ src, alt = '', theme = {}, captionHtml, widthPct = null } = {}) {
   const T = { ...DEFAULT_THEME, ...theme }
   const pal = windowPalette(T.st)
   const safeSrc = esc(src)
@@ -251,10 +283,10 @@ export function renderWindowImageHtml({ src, alt = '', theme = {}, captionHtml }
     + `<section style="flex:1;min-width:0;max-width:82%;background:${pal.pillBg};border:1px solid ${pal.pillBorder};border-radius:4px;padding:1px 8px;box-shadow:${pal.pillShadow};font-family:${SANS};font-size:12px;line-height:1.3;letter-spacing:0.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;">${pillInner}</section>`
     + `</section>`
 
-  const imgStyle = 'display:block;max-width:100%;height:auto;margin:0 auto;vertical-align:top;'
+  const imgStyle = `display:block;width:100%;max-width:100%;height:auto;margin:0 auto;vertical-align:top;`
   const viewportHtml = `<section style="line-height:0;font-size:0;overflow:hidden;"><img src="${safeSrc}" style="${imgStyle}"/></section>`
 
-  const shellStyle = `display:inline-block;max-width:100%;text-align:left;vertical-align:top;background:${pal.shellBg};border:1px solid ${pal.shellBorder};border-radius:9px;overflow:hidden;box-shadow:${pal.shellShadow};box-sizing:border-box;`
+  const shellStyle = `display:inline-block;width:${frameWidth(widthPct)}%;max-width:100%;text-align:left;vertical-align:top;background:${pal.shellBg};border:1px solid ${pal.shellBorder};border-radius:9px;overflow:hidden;box-shadow:${pal.shellShadow};box-sizing:border-box;`
   const card = `<section style="${shellStyle}">${barHtml}${viewportHtml}</section>`
 
   const bottomCap = bottomNote
@@ -266,9 +298,9 @@ export function renderWindowImageHtml({ src, alt = '', theme = {}, captionHtml }
   return `<section data-image-frame="window" style="margin:26px 0;text-align:center;">${card}${bottomCap}</section>`
 }
 
-export function renderImageFrameHtml({ frame = 'default', src, alt = '', theme = {}, captionHtml } = {}) {
+export function renderImageFrameHtml({ frame = 'default', src, alt = '', theme = {}, captionHtml, widthPct = null } = {}) {
   const mode = normalizeImageFrame(frame, 'default')
-  if (mode === 'tab') return renderTabImageHtml({ src, alt, theme, captionHtml })
-  if (mode === 'window') return renderWindowImageHtml({ src, alt, theme, captionHtml })
+  if (mode === 'tab') return renderTabImageHtml({ src, alt, theme, captionHtml, widthPct })
+  if (mode === 'window') return renderWindowImageHtml({ src, alt, theme, captionHtml, widthPct })
   return ''
 }

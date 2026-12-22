@@ -603,7 +603,7 @@ test('带方括号的图注在稿面解析和排版预览中都正常显示', as
   assert.equal(current.inlineDiagrams[0].status, 'inserted')
   const imageBlock = article.blocks.find(block => block.id === current.inlineDiagrams[0].insertedBlockId)
   assert.equal(blockKind(imageBlock.text), 'media')
-  assert.deepEqual(parseMarkdownImage(imageBlock.text), { caption: '流程 [旧版] 图', src: PUBLIC_URL, title: '' })
+  assert.deepEqual(parseMarkdownImage(imageBlock.text), { caption: '流程 [旧版] 图', src: PUBLIC_URL, title: '', width: null })
   const { html } = await renderLayout(toMarkdown(article))
   assert.ok(html.includes(PUBLIC_URL))
   assert.match(html, /流程 \[旧版\] 图/)
