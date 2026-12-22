@@ -449,11 +449,12 @@ export async function verifyDomHybridStage({ env = process.env } = {}) {
       && attrFwdHash === attrRevHash,
     )
 
+    const smilPixelMovedAtMid = smilMidHash !== smilFwdHash
     const smilMovedAtMid = Boolean(
-      smilMidHash !== smilFwdHash
-      || (typeof fwdState.smilBarWidthAnim === 'number'
-        && typeof midState.smilBarWidthAnim === 'number'
-        && Math.abs(midState.smilBarWidthAnim - fwdState.smilBarWidthAnim) > 1),
+      smilPixelMovedAtMid
+      && typeof fwdState.smilBarWidthAnim === 'number'
+      && typeof midState.smilBarWidthAnim === 'number'
+      && Math.abs(midState.smilBarWidthAnim - fwdState.smilBarWidthAnim) > 1,
     )
     const smilAnimValMatch = Boolean(
       typeof fwdState.smilBarWidthAnim === 'number'
@@ -552,6 +553,7 @@ export async function verifyDomHybridStage({ env = process.env } = {}) {
         },
         smilProbe: {
           movedAtMid: smilMovedAtMid,
+          pixelMovedAtMid: smilPixelMovedAtMid,
           animValMatch: smilAnimValMatch,
           pixelMatch: smilPixelMatch,
           forward: {
