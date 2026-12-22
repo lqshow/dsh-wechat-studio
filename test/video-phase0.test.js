@@ -20,6 +20,7 @@ import {
   computeGlobalCompositeKey,
   planInvalidation,
 } from '../scripts/video-phase0/cache-key.mjs'
+import { createMp4Muxer } from '../scripts/video-phase0/mv3-harness/mp4-muxer-mini.mjs'
 
 test('PHASE0_THRESHOLDS is frozen with exact Phase 0 limits', () => {
   assert.equal(Object.isFrozen(PHASE0_THRESHOLDS), true)
@@ -443,4 +444,189 @@ test('stage-harness.html enforces strict MV3 CSP with zero inline scripts and va
   assert.match(bootSrc, /__phase0BootReady/)
   assert.match(bootSrc, /import\(['"]\.\/stage-canvas\.mjs['"]\)/)
   assert.match(bootSrc, /import\(['"]\.\/stage-dom-hybrid\.mjs['"]\)/)
+})
+
+function parseIsoBoxes(bytes, start = 0, end = bytes.byteLength) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const decoder = new TextDecoder('ascii')
+  const boxes = []
+  let offset = start
+  while (offset + 8 <= end) {
+    const size = view.getUint32(offset, false)
+    const type = decoder.decode(bytes.subarray(offset + 4, offset + 8))
+    assert.ok(size >= 8, `Box ${type} has invalid size ${size}`)
+    assert.ok(offset + size <= end, `Box ${type} extends past parent end (${offset + size} > ${end})`)
+    boxes.push({
+      type,
+      offset,
+      size,
+      payloadStart: offset + 8,
+      payloadEnd: offset + size,
+      data: bytes.subarray(offset + 8, offset + size),
+    })
+    offset += size
+  }
+  assert.equal(offset, end, 'ISO BMFF boxes must tile byte range exactly')
+  return boxes
+}
+
+test('createMp4Muxer emits valid ISO BMFF MP4 with ftyp, mdat, moov, avc1/avcC, mp4a/esds, and exact stco offsets', () => {
+  const muxer = createMp4Muxer({
+    width: 1080,
+    height: 1440,
+    fps: 24,
+    sampleRate: 44100,
+    channels: 2,
+  })
+
+  const mockAvcC = new Uint8Array([
+    0x01, 0x64, 0x00, 0x28, 0xff,
+    0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28,
+    0x01, 0x00, 0x02, 0x68, 0xee,
+  ])
+  const mockAsc = new Uint8Array([0x12, 0x10]) // AAC-LC, 44100 Hz, stereo
+
+  const vFrame0 = new Uint8Array([0x00, 0x00, 0x00, 0x04, 0x65, 0x88, 0x84, 0x21])
+  const vFrame1 = new Uint8Array([0x00, 0x00, 0x00, 0x03, 0x41, 0x9a, 0x22])
+  const aFrame0 = new Uint8Array([0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c])
+  const aFrame1 = new Uint8Array([0x21, 0x10, 0x05, 0x70, 0x8d, 0x1d])
+
+  const makeMockChunk = (bytes, type, timestamp, duration) => ({
+    type,
+    timestamp,
+    duration,
+    byteLength: bytes.byteLength,
+    copyTo(dest) {
+      const target = dest instanceof Uint8Array
+        ? dest
+        : new Uint8Array(dest.buffer ?? dest, dest.byteOffset ?? 0, dest.byteLength ?? bytes.byteLength)
+      target.set(bytes)
+    },
+  })
+
+  muxer.addVideoChunk(makeMockChunk(vFrame0, 'key', 0, 41667), {
+    decoderConfig: { description: mockAvcC },
+  })
+  muxer.addAudioChunk(makeMockChunk(aFrame0, 'key', 0, 23220), {
+    decoderConfig: { description: mockAsc },
+  })
+  muxer.addVideoChunk(makeMockChunk(vFrame1, 'delta', 41667, 41667))
+  muxer.addAudioChunk(makeMockChunk(aFrame1, 'key', 23220, 23220))
+
+  const mp4 = muxer.finalize()
+  assert.ok(mp4 instanceof Uint8Array && mp4.byteLength > 0)
+
+  const topBoxes = parseIsoBoxes(mp4)
+  const topTypes = topBoxes.map(b => b.type)
+  assert.ok(topTypes.includes('ftyp'), 'missing ftyp')
+  assert.ok(topTypes.includes('mdat'), 'missing mdat')
+  assert.ok(topTypes.includes('moov'), 'missing moov')
+
+  const moov = topBoxes.find(b => b.type === 'moov')
+  const moovChildren = parseIsoBoxes(mp4, moov.payloadStart, moov.payloadEnd)
+  assert.ok(moovChildren.some(b => b.type === 'mvhd'), 'moov missing mvhd')
+  const traks = moovChildren.filter(b => b.type === 'trak')
+  assert.equal(traks.length, 2, 'expected 2 trak boxes (video + audio)')
+
+  const dv = new DataView(mp4.buffer, mp4.byteOffset, mp4.byteLength)
+  const inspectTrack = (trak) => {
+    const tChildren = parseIsoBoxes(mp4, trak.payloadStart, trak.payloadEnd)
+    const mdia = tChildren.find(b => b.type === 'mdia')
+    assert.ok(mdia, 'trak missing mdia')
+    const mChildren = parseIsoBoxes(mp4, mdia.payloadStart, mdia.payloadEnd)
+    const minf = mChildren.find(b => b.type === 'minf')
+    assert.ok(minf, 'mdia missing minf')
+    const minfChildren = parseIsoBoxes(mp4, minf.payloadStart, minf.payloadEnd)
+    const stbl = minfChildren.find(b => b.type === 'stbl')
+    assert.ok(stbl, 'minf missing stbl')
+    const stblChildren = parseIsoBoxes(mp4, stbl.payloadStart, stbl.payloadEnd)
+    const stblTypes = stblChildren.map(b => b.type)
+    for (const required of ['stsd', 'stts', 'stsc', 'stsz', 'stco']) {
+      assert.ok(stblTypes.includes(required), `stbl missing ${required}`)
+    }
+    const stsd = stblChildren.find(b => b.type === 'stsd')
+    const stco = stblChildren.find(b => b.type === 'stco')
+    const stsz = stblChildren.find(b => b.type === 'stsz')
+    const stss = stblChildren.find(b => b.type === 'stss') || null
+    const entryBoxes = parseIsoBoxes(mp4, stsd.payloadStart + 8, stsd.payloadEnd)
+    assert.equal(entryBoxes.length, 1)
+    const chunkCount = dv.getUint32(stco.payloadStart + 4, false)
+    const offsets = []
+    for (let i = 0; i < chunkCount; i++) {
+      offsets.push(dv.getUint32(stco.payloadStart + 8 + i * 4, false))
+    }
+    const sampleCount = dv.getUint32(stsz.payloadStart + 8, false)
+    const sizes = []
+    for (let i = 0; i < sampleCount; i++) {
+      sizes.push(dv.getUint32(stsz.payloadStart + 12 + i * 4, false))
+    }
+    return { entry: entryBoxes[0], offsets, sizes, stss }
+  }
+
+  const videoInfo = inspectTrack(traks[0])
+  assert.equal(videoInfo.entry.type, 'avc1')
+  assert.equal(videoInfo.sizes.length, 2)
+  assert.ok(videoInfo.stss, 'video stbl missing stss')
+  assert.equal(dv.getUint32(videoInfo.stss.payloadStart + 4, false), 1, 'video has 1 keyframe')
+  assert.equal(dv.getUint32(videoInfo.stss.payloadStart + 8, false), 1, 'keyframe is sample 1')
+  const avc1Children = parseIsoBoxes(mp4, videoInfo.entry.payloadStart + 78, videoInfo.entry.payloadEnd)
+  const avcC = avc1Children.find(b => b.type === 'avcC')
+  assert.ok(avcC, 'avc1 missing avcC box')
+  assert.deepEqual(Array.from(avcC.data), Array.from(mockAvcC))
+  assert.deepEqual(Array.from(mp4.subarray(videoInfo.offsets[0], videoInfo.offsets[0] + videoInfo.sizes[0])), Array.from(vFrame0))
+  assert.deepEqual(Array.from(mp4.subarray(videoInfo.offsets[1], videoInfo.offsets[1] + videoInfo.sizes[1])), Array.from(vFrame1))
+
+  const audioInfo = inspectTrack(traks[1])
+  assert.equal(audioInfo.entry.type, 'mp4a')
+  assert.equal(audioInfo.sizes.length, 2)
+  const mp4aChildren = parseIsoBoxes(mp4, audioInfo.entry.payloadStart + 28, audioInfo.entry.payloadEnd)
+  const esds = mp4aChildren.find(b => b.type === 'esds')
+  assert.ok(esds, 'mp4a missing esds box')
+  const ascIdx = esds.data.findIndex((b, idx) => b === 0x12 && esds.data[idx + 1] === 0x10)
+  assert.ok(ascIdx >= 0, 'esds missing mock AudioSpecificConfig bytes')
+  assert.deepEqual(Array.from(mp4.subarray(audioInfo.offsets[0], audioInfo.offsets[0] + audioInfo.sizes[0])), Array.from(aFrame0))
+  assert.deepEqual(Array.from(mp4.subarray(audioInfo.offsets[1], audioInfo.offsets[1] + audioInfo.sizes[1])), Array.from(aFrame1))
+
+  // Verify browser/MV3 purity
+  const muxerSrc = readFileSync(new URL('../scripts/video-phase0/mv3-harness/mp4-muxer-mini.mjs', import.meta.url), 'utf8')
+  assert.equal(/\bfrom\s+['"]node:/.test(muxerSrc), false)
+  assert.equal(/\bBuffer\b/.test(muxerSrc), false)
+})
+
+test('createMp4Muxer converts Annex-B H.264 chunks into AVCC and extracts avcC from SPS/PPS', () => {
+  const muxer = createMp4Muxer({
+    width: 1080,
+    height: 1440,
+    fps: 24,
+    sampleRate: 44100,
+    channels: 2,
+  })
+  const annexBKey = new Uint8Array([
+    0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x28, 0xac, // SPS
+    0x00, 0x00, 0x00, 0x01, 0x68, 0xee, 0x38, 0x80,       // PPS
+    0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21,       // IDR
+  ])
+  muxer.addVideoChunk({ data: annexBKey, type: 'key', timestamp: 0, duration: 41667 }, {})
+  const mp4 = muxer.finalize()
+  const topBoxes = parseIsoBoxes(mp4)
+  const moov = topBoxes.find(b => b.type === 'moov')
+  const trak = parseIsoBoxes(mp4, moov.payloadStart, moov.payloadEnd).find(b => b.type === 'trak')
+  const mdia = parseIsoBoxes(mp4, trak.payloadStart, trak.payloadEnd).find(b => b.type === 'mdia')
+  const minf = parseIsoBoxes(mp4, mdia.payloadStart, mdia.payloadEnd).find(b => b.type === 'minf')
+  const stbl = parseIsoBoxes(mp4, minf.payloadStart, minf.payloadEnd).find(b => b.type === 'stbl')
+  const stsd = parseIsoBoxes(mp4, stbl.payloadStart, stbl.payloadEnd).find(b => b.type === 'stsd')
+  const stco = parseIsoBoxes(mp4, stbl.payloadStart, stbl.payloadEnd).find(b => b.type === 'stco')
+  const stsz = parseIsoBoxes(mp4, stbl.payloadStart, stbl.payloadEnd).find(b => b.type === 'stsz')
+  const avc1 = parseIsoBoxes(mp4, stsd.payloadStart + 8, stsd.payloadEnd)[0]
+  const avcC = parseIsoBoxes(mp4, avc1.payloadStart + 78, avc1.payloadEnd).find(b => b.type === 'avcC')
+  assert.ok(avcC, 'must synthesize avcC from Annex-B SPS/PPS')
+  assert.equal(avcC.data[0], 1)
+  assert.equal(avcC.data[1], 0x64)
+  assert.equal(avcC.data[2], 0x00)
+  assert.equal(avcC.data[3], 0x28)
+  const dv = new DataView(mp4.buffer, mp4.byteOffset, mp4.byteLength)
+  const sampleOff = dv.getUint32(stco.payloadStart + 8, false)
+  const sampleLen = dv.getUint32(stsz.payloadStart + 12, false)
+  assert.equal(sampleLen, 8) // 4-byte AVCC len + 4-byte IDR NALU
+  assert.deepEqual(Array.from(mp4.subarray(sampleOff, sampleOff + sampleLen)), [0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21])
 })

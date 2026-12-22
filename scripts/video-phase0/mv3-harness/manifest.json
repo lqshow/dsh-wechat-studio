@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "WeChat Studio Phase 0 WebCodecs Harness",
+  "version": "0.1.0",
+  "description": "Ephemeral MV3 extension harness verifying WebCodecs + strict CSP + AV sync for Phase 0.",
+  "minimum_chrome_version": "120",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
+  "background": {
+    "service_worker": "sw.js",
+    "type": "module"
+  }
+}
