@@ -9,7 +9,7 @@ const WIN_TRANSIENT_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
  * Windows NTFS 在目标文件被并发读取（或安全软件扫描）短暂占用时，rename 可能返回 EPERM/EACCES/EBUSY。
  * 短退避重试可平滑吸收该瞬时句柄竞争，同时保持 POSIX 零额外开销。
  */
-export async function renameWithRetry(from, to, { renameImpl = rename, retry = process.platform === 'win32', maxAttempts = 15 } = {}) {
+export async function renameWithRetry(from, to, { renameImpl = rename, retry = typeof process !== 'undefined' && process.platform === 'win32', maxAttempts = 15 } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
       await renameImpl(from, to)

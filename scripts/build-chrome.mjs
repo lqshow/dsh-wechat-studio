@@ -108,9 +108,10 @@ const engineBundle = {
   define: {
     ...CHROME_DEFINE,
     'process.env.NODE_ENV': '"production"',
-    // src/ 写临时文件和锁时读 process.pid（浏览器无 process，会 ReferenceError）；DSH_HOME 在扩展里不存在。
+    // src/ 写临时文件和锁时读 process.pid / process.platform（浏览器无 process，会 ReferenceError）；DSH_HOME 在扩展里不存在。
     // 只放这里而不放进 CHROME_DEFINE：Node 测试加载器也用 CHROME_DEFINE，那里 process 是真的。
     'process.pid': '0',
+    'process.platform': '"browser"',
     'process.env.DSH_HOME': 'undefined',
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
@@ -247,7 +248,7 @@ function selfCheck(files) {
     const code = Buffer.from(files[name]).toString('utf8')
     if (/(?:from\s*|import\s*\(\s*|require\(\s*)["']node:/.test(code)) fail(`${name} still imports node:*`)
     if (code.includes('import.meta.url')) fail(`${name} still contains import.meta.url`)
-    if (/process\.(?:pid|env)\b/.test(code)) fail(`${name} still reads process.pid / process.env`)
+    if (/process\.(?:pid|env|platform)\b/.test(code)) fail(`${name} still reads process.pid / process.env / process.platform`)
     if (/\bnew Function\b/.test(code)) fail(`${name} contains new Function`)
     if (/\beval\s*\(/.test(code)) fail(`${name} contains eval(`)
     if (/\bimport\(\s*["'`](?:https?:|\$\{)/.test(code)) fail(`${name} contains a remote/dynamic-URL import()`)

@@ -17,7 +17,7 @@ async function readFileWithWindowsRetry(filePath, maxAttempts = 10) {
     try {
       return await readFile(filePath)
     } catch (err) {
-      if (process.platform !== 'win32' || !WIN_TRANSIENT_CODES.has(err?.code) || attempt >= maxAttempts - 1) throw err
+      if (typeof process === 'undefined' || process.platform !== 'win32' || !WIN_TRANSIENT_CODES.has(err?.code) || attempt >= maxAttempts - 1) throw err
       await new Promise(resolve => setTimeout(resolve, Math.min(5 * (attempt + 1), 30)))
     }
   }
