@@ -15,6 +15,11 @@ import {
   generateSyncBeepWav,
   detectAudioMarkersSec,
 } from '../scripts/video-phase0/fixture.mjs'
+import {
+  computeSceneCleanKey,
+  computeGlobalCompositeKey,
+  planInvalidation,
+} from '../scripts/video-phase0/cache-key.mjs'
 
 test('PHASE0_THRESHOLDS is frozen with exact Phase 0 limits', () => {
   assert.equal(Object.isFrozen(PHASE0_THRESHOLDS), true)
@@ -278,4 +283,137 @@ test('fixture.mjs has zero node: imports and zero Buffer references for MV3 brow
   assert.equal(/\bfrom\s+['"]node:/.test(src), false, 'must not import node:* modules')
   assert.equal(/\bimport\s*\(\s*['"]node:/.test(src), false, 'must not dynamically import node:* modules')
   assert.equal(/\bBuffer\b/.test(src), false, 'must not reference Node Buffer global')
+})
+
+test('computeSceneCleanKey ignores computedStartSec/computedEndSec and differentiates templateId and localCuePoints', () => {
+  const project = createPhase0Fixture({ durationSec: 10 })
+  const context = {
+    rendererVersion: 'canvas-0.1',
+    project,
+    fontFingerprint: 'pingfang-sc-1.0',
+  }
+  const baseScene = {
+    ...project.scenes[1],
+    templateId: 'evidence-card',
+    templateVersion: '1.0.0',
+    visualProps: { layout: 'split', accent: '#38bdf8', headline: project.scenes[1].headline },
+    styleTokens: { bg: '#0b1020' },
+    computedStartSec: 3.0,
+    computedEndSec: 7.0,
+  }
+
+  const keyBase = computeSceneCleanKey(baseScene, context)
+  assert.match(keyBase, /^[a-f0-9]{64}$/)
+
+  // 1. Changing computedStartSec / computedEndSec leaves sceneCleanKey identical
+  const keyShiftedGlobal = computeSceneCleanKey({
+    ...baseScene,
+    computedStartSec: 5.0,
+    computedEndSec: 9.0,
+  }, context)
+  assert.equal(keyShiftedGlobal, keyBase)
+
+  // 2. Changing ONLY templateId (same templateVersion and visualProps) changes sceneCleanKey
+  const keyDiffTemplate = computeSceneCleanKey({
+    ...baseScene,
+    templateId: 'evidence-hero-alt',
+  }, context)
+  assert.notEqual(keyDiffTemplate, keyBase)
+
+  // 3. Changing ONLY localCuePoints (same localDuration) changes sceneCleanKey
+  const keyDiffCue = computeSceneCleanKey({
+    ...baseScene,
+    localCuePoints: baseScene.localCuePoints.map((cue, idx) =>
+      idx === 2 ? { ...cue, atSec: cue.atSec + 0.5 } : { ...cue },
+    ),
+  }, context)
+  assert.notEqual(keyDiffCue, keyBase)
+})
+
+test('planInvalidation handles Scene 1 duration extension, scene swap, and subtitle-only edit', () => {
+  const prevProject = createPhase0Fixture({ durationSec: 10 })
+
+  // 4. Extending Scene 1 localDuration from 3.0 to 5.0 invalidates ONLY s01_hook
+  const extendedProject = createPhase0Fixture({ durationSec: 10, scene1DurationSec: 5.0 })
+  const extPlan = planInvalidation(prevProject, extendedProject, { rendererVersion: 'canvas-0.1' })
+  assert.deepEqual(extPlan.invalidatedSceneIds, ['s01_hook'])
+  assert.deepEqual(extPlan.cachedSceneIds, ['s02_evidence', 's03_outro'])
+  assert.deepEqual(extPlan.rebuildGlobal, {
+    subtitles: true,
+    voiceConcat: true,
+    bgmMix: true,
+    finalMux: true,
+  })
+
+  // 5. Swapping Scene 2 & Scene 3 invalidates zero scenes and sets rebuildGlobal all true
+  const swappedProject = {
+    ...prevProject,
+    scenes: [
+      prevProject.scenes[0],
+      { ...prevProject.scenes[2], index: 1 },
+      { ...prevProject.scenes[1], index: 2 },
+    ],
+  }
+  const swapPlan = planInvalidation(prevProject, swappedProject, { rendererVersion: 'canvas-0.1' })
+  assert.deepEqual(swapPlan.invalidatedSceneIds, [])
+  assert.deepEqual(swapPlan.cachedSceneIds, ['s01_hook', 's03_outro', 's02_evidence'])
+  assert.deepEqual(swapPlan.rebuildGlobal, {
+    subtitles: true,
+    voiceConcat: true,
+    bgmMix: true,
+    finalMux: true,
+  })
+
+  // 6. Editing only subtitle text (no cue/visual change) invalidates zero scenes and only rebuilds subtitles + finalMux
+  const subtitleEditedProject = {
+    ...prevProject,
+    scenes: prevProject.scenes.map((scene, idx) =>
+      idx === 1 ? { ...scene, subtitle: '更新后的中文字幕文本，不触发画面重绘' } : scene,
+    ),
+  }
+  const subPlan = planInvalidation(prevProject, subtitleEditedProject, { rendererVersion: 'canvas-0.1' })
+  assert.deepEqual(subPlan.invalidatedSceneIds, [])
+  assert.deepEqual(subPlan.cachedSceneIds, ['s01_hook', 's02_evidence', 's03_outro'])
+  assert.deepEqual(subPlan.rebuildGlobal, {
+    subtitles: true,
+    voiceConcat: false,
+    bgmMix: false,
+    finalMux: true,
+  })
+
+  // Composite key changes when subtitle or scene order changes, and is deterministic
+  const cleanKeys = prevProject.scenes.map(s => computeSceneCleanKey(s, { rendererVersion: 'canvas-0.1', project: prevProject }))
+  const gk1 = computeGlobalCompositeKey(prevProject, cleanKeys)
+  const gk2 = computeGlobalCompositeKey(prevProject, cleanKeys)
+  const gkSub = computeGlobalCompositeKey(subtitleEditedProject, cleanKeys)
+  assert.match(gk1, /^[a-f0-9]{64}$/)
+  assert.equal(gk1, gk2)
+  assert.notEqual(gkSub, gk1)
+})
+
+test('stage-harness.html enforces strict MV3 CSP with zero inline scripts and valid stage roots', () => {
+  const html = readFileSync(new URL('../scripts/video-phase0/stage-harness.html', import.meta.url), 'utf8')
+  assert.ok(
+    html.includes('<meta http-equiv="Content-Security-Policy" content="script-src \'self\' \'wasm-unsafe-eval\'; object-src \'self\';">'),
+    'must include exact strict MV3 CSP meta tag',
+  )
+
+  const scriptMatches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+  assert.equal(scriptMatches.length, 1, 'must have exactly one external module script tag')
+  const [, attrs, body] = scriptMatches[0]
+  assert.match(attrs, /\btype=["']module["']/)
+  assert.match(attrs, /\bsrc=["']\.\/stage-boot\.mjs["']/)
+  assert.equal(body.trim(), '', 'script tag must have empty inline body')
+
+  assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'must have zero inline event handlers')
+  assert.match(html, /<canvas\b[^>]*\bid=["']stage-canvas["'][^>]*\bwidth=["']1080["'][^>]*\bheight=["']1440["']/)
+  assert.match(html, /<div\b[^>]*\bid=["']stage-dom["']/)
+
+  const bootSrc = readFileSync(new URL('../scripts/video-phase0/stage-boot.mjs', import.meta.url), 'utf8')
+  assert.match(bootSrc, /securitypolicyviolation/)
+  assert.match(bootSrc, /__phase0CspViolations/)
+  assert.match(bootSrc, /__phase0Stage/)
+  assert.match(bootSrc, /__phase0BootReady/)
+  assert.match(bootSrc, /import\(['"]\.\/stage-canvas\.mjs['"]\)/)
+  assert.match(bootSrc, /import\(['"]\.\/stage-dom-hybrid\.mjs['"]\)/)
 })
