@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, resolve, sep } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { findFfmpeg, findHeadlessBrowser } from '../../src/xhs-cli-export.js'
@@ -566,11 +566,13 @@ export async function renderDesktopVideo({
   const width = Number(project.width) || 1080
   const height = Number(project.height) || 1440
   const fps = Number(project.fps) || 24
-  const scenesDir = join(cacheDir, 'scenes')
+  const resolvedCacheDir = resolve(cacheDir)
+  const resolvedOutDir = resolve(outDir)
+  const scenesDir = join(resolvedCacheDir, 'scenes')
   await mkdir(scenesDir, { recursive: true })
-  await mkdir(outDir, { recursive: true })
+  await mkdir(resolvedOutDir, { recursive: true })
 
-  const tempDir = await mkdtemp(join(cacheDir, '.render-tmp-'))
+  const tempDir = await mkdtemp(join(resolvedCacheDir, '.render-tmp-'))
   const profileDir = join(tempDir, 'chrome-profile')
   await mkdir(profileDir, { recursive: true })
 
@@ -623,6 +625,7 @@ export async function renderDesktopVideo({
 
     const staticServer = await startStaticServer(PHASE0_DIR)
     server = staticServer.server
+    if (signal?.aborted) throw createAbortError()
     const targetUrl = `${staticServer.baseUrl}/stage-harness.html?engine=${engine}`
 
     const chromeArgs = [
@@ -663,6 +666,7 @@ export async function renderDesktopVideo({
     if (signal?.aborted) throw createAbortError()
 
     cdp = await connectCdp(target.webSocketDebuggerUrl, 10000)
+    if (signal?.aborted) throw createAbortError()
     await cdp.send('Runtime.enable')
     await cdp.send('Page.enable')
     await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -822,7 +826,7 @@ export async function renderDesktopVideo({
 
     // Level 2: global FFmpeg concat + sync-beep WAV mux
     const concatListPath = join(tempDir, 'concat.txt')
-    const concatText = sceneMp4Paths.map(p => `file '${escapeConcatFilePath(p)}'`).join('\n') + '\n'
+    const concatText = sceneMp4Paths.map(p => `file '${escapeConcatFilePath(resolve(p))}'`).join('\n') + '\n'
     await writeFile(concatListPath, concatText, 'utf8')
 
     const totalDurationSec = totalFrames / fps
@@ -836,7 +840,7 @@ export async function renderDesktopVideo({
     await writeFile(wavPath, wavBytes)
 
     const partialOutMp4 = join(tempDir, 'video.partial.mp4')
-    const finalOutMp4 = join(outDir, 'video.mp4')
+    const finalOutMp4 = join(resolvedOutDir, 'video.mp4')
 
     await runFfmpegCommand(
       resolvedFfmpeg,
@@ -908,16 +912,16 @@ export async function renderDesktopVideo({
     if (browserRssMonitor) await browserRssMonitor.stop().catch(() => {})
     if (ffmpegRssMonitor) await ffmpegRssMonitor.stop().catch(() => {})
     if (abortCleanupPromise) {
-      await abortCleanupPromise
-    } else {
-      cdp?.close()
-      await Promise.all([
-        killProcessTreeTracked(chromeChild, chromeSpawnState, killedPidSet),
-        ...[...activeFfmpegChildren].map(entry => killProcessTreeTracked(entry.child, entry.spawnState, killedPidSet)),
-      ])
-      await closeServer(server).catch(() => {})
-      await removeDirWithRetry(tempDir)
+      await abortCleanupPromise.catch(() => {})
     }
+    // Always run idempotent cleanup so handles assigned during an in-flight startup abort cannot leak.
+    cdp?.close()
+    await Promise.all([
+      killProcessTreeTracked(chromeChild, chromeSpawnState, killedPidSet),
+      ...[...activeFfmpegChildren].map(entry => killProcessTreeTracked(entry.child, entry.spawnState, killedPidSet)),
+    ])
+    await closeServer(server).catch(() => {})
+    await removeDirWithRetry(tempDir)
   }
 }
 
@@ -981,6 +985,8 @@ async function extractSyncBoxFrameMeans(ffmpegPath, mp4Path, width) {
   })
 }
 
+const AV_SYNC_EPSILON_FRAMES = 1e-4
+
 function detectVisualMarkersFromMeans(frameMeans, fps) {
   const baselineMean = median(frameMeans)
   const maxMean = frameMeans.length ? Math.max(...frameMeans) : 0
@@ -998,13 +1004,89 @@ function detectVisualMarkersFromMeans(frameMeans, fps) {
   }
   return {
     onsetFrames,
-    detectedVisualMarkersSec: onsetFrames.map(frameIdx => roundTo(frameIdx / fps, 3)),
+    detectedVisualMarkersSec: onsetFrames.map(frameIdx => roundTo(frameIdx / fps, 6)),
     flashStats: {
       baselineMean: roundTo(baselineMean, 2),
       maxMean: roundTo(maxMean, 2),
       threshold: roundTo(threshold, 2),
       sampledFrames: frameMeans.length,
     },
+  }
+}
+
+export function evaluateSyncAlignment({
+  expectedMarkerTimesSec = [],
+  detectedAudioMarkersSec = [],
+  visualOnsetFrames = [],
+  detectedVisualMarkersSec = null,
+  fps = 24,
+  maxErrorFrames = PHASE0_THRESHOLDS.avSyncMaxErrorFrames,
+} = {}) {
+  const expectedMarkers = Array.isArray(expectedMarkerTimesSec) ? expectedMarkerTimesSec : []
+  const visualSecList = Array.isArray(detectedVisualMarkersSec)
+    ? detectedVisualMarkersSec
+    : visualOnsetFrames.map(frameIdx => roundTo(frameIdx / fps, 6))
+  const errors = []
+
+  if (detectedAudioMarkersSec.length !== expectedMarkers.length) {
+    errors.push(`Detected ${detectedAudioMarkersSec.length} audio markers, expected ${expectedMarkers.length}`)
+  }
+  if (visualSecList.length !== expectedMarkers.length) {
+    errors.push(`Detected ${visualSecList.length} visual markers, expected ${expectedMarkers.length}`)
+  }
+
+  const pairCount = Math.min(expectedMarkers.length, detectedAudioMarkersSec.length, visualSecList.length)
+  let maxAudioToVisualFrames = 0
+  let maxAudioToExpectedFrames = 0
+  let maxVisualToExpectedFrames = 0
+  const markerPairs = []
+
+  for (let i = 0; i < pairCount; i += 1) {
+    const expectedSec = expectedMarkers[i]
+    const audioSec = detectedAudioMarkersSec[i]
+    const rawVisualSec = Number.isInteger(visualOnsetFrames[i])
+      ? visualOnsetFrames[i] / fps
+      : visualSecList[i]
+    const visualSec = visualSecList[i]
+    const avFrames = Math.abs(audioSec - rawVisualSec) * fps
+    const audioExpFrames = Math.abs(audioSec - expectedSec) * fps
+    const visualExpFrames = Math.abs(rawVisualSec - expectedSec) * fps
+    if (avFrames > maxAudioToVisualFrames) maxAudioToVisualFrames = avFrames
+    if (audioExpFrames > maxAudioToExpectedFrames) maxAudioToExpectedFrames = audioExpFrames
+    if (visualExpFrames > maxVisualToExpectedFrames) maxVisualToExpectedFrames = visualExpFrames
+    markerPairs.push({
+      index: i,
+      expectedSec,
+      audioSec,
+      visualSec,
+      avDiffFrames: roundTo(avFrames, 4),
+      audioToExpectedFrames: roundTo(audioExpFrames, 4),
+      visualToExpectedFrames: roundTo(visualExpFrames, 4),
+    })
+  }
+
+  const rawMaxAvSyncFrames = Math.max(
+    maxAudioToVisualFrames,
+    maxAudioToExpectedFrames,
+    maxVisualToExpectedFrames,
+  )
+  const maxAvSyncFrames = roundTo(rawMaxAvSyncFrames, 4)
+  if (expectedMarkers.length > 0 && pairCount === expectedMarkers.length) {
+    if (rawMaxAvSyncFrames > maxErrorFrames + AV_SYNC_EPSILON_FRAMES) {
+      errors.push(`AV sync error ${maxAvSyncFrames} frames exceeds limit ${maxErrorFrames}`)
+    }
+  } else if (expectedMarkers.length > 0) {
+    errors.push('Incomplete marker pairing; cannot satisfy AV sync check')
+  }
+
+  return {
+    ok: errors.length === 0,
+    maxAudioToVisualFrames: roundTo(maxAudioToVisualFrames, 4),
+    maxAudioToExpectedFrames: roundTo(maxAudioToExpectedFrames, 4),
+    maxVisualToExpectedFrames: roundTo(maxVisualToExpectedFrames, 4),
+    maxAvSyncFrames,
+    markerPairs,
+    errors,
   }
 }
 
@@ -1106,10 +1188,12 @@ export async function verifyOutputVideo({
   }
 
   let detectedVisualMarkersSec = []
+  let visualOnsetFrames = []
   let flashStats = null
   if (videoStream && width >= SYNC_BOX_SIZE && height >= SYNC_BOX_SIZE) {
     const frameMeans = await extractSyncBoxFrameMeans(resolvedFfmpeg, mp4Path, width)
     const visual = detectVisualMarkersFromMeans(frameMeans, fps)
+    visualOnsetFrames = visual.onsetFrames
     detectedVisualMarkersSec = visual.detectedVisualMarkersSec
     flashStats = visual.flashStats
     if (expectedFrames !== undefined && frameMeans.length !== expectedFrames) {
@@ -1118,51 +1202,15 @@ export async function verifyOutputVideo({
   }
 
   const expectedMarkers = Array.isArray(expectedMarkerTimesSec) ? expectedMarkerTimesSec : []
-  if (detectedAudioMarkersSec.length !== expectedMarkers.length) {
-    errors.push(`Detected ${detectedAudioMarkersSec.length} audio markers, expected ${expectedMarkers.length}`)
-  }
-  if (detectedVisualMarkersSec.length !== expectedMarkers.length) {
-    errors.push(`Detected ${detectedVisualMarkersSec.length} visual markers, expected ${expectedMarkers.length}`)
-  }
-
-  const pairCount = Math.min(expectedMarkers.length, detectedAudioMarkersSec.length, detectedVisualMarkersSec.length)
-  let maxAudioToVisualFrames = 0
-  let maxAudioToExpectedFrames = 0
-  let maxVisualToExpectedFrames = 0
-  const markerPairs = []
-
-  for (let i = 0; i < pairCount; i += 1) {
-    const expectedSec = expectedMarkers[i]
-    const audioSec = detectedAudioMarkersSec[i]
-    const visualSec = detectedVisualMarkersSec[i]
-    const avFrames = Math.abs(audioSec - visualSec) * fps
-    const audioExpFrames = Math.abs(audioSec - expectedSec) * fps
-    const visualExpFrames = Math.abs(visualSec - expectedSec) * fps
-    if (avFrames > maxAudioToVisualFrames) maxAudioToVisualFrames = avFrames
-    if (audioExpFrames > maxAudioToExpectedFrames) maxAudioToExpectedFrames = audioExpFrames
-    if (visualExpFrames > maxVisualToExpectedFrames) maxVisualToExpectedFrames = visualExpFrames
-    markerPairs.push({
-      index: i,
-      expectedSec,
-      audioSec,
-      visualSec,
-      avDiffFrames: roundTo(avFrames, 4),
-      audioToExpectedFrames: roundTo(audioExpFrames, 4),
-      visualToExpectedFrames: roundTo(visualExpFrames, 4),
-    })
-  }
-
-  const maxAvSyncFrames = roundTo(
-    Math.max(maxAudioToVisualFrames, maxAudioToExpectedFrames, maxVisualToExpectedFrames),
-    4,
-  )
-  if (expectedMarkers.length > 0 && pairCount === expectedMarkers.length) {
-    if (maxAvSyncFrames > PHASE0_THRESHOLDS.avSyncMaxErrorFrames) {
-      errors.push(`AV sync error ${maxAvSyncFrames} frames exceeds limit ${PHASE0_THRESHOLDS.avSyncMaxErrorFrames}`)
-    }
-  } else if (expectedMarkers.length > 0) {
-    errors.push('Incomplete marker pairing; cannot satisfy AV sync check')
-  }
+  const syncResult = evaluateSyncAlignment({
+    expectedMarkerTimesSec: expectedMarkers,
+    detectedAudioMarkersSec,
+    visualOnsetFrames,
+    detectedVisualMarkersSec,
+    fps,
+    maxErrorFrames: PHASE0_THRESHOLDS.avSyncMaxErrorFrames,
+  })
+  errors.push(...syncResult.errors)
 
   return {
     ok: errors.length === 0,
@@ -1177,11 +1225,11 @@ export async function verifyOutputVideo({
     expectedMarkerTimesSec: expectedMarkers,
     detectedAudioMarkersSec,
     detectedVisualMarkersSec,
-    maxAudioToVisualFrames: roundTo(maxAudioToVisualFrames, 4),
-    maxAudioToExpectedFrames: roundTo(maxAudioToExpectedFrames, 4),
-    maxVisualToExpectedFrames: roundTo(maxVisualToExpectedFrames, 4),
-    maxAvSyncFrames,
-    markerPairs,
+    maxAudioToVisualFrames: syncResult.maxAudioToVisualFrames,
+    maxAudioToExpectedFrames: syncResult.maxAudioToExpectedFrames,
+    maxVisualToExpectedFrames: syncResult.maxVisualToExpectedFrames,
+    maxAvSyncFrames: syncResult.maxAvSyncFrames,
+    markerPairs: syncResult.markerPairs,
     flashStats,
     errors,
   }
@@ -1411,6 +1459,61 @@ export async function runDesktopSelfCheck() {
       sceneCacheEntries,
       partialEntries,
       outputExists: outExists,
+    }
+
+    // Check 5: Exact 1-frame visual offset at fps=24 (frameIdx=13 vs 0.500s) must NOT false-fail
+    const oneFrameLag = evaluateSyncAlignment({
+      expectedMarkerTimesSec: [0.5],
+      detectedAudioMarkersSec: [0.5],
+      visualOnsetFrames: [13],
+      fps: 24,
+    })
+    assertCondition(oneFrameLag.ok, `Exact 1-frame visual offset falsely failed: ${oneFrameLag.errors.join('; ')}`)
+    assertCondition(
+      oneFrameLag.maxAvSyncFrames === 1 && oneFrameLag.maxVisualToExpectedFrames === 1,
+      `Expected exact 1.0 frame error for frameIdx=13 vs 0.5s, got ${JSON.stringify(oneFrameLag)}`,
+    )
+    const twoFrameLag = evaluateSyncAlignment({
+      expectedMarkerTimesSec: [0.5],
+      detectedAudioMarkersSec: [0.5],
+      visualOnsetFrames: [14],
+      fps: 24,
+    })
+    assertCondition(!twoFrameLag.ok, '2-frame visual offset should fail sync check')
+    results.syncRoundingBoundary = {
+      ok: true,
+      oneFrameLag,
+      twoFrameLag,
+    }
+
+    // Check 6: Relative cacheDir and outDir must work cleanly with FFmpeg concat.txt
+    const relCacheDir = relative(process.cwd(), canvasCacheDir)
+    const relOutDir = relative(process.cwd(), join(workRoot, 'out-canvas-relative'))
+    const relRender = await renderDesktopVideo({
+      project: baseProject,
+      engine: 'canvas',
+      cacheDir: relCacheDir,
+      outDir: relOutDir,
+    })
+    assertCondition(
+      arraysEqual(relRender.cacheHits, ['s01_hook', 's02_evidence', 's03_outro']),
+      `Relative-path cacheHits mismatch: ${JSON.stringify(relRender.cacheHits)}`,
+    )
+    const relVerify = await verifyOutputVideo({
+      mp4Path: relRender.mp4Path,
+      expectedFrames: 240,
+      expectedWidth: 1080,
+      expectedHeight: 1440,
+      expectedMarkerTimesSec: expectedMarkers10s,
+      fps: 24,
+    })
+    assertCondition(relVerify.ok, `Relative-path verify failed: ${relVerify.errors.join('; ')}`)
+    results.relativePathRender = {
+      ok: true,
+      relCacheDir,
+      relOutDir,
+      render: relRender,
+      verify: relVerify,
     }
 
     results.ok = true
