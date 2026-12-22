@@ -372,6 +372,12 @@ export async function discoverExtensionBrowsers(env = process.env) {
   }
 
   for (const p of CHROME_FOR_TESTING_PATHS) candidates.push({ path: p, hint: 'chrome-for-testing' })
+  const rodRoots = [join(home, '.cache/rod/browser')]
+  for (const root of rodRoots) {
+    for (const p of await scanCacheExecutables(root, { maxDepth: 5 })) {
+      candidates.push({ path: p, hint: 'chromium' })
+    }
+  }
   for (const p of CHROMIUM_PATHS) candidates.push({ path: p, hint: 'chromium' })
   for (const p of EDGE_PATHS) candidates.push({ path: p, hint: 'edge' })
   for (const p of BRAVE_PATHS) candidates.push({ path: p, hint: 'brave' })
@@ -479,9 +485,12 @@ async function evaluateCdpExpression(wsUrl, expression, timeoutMs = 5000) {
   })
 }
 
-async function waitForDevToolsPort(child, profileDir, stderrRef, timeoutMs = 8000) {
+async function waitForDevToolsPort(child, profileDir, stderrRef, timeoutMs = 8000, spawnState = null) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    if (spawnState?.error) {
+      throw new Error(`Browser failed to start: ${spawnState.error.message || String(spawnState.error)}`)
+    }
     const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrRef.text)
     if (match) return Number(match[1])
     try {
@@ -491,35 +500,95 @@ async function waitForDevToolsPort(child, profileDir, stderrRef, timeoutMs = 800
     } catch {
       // Not written yet
     }
-    if (child.exitCode !== null) {
-      throw new Error(`Browser exited early with code ${child.exitCode}`)
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Browser exited early with code ${child.exitCode ?? child.signalCode}`)
     }
     await delay(100)
   }
   throw new Error(`Timed out waiting for DevTools port after ${timeoutMs}ms`)
 }
 
-async function killProcessTree(child) {
-  if (!child || child.exitCode !== null) return
+function isPidAlive(pid, killPid) {
   try {
-    child.kill('SIGTERM')
-  } catch {
-    return
+    killPid(pid, 0)
+    return true
+  } catch (err) {
+    return err?.code === 'EPERM'
   }
-  const exited = await Promise.race([
-    new Promise(r => child.once('exit', () => r(true))),
-    delay(2000).then(() => false),
-  ])
-  if (!exited && child.exitCode === null) {
-    try {
-      child.kill('SIGKILL')
-    } catch {
-      // Ignore
+}
+
+export async function killProcessTree(child, spawnState = null, {
+  readPs = readPsSnapshot,
+  killPid = process.kill.bind(process),
+  platform = process.platform,
+  termTimeoutMs = 2000,
+  killTimeoutMs = 1500,
+} = {}) {
+  if (!child || spawnState?.error || !Number.isInteger(child.pid) || child.pid <= 0) return
+  const rootExited = child.exitCode !== null || child.signalCode !== null
+  const trackedPids = new Set()
+
+  async function collectCurrentTree() {
+    const stdout = await readPs()
+    if (!stdout) return []
+    const { pids } = collectPidTrees(stdout, [child.pid])
+    for (const pid of pids) {
+      if (pid !== process.pid && pid !== child.pid) {
+        trackedPids.add(pid)
+      }
     }
+    return [...trackedPids].reverse()
+  }
+
+  function signalTree(signal, descendantPids) {
+    if (platform !== 'win32') {
+      try {
+        killPid(-child.pid, signal)
+      } catch {
+        // Process group may already be gone
+      }
+    }
+    for (const pid of descendantPids) {
+      if (pid === process.pid) continue
+      try {
+        killPid(pid, signal)
+      } catch {
+        // Descendant may already be gone
+      }
+    }
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill(signal)
+      } catch {
+        // Process may already be gone
+      }
+    }
+  }
+
+  const initialDescendants = await collectCurrentTree()
+  if (rootExited && initialDescendants.length === 0) return
+
+  signalTree('SIGTERM', initialDescendants)
+
+  if (child.exitCode === null && child.signalCode === null) {
     await Promise.race([
       new Promise(r => child.once('exit', () => r(true))),
-      delay(1500),
+      delay(termTimeoutMs).then(() => false),
     ])
+  }
+
+  const remainingDescendants = await collectCurrentTree()
+  const anyDescendantAlive = remainingDescendants.some(pid => isPidAlive(pid, killPid))
+  const rootStillAlive = child.exitCode === null && child.signalCode === null
+
+  if (rootStillAlive || anyDescendantAlive) {
+    signalTree('SIGKILL', remainingDescendants)
+    if (child.exitCode === null && child.signalCode === null) {
+      await Promise.race([
+        new Promise(r => child.once('exit', () => r(true))),
+        delay(killTimeoutMs),
+      ])
+    }
   }
 }
 
@@ -551,6 +620,7 @@ export async function probeExtensionLoadSupport(browserPath) {
   const extDir = join(rootTemp, 'ext')
   const profileDir = join(rootTemp, 'profile')
   let child = null
+  const spawnState = { error: null }
   const stderrRef = { text: '' }
 
   try {
@@ -614,6 +684,8 @@ export async function probeExtensionLoadSupport(browserPath) {
       '--remote-debugging-port=0',
       '--no-first-run',
       '--no-default-browser-check',
+      '--use-mock-keychain',
+      '--password-store=basic',
       '--disable-sync',
       '--disable-background-networking',
       '--disable-component-update',
@@ -623,12 +695,16 @@ export async function probeExtensionLoadSupport(browserPath) {
 
     child = spawn(browserPath, args, {
       stdio: ['ignore', 'ignore', 'pipe'],
+      detached: process.platform !== 'win32',
+    })
+    child.on('error', err => {
+      spawnState.error = err
     })
     child.stderr.on('data', chunk => {
       stderrRef.text = (stderrRef.text + chunk.toString('utf8')).slice(-8192)
     })
 
-    const port = await waitForDevToolsPort(child, profileDir, stderrRef, 10000)
+    const port = await waitForDevToolsPort(child, profileDir, stderrRef, 10000, spawnState)
     const listUrl = `http://127.0.0.1:${port}/json/list`
     const deadline = Date.now() + 8000
     let probeExtensionId = null
@@ -638,7 +714,7 @@ export async function probeExtensionLoadSupport(browserPath) {
     let seenSwAt = 0
 
     while (Date.now() < deadline) {
-      if (child.exitCode !== null) break
+      if (child.exitCode !== null || spawnState.error) break
       const targets = await fetchJson(listUrl, undefined, 2000)
       if (Array.isArray(targets)) {
         for (const target of targets) {
@@ -740,7 +816,7 @@ export async function probeExtensionLoadSupport(browserPath) {
       reason: `Probe error: ${err?.message || String(err)}`,
     }
   } finally {
-    await killProcessTree(child)
+    await killProcessTree(child, spawnState)
     await removeDirWithRetry(rootTemp)
   }
 }
