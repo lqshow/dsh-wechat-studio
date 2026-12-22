@@ -83,12 +83,23 @@ function computeReferencedAssetsHash(scene, context = {}) {
   return sha256Hex(canonicalStringify(resolved))
 }
 
+function asStyleObject(tokens) {
+  return tokens && typeof tokens === 'object' && !Array.isArray(tokens) ? tokens : null
+}
+
 function resolveVisualStyleTokens(scene, context = {}) {
-  if (context.visualStyleTokens !== undefined) return context.visualStyleTokens
-  if (scene.styleTokens !== undefined) return scene.styleTokens
-  if (context.styleTokens !== undefined) return context.styleTokens
-  if (context.project?.styleTokens !== undefined) return context.project.styleTokens
+  const mergedTokens = {
+    ...asStyleObject(context.project?.styleTokens),
+    ...asStyleObject(context.styleTokens),
+    ...asStyleObject(scene.styleTokens),
+    ...asStyleObject(context.visualStyleTokens),
+  }
+
   return {
+    tokens: mergedTokens,
+    ...(context.visualStyleTokens !== undefined && !asStyleObject(context.visualStyleTokens)
+      ? { visualStyleTokens: context.visualStyleTokens }
+      : {}),
     metric: context.project?.metric ?? null,
     progressArc: context.project?.progressArc ?? null,
   }

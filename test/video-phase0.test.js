@@ -328,6 +328,33 @@ test('computeSceneCleanKey ignores computedStartSec/computedEndSec and different
     ),
   }, context)
   assert.notEqual(keyDiffCue, keyBase)
+
+  // 4. Changing project.metric.to or project.styleTokens still changes sceneCleanKey even when scene.styleTokens is set
+  const keyDiffMetric = computeSceneCleanKey(baseScene, {
+    ...context,
+    project: {
+      ...project,
+      styleTokens: { accent: '#38bdf8' },
+      metric: { ...project.metric, to: 300 },
+    },
+  })
+  assert.notEqual(keyDiffMetric, keyBase)
+
+  const keyWithProjectTokens = computeSceneCleanKey(baseScene, {
+    ...context,
+    project: {
+      ...project,
+      styleTokens: { accent: '#38bdf8', surface: '#111827' },
+    },
+  })
+  const keyWithChangedProjectTokens = computeSceneCleanKey(baseScene, {
+    ...context,
+    project: {
+      ...project,
+      styleTokens: { accent: '#38bdf8', surface: '#1e293b' },
+    },
+  })
+  assert.notEqual(keyWithChangedProjectTokens, keyWithProjectTokens)
 })
 
 test('planInvalidation handles Scene 1 duration extension, scene swap, and subtitle-only edit', () => {
