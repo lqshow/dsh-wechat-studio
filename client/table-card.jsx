@@ -635,7 +635,7 @@ export function TableCardInsert({ card, layoutStyle, palette, onInsert, onClose,
               {/* 可视化网格编辑 */}
               <div className="ws-table-grid-section">
                 <div className="ws-table-grid-head">
-                  <span className="ws-table-grid-hint">支持单元格内用 <code>**加粗**</code>、<code>==胶囊==</code>、<code>`代码`</code>，或直接 ⌘/Ctrl+V 粘贴 Excel / 飞书表格</span>
+                  <span className="ws-table-grid-hint">支持单元格内用 <code>**加粗**</code>、<code>==胶囊==</code>、<code>`代码`</code>、<code>&lt;br&gt;</code> 换行，或直接 ⌘/Ctrl+V 粘贴 Excel / 飞书表格</span>
                   <div className="ws-table-grid-ops">
                     <button type="button" className="ws-btn is-sm" onClick={addRow} disabled={rows.length >= TABLE_LIMITS.maxRows}>+ 加一行</button>
                     <button type="button" className="ws-btn is-sm" onClick={addCol} disabled={headers.length >= TABLE_LIMITS.maxCols}>+ 加一列</button>

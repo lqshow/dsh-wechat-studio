@@ -560,3 +560,53 @@ test('backslash fix: 飞书导出的 \\+ / \\. 转义在稿面渲染、弹窗往
     assert.deepEqual(back.rows[0], [val, 'ok'], `roundtrip failed for: ${val}`)
   }
 })
+
+test('line break fix: 表格单元格支持 <br>/<br/>/<br /> 换行，保护行内代码与属性注入，且按单行宽度计算 nowrap', () => {
+  const md = [
+    '| 模型 / 功能 | 双旦狂欢价 | 折扣 / 说明 |',
+    '| :--- | :--- | :--- |',
+    '| HappyWan | 480P：1 积分/秒<br>720P：4 积分/秒<br>1080P：10 积分/秒 | 行业底价 |',
+    '| Seedance 2.6 | 720P：12 积分/秒 <br/> 1080P：29 积分/秒 <BR /> 4K：48 积分/秒 | 40% off |',
+    '| 语法组合 | **第一行<br>第二行** | 行内代码 `<br>` 与 <br onload="x"> |',
+    '| 胶囊嵌套 | ==第一行<br>第二行== | ==Seedance 2\\.6== |',
+  ].join('\n')
+
+  const parsed = parseTableCardBlock(md)
+  const html = renderTableCardHtml(parsed, { st: 'std', ...TOK })
+
+  // 1. 各类 <br> 变体均渲染为 <br/> 且清理两侧多余空格
+  assert.match(html, /480P：1 积分\/秒<br\/>720P：4 积分\/秒<br\/>1080P：10 积分\/秒/)
+  assert.match(html, /720P：12 积分\/秒<br\/>1080P：29 积分\/秒<br\/>4K：48 积分\/秒/)
+  // 2. 跨行加粗与胶囊内换行/转义均正常还原，不残留内部占位符
+  assert.match(html, /<strong style="font-weight:700;color:#141311;">第一行<br\/>第二行<\/strong>/)
+  assert.match(html, /white-space:nowrap;">第一行<br\/>第二行<\/span>/)
+  assert.match(html, /white-space:nowrap;">Seedance 2\.6<\/span>/)
+  assert.doesNotMatch(html, /\x00/)
+  // 3. 行内代码里的 `<br>` 与带属性的 `<br onload="x">` 保持转义
+  assert.match(html, /<code style="[^"]*">&lt;br&gt;<\/code>/)
+  assert.match(html, /&lt;br onload=&quot;x&quot;&gt;/)
+  assert.doesNotMatch(html, /<br\s+onload=/i)
+  // 4. 短多行价格单元格按最长单行长度判定 nowrap，避免 "10 积 / 分/秒" 折断
+  assert.match(html, /white-space:nowrap;">480P：1 积分\/秒<br\/>/)
+  assert.match(html, /white-space:nowrap;">720P：12 积分\/秒<br\/>/)
+
+  // 5. 整篇 layout.js 排版同样生效
+  const layoutRes = renderFragment(md, { style: 'std', theme: 'orange', outro: 'false' })
+  assert.match(layoutRes.html, /480P：1 积分\/秒<br\/>720P：4 积分\/秒<br\/>1080P：10 积分\/秒/)
+  assert.doesNotMatch(layoutRes.html, /&lt;br&gt;720P/)
+
+  // 6. 粘贴 HTML 表格保留单元格内 <br> 与多段落换行，同时不因单 <p> 或格式化换行多出 <br>
+  const pasted = parsePastedTable('', [
+    '<table>',
+    '  <tr><th><p>模型</p></th><th>\n  价格\n</th></tr>',
+    '  <tr><td><p>HappyWan</p></td><td>480P：1 积分/秒<br>720P：4 积分/秒</td></tr>',
+    '  <tr><td>Seedance</td><td><p>720P：12 积分/秒</p><p>1080P：29 积分/秒</p></td></tr>',
+    '</table>',
+  ].join('\n'))
+  assert.ok(pasted)
+  assert.deepEqual(pasted.headers, ['模型', '价格'])
+  assert.deepEqual(pasted.rows, [
+    ['HappyWan', '480P：1 积分/秒<br>720P：4 积分/秒'],
+    ['Seedance', '720P：12 积分/秒<br>1080P：29 积分/秒'],
+  ])
+})

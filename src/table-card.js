@@ -73,6 +73,19 @@ const MONO = "ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace"
 const DIRECTIVE_RE = /^\s*<!--\s*table(?:\s+([\s\S]*?))?\s*-->\s*$/i
 const SEP_CELL_RE = /^:?-{2,}:?$/
 const DARK_LAYOUT_STYLES = new Set(['dark', 'noir'])
+const CELL_BR_RE = /<br\s*\/?>/gi
+
+function maxCellLineLength(raw) {
+  const lines = String(raw ?? '')
+    .replace(/(\*\*|==|`|~~|\+\+|<\/?u>)/gi, '')
+    .split(CELL_BR_RE)
+  let max = 0
+  for (const line of lines) {
+    const len = [...line.trim()].length
+    if (len > max) max = len
+  }
+  return max
+}
 
 function esc(value) {
   return String(value ?? '')
@@ -339,10 +352,15 @@ export function formatTableCardMarkdown(spec, options = {}) {
 }
 
 function looksNumeric(text) {
-  const plain = String(text ?? '').replace(/(\*\*|==|`|~~)/g, '').trim()
-  if (!plain) return false
-  return /^[¥$€£+\-≈~]?\s*\d[\d,./:%×x\s\-]*([A-Za-z%]+|Tapies|min|ms|秒|分|元|万|亿|\/ ?[篇月天年]|\/ ?10)?$/i.test(plain)
-    || /\d+\s*(Tapies|vs|\/|%|ms|fps|p\b|¥)/i.test(plain)
+  const lines = String(text ?? '')
+    .replace(/(\*\*|==|`|~~|\+\+|<\/?u>)/gi, '')
+    .split(CELL_BR_RE)
+    .map(s => s.trim())
+    .filter(Boolean)
+  if (!lines.length) return false
+  const strictRe = /^[¥$€£+\-≈~]?\s*\d[\d,./:%×x\s\-]*([A-Za-z%]+|Tapies|min|ms|秒|分|元|万|亿|\/ ?[篇月天年]|\/ ?10)?$/i
+  const unitRe = /\d+\s*(Tapies|vs|\/|%|ms|fps|p\b|¥)/i
+  return lines.every(s => strictRe.test(s)) || lines.some(s => unitRe.test(s))
 }
 
 function decodeBasicEntities(s) {
@@ -368,12 +386,15 @@ function parseHtmlTable(rawHtml) {
     const cellRe = /<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi
     let m
     while ((m = cellRe.exec(tr)) !== null) {
-      const cleaned = decodeBasicEntities(
-        m[1]
-          .replace(/<br\s*\/?>/gi, ' ')
-          .replace(/<\/(?:p|div|li)>/gi, ' ')
-          .replace(/<[^>]+>/g, ''),
-      ).replace(/\s+/g, ' ').trim()
+      const rawCell = m[1]
+        .replace(/<br\s*\/?>/gi, '\x00')
+        .replace(/<\/(?:p|div|li)>/gi, '\x00')
+        .replace(/<[^>]+>/g, '')
+      const cleaned = decodeBasicEntities(rawCell)
+        .split('\x00')
+        .map(line => line.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join('<br>')
       cells.push(cleaned)
     }
     if (cells.length) grid.push(cells)
@@ -497,11 +518,9 @@ export function tryImportClipboardTable(rawText, rawHtml = '') {
 }
 
 function estimateColMinWidth(colIdx, headers, rows) {
-  const hLen = [...String(headers[colIdx] ?? '')].length
-  let maxLen = hLen
+  let maxLen = maxCellLineLength(headers[colIdx])
   for (const r of rows) {
-    const plain = String(r?.[colIdx] ?? '').replace(/(\*\*|==|`|~~)/g, '')
-    const len = [...plain].length
+    const len = maxCellLineLength(r?.[colIdx])
     if (len > maxLen) maxLen = len
   }
   if (headers.length <= 3) {
@@ -545,6 +564,7 @@ function renderCellInline(raw, opts) {
   let s = String(raw ?? '').trim()
   const stash = []
   const put = h => { stash.push(h); return `\x00${stash.length - 1}\x00` }
+  const unstash = str => str.replace(/\x00(\d+)\x00/g, (full, i) => stash[Number(i)] ?? full)
 
   // 1. 行内代码先收起，保护内部符号
   s = s.replace(/`([^`]+)`/g, (_, m) =>
@@ -567,9 +587,11 @@ function renderCellInline(raw, opts) {
   s = s.replace(/\\([*_{}[\]()#+\-.!>~=])/g, (_, ch) => put(esc(ch)))
   // 4. 转义剩余文本
   s = esc(s)
+  // 4.5. 单元格换行符 <br> / <br/> / <br /> -> <br/>（行内代码已先收起，不误伤 `<br>`，且不放行带属性标签；直接输出避免在 ==胶囊== 等外层占位符内嵌套残留）
+  s = s.replace(/[ \t]*&lt;br\s*\/?&gt;[ \t]*/gi, '<br/>')
   // 5. ==微胶囊标签==
   s = s.replace(/==(?=\S)(.+?)(?<=\S)==/g, (_, m) =>
-    put(`<span style="display:inline-block;margin-left:5px;padding:1.5px 7px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:0.02em;vertical-align:1px;background:${pillBg};color:${pillColor};white-space:nowrap;">${m}</span>`),
+    put(`<span style="display:inline-block;margin-left:5px;padding:1.5px 7px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:0.02em;vertical-align:1px;background:${pillBg};color:${pillColor};white-space:nowrap;">${unstash(m)}</span>`),
   )
   // 6. **加粗** -> 纯墨色/主题色 Crisp Bold，绝不用正文荧光笔底色
   s = s.replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, (_, m) =>
@@ -588,7 +610,7 @@ function renderCellInline(raw, opts) {
     `<em style="font-style:normal;color:${linkColor};">${m}</em>`,
   )
 
-  return s.replace(/\x00(\d+)\x00/g, (_, i) => stash[Number(i)])
+  return unstash(s)
 }
 
 function getSkinTokens(style, T, onDarkPaper) {
@@ -910,8 +932,7 @@ export function renderTableCardHtml(spec, theme = DEFAULT_THEME, options = {}) {
       const borderCss = `border-top:${borderTop};border-left:none;border-right:none;border-bottom:${borderBottom};`
 
       const numCss = numeric ? "font-variant-numeric:tabular-nums;font-feature-settings:'tnum' 1;" : ''
-      const plainCell = String(cell).replace(/(\*\*|==|`|~~)/g, '')
-      const nowrapCss = (numeric && [...plainCell].length <= 22) ? 'white-space:nowrap;' : 'word-break:break-word;'
+      const nowrapCss = (numeric && maxCellLineLength(cell) <= 22) ? 'white-space:nowrap;' : 'word-break:break-word;'
       const cellInlineOpts = isEm && (style === 'atelier' || style === 'noir' || style === 'editorial')
         ? { ...inlineOpts, boldColor: skin.emColor }
         : inlineOpts
