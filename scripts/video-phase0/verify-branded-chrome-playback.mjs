@@ -663,8 +663,21 @@ async function measureAudioEncoderPrimingSamples(audioConfig) {
     }
   }
   const priming = onsetFrame - pulseStart
+  if (!Number.isInteger(priming) || priming < 0 || priming > 8192) {
+    return {
+      priming: 0,
+      source: 'none',
+      audioDecoderSupported: true,
+      chunkCount: chunks.length,
+      decodedSampleCursor,
+      onsetFrame,
+      pulseStart,
+      measuredPrimingOutOfRange: priming,
+      reason: 'Measured AAC priming out of range (0..8192): ' + priming,
+    }
+  }
   return {
-    priming: priming >= 0 && priming <= 8192 ? priming : 0,
+    priming,
     source: 'decoder-measured',
     audioDecoderSupported: true,
     chunkCount: chunks.length,
@@ -805,11 +818,48 @@ async function runAvcc256To511PFrameProbe() {
   }
 
   const mp4Bytes = muxer.finalize()
+  const muxerStats = muxer.getStats()
 
-  // Decode all real encoded chunks back through branded Chrome VideoDecoder to confirm AVCC stream integrity.
+  // Locate mdat box inside mp4Bytes and verify every real Chrome chunk (including all 256..511 B P-frames)
+  // was preserved byte-for-byte without Annex-B misclassification or truncation.
+  let expectedMdatBytes = 0
+  for (const c of chunks) expectedMdatBytes += c.data.byteLength
+  const expectedMdat = new Uint8Array(expectedMdatBytes)
+  let copyOffset = 0
+  for (const c of chunks) {
+    expectedMdat.set(c.data, copyOffset)
+    copyOffset += c.data.byteLength
+  }
+
+  let mdatPayload = null
+  const mp4View = new DataView(mp4Bytes.buffer, mp4Bytes.byteOffset, mp4Bytes.byteLength)
+  let boxPos = 0
+  while (boxPos + 8 <= mp4Bytes.byteLength) {
+    const boxSize = mp4View.getUint32(boxPos, false)
+    const boxType = String.fromCharCode(
+      mp4Bytes[boxPos + 4],
+      mp4Bytes[boxPos + 5],
+      mp4Bytes[boxPos + 6],
+      mp4Bytes[boxPos + 7],
+    )
+    if (boxSize < 8 || boxPos + boxSize > mp4Bytes.byteLength) break
+    if (boxType === 'mdat') {
+      mdatPayload = mp4Bytes.subarray(boxPos + 8, boxPos + boxSize)
+      break
+    }
+    boxPos += boxSize
+  }
+  const realChunksPreservedVerbatimInMdat = Boolean(
+    mdatPayload
+    && chunks.length > 0
+    && muxerStats.mdatBytes === expectedMdatBytes
+    && bytesEqual(mdatPayload, expectedMdat),
+  )
+
+  // Decode post-mux mdat slices back through branded Chrome VideoDecoder to confirm AVCC stream integrity.
   let decodedFrames = 0
   const decErrors = []
-  if (typeof VideoDecoder === 'function' && avcC && chunks.length > 0) {
+  if (typeof VideoDecoder === 'function' && avcC && chunks.length > 0 && realChunksPreservedVerbatimInMdat) {
     const decoder = new VideoDecoder({
       output(frame) {
         decodedFrames += 1
@@ -826,12 +876,15 @@ async function runAvcc256To511PFrameProbe() {
         codedHeight: height,
         description: avcC,
       })
+      let mdatCursor = 0
       for (const c of chunks) {
+        const muxedSlice = mdatPayload.subarray(mdatCursor, mdatCursor + c.data.byteLength)
+        mdatCursor += c.data.byteLength
         decoder.decode(new EncodedVideoChunk({
           type: c.type,
           timestamp: c.timestamp,
           duration: c.duration,
-          data: c.data,
+          data: muxedSlice,
         }))
       }
       await decoder.flush()
@@ -848,6 +901,9 @@ async function runAvcc256To511PFrameProbe() {
     pFrames256To511Observed: pFrames256To511,
     pFramesWith000001PrefixObserved: pFramesWith000001Prefix,
     sampleMatchedByteLengths: matchedSizes,
+    expectedMdatBytes,
+    muxedMdatBytes: muxerStats.mdatBytes,
+    realChunksPreservedVerbatimInMdat,
     synthetic300Byte000001PreservedVerbatim: syntheticPreservedVerbatim,
     muxedMp4ByteLength: mp4Bytes.byteLength,
     decodedFrames,
@@ -2198,6 +2254,18 @@ export async function runBrandedChromeCompatibilityMatrix({
     }
     if (encodeResult.nonAvccChunkCount !== 0 || encodeResult.validAvccChunkCount !== expectedFixture.totalFrames) {
       row1Errors.push(`Expected ${expectedFixture.totalFrames}/${expectedFixture.totalFrames} valid AVCC chunks, got valid=${encodeResult.validAvccChunkCount}, nonAvcc=${encodeResult.nonAvccChunkCount}`)
+    }
+    if (!(probe.totalChunks > 0)) {
+      row1Errors.push(`256-511 B AVCC probe emitted zero video chunks (totalChunks=${probe.totalChunks})`)
+    }
+    if (!probe.realChunksPreservedVerbatimInMdat) {
+      row1Errors.push(`256-511 B AVCC probe mdat did not preserve real encoded chunks verbatim (expectedMdatBytes=${probe.expectedMdatBytes}, muxedMdatBytes=${probe.muxedMdatBytes})`)
+    }
+    if (Array.isArray(probe.encErrors) && probe.encErrors.length > 0) {
+      row1Errors.push(`256-511 B AVCC probe encoder errors: ${probe.encErrors.join('; ')}`)
+    }
+    if (Array.isArray(probe.decErrors) && probe.decErrors.length > 0) {
+      row1Errors.push(`256-511 B AVCC probe decoder errors: ${probe.decErrors.join('; ')}`)
     }
     if (!probe.synthetic300Byte000001PreservedVerbatim) {
       row1Errors.push('Synthetic 300-byte (00 00 01 2c) AVCC P-frame was not preserved verbatim in muxer mdat')
