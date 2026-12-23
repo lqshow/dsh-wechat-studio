@@ -27,6 +27,7 @@ import {
   DEFAULT_VIDEO_ASPECT_RATIO,
   DEFAULT_VIDEO_STYLE_PACK_ID,
   getVideoDimensions,
+  getVideoSafeZone,
   getVideoStylePack,
 } from './video-style-packs.js'
 import { recomputeWorkTimeline } from './video-timing.js'
@@ -424,21 +425,76 @@ async function resolveAudioFilePath(rawPath, store, workId) {
 
 /**
  * 解析全片音频片段及其在全局视频时间轴上的精确放置时间（秒）。
+ * 优先级：非 TTS audioClips（真人录音/导入音频）> 镜头每句 line.audioPath > TTS audioClips 回退。
  * 每个镜头的音频原点严格锚定到拼接后视频帧边界 globalStartSec，杜绝跨镜累计漂移。
  */
 export async function planAudioPlacements(plannedScenes, work, store) {
   const placements = []
-  const clipsBySceneId = new Map()
+  const nonTtsClipBySceneId = new Map()
+  const ttsClipBySceneId = new Map()
   if (Array.isArray(work.audioClips)) {
     for (const clip of work.audioClips) {
-      if (clip && typeof clip.sceneId === 'string' && clip.sceneId && !clipsBySceneId.has(clip.sceneId)) {
-        clipsBySceneId.set(clip.sceneId, clip)
+      if (!clip || typeof clip.sceneId !== 'string' || !clip.sceneId) continue
+      const isNonTts = Boolean(clip.source && clip.source !== 'tts')
+      if (isNonTts) {
+        if (!nonTtsClipBySceneId.has(clip.sceneId)) {
+          nonTtsClipBySceneId.set(clip.sceneId, clip)
+        }
+      } else if (!ttsClipBySceneId.has(clip.sceneId)) {
+        ttsClipBySceneId.set(clip.sceneId, clip)
       }
     }
   }
 
+  async function appendClipPlacements(sceneClip, sceneId, globalStartSec) {
+    if (!sceneClip) return false
+    let added = false
+    if (typeof sceneClip.assetId === 'string' && sceneClip.assetId.trim()) {
+      const { absPath } = await store.resolveAssetPath(work.workId, sceneClip.assetId.trim())
+      placements.push({
+        sceneId,
+        lineId: null,
+        audioPath: absPath,
+        globalStartSec,
+      })
+      added = true
+    } else if (typeof sceneClip.audioPath === 'string' && sceneClip.audioPath.trim()) {
+      const audioPath = await resolveAudioFilePath(sceneClip.audioPath, store, work.workId)
+      placements.push({
+        sceneId,
+        lineId: null,
+        audioPath,
+        globalStartSec,
+      })
+      added = true
+    } else if (Array.isArray(sceneClip.segments)) {
+      for (const seg of sceneClip.segments) {
+        if (!seg?.audioPath) continue
+        const audioPath = await resolveAudioFilePath(seg.audioPath, store, work.workId)
+        const startLocal = Number.isFinite(Number(seg.start)) ? Math.max(0, Number(seg.start)) : 0
+        placements.push({
+          sceneId,
+          lineId: seg.lineId || null,
+          audioPath,
+          globalStartSec: roundTo(globalStartSec + startLocal, 6),
+        })
+        added = true
+      }
+    }
+    return added
+  }
+
   for (const item of plannedScenes) {
     const { scene, globalStartSec } = item
+
+    // 1. 非 TTS 音频（真人录音/外部导入）严格优先于可能残留的旧 line.audioPath
+    const nonTtsClip = nonTtsClipBySceneId.get(scene.id)
+    if (nonTtsClip) {
+      await appendClipPlacements(nonTtsClip, scene.id, globalStartSec)
+      continue
+    }
+
+    // 2. 逐句 TTS 音频路径
     const lines = Array.isArray(scene?.lines) ? scene.lines : []
     let addedForScene = false
 
@@ -457,37 +513,10 @@ export async function planAudioPlacements(plannedScenes, work, store) {
 
     if (addedForScene) continue
 
-    const sceneClip = clipsBySceneId.get(scene.id)
-    if (!sceneClip) continue
-
-    if (typeof sceneClip.assetId === 'string' && sceneClip.assetId.trim()) {
-      const { absPath } = await store.resolveAssetPath(work.workId, sceneClip.assetId.trim())
-      placements.push({
-        sceneId: scene.id,
-        lineId: null,
-        audioPath: absPath,
-        globalStartSec,
-      })
-    } else if (typeof sceneClip.audioPath === 'string' && sceneClip.audioPath.trim()) {
-      const audioPath = await resolveAudioFilePath(sceneClip.audioPath, store, work.workId)
-      placements.push({
-        sceneId: scene.id,
-        lineId: null,
-        audioPath,
-        globalStartSec,
-      })
-    } else if (Array.isArray(sceneClip.segments)) {
-      for (const seg of sceneClip.segments) {
-        if (!seg?.audioPath) continue
-        const audioPath = await resolveAudioFilePath(seg.audioPath, store, work.workId)
-        const startLocal = Number.isFinite(Number(seg.start)) ? Math.max(0, Number(seg.start)) : 0
-        placements.push({
-          sceneId: scene.id,
-          lineId: seg.lineId || null,
-          audioPath,
-          globalStartSec: roundTo(globalStartSec + startLocal, 6),
-        })
-      }
+    // 3. 回退到 TTS audioClips 片段记录
+    const ttsClip = ttsClipBySceneId.get(scene.id)
+    if (ttsClip) {
+      await appendClipPlacements(ttsClip, scene.id, globalStartSec)
     }
   }
 
@@ -768,13 +797,27 @@ async function writeWithBackpressure(stream, buffer, signal) {
   })
 }
 
-async function waitForChildClose(child, spawnState, stderrRef, label) {
+export async function waitForChildClose(child, spawnState, stderrRef, label) {
   if (spawnState.error) {
     throw new Error(`${label} failed to start: ${spawnState.error.message || String(spawnState.error)}`)
   }
   if (child.exitCode === null && child.signalCode === null) {
     await new Promise((resolvePromise) => {
-      child.once('close', resolvePromise)
+      const cleanup = () => {
+        child.off('close', onClose)
+        child.off('error', onError)
+      }
+      const onClose = () => {
+        cleanup()
+        resolvePromise()
+      }
+      const onError = (err) => {
+        if (!spawnState.error) spawnState.error = err
+        cleanup()
+        resolvePromise()
+      }
+      child.once('close', onClose)
+      child.once('error', onError)
     })
   }
   if (spawnState.error) {
@@ -806,6 +849,8 @@ async function runFfmpegCommand(ffmpegPath, args, {
 
   child.on('error', (err) => {
     spawnState.error = err
+    activeChildren?.delete(entry)
+    if (child.pid) activePids?.delete(child.pid)
   })
   child.stderr.on('data', (chunk) => {
     stderrRef.text = (stderrRef.text + chunk.toString('utf8')).slice(-8192)
@@ -910,26 +955,79 @@ async function buildGlobalAudioWav({
   )
 }
 
-function buildSubtitleOverlayFilterGraph(renderedSubtitles, totalDurationSec) {
-  const lines = []
-  let prevLabel = '[0:v]'
-  for (let i = 0; i < renderedSubtitles.length; i += 1) {
-    const sub = renderedSubtitles[i]
-    const inputIdx = i + 1
-    const isLast = i === renderedSubtitles.length - 1
-    const touchesEnd = sub.globalEnd >= totalDurationSec - 1e-4
-    const upperOp = (isLast || touchesEnd) ? 'lte' : 'lt'
-    const enableExpr = `gte(t,${sub.globalStart})*${upperOp}(t,${sub.globalEnd})`
-    const outLabel = isLast ? '[vout]' : `[v${inputIdx}]`
-    const tailFormat = isLast ? ',format=yuv420p' : ''
-    const x = Number.isInteger(sub.x) ? sub.x : 0
-    const y = Number.isInteger(sub.y) ? sub.y : 0
-    lines.push(
-      `${prevLabel}[${inputIdx}:v]overlay=${x}:${y}:eof_action=repeat:enable='${enableExpr}'${tailFormat}${outLabel}`,
-    )
-    prevLabel = outLabel
+/**
+ * 构建注入浏览器舞台的干净作品载荷：显式清除外部传入的 work.assets，
+ * 确保舞台只使用经 store.resolveAssetPath 校验后的 loopback 资产 URL。
+ */
+export function buildStageWorkPayload(timedWork, { width, height, fps, aspectRatio, stylePackId } = {}) {
+  return {
+    ...timedWork,
+    assets: undefined,
+    width,
+    height,
+    fps,
+    aspectRatio,
+    stylePackId,
   }
-  return `${lines.join(';\n')}\n`
+}
+
+function computeSubtitleBandRect(width, height, aspectRatio) {
+  const safeZone = getVideoSafeZone(aspectRatio)
+  const unit = Math.min(width, height) / 1080
+  const safeBottomY = Math.floor(height * (1 - safeZone.bottom))
+  const bandY = Math.max(0, safeBottomY - Math.ceil(240 * unit))
+  const bandBottom = Math.min(height, safeBottomY + Math.ceil(16 * unit))
+  return {
+    x: 0,
+    y: bandY,
+    w: width,
+    h: Math.max(2, bandBottom - bandY),
+  }
+}
+
+/**
+ * 构建 O(1) 单轨 FFmpeg ffconcat 字幕流清单（含空白透明帧填补静默间隙），
+ * 无论 6 句还是 60 句，FFmpeg 仅实例化 1 个 overlay 滤镜节点，内存恒定 O(1)。
+ */
+export function buildSubtitleConcatManifest(renderedSubtitles, blankPngPath, totalDurationSec) {
+  const safeTotal = Math.max(0.05, roundTo(totalDurationSec, 6))
+  const sorted = [...renderedSubtitles].sort((a, b) => a.globalStart - b.globalStart)
+  const segments = []
+  let cursor = 0
+
+  for (const sub of sorted) {
+    const segStart = roundTo(Math.max(cursor, Number(sub.globalStart) || 0), 6)
+    const segEnd = roundTo(Math.min(safeTotal, Number(sub.globalEnd) || 0), 6)
+    if (segEnd <= segStart + 1e-4) continue
+
+    if (segStart > cursor + 1e-4) {
+      segments.push({
+        file: blankPngPath,
+        duration: roundTo(segStart - cursor, 6),
+      })
+    }
+    segments.push({
+      file: sub.pngPath,
+      duration: roundTo(segEnd - segStart, 6),
+    })
+    cursor = segEnd
+  }
+
+  if (cursor < safeTotal - 1e-4) {
+    segments.push({
+      file: blankPngPath,
+      duration: roundTo(safeTotal - cursor, 6),
+    })
+  }
+
+  const lines = ['ffconcat version 1.0']
+  for (const seg of segments) {
+    lines.push(`file '${escapeConcatFilePath(resolve(seg.file))}'`)
+    lines.push(`duration ${seg.duration}`)
+  }
+  // 末尾追加空白透明帧，确保最后一条 duration 被 concat demuxer 精确遵循且不残留过期字幕
+  lines.push(`file '${escapeConcatFilePath(resolve(blankPngPath))}'`)
+  return `${lines.join('\n')}\n`
 }
 
 /**
@@ -1132,6 +1230,8 @@ export async function renderVideoWorkDesktop({
   let browserTreePeakRssMb = 0
   let ffmpegPeakRssMb = 0
   const renderedSubtitles = []
+  let subtitleBand = computeSubtitleBandRect(width, height, aspectRatio)
+  let blankSubtitlePngPath = null
 
   try {
     ffmpegRssMonitor = createRssMonitor(() => [...activeFfmpegPids], 100)
@@ -1215,14 +1315,13 @@ export async function renderVideoWorkDesktop({
 
       await cdp.evaluate('window.__videoStudioBootReady.then(() => true)', 15000)
 
-      const stageWork = {
-        ...timedWork,
+      const stageWork = buildStageWorkPayload(timedWork, {
         width,
         height,
         fps,
         aspectRatio,
         stylePackId,
-      }
+      })
       const resolvedAssetUrls = {}
       if (cacheMisses.length > 0) {
         for (const [assetId, record] of assetRecords.entries()) {
@@ -1278,6 +1377,8 @@ export async function renderVideoWorkDesktop({
 
         ffChild.on('error', (err) => {
           ffSpawnState.error = err
+          activeFfmpegChildren.delete(ffEntry)
+          if (ffChild.pid) activeFfmpegPids.delete(ffChild.pid)
         })
         ffChild.stdin.on('error', () => {
           // Handled via exit/abort paths
@@ -1335,52 +1436,79 @@ export async function renderVideoWorkDesktop({
         }
       }
 
-      // 2. 每次导出全新渲染每条字幕的透明 RGBA PNG（绝不复用过期字幕层）
-      for (let i = 0; i < subtitlePlans.length; i += 1) {
-        if (signal?.aborted) throw createAbortError()
-        const sub = subtitlePlans[i]
-        const sceneIdJson = JSON.stringify(sub.sceneId)
-        const subCapture = await cdp.evaluate(`(() => {
-          const info = window.__videoStudioStage.renderSubtitleAt(${sceneIdJson}, ${sub.sampleLocalT});
-          if (!info || !info.activeSubtitle) return null;
-          const src = document.getElementById('video-stage-canvas');
-          const b = info.subtitleBounds;
-          if (b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.width) && Number.isFinite(b.height)) {
-            const pad = 8;
-            const x = Math.max(0, Math.floor(b.x - pad));
-            const y = Math.max(0, Math.floor(b.y - pad));
-            const right = Math.min(src.width, Math.ceil(b.x + b.width + pad));
-            const bottom = Math.min(src.height, Math.ceil(b.y + b.height + pad));
-            const w = Math.max(2, right - x);
-            const h = Math.max(2, bottom - y);
+      // 2. 每次导出全新渲染统一尺寸字幕带 RGBA PNG（绝不复用过期字幕层，配合单轨 ffconcat 实现 O(1) overlay）
+      async function captureSubtitlesInBand(band) {
+        renderedSubtitles.length = 0
+        for (let i = 0; i < subtitlePlans.length; i += 1) {
+          if (signal?.aborted) throw createAbortError()
+          const sub = subtitlePlans[i]
+          const sceneIdJson = JSON.stringify(sub.sceneId)
+          const subCapture = await cdp.evaluate(`(() => {
+            const info = window.__videoStudioStage.renderSubtitleAt(${sceneIdJson}, ${sub.sampleLocalT});
+            if (!info || !info.activeSubtitle) return null;
+            const src = document.getElementById('video-stage-canvas');
+            const b = info.subtitleBounds;
+            const bx = ${band.x}, by = ${band.y}, bw = ${band.w}, bh = ${band.h};
+            const isFullCanvas = bx === 0 && by === 0 && bw === src.width && bh === src.height;
+            if (!isFullCanvas && b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.width) && Number.isFinite(b.height)) {
+              const pad = 8;
+              if (
+                b.x - pad < bx
+                || b.y - pad < by
+                || b.x + b.width + pad > bx + bw
+                || b.y + b.height + pad > by + bh
+              ) {
+                return { overflow: true };
+              }
+            }
+            if (isFullCanvas) {
+              return { overflow: false, dataUrl: src.toDataURL('image/png') };
+            }
             const crop = document.createElement('canvas');
-            crop.width = w;
-            crop.height = h;
-            crop.getContext('2d').drawImage(src, x, y, w, h, 0, 0, w, h);
-            return { x, y, w, h, dataUrl: crop.toDataURL('image/png') };
-          }
-          return { x: 0, y: 0, w: src.width, h: src.height, dataUrl: src.toDataURL('image/png') };
-        })()`, 30000)
-        if (!subCapture?.dataUrl) continue
-        const pngBuffer = decodePngDataUrl(subCapture.dataUrl)
-        const pngPath = join(tempDir, `sub-${String(i).padStart(4, '0')}.png`)
-        await writeFile(pngPath, pngBuffer)
-        renderedSubtitles.push({
-          ...sub,
-          x: subCapture.x,
-          y: subCapture.y,
-          w: subCapture.w,
-          h: subCapture.h,
-          pngPath,
-        })
-        onProgress?.({
-          phase: 'subtitle',
-          sceneId: sub.sceneId,
-          subtitleIndex: i,
-          subtitleTotal: subtitlePlans.length,
-          renderedFrames,
-          totalFrames,
-        })
+            crop.width = bw;
+            crop.height = bh;
+            crop.getContext('2d').drawImage(src, bx, by, bw, bh, 0, 0, bw, bh);
+            return { overflow: false, dataUrl: crop.toDataURL('image/png') };
+          })()`, 30000)
+          if (!subCapture) continue
+          if (subCapture.overflow) return false
+          if (!subCapture.dataUrl) continue
+          const pngBuffer = decodePngDataUrl(subCapture.dataUrl)
+          const pngPath = join(tempDir, `sub-${String(i).padStart(4, '0')}.png`)
+          await writeFile(pngPath, pngBuffer)
+          renderedSubtitles.push({
+            ...sub,
+            pngPath,
+          })
+          onProgress?.({
+            phase: 'subtitle',
+            sceneId: sub.sceneId,
+            subtitleIndex: i,
+            subtitleTotal: subtitlePlans.length,
+            renderedFrames,
+            totalFrames,
+          })
+        }
+        return true
+      }
+
+      if (subtitlePlans.length > 0) {
+        const fitOk = await captureSubtitlesInBand(subtitleBand)
+        if (!fitOk) {
+          subtitleBand = { x: 0, y: 0, w: width, h: height }
+          await captureSubtitlesInBand(subtitleBand)
+        }
+        if (renderedSubtitles.length > 0) {
+          if (signal?.aborted) throw createAbortError()
+          const blankDataUrl = await cdp.evaluate(`(() => {
+            const blank = document.createElement('canvas');
+            blank.width = ${subtitleBand.w};
+            blank.height = ${subtitleBand.h};
+            return blank.toDataURL('image/png');
+          })()`, 15000)
+          blankSubtitlePngPath = join(tempDir, 'sub-blank.png')
+          await writeFile(blankSubtitlePngPath, decodePngDataUrl(blankDataUrl))
+        }
       }
 
       const cspViolations = await cdp.evaluate('window.__videoStudioCspViolations || []', 5000)
@@ -1459,10 +1587,14 @@ export async function renderVideoWorkDesktop({
     const partialOutMp4 = join(tempDir, 'video.partial.mp4')
     const finalOutMp4 = join(resolvedOutDir, 'video.mp4')
 
-    if (showSubtitles && renderedSubtitles.length > 0) {
-      const subtitleFilterPath = join(tempDir, 'subtitle-filter.txt')
-      const filterText = buildSubtitleOverlayFilterGraph(renderedSubtitles, totalDurationSec)
-      await writeFile(subtitleFilterPath, filterText, 'utf8')
+    if (showSubtitles && renderedSubtitles.length > 0 && blankSubtitlePngPath) {
+      const subtitleConcatPath = join(tempDir, 'subtitle-concat.txt')
+      const manifestText = buildSubtitleConcatManifest(
+        renderedSubtitles,
+        blankSubtitlePngPath,
+        totalDurationSec,
+      )
+      await writeFile(subtitleConcatPath, manifestText, 'utf8')
 
       await runFfmpegCommand(
         resolvedFfmpeg,
@@ -1471,9 +1603,11 @@ export async function renderVideoWorkDesktop({
           '-hide_banner',
           '-loglevel', 'error',
           '-i', partialCleanMp4,
-          ...renderedSubtitles.flatMap(sub => ['-i', sub.pngPath]),
+          '-f', 'concat',
+          '-safe', '0',
+          '-i', subtitleConcatPath,
           '-filter_complex_threads', '2',
-          '-filter_complex_script', subtitleFilterPath,
+          '-filter_complex', `[0:v][1:v]overlay=${subtitleBand.x}:${subtitleBand.y}:eof_action=pass:shortest=0,format=yuv420p[vout]`,
           '-map', '[vout]',
           '-map', '0:a:0',
           '-frames:v', String(totalFrames),
