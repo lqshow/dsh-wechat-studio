@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -490,7 +490,7 @@ test('extractArticleImageCandidates & materializeDirectorWork support image-libr
   try {
     const libUuid = '12345678-1234-4123-8123-1234567890ab'
     const libDir = join(workspaceRoot, 'images')
-    await import('node:fs/promises').then(fs => fs.mkdir(libDir, { recursive: true }))
+    await mkdir(libDir, { recursive: true })
     const libPngPath = join(libDir, `${libUuid}.png`)
     await writeFile(libPngPath, SAMPLE_PNG_BYTES)
 
@@ -500,7 +500,7 @@ test('extractArticleImageCandidates & materializeDirectorWork support image-libr
       '',
       '这里展示暗房标注图和内联截图的效果，整体非常直观。',
       '',
-      `![暗房标注图](/wechat-studio/library/image?id=${libUuid})`,
+      `![暗房标注图](/wechat-studio/library/file?id=${libUuid})`,
       '',
       `![内联截图](${dataUrl})`,
     ].join('\n')
@@ -601,5 +601,265 @@ test('extractArticleImageCandidates & materializeDirectorWork support image-libr
     assert.equal(worksAfter.length, worksBefore.length)
   } finally {
     await rm(workspaceRoot, { recursive: true, force: true })
+  }
+})
+
+test('extractArticleImageCandidates & materializeDirectorWork resolve all 4 real studio routes and directories (library/file, cover/image, inline-diagrams/image, prep/assets)', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'ws-director-studio-routes-'))
+  try {
+    const libId = '11111111-1111-4111-8111-111111111111'
+    const coverId = '22222222-2222-4222-8222-222222222222'
+    const diagramId = '33333333-3333-4333-8333-333333333333'
+    const diagramAssetId = '44444444-4444-4444-8444-444444444444'
+    const prepId = '55555555-5555-4555-8555-555555555555'
+    const articleCoverId = '66666666-6666-4666-8666-666666666666'
+    const articleDiagramAssetId = '77777777-7777-4777-8777-777777777777'
+
+    await Promise.all([
+      mkdir(join(workspaceRoot, 'images'), { recursive: true }),
+      mkdir(join(workspaceRoot, 'covers'), { recursive: true }),
+      mkdir(join(workspaceRoot, 'inline-images'), { recursive: true }),
+      mkdir(join(workspaceRoot, 'prep-assets'), { recursive: true }),
+    ])
+
+    const libPath = join(workspaceRoot, 'images', `${libId}.png`)
+    const coverPath = join(workspaceRoot, 'covers', `${coverId}.png`)
+    const diagramAssetPath = join(workspaceRoot, 'inline-images', `${diagramAssetId}.png`)
+    const prepPath = join(workspaceRoot, 'prep-assets', `${prepId}.png`)
+    const articleCoverPath = join(workspaceRoot, 'covers', `${articleCoverId}.png`)
+    const articleDiagramPath = join(workspaceRoot, 'inline-images', `${articleDiagramAssetId}.png`)
+
+    await Promise.all([
+      writeFile(libPath, SAMPLE_PNG_BYTES),
+      writeFile(coverPath, SAMPLE_PNG_BYTES),
+      writeFile(diagramAssetPath, SAMPLE_PNG_BYTES),
+      writeFile(prepPath, SAMPLE_PNG_BYTES),
+      writeFile(articleCoverPath, SAMPLE_PNG_BYTES),
+      writeFile(articleDiagramPath, SAMPLE_PNG_BYTES),
+    ])
+
+    const article = createArticle({
+      id: 'art_routes_01',
+      markdown: [
+        '# 真实成稿台路由实测',
+        '',
+        '本篇测试四条真实内部路由和文章附件字段的解析与固化。',
+        '',
+        `![图库暗房图](/wechat-studio/library/file?id=${libId})`,
+        '',
+        `![封面路由图](wechat-studio/cover/image?id=art_routes_01&asset=${coverId})`,
+        '',
+        `![正文插图路由](wechat-studio/inline-diagrams/image?id=art_routes_01&diagram=${diagramId}&asset=${diagramAssetId})`,
+        '',
+        `![备稿附件图](/wechat-studio/prep/assets?id=${prepId}&ext=png)`,
+      ].join('\n'),
+    })
+    article.cover = { id: articleCoverId, format: 'png', title: '文章主封面' }
+    article.inlineDiagrams = [
+      { id: 'diag_obj_01', status: 'inserted', assetId: articleDiagramAssetId, title: '文章插图对象' },
+    ]
+
+    const images = extractArticleImageCandidates({
+      article,
+      imageLibraryRoot: workspaceRoot,
+    })
+
+    assert.equal(images.length, 6)
+    assert.deepEqual(
+      images.map(img => ({ id: img.id, sourceType: img.sourceType, absPath: img.absPath })),
+      [
+        { id: 'img_01', sourceType: 'image-library', absPath: libPath },
+        { id: 'img_02', sourceType: 'cover', absPath: coverPath },
+        { id: 'img_03', sourceType: 'inline-diagram', absPath: diagramAssetPath },
+        { id: 'img_04', sourceType: 'prep-asset', absPath: prepPath },
+        { id: 'img_05', sourceType: 'inline-diagram', absPath: articleDiagramPath },
+        { id: 'img_06', sourceType: 'cover', absPath: articleCoverPath },
+      ],
+    )
+
+    const parsed = parseAndValidateDirectorOutput(JSON.stringify({
+      brief: {
+        audience: '开发者',
+        objective: '验证所有成稿台内部路由固化',
+        angle: '六张成稿台素材全部持久化',
+        narrativeTemplateId: 'experiment-review',
+        targetDurationSec: 60,
+        mustKeepFacts: ['fact_01'],
+        mustUseAssets: ['img_01', 'img_02', 'img_03', 'img_04', 'img_05', 'img_06'],
+      },
+      facts: [
+        {
+          id: 'fact_01',
+          claim: '验证四条内部路由与两个附件字段的素材读取',
+          scopeCondition: '本地工作区实测',
+          sourceBlockId: article.blocks[0].id,
+          assetIds: ['img_01', 'img_02', 'img_03', 'img_04', 'img_05', 'img_06'],
+        },
+      ],
+      scenes: images.map((img, i) => ({
+        id: `s0${i + 1}`,
+        templateId: 'media-focus',
+        role: 'evidence',
+        factIds: ['fact_01'],
+        headline: `素材 ${img.id}`,
+        props: { mediaRef: img.id },
+        lines: [{ id: `l${i + 1}`, text: `展示素材 ${img.alt}` }],
+      })),
+    }), {
+      blocks: article.blocks,
+      images,
+      narrativeTemplateId: 'experiment-review',
+      targetDurationSec: 60,
+    })
+
+    const store = new VideoWorkStore(workspaceRoot)
+    const work = await materializeDirectorWork({
+      store,
+      workInit: { title: article.title },
+      parsed,
+      images,
+    })
+
+    assert.equal(work.assetManifest.original.length, 6)
+
+    // 删除全部 6 个原文件，验证作品内全部固化素材仍可独立解析
+    await Promise.all([
+      rm(libPath, { force: true }),
+      rm(coverPath, { force: true }),
+      rm(diagramAssetPath, { force: true }),
+      rm(prepPath, { force: true }),
+      rm(articleCoverPath, { force: true }),
+      rm(articleDiagramPath, { force: true }),
+    ])
+
+    for (const scene of work.scenes) {
+      const resolved = await store.resolveAssetPath(work.workId, scene.props.mediaRef)
+      assert.equal(resolved.entry.sha256, SAMPLE_PNG_SHA256)
+      assert.ok(resolved.absPath.startsWith(store.assetsDir(work.workId)))
+    }
+  } finally {
+    await rm(workspaceRoot, { recursive: true, force: true })
+  }
+})
+
+test('external https images and unresolved studio routes are excluded from Director prompt and rejected by validator so materializeDirectorWork never aborts', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'ws-director-remote-filter-'))
+  const articleDir = await mkdtemp(join(tmpdir(), 'ws-director-remote-art-'))
+  try {
+    const localPng = join(articleDir, 'local-proof.png')
+    await writeFile(localPng, SAMPLE_PNG_BYTES)
+
+    const markdownText = [
+      '# 含外链图片与本地实测图的文章',
+      '',
+      '这里既有外链配图，也有我本机保存的实测截图。',
+      '',
+      '![远程外链图](https://cdn.example.com/hero.png)',
+      '',
+      '![不存在的图库路由](/wechat-studio/library/file?id=99999999-9999-4999-8999-999999999999)',
+      '',
+      '![未知内部路由](/wechat-studio/unknown/asset?id=foo)',
+      '',
+      '![本地真实实测图](./local-proof.png)',
+    ].join('\n')
+
+    const article = createArticle({ id: 'art_mixed_imgs', markdown: markdownText })
+
+    // 1. 默认枚举只暴露可固化的本地真实截图，不会把外链/未解析路由推给 LLM
+    const candidates = extractArticleImageCandidates({
+      article,
+      baseDir: articleDir,
+      imageLibraryRoot: workspaceRoot,
+    })
+    assert.equal(candidates.length, 1)
+    assert.equal(candidates[0].id, 'img_01')
+    assert.equal(candidates[0].alt, '本地真实实测图')
+    assert.equal(candidates[0].absPath, localPng)
+
+    // 2. 即使调用方手动传入含 remote-url 与无 absPath 条目的 images 数组，prompt 与 validator 也只暴露/放行可固化素材
+    const mixedImages = [
+      { id: 'img_remote', alt: '外链图', sourceType: 'remote-url', sourceOrigin: 'https://cdn.example.com/hero.png' },
+      { id: 'img_unresolved', alt: '缺失图库图', sourceType: 'image-library', sourceOrigin: '/wechat-studio/library/file?id=99999999-9999-4999-8999-999999999999' },
+      candidates[0],
+    ]
+
+    const prompt = prepareVideoDirectorPrompt({
+      article,
+      images: mixedImages,
+      narrativeTemplateId: 'experiment-review',
+      targetDurationSec: 45,
+    })
+    assert.deepEqual(prompt.availableImages.map(i => i.id), ['img_01'])
+    assert.ok(!prompt.user.includes('img_remote'))
+    assert.ok(!prompt.user.includes('img_unresolved'))
+    assert.ok(prompt.user.includes('img_01'))
+
+    const parsed = parseAndValidateDirectorOutput(JSON.stringify({
+      brief: {
+        audience: '读者',
+        objective: '过滤不可固化外链图',
+        angle: '仅保留可固化本地截图',
+        narrativeTemplateId: 'experiment-review',
+        targetDurationSec: 45,
+        mustKeepFacts: ['fact_01'],
+        mustUseAssets: ['img_remote', 'img_unresolved', 'img_01'],
+      },
+      facts: [
+        {
+          id: 'fact_01',
+          claim: '本机保留了真实实测截图',
+          scopeCondition: '作者本机实测',
+          sourceBlockId: article.blocks[0].id,
+          assetIds: ['img_remote', 'img_01'],
+        },
+      ],
+      scenes: [
+        {
+          id: 's01',
+          templateId: 'media-focus',
+          role: 'hook',
+          factIds: ['fact_01'],
+          headline: '外链图被剥离',
+          props: { mediaRef: 'img_remote' },
+          lines: [{ id: 'l1', text: '外链图不会被强行固化' }],
+        },
+        {
+          id: 's02',
+          templateId: 'media-focus',
+          role: 'evidence',
+          factIds: ['fact_01'],
+          headline: '本地实测图正常固化',
+          props: { mediaRef: 'img_01' },
+          lines: [{ id: 'l2', text: '本地实测图会被完整拷贝进作品目录' }],
+        },
+      ],
+    }), {
+      blocks: article.blocks,
+      images: mixedImages,
+      narrativeTemplateId: 'experiment-review',
+      targetDurationSec: 45,
+    })
+
+    assert.deepEqual(parsed.brief.mustUseAssets, ['img_01'])
+    assert.deepEqual(parsed.facts[0].assetIds, ['img_01'])
+    assert.equal(parsed.scenes[0].props.mediaRef, undefined)
+    assert.equal(parsed.scenes[1].props.mediaRef, 'img_01')
+    assert.deepEqual(parsed.referencedImageIds, ['img_01'])
+    assert.ok(parsed.warnings.some(w => w.includes('img_remote')))
+
+    // 3. materializeDirectorWork 顺利完成而不因外链图报错中断
+    const store = new VideoWorkStore(workspaceRoot)
+    const work = await materializeDirectorWork({
+      store,
+      workInit: { title: article.title },
+      parsed,
+      images: mixedImages,
+    })
+    assert.equal(work.assetManifest.original.length, 1)
+    const resolved = await store.resolveAssetPath(work.workId, work.scenes[1].props.mediaRef)
+    assert.equal(resolved.entry.sha256, SAMPLE_PNG_SHA256)
+  } finally {
+    await rm(workspaceRoot, { recursive: true, force: true })
+    await rm(articleDir, { recursive: true, force: true })
   }
 })

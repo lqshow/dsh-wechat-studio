@@ -37,6 +37,8 @@ const MIME_TO_EXT = Object.freeze({
   'image/gif': 'gif',
 })
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+const EXACT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const STUDIO_MEDIA_ROUTE_RE = /^\/?wechat-studio\/(library\/(?:file|image)|cover\/image|inline-diagrams\/image|prep\/assets)(?:\?(.*))?$/i
 
 // 与 content-rules.js 对齐的中文非数值惯用语剔除，确保「一般/一定/一直/千万」等不误判为数字事实
 const CN_NON_NUMERIC_IDIOMS_RE = /(?<![零〇一二两三四五六七八九十百千万亿])(?:一般|一定|一起|一直|一样|一下|一切|一致|一贯|一再|一味|一概|一律|一面|一边|一开始|一方面|一点(?![零〇一二三四五六七八九]))|统一|唯一|单一|(?<![零〇一二两三四五六七八九十百千万亿])十分(?!钟|之)|十足|(?<![零〇一二两三四五六七八九十百])千万|(?<![零〇一二两三四五六七八九十百千])万一(?![十百千])|(?<![零〇一二两三四五六七八九十百千])万分|百般|千方百计/g
@@ -110,16 +112,41 @@ function cleanAlt(caption, fallbackOrigin = '') {
   return '文章配图'
 }
 
-function resolveLibraryUuidPath(imageLibraryRoot, uuid) {
-  if (!imageLibraryRoot || !uuid) return null
-  const dirs = [join(imageLibraryRoot, 'images'), imageLibraryRoot]
+function resolveScopedUuidPath(root, subdir, uuid, { preferredExt = '', allowRootFallback = false } = {}) {
+  const cleanId = typeof uuid === 'string' ? uuid.trim().toLowerCase() : ''
+  if (!root || !EXACT_UUID_RE.test(cleanId)) return null
+  const exts = []
+  const normPref = typeof preferredExt === 'string' ? preferredExt.trim().replace(/^\.+/, '').toLowerCase() : ''
+  if (SUPPORTED_IMAGE_EXTS.has(normPref)) exts.push(normPref)
+  for (const ext of ['png', 'jpeg', 'jpg', 'webp', 'gif']) {
+    if (!exts.includes(ext)) exts.push(ext)
+  }
+  const dirs = subdir ? [join(root, subdir)] : [root]
+  if (allowRootFallback && subdir) dirs.push(root)
   for (const dir of dirs) {
-    for (const ext of ['png', 'jpeg', 'jpg', 'webp']) {
-      const candidate = join(dir, `${uuid}.${ext}`)
+    for (const ext of exts) {
+      const candidate = join(dir, `${cleanId}.${ext}`)
       if (existsSync(candidate)) return candidate
     }
   }
   return null
+}
+
+/**
+ * 判断候选图片是否可被固化到 `video_works/<workId>/assets/`（必须具备可读本地路径、有效 dataUrl 或内存字节）。
+ */
+export function isMaterializableImageCandidate(img) {
+  if (!img || typeof img !== 'object') return false
+  if (img.bytes instanceof Uint8Array || Buffer.isBuffer(img.bytes)) {
+    return img.bytes.byteLength > 0
+  }
+  if (typeof img.dataUrl === 'string' && parseDataImageUri(img.dataUrl)) {
+    return true
+  }
+  if (typeof img.absPath === 'string' && img.absPath.trim().length > 0) {
+    return true
+  }
+  return false
 }
 
 function resolveLocalImageCandidate(src, { baseDir, imageLibraryRoot }) {
@@ -149,26 +176,57 @@ function resolveLocalImageCandidate(src, { baseDir, imageLibraryRoot }) {
     return { sourceType: 'remote-url', sourceOrigin: trimmed }
   }
 
-  // 图库 API URL：/wechat-studio/library/image?id=<uuid> 或 wechat-studio/library/...
-  if (/(?:^|\/)wechat-studio\/library\/image/i.test(trimmed)) {
-    const uuidMatch = UUID_RE.exec(trimmed)
-    const absPath = uuidMatch ? resolveLibraryUuidPath(imageLibraryRoot, uuidMatch[0]) : null
-    return {
-      sourceType: 'image-library',
-      sourceOrigin: trimmed,
-      ...(absPath ? { absPath } : {}),
+  // 真实成稿台内部素材路由（对齐 src/newspic-migrate.js）：
+  // - wechat-studio/library/file?id=<uuid>（兼容 library/image 别名）→ <root>/images/<uuid>.<ext>
+  // - wechat-studio/cover/image?id=<articleId>&asset=<uuid> → <root>/covers/<asset>.<ext>
+  // - wechat-studio/inline-diagrams/image?id=<articleId>&diagram=<diagramId>&asset=<uuid> → <root>/inline-images/<asset>.<ext>
+  // - wechat-studio/prep/assets?id=<uuid>&ext=<ext> → <root>/prep-assets/<uuid>.<ext>
+  const studioMatch = STUDIO_MEDIA_ROUTE_RE.exec(trimmed)
+  if (studioMatch) {
+    const route = studioMatch[1].toLowerCase()
+    const query = new URLSearchParams(String(studioMatch[2] ?? '').replace(/&amp;/g, '&'))
+    if (route === 'library/file' || route === 'library/image') {
+      const id = query.get('id') ?? ''
+      const absPath = resolveScopedUuidPath(imageLibraryRoot, 'images', id, { allowRootFallback: true })
+      return {
+        sourceType: 'image-library',
+        sourceOrigin: trimmed,
+        ...(absPath ? { absPath } : {}),
+      }
+    }
+    if (route === 'cover/image') {
+      const assetId = query.get('asset') ?? ''
+      const absPath = resolveScopedUuidPath(imageLibraryRoot, 'covers', assetId)
+      return {
+        sourceType: 'cover',
+        sourceOrigin: trimmed,
+        ...(absPath ? { absPath } : {}),
+      }
+    }
+    if (route === 'inline-diagrams/image') {
+      const assetId = query.get('asset') ?? ''
+      const absPath = resolveScopedUuidPath(imageLibraryRoot, 'inline-images', assetId)
+      return {
+        sourceType: 'inline-diagram',
+        sourceOrigin: trimmed,
+        ...(absPath ? { absPath } : {}),
+      }
+    }
+    if (route === 'prep/assets') {
+      const assetId = query.get('id') ?? ''
+      const extHint = query.get('ext') ?? ''
+      const absPath = resolveScopedUuidPath(imageLibraryRoot, 'prep-assets', assetId, { preferredExt: extHint })
+      return {
+        sourceType: 'prep-asset',
+        sourceOrigin: trimmed,
+        ...(absPath ? { absPath } : {}),
+      }
     }
   }
 
-  // 公众号成稿台封面/插图路由
-  if (/(?:^|\/)wechat-studio\/(?:cover|inline-diagrams)\/image/i.test(trimmed)) {
-    const uuidMatch = UUID_RE.exec(trimmed)
-    const absPath = uuidMatch ? resolveLibraryUuidPath(imageLibraryRoot, uuidMatch[0]) : null
-    return {
-      sourceType: trimmed.includes('/cover/') ? 'cover' : 'inline-diagram',
-      sourceOrigin: trimmed,
-      ...(absPath ? { absPath } : {}),
-    }
+  // 其他未识别的 wechat-studio/ 内部路由绝不回落为 POSIX 绝对路径
+  if (/^\/?wechat-studio\//i.test(trimmed)) {
+    return { sourceType: 'studio-unresolved', sourceOrigin: trimmed }
   }
 
   // 相对/绝对本地文件路径
@@ -182,7 +240,7 @@ function resolveLocalImageCandidate(src, { baseDir, imageLibraryRoot }) {
     return { sourceType: 'local-file', sourceOrigin: trimmed, absPath }
   }
 
-  // 先查 baseDir，再回退查 imageLibraryRoot
+  // 先查 baseDir，再回退查 imageLibraryRoot 对应子目录
   if (baseDir) {
     const rawAbs = resolve(baseDir, pathPart)
     const decodedAbs = resolve(baseDir, decodedPart)
@@ -192,19 +250,19 @@ function resolveLocalImageCandidate(src, { baseDir, imageLibraryRoot }) {
 
   if (imageLibraryRoot) {
     const directCandidates = [
-      resolve(imageLibraryRoot, pathPart),
-      resolve(imageLibraryRoot, decodedPart),
-      resolve(imageLibraryRoot, 'images', pathPart),
-      resolve(imageLibraryRoot, 'images', decodedPart),
+      { path: resolve(imageLibraryRoot, pathPart), sourceType: /^prep-assets\//i.test(pathPart) ? 'prep-asset' : 'image-library' },
+      { path: resolve(imageLibraryRoot, decodedPart), sourceType: /^prep-assets\//i.test(decodedPart) ? 'prep-asset' : 'image-library' },
+      { path: resolve(imageLibraryRoot, 'images', pathPart), sourceType: 'image-library' },
+      { path: resolve(imageLibraryRoot, 'images', decodedPart), sourceType: 'image-library' },
     ]
     for (const candidate of directCandidates) {
-      if (existsSync(candidate)) {
-        return { sourceType: 'image-library', sourceOrigin: trimmed, absPath: candidate }
+      if (existsSync(candidate.path)) {
+        return { sourceType: candidate.sourceType, sourceOrigin: trimmed, absPath: candidate.path }
       }
     }
     const uuidMatch = UUID_RE.exec(decodedPart)
     if (uuidMatch) {
-      const libPath = resolveLibraryUuidPath(imageLibraryRoot, uuidMatch[0])
+      const libPath = resolveScopedUuidPath(imageLibraryRoot, 'images', uuidMatch[0], { allowRootFallback: true })
       if (libPath) {
         return { sourceType: 'image-library', sourceOrigin: trimmed, absPath: libPath }
       }
@@ -228,12 +286,14 @@ export function extractArticleImageCandidates({
   markdownText = null,
   baseDir = null,
   imageLibraryRoot = null,
+  includeUnmaterializable = false,
 } = {}) {
   const seen = new Set()
   const rawList = []
 
   const pushCandidate = (resolved, alt, blockId = null) => {
     if (!resolved) return
+    if (!includeUnmaterializable && !isMaterializableImageCandidate(resolved)) return
     const dedupeKey = resolved.absPath || resolved.dataUrl || resolved.sourceOrigin
     if (!dedupeKey || seen.has(dedupeKey)) return
     seen.add(dedupeKey)
@@ -283,7 +343,7 @@ export function extractArticleImageCandidates({
     }
   }
 
-  // 文章级正文插图（inlineDiagrams）
+  // 文章级正文插图（inlineDiagrams → <root>/inline-images/<assetId>.png）
   for (const diagram of Array.isArray(article?.inlineDiagrams) ? article.inlineDiagrams : []) {
     if (!diagram || !['generated', 'inserted'].includes(diagram.status)) continue
     if (diagram.dataUrl) {
@@ -292,17 +352,17 @@ export function extractArticleImageCandidates({
       const target = diagram.absPath || diagram.path
       pushCandidate({ sourceType: 'inline-diagram', sourceOrigin: target, absPath: resolve(target) }, diagram.title || '正文插图')
     } else if (diagram.assetId) {
-      const libPath = resolveLibraryUuidPath(imageLibraryRoot, diagram.assetId)
+      const diagramPath = resolveScopedUuidPath(imageLibraryRoot, 'inline-images', diagram.assetId, { preferredExt: diagram.format })
       const origin = diagram.publicUrl || `wechat-studio/inline-diagrams/image?id=${article?.id ?? ''}&diagram=${diagram.id ?? ''}&asset=${diagram.assetId}`
       pushCandidate({
-        sourceType: libPath ? 'image-library' : 'inline-diagram',
+        sourceType: 'inline-diagram',
         sourceOrigin: origin,
-        ...(libPath ? { absPath: libPath } : {}),
+        ...(diagramPath ? { absPath: diagramPath } : {}),
       }, diagram.title || '正文插图')
     }
   }
 
-  // 文章封面
+  // 文章封面（covers → <root>/covers/<id>.<format>）
   if (article?.cover && typeof article.cover === 'object') {
     const cover = article.cover
     if (cover.dataUrl) {
@@ -311,12 +371,12 @@ export function extractArticleImageCandidates({
       const target = cover.absPath || cover.path
       pushCandidate({ sourceType: 'cover', sourceOrigin: target, absPath: resolve(target) }, cover.title || article.title || '文章封面')
     } else if (cover.id) {
-      const libPath = resolveLibraryUuidPath(imageLibraryRoot, cover.id)
+      const coverPath = resolveScopedUuidPath(imageLibraryRoot, 'covers', cover.id, { preferredExt: cover.format })
       const origin = `wechat-studio/cover/image?id=${article.id ?? ''}&asset=${cover.id}`
       pushCandidate({
-        sourceType: libPath ? 'image-library' : 'cover',
+        sourceType: 'cover',
         sourceOrigin: origin,
-        ...(libPath ? { absPath: libPath } : {}),
+        ...(coverPath ? { absPath: coverPath } : {}),
       }, cover.title || article.title || '文章封面')
     }
   }
@@ -458,15 +518,19 @@ export function prepareVideoDirectorPrompt({
   const budget = allocateDurationBudget(template.id, targetDurationSec)
   const extractedBlocks = extractBlocksForDirector(article, blocks, markdownText)
   const availableImages = Array.isArray(images)
-    ? images.map(img => ({
-      id: String(img.id),
-      alt: cleanAlt(img.alt, img.sourceOrigin),
-      sourceType: img.sourceType || 'local-file',
-      sourceOrigin: img.sourceOrigin || '',
-      ...(img.absPath ? { absPath: img.absPath } : {}),
-      ...(img.dataUrl ? { dataUrl: img.dataUrl } : {}),
-      ...(img.blockId ? { blockId: img.blockId } : {}),
-    }))
+    ? images
+      .filter(isMaterializableImageCandidate)
+      .map(img => ({
+        id: String(img.id),
+        alt: cleanAlt(img.alt, img.sourceOrigin),
+        sourceType: img.sourceType || 'local-file',
+        sourceOrigin: img.sourceOrigin || '',
+        ...(img.absPath ? { absPath: img.absPath } : {}),
+        ...(img.dataUrl ? { dataUrl: img.dataUrl } : {}),
+        ...(img.bytes ? { bytes: img.bytes } : {}),
+        ...(img.ext ? { ext: img.ext } : {}),
+        ...(img.blockId ? { blockId: img.blockId } : {}),
+      }))
     : extractArticleImageCandidates({ article, markdownText })
 
   const effectiveSponsored = sponsoredBrief !== undefined
@@ -648,6 +712,7 @@ export function parseAndValidateDirectorOutput(
   const imageMap = new Map()
   for (const img of Array.isArray(images) ? images : []) {
     if (!img || typeof img.id !== 'string' || !img.id.trim()) continue
+    if (!isMaterializableImageCandidate(img)) continue
     imageMap.set(img.id.trim(), img)
   }
 
