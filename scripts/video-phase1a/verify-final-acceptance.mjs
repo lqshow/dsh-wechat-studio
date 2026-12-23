@@ -318,7 +318,7 @@ export function buildGroundedSixtySecondDirectorScript({
             },
             {
               id: 's01_l2',
-              text: '激活参数 66B，上下文 100 万 Token，支持多模态输入。',
+              text: '激活参数 66B，上下文窗口 100 万 Token，支持文字、图片和视频输入。',
               highlight: '100 万 Token',
               pauseBeforeSec: 0.2,
             },
@@ -340,7 +340,7 @@ export function buildGroundedSixtySecondDirectorScript({
           lines: [
             {
               id: 's02_l1',
-              text: '看这一次技术报告，30 项评测里 27 项开源第一。',
+              text: '看这一次技术报告列出的 30 项评测里，有 27 项开源第一。',
               highlight: '27 项',
               pauseBeforeSec: 0.2,
             },
@@ -361,22 +361,21 @@ export function buildGroundedSixtySecondDirectorScript({
           headline: '2.74T 模型定价打到新低',
           props: {
             leftTitle: '输入与输出定价',
-            leftMetric: '5 / 20 元',
-            leftDetail: '每百万 Token 输入 5 元、输出 20 元',
+            leftPoints: ['每百万 Token 输入 5 元', '每百万 Token 输出 20 元'],
             rightTitle: '缓存命中定价',
-            rightMetric: '0.3 元',
-            rightDetail: '每百万 Token 缓存命中仅需 0.3 元',
+            rightPoints: ['每百万 Token 缓存命中 0.3 元', '高频写代码成本明显更低'],
+            verdict: '高频缓存命中 0.3 元，个人日常编码调用更可控',
           },
           lines: [
             {
               id: 's03_l1',
-              text: '定价很狠：每百万 Token 输入 5 元、输出 20 元。',
+              text: '再看大家关心的定价：每百万 Token 输入 5 元、输出 20 元。',
               highlight: '输入 5 元',
               pauseBeforeSec: 0.2,
             },
             {
               id: 's03_l2',
-              text: '缓存命中只要 0.3 元，高频写代码成本低很多。',
+              text: '缓存命中只需要 0.3 元，高频写代码调用成本低很多。',
               highlight: '0.3 元',
               pauseBeforeSec: 0.2,
             },
@@ -397,13 +396,13 @@ export function buildGroundedSixtySecondDirectorScript({
           lines: [
             {
               id: 's04_l1',
-              text: '我上线后自己实测几小时，速度基本稳在 100Token/s 以上。',
+              text: '上线当晚我自己实测了几个小时，输出速度基本稳定在 100Token/s 以上。',
               highlight: '100Token/s',
               pauseBeforeSec: 0.2,
             },
             {
               id: 's04_l2',
-              text: '2.7 万亿模型全跑国产卡还能这么快，日常写代码很跟手。',
+              text: '2.7 万亿模型全用国产卡推理还能这么快，日常写代码很跟手。',
               highlight: '很跟手',
               pauseBeforeSec: 0.2,
             },
@@ -424,12 +423,12 @@ export function buildGroundedSixtySecondDirectorScript({
           lines: [
             {
               id: 's05_l1',
-              text: '它离海外顶级模型仍有差距，但速度和性价比足够能打。',
+              text: '客观说它离海外顶级模型仍有差距，但速度和性价比长板足够能打。',
               pauseBeforeSec: 0.2,
             },
             {
               id: 's05_l2',
-              text: '你平时会用它写代码吗，评论区聊聊。',
+              text: '你平时写代码会切到国产大模型吗，评论区聊聊。',
               highlight: '评论区聊聊',
               pauseBeforeSec: 0.2,
             },
@@ -490,11 +489,10 @@ export function buildGroundedSixtySecondDirectorScript({
         headline: '优势与边界对照看清',
         props: {
           leftTitle: '核心亮点',
-          leftMetric: '落地体验',
-          leftDetail: excerpt(Math.floor(plainBlocks.length * 0.5)).slice(0, 36),
+          leftPoints: ['落地体验', excerpt(Math.floor(plainBlocks.length * 0.5)).slice(0, 36)],
           rightTitle: '现实边界',
-          rightMetric: '注意前提',
-          rightDetail: excerpt(Math.floor(plainBlocks.length * 0.7)).slice(0, 36),
+          rightPoints: ['注意前提', excerpt(Math.floor(plainBlocks.length * 0.7)).slice(0, 36)],
+          verdict: '看清长板与边界，按实际场景选型',
         },
         lines: [
           { id: 's03_l1', text: excerpt(Math.floor(plainBlocks.length * 0.5)), pauseBeforeSec: 0.2 },
@@ -662,6 +660,7 @@ export async function runFinalAcceptance(argv = process.argv.slice(2)) {
     const settings = await readSettings(dataDir)
     const ttsConfig = resolveVideoTtsConfig(settings, process.env)
     if (ttsConfig.apiKey) secrets.push(ttsConfig.apiKey)
+    if (ttsConfig.groupId) secrets.push(ttsConfig.groupId)
 
     let articleResolveError = null
     try {

@@ -221,14 +221,22 @@ function waitForChildExit(child, timeoutMs, sleepFn) {
     return Promise.resolve(true)
   }
   let onExit = null
+  let timer = null
   const exitPromise = new Promise(resolve => {
     onExit = () => resolve(true)
     child.once('exit', onExit)
   })
+  const timeoutPromise = sleepFn === delay
+    ? new Promise(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs)
+        timer.unref?.()
+      })
+    : Promise.resolve(sleepFn(timeoutMs)).then(() => false)
   return Promise.race([
     exitPromise,
-    Promise.resolve(sleepFn(timeoutMs)).then(() => false),
+    timeoutPromise,
   ]).finally(() => {
+    if (timer !== null) clearTimeout(timer)
     if (onExit) child.off?.('exit', onExit)
   })
 }

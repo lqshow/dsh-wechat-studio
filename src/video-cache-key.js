@@ -93,6 +93,9 @@ function collectAssetIdsFromContainer(container, targetSet) {
   if (typeof container.assetId === 'string' && container.assetId.length > 0) {
     targetSet.add(container.assetId)
   }
+  if (typeof container.mediaRef === 'string' && container.mediaRef.length > 0) {
+    targetSet.add(container.mediaRef)
+  }
   if (Array.isArray(container.assetIds)) {
     for (const id of container.assetIds) {
       if (typeof id === 'string' && id.length > 0) targetSet.add(id)

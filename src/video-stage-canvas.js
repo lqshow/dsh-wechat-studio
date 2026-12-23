@@ -525,6 +525,18 @@ function resolveCompareFocusSec(scene, duration) {
   return duration * 0.45
 }
 
+function countDecimalPlaces(num) {
+  if (!Number.isFinite(num)) return 0
+  const str = String(num)
+  if (str.includes('e') || str.includes('E')) {
+    const fixed = num.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+    const dot = fixed.indexOf('.')
+    return dot >= 0 ? fixed.length - dot - 1 : 0
+  }
+  const dot = str.indexOf('.')
+  return dot >= 0 ? Math.min(6, str.length - dot - 1) : 0
+}
+
 function formatMetricDisplay(metricProp, accentLabelProp, localT, duration) {
   if (metricProp === null || metricProp === undefined || metricProp === '') return null
   if (typeof metricProp === 'string' || typeof metricProp === 'number') {
@@ -550,7 +562,10 @@ function formatMetricDisplay(metricProp, accentLabelProp, localT, duration) {
     if (Number.isFinite(fromVal) && Number.isFinite(toVal)) {
       const animDur = Math.max(0.4, Math.min(1.2, duration * 0.55))
       const p = easeOutCubic(localT / animDur)
-      const current = Math.round(fromVal + (toVal - fromVal) * p)
+      const decimals = Math.min(6, Math.max(countDecimalPlaces(fromVal), countDecimalPlaces(toVal)))
+      const raw = fromVal + (toVal - fromVal) * p
+      const safeRaw = Math.abs(raw) < 1e-12 ? 0 : raw
+      const current = decimals > 0 ? safeRaw.toFixed(decimals) : String(Math.round(safeRaw))
       return {
         value: `${current}${metricProp.unit || ''}`,
         label,
@@ -1264,8 +1279,12 @@ export function createVideoCanvasStage(canvas) {
 
     const leftTitle = String(props.leftTitle || '改造前')
     const rightTitle = String(props.rightTitle || '改造后')
-    const leftPoints = Array.isArray(props.leftPoints) ? props.leftPoints : []
-    const rightPoints = Array.isArray(props.rightPoints) ? props.rightPoints : []
+    const resolveSidePoints = (pointsProp, metricProp, detailProp) => {
+      if (Array.isArray(pointsProp) && pointsProp.length > 0) return pointsProp
+      return [metricProp, detailProp].filter(v => v !== null && v !== undefined && String(v).trim().length > 0)
+    }
+    const leftPoints = resolveSidePoints(props.leftPoints, props.leftMetric, props.leftDetail)
+    const rightPoints = resolveSidePoints(props.rightPoints, props.rightMetric, props.rightDetail)
 
     if (isTall) {
       // 9:16 竖屏：上下双卡布局，填满高画幅并保持大号中文可读性

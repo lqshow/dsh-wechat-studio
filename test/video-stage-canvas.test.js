@@ -938,3 +938,83 @@ test('10. bootVideoStage defers __videoStudioStage until fonts.ready and guards 
   assert.equal(mockCanvas.style.height, '1080px')
 })
 
+test('11. formatMetricDisplay preserves decimal precision (2.74T) and integer metrics, and compare-split falls back to legacy metric/detail props', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_decimalcmp01',
+    rev: 1,
+    title: 'Decimal Metric & Compare Fallback',
+    aspectRatio: '3:4',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's01_decimal',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '2.74T 参数规模实测',
+        props: {
+          kicker: 'LOCKED FACT',
+          metric: { label: '总参数规模', from: 0, to: 2.74, unit: 'T' },
+        },
+        lines: [{ id: 'l1', text: '2.74T 参数', startLocalSec: 0, endLocalSec: 3.0, durationSec: 3.0 }],
+        localDuration: 3.0,
+      },
+      {
+        id: 's02_integer',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '整数指标不带小数',
+        props: {
+          kicker: 'INT FACT',
+          metric: { label: '开源评测', from: 0, to: 27, unit: '项' },
+        },
+        lines: [{ id: 'l2', text: '27项第一', startLocalSec: 0, endLocalSec: 3.0, durationSec: 3.0 }],
+        localDuration: 3.0,
+      },
+      {
+        id: 's03_legacy_compare',
+        templateId: 'compare-split',
+        role: 'comparison',
+        headline: '旧字段兜底渲染测试',
+        props: {
+          leftTitle: '输入与输出定价',
+          leftMetric: '5 / 20 元',
+          leftDetail: '每百万 Token 输入 5 元、输出 20 元',
+          rightTitle: '缓存命中定价',
+          rightMetric: '0.3 元',
+          rightDetail: '每百万 Token 缓存命中仅需 0.3 元',
+        },
+        lines: [{ id: 'l3', text: '定价对比', startLocalSec: 0, endLocalSec: 3.0, durationSec: 3.0 }],
+        localDuration: 3.0,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+
+  // Decimal metric at p = 1 (localT >= animDur) must render exact 2.74T, never rounded 3T
+  ctx.ops.length = 0
+  stage.renderSceneAt('s01_decimal', 2.5, { showSubtitles: false })
+  const decTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(decTexts.includes('2.74T'), `expected 2.74T in fillText ops, got: ${JSON.stringify(decTexts)}`)
+  assert.equal(decTexts.includes('3T'), false, 'must not round 2.74T to 3T')
+
+  // Integer metric at p = 1 must remain integer without trailing decimals
+  ctx.ops.length = 0
+  stage.renderSceneAt('s02_integer', 2.5, { showSubtitles: false })
+  const intTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(intTexts.includes('27项'), `expected 27项 in fillText ops, got: ${JSON.stringify(intTexts)}`)
+
+  // Legacy compare-split props (leftMetric/leftDetail/rightMetric/rightDetail) must populate both cards
+  ctx.ops.length = 0
+  stage.renderSceneAt('s03_legacy_compare', 1.0, { showSubtitles: false })
+  const cmpTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(cmpTexts.some(t => t.includes('5 / 20 元')), 'must fall back to leftMetric')
+  assert.ok(cmpTexts.some(t => t.includes('每百万 Token 输入 5 元')), 'must fall back to leftDetail')
+  assert.ok(cmpTexts.some(t => t.includes('0.3 元')), 'must fall back to rightMetric')
+  assert.ok(cmpTexts.some(t => t.includes('缓存命中')), 'must fall back to rightDetail')
+})
+

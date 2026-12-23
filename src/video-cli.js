@@ -616,6 +616,7 @@ export async function handleDeriveVideo(rest, io, secrets, helpers) {
 
     const ttsConfig = resolveVideoTtsConfig(settings, io.env)
     if (ttsConfig.apiKey) secrets.push(ttsConfig.apiKey)
+    if (ttsConfig.groupId) secrets.push(ttsConfig.groupId)
 
     const ttsResult = await synthesizeTargetWorkAudio(work, {
       onlySceneId,

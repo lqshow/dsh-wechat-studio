@@ -161,7 +161,7 @@ export class VideoWorkStore {
 
   async readIndex() {
     const idx = await this.indexStore.read()
-    if (!idx || typeof idx.items !== 'object' || Array.isArray(idx.items)) {
+    if (!idx || !idx.items || typeof idx.items !== 'object' || Array.isArray(idx.items)) {
       await this.rebuildIndex()
       return this.indexStore.read()
     }

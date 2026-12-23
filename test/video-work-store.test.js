@@ -514,3 +514,20 @@ test('settings videoTts defaults, fallback, masking, and stripSecrets / keepLoca
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('VideoWorkStore readIndex rebuilds cleanly when index.json has "items": null', async () => {
+  const root = await makeTempRoot('ws-video-null-idx-')
+  try {
+    const store = new VideoWorkStore(root)
+    const created = await store.create({ title: '索引空值自愈测试' })
+    await writeFile(join(root, 'video_works', 'index.json'), JSON.stringify({ schemaVersion: 1, items: null }), 'utf8')
+    store.reset()
+
+    const listed = await store.list()
+    assert.equal(listed.length, 1)
+    assert.equal(listed[0].workId, created.workId)
+    assert.equal(listed[0].title, '索引空值自愈测试')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
