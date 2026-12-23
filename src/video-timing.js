@@ -277,8 +277,16 @@ function applySlotTuning(scenes, deltaSec) {
   return { appliedSec: applied, totalCapacity }
 }
 
+function isTimingLockedForCalibration(scene) {
+  return isTimingOrAudioLocked(scene) || (isSilentScene(scene) && Boolean(scene?.locks?.visual))
+}
+
 function buildLockConflictSuggestions(scenes, targetSec, actualSec) {
-  const locked = scenes.filter(scene => isTimingOrAudioLocked(scene) || Boolean(scene?.locks?.script))
+  const locked = scenes.filter(
+    scene => isTimingLockedForCalibration(scene)
+      || Boolean(scene?.locks?.script)
+      || (Boolean(scene?.locks?.visual) && (toNonNegativeNumber(scene?.visualDurationSec) ?? 0) > 0),
+  )
   const list = locked.length > 0 ? locked : scenes
   return list.map(scene => ({
     sceneId: scene.id,
@@ -368,19 +376,26 @@ export function evaluateDurationCalibration(work, { targetDurationSec, charsPerS
     }
   }
 
-  // 计算被锁定的不可压缩时长下限（locks.audio / locks.timing 整体锁定；locks.script 锁定人声时长）
+  // 计算被锁定的不可压缩时长下限（locks.audio / locks.timing、纯视觉镜 locks.visual 整体锁定；
+  // 口播镜 locks.script 锁定人声下限，locks.visual 锁定 visualDurationSec 下限）
   let lockedFloorSec = 0
   let hasUnlockedTimingScene = false
   let hasUnlockedScriptScene = false
   for (const scene of timedWork.scenes) {
-    if (isTimingOrAudioLocked(scene)) {
+    if (isTimingLockedForCalibration(scene)) {
       lockedFloorSec = roundMs(lockedFloorSec + scene.localDuration)
+    } else if (isSilentScene(scene)) {
+      // 纯视觉镜没有 tailPadSec 与口播词，仅受 visualDurationSec 可调范围约束
+      hasUnlockedTimingScene = true
     } else {
       hasUnlockedTimingScene = true
-      if (scene?.locks?.script) {
-        const tailMin = Math.min(toNonNegativeNumber(scene.tailPadSec) ?? DEFAULT_TAIL_PAD_SEC, MIN_TAIL_PAD_SEC)
-        lockedFloorSec = roundMs(lockedFloorSec + spokenAudioSpanSec(scene) + tailMin)
-      } else {
+      const tailMin = Math.min(toNonNegativeNumber(scene.tailPadSec) ?? DEFAULT_TAIL_PAD_SEC, MIN_TAIL_PAD_SEC)
+      const spokenFloor = scene?.locks?.script ? spokenAudioSpanSec(scene) : 0
+      const visualFloor = scene?.locks?.visual ? (toNonNegativeNumber(scene.visualDurationSec) ?? 0) : 0
+      if (spokenFloor > 0 || visualFloor > 0) {
+        lockedFloorSec = roundMs(lockedFloorSec + Math.max(spokenFloor, visualFloor) + tailMin)
+      }
+      if (!scene?.locks?.script) {
         hasUnlockedScriptScene = true
       }
     }

@@ -243,6 +243,17 @@ async function lineHasPreservedLockedAudio(scene, line) {
   return await isNonEmptyFile(line?.audioPath)
 }
 
+function collectNonTtsClipSceneIds(work) {
+  const clips = Array.isArray(work?.audioClips) ? work.audioClips : []
+  const ids = new Set()
+  for (const clip of clips) {
+    if (clip && clip.source && clip.source !== 'tts' && typeof clip.sceneId === 'string' && clip.sceneId) {
+      ids.add(clip.sceneId)
+    }
+  }
+  return ids
+}
+
 /**
  * 付费 TTS 合成前成本预估（纯本地哈希与缓存探测，不发任何网络请求）。
  */
@@ -252,6 +263,7 @@ export async function estimateTtsCost(work, { cacheDir, ttsConfig = null, root =
   }
   const config = await resolveEffectiveTtsConfig({ ttsConfig, root, env })
   const scenes = Array.isArray(work.scenes) ? work.scenes : []
+  const nonTtsSceneIds = collectNonTtsClipSceneIds(work)
 
   let totalLines = 0
   let totalChars = 0
@@ -262,6 +274,7 @@ export async function estimateTtsCost(work, { cacheDir, ttsConfig = null, root =
 
   for (const scene of scenes) {
     const lines = Array.isArray(scene?.lines) ? scene.lines : []
+    const isNonTtsScene = nonTtsSceneIds.has(scene?.id)
     for (const line of lines) {
       const spokenText = getSpokenLineText(line)
       if (!spokenText) continue
@@ -269,7 +282,7 @@ export async function estimateTtsCost(work, { cacheDir, ttsConfig = null, root =
       totalLines += 1
       totalChars += spokenText.length
 
-      if (await lineHasPreservedLockedAudio(scene, line)) {
+      if (isNonTtsScene || await lineHasPreservedLockedAudio(scene, line)) {
         cachedLines += 1
         continue
       }
@@ -311,33 +324,51 @@ function buildWorkAudioClips(timedWork) {
     clip => clip && clip.source !== 'tts' && sceneIds.has(clip.sceneId),
   )
   const nonTtsSceneIds = new Set(preservedClips.map(clip => clip.sceneId))
+  const existingTtsBySceneId = new Map()
+  for (const clip of existingClips) {
+    if (clip && clip.source === 'tts' && sceneIds.has(clip.sceneId) && !existingTtsBySceneId.has(clip.sceneId)) {
+      existingTtsBySceneId.set(clip.sceneId, clip)
+    }
+  }
 
   const clips = [...preservedClips]
   for (const scene of timedWork.scenes) {
     if (nonTtsSceneIds.has(scene.id)) continue
     const lines = Array.isArray(scene.lines) ? scene.lines : []
+    const existingLockedTtsClip = scene?.locks?.audio ? existingTtsBySceneId.get(scene.id) ?? null : null
+    const existingSegByLineId = new Map(
+      Array.isArray(existingLockedTtsClip?.segments)
+        ? existingLockedTtsClip.segments.map(seg => [seg.lineId, seg])
+        : [],
+    )
+
     const segments = lines
-      .filter(line => Boolean(line.audioPath) || Number(line.durationSec) > 0)
-      .map(line => ({
-        lineId: line.id,
-        start: line.startLocalSec,
-        end: line.endLocalSec,
-        audioHash: line.audioHash ?? null,
-        audioPath: line.audioPath ?? null,
-        stale: false,
-      }))
+      .filter(line => Boolean(line.audioPath) || Number(line.durationSec) > 0 || existingSegByLineId.has(line.id))
+      .map(line => {
+        const prevSeg = existingSegByLineId.get(line.id)
+        return {
+          ...(prevSeg ? structuredClone(prevSeg) : {}),
+          lineId: line.id,
+          start: line.startLocalSec,
+          end: line.endLocalSec,
+          audioHash: line.audioHash ?? prevSeg?.audioHash ?? null,
+          audioPath: line.audioPath ?? prevSeg?.audioPath ?? null,
+          stale: Boolean(prevSeg?.stale),
+        }
+      })
     if (segments.length === 0) continue
 
     const clipDuration = roundMs(
       segments.reduce((sum, seg) => sum + Math.max(0, Number(seg.end) - Number(seg.start)), 0),
     )
     clips.push({
-      id: `clip_tts_${scene.id}`,
+      ...(existingLockedTtsClip ? structuredClone(existingLockedTtsClip) : {}),
+      id: existingLockedTtsClip?.id || `clip_tts_${scene.id}`,
       sceneId: scene.id,
       source: 'tts',
-      assetId: null,
+      assetId: existingLockedTtsClip?.assetId ?? null,
       durationSec: clipDuration,
-      pinned: false,
+      pinned: Boolean(existingLockedTtsClip?.pinned),
       segments,
     })
   }
@@ -374,6 +405,7 @@ export async function synthesizeWorkAudio(
 
   const config = await resolveEffectiveTtsConfig({ ttsConfig, root, env })
   const nextWork = structuredClone(work)
+  const nonTtsSceneIds = collectNonTtsClipSceneIds(nextWork)
   const probeDuration = async (filePath, meta) => {
     const raw = probeDurationImpl
       ? await probeDurationImpl(filePath, meta)
@@ -390,11 +422,14 @@ export async function synthesizeWorkAudio(
 
   for (const scene of nextWork.scenes) {
     throwIfAborted(signal)
+    // 已绑定真人录音 / 导入音频的镜头跳过 AI TTS 合成，保持 lines 与 audioClips 一致
+    if (nonTtsSceneIds.has(scene.id)) continue
     const lines = Array.isArray(scene.lines) ? scene.lines : []
     for (const line of lines) {
       throwIfAborted(signal)
 
-      if (!force && await lineHasPreservedLockedAudio(scene, line)) {
+      // 绝不隐式突破 locks.audio：force 仅用于绕过未锁定镜头的磁盘 TTS 缓存
+      if (await lineHasPreservedLockedAudio(scene, line)) {
         if (!(Number(line.durationSec) > 0) && line.audioPath && await isNonEmptyFile(line.audioPath)) {
           line.durationSec = await probeDuration(line.audioPath, { line, scene, hash: line.audioHash })
         }

@@ -652,3 +652,194 @@ test('estimateTtsCost deduplicates repeated lines and synthesizeWorkAudio honors
     assert.equal(res2.stats.cacheHits, 0)
   })
 })
+
+test('force=true still preserves locks.audio scenes, retains pinned TTS clip metadata, and keeps non-TTS recording scenes untouched', async () => {
+  await withTempCacheDir(async cacheDir => {
+    const work = createVideoWork({
+      title: '锁定音频与真人录音保护测试',
+      audioClips: [
+        {
+          id: 'clip_pinned_01',
+          sceneId: 's_locked_tts',
+          source: 'tts',
+          assetId: 'pinned_audio_01',
+          durationSec: 4.0,
+          pinned: true,
+          segments: [
+            {
+              lineId: 'l_locked',
+              start: 0,
+              end: 4.0,
+              audioHash: 'pinned_hash_123',
+              audioPath: join(cacheDir, 'pinned_audio_01.mp3'),
+              stale: false,
+            },
+          ],
+        },
+        {
+          id: 'clip_rec_01',
+          sceneId: 's_recording',
+          source: 'recording',
+          assetId: 'rec_01',
+          durationSec: 3.2,
+          pinned: true,
+          segments: [
+            { lineId: 'l_rec', start: 0, end: 3.2, stale: false },
+          ],
+        },
+      ],
+      scenes: [
+        createVideoScene({
+          id: 's_locked_tts',
+          tailPadSec: 0.2,
+          locks: { audio: true },
+          lines: [
+            createVideoLine({
+              id: 'l_locked',
+              text: '这句虽然改了文案但音频已锁定固化',
+              pauseBeforeSec: 0.3,
+              audioHash: 'pinned_hash_123',
+              audioPath: join(cacheDir, 'pinned_audio_01.mp3'),
+              durationSec: 4.0,
+            }),
+          ],
+        }),
+        createVideoScene({
+          id: 's_recording',
+          tailPadSec: 0.3,
+          locks: { audio: false },
+          lines: [
+            createVideoLine({
+              id: 'l_rec',
+              text: '这句是作者真人录音',
+              audioPath: 'assets/rec_01.wav',
+              durationSec: 3.2,
+            }),
+          ],
+        }),
+        createVideoScene({
+          id: 's_unlocked_tts',
+          tailPadSec: 0.2,
+          lines: [createVideoLine({ id: 'l_open', text: '这句是开放重配的台词' })],
+        }),
+      ],
+    })
+
+    // estimateTtsCost should only count the unlocked TTS scene as uncached
+    const est = await estimateTtsCost(work, { cacheDir, ttsConfig: BASE_TTS_CONFIG })
+    assert.equal(est.totalLines, 3)
+    assert.equal(est.cachedLines, 2)
+    assert.equal(est.uncachedLines, 1)
+    assert.equal(est.uncachedChars, '这句是开放重配的台词'.length)
+
+    // Even with force=true, locked TTS scene and non-TTS recording scene must NOT be overwritten
+    const mock = makeMiniMaxMockFetch()
+    const res = await synthesizeWorkAudio(work, {
+      cacheDir,
+      ttsConfig: BASE_TTS_CONFIG,
+      fetchImpl: mock.fetchImpl,
+      probeDurationImpl: async () => 2.1,
+      force: true,
+    })
+
+    assert.equal(mock.calls.length, 1)
+    assert.equal(mock.calls[0].body.text, '这句是开放重配的台词')
+    assert.equal(res.stats.synthesized, 1)
+    assert.equal(res.stats.cacheHits, 0)
+
+    // Locked scene audio preserved verbatim
+    assert.equal(res.work.scenes[0].lines[0].audioHash, 'pinned_hash_123')
+    assert.equal(res.work.scenes[0].lines[0].audioPath, join(cacheDir, 'pinned_audio_01.mp3'))
+    assert.equal(res.work.scenes[0].lines[0].durationSec, 4.0)
+
+    // Recording scene line and clip stay aligned & untouched
+    assert.equal(res.work.scenes[1].lines[0].audioPath, 'assets/rec_01.wav')
+    assert.equal(res.work.scenes[1].lines[0].durationSec, 3.2)
+
+    // Pinned TTS clip preserves id, assetId, pinned=true, and updates segment start/end from timedWork
+    const pinnedClip = res.audioClips.find(c => c.sceneId === 's_locked_tts')
+    assert.ok(pinnedClip)
+    assert.equal(pinnedClip.id, 'clip_pinned_01')
+    assert.equal(pinnedClip.assetId, 'pinned_audio_01')
+    assert.equal(pinnedClip.pinned, true)
+    assert.equal(pinnedClip.segments[0].start, 0.3)
+    assert.equal(pinnedClip.segments[0].end, 4.3)
+
+    // Recording clip preserved alongside new unlocked TTS clip
+    const recClip = res.audioClips.find(c => c.sceneId === 's_recording')
+    assert.ok(recClip)
+    assert.equal(recClip.source, 'recording')
+    assert.equal(recClip.assetId, 'rec_01')
+    const openClip = res.audioClips.find(c => c.sceneId === 's_unlocked_tts')
+    assert.ok(openClip)
+    assert.equal(openClip.source, 'tts')
+    assert.equal(openClip.pinned, false)
+  })
+})
+
+test('evaluateDurationCalibration detects lock-conflict for visually locked silent scenes and spoken visualDurationSec floors', () => {
+  // All silent scenes visually locked totaling 66s vs 60s target (within 5%-15% band) -> must be lock-conflict, not no-op tune-pauses
+  const silentLockedWork = createVideoWork({
+    brief: { targetDurationSec: 60 },
+    scenes: [
+      createVideoScene({
+        id: 's_vis_1',
+        lines: [],
+        visualDurationSec: 36,
+        locks: { visual: true },
+      }),
+      createVideoScene({
+        id: 's_vis_2',
+        lines: [],
+        visualDurationSec: 30,
+        locks: { visual: true },
+      }),
+    ],
+  })
+  const rSilentConflict = evaluateDurationCalibration(silentLockedWork)
+  assert.equal(rSilentConflict.actualSec, 66)
+  assert.equal(rSilentConflict.band, 'lock-conflict')
+  assert.equal(rSilentConflict.adjustedWork, undefined)
+  assert.deepEqual(
+    rSilentConflict.suggestions.map(s => s.sceneId),
+    ['s_vis_1', 's_vis_2'],
+  )
+
+  // Spoken scene with locks.visual=true and visualDurationSec > targetSec -> must be lock-conflict
+  const spokenVisualFloorWork = createVideoWork({
+    brief: { targetDurationSec: 60 },
+    scenes: [
+      createVideoScene({
+        id: 's_spoken_vis_locked',
+        tailPadSec: 0.35,
+        visualDurationSec: 65,
+        locks: { visual: true },
+        lines: [createVideoLine({ id: 'l1', text: '短旁白配长锁定动画', durationSec: 12 })],
+      }),
+    ],
+  })
+  const rSpokenVisConflict = evaluateDurationCalibration(spokenVisualFloorWork)
+  assert.equal(rSpokenVisConflict.actualSec, 65.35)
+  assert.equal(rSpokenVisConflict.band, 'lock-conflict')
+  assert.equal(rSpokenVisConflict.adjustedWork, undefined)
+  assert.deepEqual(
+    rSpokenVisConflict.suggestions.map(s => s.sceneId),
+    ['s_spoken_vis_locked'],
+  )
+
+  // Silent scene with locks.script=true (but visual unlocked) should not add tailMin or falsely trigger lock-conflict
+  const silentScriptLockWork = createVideoWork({
+    brief: { targetDurationSec: 60 },
+    scenes: [
+      createVideoScene({
+        id: 's_silent_script_only',
+        lines: [],
+        visualDurationSec: 66,
+        locks: { script: true, visual: false },
+      }),
+    ],
+  })
+  const rSilentTune = evaluateDurationCalibration(silentScriptLockWork)
+  assert.equal(rSilentTune.band, 'tune-pauses')
+  assert.equal(rSilentTune.adjustedWork.scenes[0].localDuration, 60)
+})
