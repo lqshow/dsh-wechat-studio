@@ -612,7 +612,7 @@ export function createVideoCanvasStage(canvas) {
     const safeLeft = Math.round(width * safeZone.left)
     const safeRight = Math.round(width * (1 - safeZone.right))
     const contentW = safeRight - safeLeft
-    const subtitleReserve = Math.round((isLandscape ? 116 : 148) * unit)
+    const subtitleReserve = Math.round((isLandscape ? 156 : 162) * unit)
     const contentBottom = safeBottomY - subtitleReserve
     const contentH = Math.max(120, contentBottom - safeTop)
     return {
@@ -802,14 +802,17 @@ export function createVideoCanvasStage(canvas) {
       if (metricInfo) {
         const cardX = safeLeft + leftW + Math.round(40 * unit)
         const cardW = contentW - leftW - Math.round(40 * unit)
-        const cardH = Math.min(Math.round(420 * unit), contentBottom - safeTop - Math.round(40 * unit))
+        const cardH = Math.min(Math.round(420 * unit), Math.max(0, contentBottom - safeTop - Math.round(24 * unit)))
         const cardY = safeTop + Math.round((contentBottom - safeTop - cardH) / 2)
-        drawCeramicMetricPlaque(targetCtx, cardX, cardY, cardW, cardH, metricInfo, unit, surface, terracotta, ochre)
+        if (cardH >= Math.round(96 * unit)) {
+          const plaqueMeta = drawCeramicMetricPlaque(targetCtx, cardX, cardY, cardW, cardH, metricInfo, unit, surface, terracotta, ochre)
+          return { ...plaqueMeta }
+        }
       }
-      return {}
+      return { plaqueBounds: null }
     }
 
-    // 竖屏 / 方形布局：自上而下均衡填充，杜绝下半留白
+    // 竖屏 / 方形布局：自上而下均衡填充，且严格钳制在 contentBottom 之上，绝不侵入字幕安全区
     const headlineY = safeTop + badgeH + Math.round(38 * unit) + offsetY
     const titleFontSize = Math.round((layout.isTall ? 74 : 68) * unit)
     targetCtx.save()
@@ -836,39 +839,52 @@ export function createVideoCanvasStage(canvas) {
       for (let i = 0; i < subLines.length; i += 1) {
         targetCtx.fillText(subLines[i], safeLeft, cursorY + i * subLineH)
       }
-      cursorY += subLines.length * subLineH + Math.round(36 * unit)
+      cursorY += subLines.length * subLineH + Math.round(24 * unit)
     }
     targetCtx.restore()
 
-    const remainingH = Math.max(Math.round(200 * unit), contentBottom - cursorY - Math.round(16 * unit))
-    const plaqueH = Math.min(Math.round(340 * unit), remainingH)
-    const plaqueY = cursorY + Math.round((remainingH - plaqueH) / 2)
+    const availableH = Math.max(0, contentBottom - cursorY - Math.round(12 * unit))
+    if (availableH < Math.round(96 * unit)) {
+      return { plaqueBounds: null }
+    }
+
+    const plaqueH = Math.min(Math.round(340 * unit), availableH)
+    const plaqueY = cursorY + Math.round((availableH - plaqueH) / 2)
 
     if (metricInfo) {
-      drawCeramicMetricPlaque(targetCtx, safeLeft, plaqueY, contentW, plaqueH, metricInfo, unit, surface, terracotta, ochre)
-    } else {
-      // 无数字指标时以编辑部观点卡片填实视觉重心
-      const angleText = String(workState?.brief?.angle || workState?.title || scene.headline || '').trim()
-      targetCtx.save()
-      traceRoundedRect(targetCtx, safeLeft, plaqueY, contentW, plaqueH, Math.round(24 * unit))
-      targetCtx.fillStyle = surface.surface
-      targetCtx.fill()
-      targetCtx.lineWidth = Math.max(1.5, Math.round(2 * unit))
-      targetCtx.strokeStyle = surface.borderStrong
-      targetCtx.stroke()
-
-      targetCtx.fillStyle = sage
-      targetCtx.fillRect(safeLeft + Math.round(32 * unit), plaqueY + Math.round(34 * unit), Math.round(8 * unit), plaqueH - Math.round(68 * unit))
-
-      targetCtx.font = `600 ${Math.round(34 * unit)}px ${stylePack.typography.serif}`
-      targetCtx.fillStyle = surface.textPrimary
-      const bodyLines = wrapText(targetCtx, angleText, contentW - Math.round(100 * unit), 3)
-      for (let i = 0; i < bodyLines.length; i += 1) {
-        targetCtx.fillText(bodyLines[i], safeLeft + Math.round(64 * unit), plaqueY + Math.round(48 * unit) + i * Math.round(52 * unit))
-      }
-      targetCtx.restore()
+      return drawCeramicMetricPlaque(targetCtx, safeLeft, plaqueY, contentW, plaqueH, metricInfo, unit, surface, terracotta, ochre)
     }
-    return {}
+
+    // 无数字指标时以编辑部观点卡片填实视觉重心，且自适应紧凑高度
+    const angleText = String(workState?.brief?.angle || workState?.title || scene.headline || '').trim()
+    const padV = Math.round(Math.min(34 * unit, plaqueH * 0.2))
+    const cardFontSize = Math.round(Math.min(34 * unit, Math.max(22 * unit, plaqueH * 0.22)))
+    const cardLineH = Math.round(cardFontSize * 1.42)
+    const maxBodyLines = Math.max(1, Math.min(3, Math.floor((plaqueH - padV * 2) / cardLineH)))
+
+    targetCtx.save()
+    traceRoundedRect(targetCtx, safeLeft, plaqueY, contentW, plaqueH, Math.round(24 * unit))
+    targetCtx.fillStyle = surface.surface
+    targetCtx.fill()
+    targetCtx.lineWidth = Math.max(1.5, Math.round(2 * unit))
+    targetCtx.strokeStyle = surface.borderStrong
+    targetCtx.stroke()
+
+    targetCtx.fillStyle = sage
+    targetCtx.fillRect(safeLeft + Math.round(32 * unit), plaqueY + padV, Math.round(8 * unit), Math.max(12 * unit, plaqueH - padV * 2))
+
+    targetCtx.font = `600 ${cardFontSize}px ${stylePack.typography.serif}`
+    targetCtx.fillStyle = surface.textPrimary
+    const bodyLines = wrapText(targetCtx, angleText, contentW - Math.round(100 * unit), maxBodyLines)
+    const textBlockH = bodyLines.length * cardLineH
+    const textStartY = plaqueY + Math.round((plaqueH - textBlockH) / 2)
+    for (let i = 0; i < bodyLines.length; i += 1) {
+      targetCtx.fillText(bodyLines[i], safeLeft + Math.round(64 * unit), textStartY + i * cardLineH)
+    }
+    targetCtx.restore()
+    return {
+      plaqueBounds: { x: safeLeft, y: plaqueY, w: contentW, h: plaqueH, bottomY: plaqueY + plaqueH },
+    }
   }
 
   function drawCeramicMetricPlaque(targetCtx, x, y, w, h, metricInfo, unit, surface, accentColor, secondaryColor) {
@@ -880,29 +896,49 @@ export function createVideoCanvasStage(canvas) {
     targetCtx.strokeStyle = surface.borderStrong
     targetCtx.stroke()
 
-    // 顶部陶土陶瓷色条
-    traceRoundedRect(targetCtx, x + Math.round(28 * unit), y + Math.round(28 * unit), Math.round(72 * unit), Math.round(8 * unit), Math.round(4 * unit))
+    // 顶部陶土陶瓷色条（随高度自适应压缩，避免紧凑画幅溢出）
+    const barY = y + Math.round(Math.min(24 * unit, Math.max(12 * unit, h * 0.11)))
+    const barH = Math.round(Math.min(8 * unit, Math.max(4 * unit, h * 0.04)))
+    traceRoundedRect(targetCtx, x + Math.round(28 * unit), barY, Math.round(72 * unit), barH, Math.round(barH / 2))
     targetCtx.fillStyle = accentColor
     targetCtx.fill()
 
+    // 先测算底部说明文字所需高度，再反推核心数字可用高度，确保两者绝不碰撞
+    const bottomPad = Math.round(Math.min(32 * unit, Math.max(12 * unit, h * 0.11)))
+    const labelSize = Math.round(Math.min(28 * unit, Math.max(18 * unit, h * 0.14)))
+    const labelLineH = Math.round(labelSize * 1.28)
+    const maxLabelLines = h < Math.round(180 * unit) ? 1 : 2
+
+    targetCtx.font = `600 ${labelSize}px ${stylePack.typography.sans}`
+    const labelLines = wrapText(targetCtx, metricInfo.label, w - Math.round(64 * unit), maxLabelLines)
+    const labelBlockH = labelLines.length * labelLineH
+    const labelBaseY = y + h - bottomPad - labelBlockH
+
+    const figureGap = Math.round(12 * unit)
+    const figureY = barY + barH + Math.round(Math.min(24 * unit, Math.max(10 * unit, h * 0.08)))
+    const availableFigureH = Math.max(Math.round(20 * unit), labelBaseY - figureGap - figureY)
+    const figureSize = Math.floor(Math.min(112 * unit, h * 0.42, availableFigureH))
+
     // 核心数字
-    const figureSize = Math.round(Math.min(112 * unit, h * 0.42))
     targetCtx.font = `800 ${figureSize}px ${stylePack.typography.mono}`
     targetCtx.fillStyle = secondaryColor
     targetCtx.textAlign = 'left'
     targetCtx.textBaseline = 'top'
-    targetCtx.fillText(metricInfo.value, x + Math.round(32 * unit), y + Math.round(62 * unit))
+    targetCtx.fillText(metricInfo.value, x + Math.round(32 * unit), figureY)
 
     // 说明文字
-    const labelSize = Math.round(28 * unit)
     targetCtx.font = `600 ${labelSize}px ${stylePack.typography.sans}`
     targetCtx.fillStyle = surface.textSecondary
-    const labelLines = wrapText(targetCtx, metricInfo.label, w - Math.round(64 * unit), 2)
-    const labelBaseY = y + h - Math.round(40 * unit) - labelLines.length * Math.round(labelSize * 1.32)
     for (let i = 0; i < labelLines.length; i += 1) {
-      targetCtx.fillText(labelLines[i], x + Math.round(32 * unit), labelBaseY + i * Math.round(labelSize * 1.32))
+      targetCtx.fillText(labelLines[i], x + Math.round(32 * unit), labelBaseY + i * labelLineH)
     }
     targetCtx.restore()
+
+    return {
+      plaqueBounds: { x, y, w, h, bottomY: y + h },
+      figureBounds: { y: figureY, height: figureSize, bottomY: figureY + figureSize },
+      labelBounds: { y: labelBaseY, height: labelBlockH, bottomY: labelBaseY + labelBlockH },
+    }
   }
 
   function drawMediaFocusBlock(targetCtx, scene, localT, duration, layout, surface) {
@@ -1637,6 +1673,7 @@ export function createVideoCanvasStage(canvas) {
       surfaceId: surface.id,
       localT: clampedT,
       subtitlesOnly: false,
+      contentBottom: layout.contentBottom,
       activeSubtitle,
       subtitleBounds,
       syncMarkerOn,

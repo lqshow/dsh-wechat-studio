@@ -14,6 +14,7 @@ import {
   computeKenBurnsCrop,
   createVideoCanvasStage,
 } from '../src/video-stage-canvas.js'
+import { bootVideoStage } from '../src/video-stage-boot.mjs'
 
 const ALL_ASPECT_RATIOS = ['3:4', '9:16', '16:9', '1:1']
 
@@ -729,5 +730,211 @@ test('7. Director alias props (subtitle/accentFigure/accentLabel) and untimed dr
     textOps.some(o => o.fillStyle === pack.subtitle.highlight),
     'must highlight keyword even on untimed draft lines or wrapped boundaries',
   )
+})
+
+test('8. 16:9 2-line subtitle capsule never overlaps block content across all 4 blocks', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = createSampleWork('16:9')
+  const twoLineSubtitle = '这是一句足够长到在16比9横屏下明确折成两行显示的中文测试字幕，用来校验底部内容区与字幕胶囊绝不发生任何重叠覆盖情况'
+  for (const scene of work.scenes) {
+    for (const line of scene.lines) {
+      line.text = twoLineSubtitle
+      line.highlight = '绝不发生任何重叠'
+    }
+  }
+
+  await stage.init(work, {
+    asset_img_01: createMockDrawable(1600, 1000),
+  })
+  const ctx = canvas.getContext('2d')
+
+  for (const scene of work.scenes) {
+    ctx.ops.length = 0
+    const res = stage.renderSceneAt(scene.id, scene.id === 's03' ? 2.4 : 1.2, { showSubtitles: true })
+    assert.ok(res.subtitleBounds, `${scene.templateId}: must render 2-line subtitle`)
+    assert.ok(res.subtitleBounds.height >= 110, `${scene.templateId}: expected 2-line capsule height >= 110, got ${res.subtitleBounds.height}`)
+    assert.ok(
+      res.contentBottom < res.subtitleBounds.y,
+      `16:9 ${scene.templateId}: contentBottom (${res.contentBottom}) must be strictly above 2-line subtitle top (${res.subtitleBounds.y})`,
+    )
+    if (res.frameBounds) {
+      assert.ok(
+        res.frameBounds.y + res.frameBounds.h < res.subtitleBounds.y,
+        `16:9 media-focus frame bottom (${res.frameBounds.y + res.frameBounds.h}) must be above subtitle top (${res.subtitleBounds.y})`,
+      )
+    }
+  }
+})
+
+test('9. 1:1 compact hook-hero plaque stays strictly above contentBottom and never collides figure with label', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+
+  const compactWork = {
+    schemaVersion: 1,
+    workId: 'vid_compact1x101',
+    rev: 1,
+    title: 'Compact 1:1 Hook Hero',
+    aspectRatio: '1:1',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's01_compact_3line',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '这是一条非常长到会折成三行的大号中文主标题用于压测一比一紧凑画幅边界',
+        props: {
+          kicker: '极限压测',
+          subline: '副标题同样很长会折成两行来把竖向剩余空间压缩到极限情况测试安全边界',
+          metric: {
+            value: '7/10',
+            label: '非常长的两行核心指标说明文字用于验证数字和说明之间绝不会重叠',
+          },
+        },
+        lines: [
+          {
+            id: 'l1',
+            text: '一比一画幅三行标题加两行副标题不能压到字幕',
+            highlight: '不能压到字幕',
+            startLocalSec: 0,
+            endLocalSec: 3.0,
+            durationSec: 3.0,
+          },
+        ],
+        localDuration: 3.4,
+      },
+      {
+        id: 's02_compact_2line',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '两行中文主标题在方形画幅下的卡片空间实测验证',
+        props: {
+          kicker: '中度紧凑',
+          subline: '副标题折成两行测试两百四十像素高度下的陶瓷卡片内部间距',
+          metric: {
+            value: '285%',
+            label: '实测吞吐提升的两行说明文案用于校验紧凑高度下的数字与标签间距',
+          },
+        },
+        lines: [
+          {
+            id: 'l2',
+            text: '校验紧凑陶瓷指标卡片内部数字与说明无碰撞',
+            highlight: '无碰撞',
+            startLocalSec: 0,
+            endLocalSec: 3.0,
+            durationSec: 3.0,
+          },
+        ],
+        localDuration: 3.4,
+      },
+    ],
+  }
+
+  await stage.init(compactWork, {})
+  const ctx = canvas.getContext('2d')
+  for (const scene of compactWork.scenes) {
+    for (const t of [0, 1.5]) {
+      ctx.ops.length = 0
+      const res = stage.renderSceneAt(scene.id, t, { showSubtitles: true })
+      assert.ok(res.subtitleBounds, `${scene.id} t=${t} must render subtitle`)
+      assert.ok(res.contentBottom < res.subtitleBounds.y)
+      if (scene.id === 's02_compact_2line') {
+        assert.ok(res.plaqueBounds, `${scene.id} t=${t} must render compact ceramic plaque`)
+      }
+      if (res.plaqueBounds) {
+        assert.ok(
+          res.plaqueBounds.bottomY <= res.contentBottom,
+          `${scene.id} t=${t}: plaque bottom (${res.plaqueBounds.bottomY}) must be <= contentBottom (${res.contentBottom})`,
+        )
+        assert.ok(
+          res.plaqueBounds.bottomY < res.subtitleBounds.y,
+          `${scene.id} t=${t}: plaque bottom (${res.plaqueBounds.bottomY}) must be strictly above subtitle top (${res.subtitleBounds.y})`,
+        )
+        assert.ok(
+          res.figureBounds.bottomY < res.labelBounds.y,
+          `${scene.id} t=${t}: figure bottom (${res.figureBounds.bottomY}) must be strictly above label top (${res.labelBounds.y})`,
+        )
+        const figOp = ctx.ops.find(o => o.op === 'fillText' && o.text === scene.props.metric.value)
+        const labelOp = ctx.ops.find(o => o.op === 'fillText' && scene.props.metric.label.startsWith(o.text.replace(/…$/, '')))
+        assert.ok(figOp && labelOp, `${scene.id} t=${t} must emit fillText ops for metric value and label`)
+        const figFontSize = Number(/(\d+(?:\.\d+)?)px/.exec(figOp.font)?.[1] || 0)
+        assert.ok(
+          figOp.y + figFontSize < labelOp.y,
+          `${scene.id} t=${t}: actual fillText figure bottom (${figOp.y + figFontSize}) must be < label Y (${labelOp.y})`,
+        )
+      }
+    }
+  }
+})
+
+test('10. bootVideoStage defers __videoStudioStage until fonts.ready and guards ready against overlapping init() races', async () => {
+  let resolveFonts
+  const fontsReadyPromise = new Promise(r => { resolveFonts = r })
+  const listeners = new Map()
+  const mockCanvas = Object.assign(createMockCanvas(), { style: {} })
+  const mockWin = {}
+  const mockDoc = {
+    documentElement: { style: {} },
+    body: { style: {} },
+    fonts: { ready: fontsReadyPromise, status: 'loaded' },
+    getElementById(id) {
+      return id === 'video-stage-canvas' ? mockCanvas : null
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn)
+    },
+  }
+
+  let resolveInit1
+  let resolveInit2
+  const init1Promise = new Promise(r => { resolveInit1 = r })
+  const init2Promise = new Promise(r => { resolveInit2 = r })
+  let initCalls = 0
+  const fakeStage = {
+    async init() {
+      initCalls += 1
+      if (initCalls === 1) return await init1Promise
+      return await init2Promise
+    },
+    renderSceneAt: () => ({}),
+    renderSubtitleAt: () => ({}),
+    getDimensions: () => ({ width: 1080, height: 1440 }),
+    getMetrics: () => ({}),
+  }
+
+  const bootPromise = bootVideoStage({
+    win: mockWin,
+    doc: mockDoc,
+    createStage: () => fakeStage,
+  })
+
+  // Before fonts.ready settles: CSP listener is active, but __videoStudioStage is NOT exposed yet
+  assert.equal(mockWin.__videoStudioStage, undefined, '__videoStudioStage must not be exposed before fonts.ready')
+  assert.ok(listeners.has('securitypolicyviolation'), 'CSP listener must be attached immediately')
+  listeners.get('securitypolicyviolation')({ violatedDirective: 'script-src', blockedURI: 'inline' })
+  assert.equal(mockWin.__videoStudioCspViolations.length, 1)
+
+  resolveFonts()
+  const api = await bootPromise
+  assert.equal(mockWin.__videoStudioStage, api)
+  assert.equal(api.ready, true)
+
+  // Overlapping init() calls: earlier init completing must NOT flip ready=true while latest init is still pending
+  const p1 = api.init({ scenes: [{ id: 's1' }] }, {})
+  assert.equal(api.ready, false)
+  const p2 = api.init({ scenes: [{ id: 's2' }] }, {})
+  assert.equal(api.ready, false)
+
+  resolveInit1({ width: 1080, height: 1440 })
+  await p1
+  assert.equal(api.ready, false, 'stale init #1 completing must NOT flip api.ready to true')
+
+  resolveInit2({ width: 1920, height: 1080 })
+  await p2
+  assert.equal(api.ready, true, 'latest init #2 completing must flip api.ready to true')
+  assert.equal(mockCanvas.style.width, '1920px')
+  assert.equal(mockCanvas.style.height, '1080px')
 })
 

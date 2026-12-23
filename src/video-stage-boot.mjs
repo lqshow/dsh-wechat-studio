@@ -1,52 +1,71 @@
 import { VIDEO_STAGE_RENDERER_VERSION, createVideoCanvasStage } from './video-stage-canvas.js'
 
-const cspViolations = []
-window.__videoStudioCspViolations = cspViolations
-
-document.addEventListener('securitypolicyviolation', (event) => {
-  cspViolations.push({
-    violatedDirective: event.violatedDirective,
-    effectiveDirective: event.effectiveDirective,
-    blockedURI: event.blockedURI,
-    sourceFile: event.sourceFile,
-    lineNumber: event.lineNumber,
-    columnNumber: event.columnNumber,
-    sample: event.sample,
-  })
-})
-
-function syncViewportSize(canvas, width, height) {
+function syncViewportSize(doc, canvas, width, height) {
   const wPx = `${width}px`
   const hPx = `${height}px`
-  canvas.style.width = wPx
-  canvas.style.height = hPx
-  if (document.documentElement) {
-    document.documentElement.style.width = wPx
-    document.documentElement.style.height = hPx
+  if (canvas.style) {
+    canvas.style.width = wPx
+    canvas.style.height = hPx
   }
-  if (document.body) {
-    document.body.style.width = wPx
-    document.body.style.height = hPx
+  if (doc?.documentElement?.style) {
+    doc.documentElement.style.width = wPx
+    doc.documentElement.style.height = hPx
+  }
+  if (doc?.body?.style) {
+    doc.body.style.width = wPx
+    doc.body.style.height = hPx
   }
 }
 
-async function bootVideoStage() {
-  const canvas = document.getElementById('video-stage-canvas')
+export async function bootVideoStage({
+  win = typeof window !== 'undefined' ? window : null,
+  doc = typeof document !== 'undefined' ? document : null,
+  createStage = createVideoCanvasStage,
+} = {}) {
+  if (!win || !doc) {
+    throw new Error('bootVideoStage requires browser window and document objects')
+  }
+
+  const cspViolations = []
+  win.__videoStudioCspViolations = cspViolations
+
+  if (typeof doc.addEventListener === 'function') {
+    doc.addEventListener('securitypolicyviolation', (event) => {
+      cspViolations.push({
+        violatedDirective: event.violatedDirective,
+        effectiveDirective: event.effectiveDirective,
+        blockedURI: event.blockedURI,
+        sourceFile: event.sourceFile,
+        lineNumber: event.lineNumber,
+        columnNumber: event.columnNumber,
+        sample: event.sample,
+      })
+    })
+  }
+
+  const canvas = doc.getElementById('video-stage-canvas')
   if (!canvas) {
     throw new Error('Video stage canvas (#video-stage-canvas) not found in video-stage-shell.html')
   }
 
-  const stage = createVideoCanvasStage(canvas)
+  const stage = createStage(canvas)
+  let initStarted = false
+  let initSeq = 0
 
   const api = {
     engine: 'canvas',
     rendererVersion: VIDEO_STAGE_RENDERER_VERSION,
     ready: false,
     async init(work, resolvedAssets) {
+      initStarted = true
+      const seq = initSeq + 1
+      initSeq = seq
       api.ready = false
       const result = await stage.init(work, resolvedAssets)
-      syncViewportSize(canvas, result.width, result.height)
-      api.ready = true
+      if (seq === initSeq) {
+        syncViewportSize(doc, canvas, result.width, result.height)
+        api.ready = true
+      }
       return result
     },
     renderSceneAt(sceneId, localT, opts) {
@@ -63,13 +82,18 @@ async function bootVideoStage() {
     },
   }
 
-  window.__videoStudioStage = api
-
-  if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready
+  const fontSet = doc.fonts ?? (typeof document !== 'undefined' ? document.fonts : null)
+  if (fontSet && fontSet.ready) {
+    await fontSet.ready
   }
-  api.ready = true
+
+  if (!initStarted) {
+    api.ready = true
+  }
+  win.__videoStudioStage = api
   return api
 }
 
-window.__videoStudioBootReady = bootVideoStage()
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.__videoStudioBootReady = bootVideoStage()
+}
