@@ -583,3 +583,165 @@ test('derive video 覆盖 --help、stdin 脚本、关联商单袋稿件继承与
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('Markdown 含缺失本地图链接在前、真实 PNG 在后时，仅暴露真实 PNG 且 apply 正常固化', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ws-video-cli-missing-img-'))
+  try {
+    const dataDir = join(dir, 'workspace')
+    const realPng = makePngBuffer(240, 180, [111, 134, 114])
+    const realPngPath = join(dir, 'real.png')
+    const mdPath = join(dir, 'article.md')
+    await writeFile(realPngPath, realPng)
+    await writeFile(mdPath, [
+      '# 含失效图链接的真实长文',
+      '',
+      '![缺失的旧截图](./images/missing-01.png)',
+      '',
+      '![又一张缺失截图](./images/missing-02.png)',
+      '',
+      '本次个人实测确认了完整流程。',
+      '',
+      '![真实实测截图](./real.png)',
+      '',
+    ].join('\n'), 'utf8')
+
+    // 1. --prompt-only 过滤掉磁盘上不存在的链接，并将真实图确定性重编号为 img_01
+    const promptIo = makeIo()
+    const promptCode = await runCli(['derive', 'video', mdPath, '--prompt-only', '--data-dir', dataDir, '--json'], promptIo)
+    assert.equal(promptCode, 0, promptIo.read().out || promptIo.read().err)
+    const promptRes = JSON.parse(promptIo.read().out)
+    assert.equal(promptRes.availableImages.length, 1)
+    assert.equal(promptRes.availableImages[0].id, 'img_01')
+    assert.equal(promptRes.availableImages[0].alt, '真实实测截图')
+
+    // 2. apply 引用 img_01 时稳定固化真实 PNG，不会因前面的失效链接报 ENOENT
+    const directorPath = join(dir, 'director.json')
+    await writeFile(directorPath, JSON.stringify({
+      brief: {
+        narrativeTemplateId: 'experiment-review',
+        targetDurationSec: 30,
+        mustUseAssets: ['img_01'],
+      },
+      facts: [],
+      scenes: [
+        {
+          id: 's01',
+          templateId: 'media-focus',
+          role: 'evidence',
+          headline: '真实截图核验',
+          props: { mediaRef: 'img_01' },
+          lines: [{ id: 's01_l1', text: '本次个人实测确认了完整流程。' }],
+        },
+      ],
+    }), 'utf8')
+
+    const applyIo = makeIo()
+    const applyCode = await runCli(['derive', 'video', 'apply', mdPath, directorPath, '--data-dir', dataDir, '--json'], applyIo)
+    assert.equal(applyCode, 0, applyIo.read().out || applyIo.read().err)
+    const applied = JSON.parse(applyIo.read().out)
+    assert.equal(applied.assetCount, 1)
+    assert.equal(applied.assetManifest.original[0].bytes, realPng.byteLength)
+
+    const store = new VideoWorkStore(dataDir)
+    const resolved = await store.resolveAssetPath(applied.workId, applied.assetManifest.original[0].id)
+    assert.equal(Buffer.compare(await readFile(resolved.absPath), realPng), 0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('derive video render 触发 tune-pauses 校准后，持久化 audioClips[].segments 与校准后的 scenes[].lines 时间戳保持一致', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ws-video-cli-tune-sync-'))
+  try {
+    const dataDir = join(dir, 'workspace')
+    const mdPath = join(dir, 'article.md')
+    await writeFile(mdPath, '# 时长校准同步测试\n\n第一段口播正文。\n\n第二段口播正文。\n', 'utf8')
+
+    const directorPath = join(dir, 'director.json')
+    // 2 镜各 1 句：mock 探测音长 4.0s/句 + pauseBeforeSec 0.2s + tailPadSec 0.35s => 实测 9.1s，
+    // 对比 targetDurationSec=10s 偏差 -9%（落入 5%-15% 的 tune-pauses 档位，会拉长 pauseBeforeSec 与 tailPadSec）
+    await writeFile(directorPath, JSON.stringify({
+      brief: {
+        narrativeTemplateId: 'experiment-review',
+        targetDurationSec: 10,
+      },
+      facts: [],
+      scenes: [
+        {
+          id: 's01',
+          templateId: 'hook-hero',
+          role: 'hook',
+          headline: '第一镜',
+          lines: [{ id: 's01_l1', text: '第一段口播正文。', pauseBeforeSec: 0.2 }],
+          tailPadSec: 0.35,
+        },
+        {
+          id: 's02',
+          templateId: 'quote-outro',
+          role: 'conclusion',
+          headline: '第二镜',
+          lines: [{ id: 's02_l1', text: '第二段口播正文。', pauseBeforeSec: 0.2 }],
+          tailPadSec: 0.35,
+        },
+      ],
+    }), 'utf8')
+
+    const applyIo = makeIo()
+    assert.equal(await runCli(['derive', 'video', 'apply', mdPath, directorPath, '--data-dir', dataDir, '--json'], applyIo), 0)
+    const { workId } = JSON.parse(applyIo.read().out)
+
+    const fakeAudioHex = Buffer.from('ID3-mock-mp3-audio-bytes').toString('hex')
+    let renderedWorkSnapshot = null
+    const renderIo = makeIo({
+      env: {
+        MINIMAX_API_KEY: 'mock-minimax-key',
+        MINIMAX_VOICE_ID: 'mock-voice-id',
+      },
+      fetchImpl: async () => Response.json({
+        base_resp: { status_code: 0, status_msg: 'success' },
+        data: { audio: fakeAudioHex },
+      }),
+      probeDurationImpl: async () => 4.0,
+      renderVideoWorkDesktopImpl: async ({ work }) => {
+        renderedWorkSnapshot = structuredClone(work)
+        return {
+          ok: true,
+          workId: work.workId,
+          mp4Path: join(dir, 'out.mp4'),
+          cleanMp4Path: join(dir, 'out_clean.mp4'),
+          width: 1080,
+          height: 1440,
+          fps: 24,
+          durationSec: 10,
+          frameCount: 240,
+        }
+      },
+    })
+
+    const renderCode = await runCli(['derive', 'video', 'render', workId, '--data-dir', dataDir, '--json'], renderIo)
+    assert.equal(renderCode, 0, renderIo.read().out || renderIo.read().err)
+    const renderRes = JSON.parse(renderIo.read().out)
+    assert.equal(renderRes.calibration.band, 'tune-pauses')
+
+    const persisted = await new VideoWorkStore(dataDir).get(workId)
+    assert.ok(renderedWorkSnapshot)
+    assert.equal(persisted.audioClips.length, 2)
+
+    for (const scene of persisted.scenes) {
+      const clip = persisted.audioClips.find(c => c.sceneId === scene.id)
+      assert.ok(clip, `missing audioClip for scene ${scene.id}`)
+      assert.equal(clip.source, 'tts')
+      assert.equal(clip.segments.length, scene.lines.length)
+      for (const line of scene.lines) {
+        const seg = clip.segments.find(s => s.lineId === line.id)
+        assert.ok(seg, `missing segment for line ${line.id}`)
+        // pauseBeforeSec 被 tune-pauses 调整后大于原始 0.2s，且 segment.start/end 必须与 line.startLocalSec/endLocalSec 精准一致
+        assert.ok(line.startLocalSec > 0.2, `expected tuned startLocalSec > 0.2, got ${line.startLocalSec}`)
+        assert.equal(seg.start, line.startLocalSec)
+        assert.equal(seg.end, line.endLocalSec)
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

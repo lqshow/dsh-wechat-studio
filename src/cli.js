@@ -2636,6 +2636,8 @@ export async function runCli(argv = [], rawIo = {}) {
     fetchImpl: rawIo.fetchImpl ?? fetch,
     ctx: rawIo.ctx ?? null,
     exportXhsDeckImpl: rawIo.exportXhsDeckImpl ?? null,
+    renderVideoWorkDesktopImpl: rawIo.renderVideoWorkDesktopImpl ?? null,
+    probeDurationImpl: rawIo.probeDurationImpl ?? null,
   }
   const isJson = hasJsonFlag(argv)
   const secrets = []

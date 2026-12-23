@@ -1,5 +1,6 @@
 // 独立视频派生 CLI（wechat-studio derive video / apply / waive / render）：
 // 复用 VideoWorkStore、content-rules、video-director、video-tts、video-timing、video-desktop-render。
+import { existsSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { cleanImportedMarkdown, splitMarkdown } from './article.js'
 import { createWaiverRecord, evaluateVideoContentGate } from './content-rules.js'
@@ -123,6 +124,79 @@ function validateStylePack(value, UsageError) {
   return id
 }
 
+function roundMs(value) {
+  const n = Math.round(Number(value) * 1000) / 1000
+  return Object.is(n, -0) ? 0 : n
+}
+
+/**
+ * 过滤掉磁盘上不存在或不可读的图片候选，并按顺序确定性重编号为 img_01, img_02, ...，
+ * 确保 --prompt-only 与 apply 仅暴露可真实固化的图片素材且编号完全一致。
+ */
+export function filterReadableImageCandidates(rawImages) {
+  const list = Array.isArray(rawImages) ? rawImages : []
+  const readable = list.filter(img => {
+    if (!img || typeof img !== 'object') return false
+    if (img.bytes instanceof Uint8Array || Buffer.isBuffer(img.bytes)) {
+      return img.bytes.byteLength > 0
+    }
+    if (typeof img.dataUrl === 'string' && img.dataUrl.length > 0) {
+      return true
+    }
+    if (typeof img.absPath === 'string' && img.absPath.trim().length > 0) {
+      return existsSync(img.absPath)
+    }
+    return false
+  })
+  return readable.map((img, idx) => ({
+    ...img,
+    id: `img_${String(idx + 1).padStart(2, '0')}`,
+  }))
+}
+
+/**
+ * 将校准后的场景台词时间（startLocalSec / endLocalSec）同步回 TTS audioClips[].segments[]，
+ * 避免 tune-pauses 调整停顿后 project.json 中的 audioClips 片段时间戳与 scenes.lines 漂移。
+ */
+export function syncTtsAudioClipsFromScenes(work) {
+  if (!work || typeof work !== 'object') return work
+  const scenes = Array.isArray(work.scenes) ? work.scenes : []
+  const sceneById = new Map(scenes.map(scene => [scene.id, scene]))
+  const existingClips = Array.isArray(work.audioClips) ? work.audioClips : []
+
+  const syncedClips = existingClips.map(clip => {
+    if (!clip || clip.source !== 'tts') return structuredClone(clip)
+    const scene = sceneById.get(clip.sceneId)
+    if (!scene) return structuredClone(clip)
+    const lineById = new Map((Array.isArray(scene.lines) ? scene.lines : []).map(line => [line.id, line]))
+    const prevSegments = Array.isArray(clip.segments) ? clip.segments : []
+    const segments = prevSegments.map(seg => {
+      const line = lineById.get(seg?.lineId)
+      if (!line) return structuredClone(seg)
+      return {
+        ...structuredClone(seg),
+        start: roundMs(line.startLocalSec ?? seg.start ?? 0),
+        end: roundMs(line.endLocalSec ?? seg.end ?? 0),
+        audioHash: line.audioHash ?? seg.audioHash ?? null,
+        audioPath: line.audioPath ?? seg.audioPath ?? null,
+      }
+    })
+    const durationSec = roundMs(
+      segments.reduce((sum, seg) => sum + Math.max(0, Number(seg.end) - Number(seg.start)), 0),
+    )
+    return {
+      ...structuredClone(clip),
+      durationSec,
+      segments,
+    }
+  })
+
+  return {
+    ...work,
+    audioClips: syncedClips,
+  }
+}
+
 async function resolveTargetArticleAndAssets(input, dataDir, io, { UsageError, readTextFile, openPrepStore }) {
   const articleStore = new Store(dataDir)
   const prepStore = openPrepStore(dataDir)
@@ -131,10 +205,10 @@ async function resolveTargetArticleAndAssets(input, dataDir, io, { UsageError, r
   if (input !== '-') {
     const existing = (articleState.articles ?? []).find(a => a.id === input)
     if (existing) {
-      const images = extractArticleImageCandidates({
+      const images = filterReadableImageCandidates(extractArticleImageCandidates({
         article: existing,
         imageLibraryRoot: dataDir,
-      })
+      }))
       const sponsoredBrief = resolveSponsoredBrief(existing, prepState)
       return {
         article: existing,
@@ -161,12 +235,12 @@ async function resolveTargetArticleAndAssets(input, dataDir, io, { UsageError, r
   }))
   const article = { id: null, title, blocks }
   const baseDir = input === '-' ? null : dirname(resolve(input))
-  const images = extractArticleImageCandidates({
+  const images = filterReadableImageCandidates(extractArticleImageCandidates({
     article,
     markdownText: cleaned,
     baseDir,
     imageLibraryRoot: dataDir,
-  })
+  }))
   const sourceRef = input === '-'
     ? { type: 'stdin', title }
     : { type: 'markdown-file', path: resolve(input), title }
@@ -255,13 +329,15 @@ async function resolveRenderSponsoredBrief(work, dataDir, { openPrepStore }) {
 }
 
 async function synthesizeTargetWorkAudio(work, { onlySceneId, cacheDir, dataDir, io }) {
+  const ttsOptions = {
+    cacheDir,
+    root: dataDir,
+    env: io.env,
+    fetchImpl: io.fetchImpl,
+    ...(typeof io.probeDurationImpl === 'function' ? { probeDurationImpl: io.probeDurationImpl } : {}),
+  }
   if (!onlySceneId) {
-    return synthesizeWorkAudio(work, {
-      cacheDir,
-      root: dataDir,
-      env: io.env,
-      fetchImpl: io.fetchImpl,
-    })
+    return synthesizeWorkAudio(work, ttsOptions)
   }
   const targetScene = work.scenes.find(s => s.id === onlySceneId)
   const sliceWork = {
@@ -269,12 +345,7 @@ async function synthesizeTargetWorkAudio(work, { onlySceneId, cacheDir, dataDir,
     scenes: [structuredClone(targetScene)],
     audioClips: (work.audioClips ?? []).filter(c => c?.sceneId === onlySceneId),
   }
-  const sliceResult = await synthesizeWorkAudio(sliceWork, {
-    cacheDir,
-    root: dataDir,
-    env: io.env,
-    fetchImpl: io.fetchImpl,
-  })
+  const sliceResult = await synthesizeWorkAudio(sliceWork, ttsOptions)
   const updatedScene = sliceResult.work.scenes[0]
   const merged = structuredClone(work)
   merged.scenes = merged.scenes.map(s => (s.id === onlySceneId ? updatedScene : s))
@@ -557,7 +628,7 @@ export async function handleDeriveVideo(rest, io, secrets, helpers) {
       targetDurationSec: ttsResult.work.brief?.targetDurationSec,
     })
     const finalTimedWork = (!onlySceneId && calibration.band === 'tune-pauses' && calibration.adjustedWork)
-      ? calibration.adjustedWork
+      ? syncTtsAudioClipsFromScenes(calibration.adjustedWork)
       : ttsResult.work
 
     const savedWork = await videoStore.update(
@@ -569,7 +640,10 @@ export async function handleDeriveVideo(rest, io, secrets, helpers) {
       { expectedRev: work.rev },
     )
 
-    const renderResult = await renderVideoWorkDesktop({
+    const renderFn = typeof io.renderVideoWorkDesktopImpl === 'function'
+      ? io.renderVideoWorkDesktopImpl
+      : renderVideoWorkDesktop
+    const renderResult = await renderFn({
       work: savedWork,
       store: videoStore,
       outDir: values['out-dir'] || undefined,

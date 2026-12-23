@@ -21,10 +21,21 @@ const execFileAsync = promisify(execFile)
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..')
 const DEFAULT_ARTICLE_NAME = '实测MiniMax的2.7万亿大模型M4 - 至暗之后，终见曙光。.md'
+const FALLBACK_IMAGE_ALT = '真实文章配图素材'
 const MIN_ARTICLE_CHARS = 3000
 const MIN_DURATION_SEC = 50
 const MAX_DURATION_SEC = 70
 const TARGET_DURATION_SEC = 60
+
+function scrubSecrets(text, secrets = []) {
+  let out = String(text ?? '')
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret.trim()) {
+      out = out.split(secret).join('[REDACTED]')
+    }
+  }
+  return out.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+}
 
 function roundTo(value, digits = 3) {
   const factor = 10 ** digits
@@ -177,6 +188,7 @@ async function prepareSourceMarkdownWithRealImage({ resolvedArticle, dataDir, te
       markdownPath: resolvedArticle.path,
       title: articleObj.title,
       imageOriginNote: `article-direct:${directImages[0].sourceOrigin}`,
+      preferredImageAlt: directImages[0].alt || null,
     }
   }
 
@@ -190,16 +202,22 @@ async function prepareSourceMarkdownWithRealImage({ resolvedArticle, dataDir, te
   await copyFile(fallbackImg, join(sourceDir, copiedImgName))
 
   const tempMdPath = join(sourceDir, 'article.md')
-  const augmentedMarkdown = `${resolvedArticle.markdown.trim()}\n\n![真实文章配图素材](./${copiedImgName})\n`
+  const augmentedMarkdown = `${resolvedArticle.markdown.trim()}\n\n![${FALLBACK_IMAGE_ALT}](./${copiedImgName})\n`
   await writeFile(tempMdPath, augmentedMarkdown, 'utf8')
   return {
     markdownPath: tempMdPath,
     title: articleObj.title,
     imageOriginNote: `workspace-real-image:${basename(fallbackImg)}`,
+    preferredImageAlt: FALLBACK_IMAGE_ALT,
   }
 }
 
-export function buildGroundedSixtySecondDirectorScript({ extractedBlocks, availableImages, title }) {
+export function buildGroundedSixtySecondDirectorScript({
+  extractedBlocks,
+  availableImages,
+  title,
+  preferredImageAlt = null,
+}) {
   if (!Array.isArray(extractedBlocks) || extractedBlocks.length < 3) {
     throw new Error('文章有效段落过少，无法构建 60 秒实测视频脚本。')
   }
@@ -207,7 +225,10 @@ export function buildGroundedSixtySecondDirectorScript({ extractedBlocks, availa
     throw new Error('未检测到可固化的真实图片候选，无法满足 media-focus 验收条件。')
   }
 
-  const imageId = availableImages[0].id
+  const chosenImage = (preferredImageAlt
+    ? availableImages.find(img => img?.alt === preferredImageAlt)
+    : null) ?? availableImages[0]
+  const imageId = chosenImage.id
   const plainBlocks = extractedBlocks.map(b => ({
     id: b.id,
     plain: plainOf(b.text).replace(/\s+/g, ' ').trim(),
@@ -617,66 +638,81 @@ async function verifyMediaFocusFrameRendered(ffmpegPath, mp4Path, { frameIndex, 
 }
 
 export async function runFinalAcceptance(argv = process.argv.slice(2)) {
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      article: { type: 'string' },
-      'data-dir': { type: 'string' },
-      'out-dir': { type: 'string' },
-    },
-    strict: true,
-    allowPositionals: false,
-  })
-
-  const dataDir = values['data-dir']
-    || (process.env.DSH_HOME ? join(process.env.DSH_HOME, 'wechat-studio') : join(dshHome(), 'wechat-studio'))
-
-  const resolvedArticle = await resolveRealArticle({
-    explicitArticle: values.article,
-    dataDir,
-  })
-
-  const settings = await readSettings(dataDir)
-  const ttsConfig = resolveVideoTtsConfig(settings, process.env)
-
-  const missing = []
-  if (!ttsConfig.apiKey) missing.push('MINIMAX_API_KEY (videoTts.minimaxKey / minimaxKey)')
-  if (!ttsConfig.voiceId) missing.push('MINIMAX_VOICE_ID (videoTts.minimaxVoiceId)')
-
-  // 硬性 fail-closed 凭证门禁：缺少真实 MiniMax 克隆音色凭证即立刻中止并退出码 2，绝不用合成 WAV 替代
-  if (missing.length > 0) {
-    const blockedReport = {
-      status: 'BLOCKED / NOT VERIFIED',
-      reason: 'Missing real MiniMax cloned-voice credentials; synthetic WAV cannot substitute for Phase 1A Final Acceptance',
-      missing,
-      credentials: {
-        provider: ttsConfig.provider,
-        model: ttsConfig.model,
-        apiKeySet: Boolean(ttsConfig.apiKey),
-        groupIdSet: Boolean(ttsConfig.groupId),
-        voiceIdSet: Boolean(ttsConfig.voiceId),
-      },
-      articlePath: resolvedArticle?.path ?? null,
-      articleChars: resolvedArticle?.chars ?? 0,
-    }
-    process.stdout.write(`${JSON.stringify(blockedReport, null, 2)}\n`)
-    return { exitCode: 2, report: blockedReport }
-  }
-
-  if (!resolvedArticle) {
-    const failReport = {
-      status: 'FAIL',
-      reason: `未找到字数 >= ${MIN_ARTICLE_CHARS} 的真实文章 Markdown`,
-    }
-    process.stdout.write(`${JSON.stringify(failReport, null, 2)}\n`)
-    return { exitCode: 1, report: failReport }
-  }
-
-  const tempRoot = await mkdtemp(join(tmpdir(), 'ws-phase1a-final-acceptance-'))
-  const outDir = values['out-dir'] ? resolve(values['out-dir']) : join(tempRoot, 'export')
+  const secrets = []
+  let resolvedArticle = null
+  let tempRoot = null
   let shouldCleanupTemp = false
 
   try {
+    const { values } = parseArgs({
+      args: argv,
+      options: {
+        article: { type: 'string' },
+        'data-dir': { type: 'string' },
+        'out-dir': { type: 'string' },
+      },
+      strict: true,
+      allowPositionals: false,
+    })
+
+    const dataDir = values['data-dir']
+      || (process.env.DSH_HOME ? join(process.env.DSH_HOME, 'wechat-studio') : join(dshHome(), 'wechat-studio'))
+
+    // 先做硬性 fail-closed 凭证门禁检查，绝不因文章路径错误绕过结构化 JSON 报错
+    const settings = await readSettings(dataDir)
+    const ttsConfig = resolveVideoTtsConfig(settings, process.env)
+    if (ttsConfig.apiKey) secrets.push(ttsConfig.apiKey)
+
+    let articleResolveError = null
+    try {
+      resolvedArticle = await resolveRealArticle({
+        explicitArticle: values.article,
+        dataDir,
+      })
+    } catch (err) {
+      articleResolveError = err
+    }
+
+    const missing = []
+    if (!ttsConfig.apiKey) missing.push('MINIMAX_API_KEY (videoTts.minimaxKey / minimaxKey)')
+    if (!ttsConfig.voiceId) missing.push('MINIMAX_VOICE_ID (videoTts.minimaxVoiceId)')
+
+    if (missing.length > 0) {
+      const blockedReport = {
+        status: 'BLOCKED / NOT VERIFIED',
+        reason: 'Missing real MiniMax cloned-voice credentials; synthetic WAV cannot substitute for Phase 1A Final Acceptance',
+        missing,
+        credentials: {
+          provider: ttsConfig.provider,
+          model: ttsConfig.model,
+          apiKeySet: Boolean(ttsConfig.apiKey),
+          groupIdSet: Boolean(ttsConfig.groupId),
+          voiceIdSet: Boolean(ttsConfig.voiceId),
+        },
+        articlePath: resolvedArticle?.path ?? (values.article ? resolve(values.article) : null),
+        articleChars: resolvedArticle?.chars ?? 0,
+        ...(articleResolveError ? { articleWarning: scrubSecrets(articleResolveError.message, secrets) } : {}),
+      }
+      process.stdout.write(`${JSON.stringify(blockedReport, null, 2)}\n`)
+      return { exitCode: 2, report: blockedReport }
+    }
+
+    if (articleResolveError) {
+      throw articleResolveError
+    }
+
+    if (!resolvedArticle) {
+      const failReport = {
+        status: 'FAIL',
+        reason: `未找到字数 >= ${MIN_ARTICLE_CHARS} 的真实文章 Markdown`,
+      }
+      process.stdout.write(`${JSON.stringify(failReport, null, 2)}\n`)
+      return { exitCode: 1, report: failReport }
+    }
+
+    tempRoot = await mkdtemp(join(tmpdir(), 'ws-phase1a-final-acceptance-'))
+    const outDir = values['out-dir'] ? resolve(values['out-dir']) : join(tempRoot, 'export')
+
     const preparedSource = await prepareSourceMarkdownWithRealImage({
       resolvedArticle,
       dataDir,
@@ -711,6 +747,7 @@ export async function runFinalAcceptance(argv = process.argv.slice(2)) {
       extractedBlocks: promptRes.extractedBlocks,
       availableImages: promptRes.availableImages,
       title: preparedSource.title,
+      preferredImageAlt: preparedSource.preferredImageAlt,
     })
     const directorPath = join(tempRoot, 'director.json')
     await writeFile(directorPath, JSON.stringify(directorScript, null, 2), 'utf8')
@@ -823,14 +860,14 @@ export async function runFinalAcceptance(argv = process.argv.slice(2)) {
     shouldCleanupTemp = true
     const failReport = {
       status: 'FAIL',
-      reason: err?.message || String(err),
+      reason: scrubSecrets(err?.message || String(err), secrets),
       articlePath: resolvedArticle?.path ?? null,
       articleChars: resolvedArticle?.chars ?? 0,
     }
     process.stdout.write(`${JSON.stringify(failReport, null, 2)}\n`)
     return { exitCode: 1, report: failReport }
   } finally {
-    if (shouldCleanupTemp) {
+    if (shouldCleanupTemp && tempRoot) {
       await rm(tempRoot, { recursive: true, force: true }).catch(() => {})
     }
   }
