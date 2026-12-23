@@ -1,0 +1,842 @@
+#!/usr/bin/env node
+// Phase 1A Mandatory Final Acceptance Gate（真实 3,000+ 字文章 + 真实 MiniMax 克隆音色 ~60s 端到端验收）
+// 严格 fail-closed：缺少真实 MiniMax API Key 或克隆 voice_id 时，立即输出 BLOCKED / NOT VERIFIED 并以退出码 2 退出，
+// 绝不以任何合成 WAV / 模拟音轨降级替代！
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, extname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs, promisify } from 'node:util'
+import { cleanImportedMarkdown, plainOf, splitMarkdown } from '../../src/article.js'
+import { runCli } from '../../src/cli.js'
+import { readSettings, resolveVideoTtsConfig } from '../../src/settings.js'
+import { dshHome, Store } from '../../src/store.js'
+import { extractArticleImageCandidates } from '../../src/video-director.js'
+import { findFfprobe } from '../../src/video-tts.js'
+import { findFfmpeg } from '../../src/xhs-cli-export.js'
+
+const execFileAsync = promisify(execFile)
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..')
+const DEFAULT_ARTICLE_NAME = '实测MiniMax的2.7万亿大模型M4 - 至暗之后，终见曙光。.md'
+const MIN_ARTICLE_CHARS = 3000
+const MIN_DURATION_SEC = 50
+const MAX_DURATION_SEC = 70
+const TARGET_DURATION_SEC = 60
+
+function roundTo(value, digits = 3) {
+  const factor = 10 ** digits
+  return Math.round(Number(value) * factor) / factor
+}
+
+function makeBufferedIo(env = process.env) {
+  let out = ''
+  let err = ''
+  return {
+    stdout: { write(s) { out += String(s) } },
+    stderr: { write(s) { err += String(s) } },
+    env,
+    read() { return { out, err } },
+  }
+}
+
+async function readMarkdownIfEligible(filePath, minChars = MIN_ARTICLE_CHARS) {
+  if (!filePath || !existsSync(filePath)) return null
+  try {
+    const info = await stat(filePath)
+    if (!info.isFile()) return null
+    const text = await readFile(filePath, 'utf8')
+    const chars = text.trim().length
+    if (chars < minChars) return null
+    return { path: resolve(filePath), chars, markdown: text }
+  } catch {
+    return null
+  }
+}
+
+async function scanDirForLongMarkdown(dirPath, minChars = MIN_ARTICLE_CHARS) {
+  if (!dirPath || !existsSync(dirPath)) return null
+  try {
+    const entries = await readdir(dirPath)
+    const mdFiles = entries.filter(name => name.toLowerCase().endsWith('.md')).sort()
+    for (const name of mdFiles) {
+      const candidate = await readMarkdownIfEligible(join(dirPath, name), minChars)
+      if (candidate) return candidate
+    }
+  } catch {
+    // Ignore unreadable directories
+  }
+  return null
+}
+
+async function scanStoreForLongArticle(dataDir, minChars = MIN_ARTICLE_CHARS) {
+  try {
+    const store = new Store(dataDir)
+    const state = await store.read()
+    for (const article of state.articles ?? []) {
+      if (article?.archivedAt) continue
+      const body = (article.blocks ?? []).map(b => b?.text ?? '').join('\n\n')
+      const full = `# ${article.title || '未命名'}\n\n${body}`
+      if (full.trim().length >= minChars) {
+        return {
+          path: join(dataDir, 'articles', `${article.id}.json`),
+          chars: full.trim().length,
+          markdown: full,
+          articleId: article.id,
+        }
+      }
+    }
+  } catch {
+    // Ignore missing workspace store
+  }
+  return null
+}
+
+async function resolveRealArticle({ explicitArticle, dataDir }) {
+  if (explicitArticle) {
+    const abs = resolve(explicitArticle)
+    const loaded = await readMarkdownIfEligible(abs, MIN_ARTICLE_CHARS)
+    if (!loaded) {
+      throw new Error(`指定的文章不存在或字数不足 ${MIN_ARTICLE_CHARS} 字：${abs}`)
+    }
+    return loaded
+  }
+
+  const fixedCandidates = [
+    join(REPO_ROOT, 'content', DEFAULT_ARTICLE_NAME),
+    resolve(REPO_ROOT, '..', '..', 'content', DEFAULT_ARTICLE_NAME),
+  ]
+  for (const candidatePath of fixedCandidates) {
+    const loaded = await readMarkdownIfEligible(candidatePath, MIN_ARTICLE_CHARS)
+    if (loaded) return loaded
+  }
+
+  const scanDirs = [
+    join(REPO_ROOT, 'content'),
+    resolve(REPO_ROOT, '..', '..', 'content'),
+    join(dataDir, 'articles'),
+  ]
+  for (const dirPath of scanDirs) {
+    const found = await scanDirForLongMarkdown(dirPath, MIN_ARTICLE_CHARS)
+    if (found) return found
+  }
+
+  return await scanStoreForLongArticle(dataDir, MIN_ARTICLE_CHARS)
+}
+
+async function findFallbackRealWorkspaceImage(dataDir) {
+  const candidateDirs = [
+    join(dataDir, 'images'),
+    join(dataDir, 'covers'),
+    join(dataDir, 'inline-images'),
+  ]
+  const validExts = new Set(['.png', '.jpg', '.jpeg', '.webp'])
+  for (const dirPath of candidateDirs) {
+    if (!existsSync(dirPath)) continue
+    try {
+      const entries = (await readdir(dirPath)).sort()
+      for (const name of entries) {
+        const ext = extname(name).toLowerCase()
+        if (!validExts.has(ext)) continue
+        const full = join(dirPath, name)
+        const info = await stat(full).catch(() => null)
+        if (info?.isFile() && info.size > 4096) {
+          return full
+        }
+      }
+    } catch {
+      // Continue searching
+    }
+  }
+  return null
+}
+
+async function prepareSourceMarkdownWithRealImage({ resolvedArticle, dataDir, tempRoot }) {
+  const sourceDir = join(tempRoot, 'source')
+  await mkdir(sourceDir, { recursive: true })
+
+  const baseDir = dirname(resolvedArticle.path)
+  const cleaned = cleanImportedMarkdown(resolvedArticle.markdown)
+  const parsed = splitMarkdown(cleaned)
+  const articleObj = {
+    title: parsed.title || basename(resolvedArticle.path, '.md'),
+    blocks: parsed.blocks.map((text, idx) => ({ id: `b_${String(idx + 1).padStart(2, '0')}`, text })),
+  }
+
+  const directImages = extractArticleImageCandidates({
+    article: articleObj,
+    markdownText: cleaned,
+    baseDir,
+    imageLibraryRoot: dataDir,
+  }).filter(img => (img.absPath && existsSync(img.absPath)) || Boolean(img.dataUrl))
+
+  if (directImages.length > 0 && resolvedArticle.path.endsWith('.md')) {
+    return {
+      markdownPath: resolvedArticle.path,
+      title: articleObj.title,
+      imageOriginNote: `article-direct:${directImages[0].sourceOrigin}`,
+    }
+  }
+
+  const fallbackImg = await findFallbackRealWorkspaceImage(dataDir)
+  if (!fallbackImg) {
+    throw new Error('文章未找到可固化的本地实测图片，且工作区 images/covers 目录中也无可用真实图片。')
+  }
+
+  const ext = extname(fallbackImg).toLowerCase() || '.png'
+  const copiedImgName = `real-evidence${ext}`
+  await copyFile(fallbackImg, join(sourceDir, copiedImgName))
+
+  const tempMdPath = join(sourceDir, 'article.md')
+  const augmentedMarkdown = `${resolvedArticle.markdown.trim()}\n\n![真实文章配图素材](./${copiedImgName})\n`
+  await writeFile(tempMdPath, augmentedMarkdown, 'utf8')
+  return {
+    markdownPath: tempMdPath,
+    title: articleObj.title,
+    imageOriginNote: `workspace-real-image:${basename(fallbackImg)}`,
+  }
+}
+
+export function buildGroundedSixtySecondDirectorScript({ extractedBlocks, availableImages, title }) {
+  if (!Array.isArray(extractedBlocks) || extractedBlocks.length < 3) {
+    throw new Error('文章有效段落过少，无法构建 60 秒实测视频脚本。')
+  }
+  if (!Array.isArray(availableImages) || availableImages.length === 0) {
+    throw new Error('未检测到可固化的真实图片候选，无法满足 media-focus 验收条件。')
+  }
+
+  const imageId = availableImages[0].id
+  const plainBlocks = extractedBlocks.map(b => ({
+    id: b.id,
+    plain: plainOf(b.text).replace(/\s+/g, ' ').trim(),
+  })).filter(b => b.plain.length >= 16)
+
+  const pickBlock = (matcher, fallbackIdx = 0) => (
+    plainBlocks.find(b => matcher(b.plain))
+    ?? plainBlocks[Math.min(fallbackIdx, plainBlocks.length - 1)]
+  )
+
+  // 针对默认 MiniMax M4 实测长文生成精确溯源的 ~60s（~250字）五镜脚本，其他文章自动按原文段落构造
+  const isMiniMaxM4 = /MiniMax/i.test(title) && /M4/i.test(title)
+  if (isMiniMaxM4) {
+    const bParam = pickBlock(t => t.includes('2.74T') && t.includes('66B'), 0)
+    const bBench = pickBlock(t => t.includes('30项评测') && t.includes('27项'), 1)
+    const bPrice = pickBlock(t => t.includes('每百万Token的输入是5块钱') || (t.includes('5块钱') && t.includes('20块钱')), 2)
+    const bSpeed = pickBlock(t => t.includes('100Token/s') && t.includes('实测'), 3)
+
+    return {
+      brief: {
+        audience: '关注国产大模型与 AI 工程落地的开发者',
+        objective: '60 秒讲清 MiniMax M4 实测参数、跑分、定价与个人实测速度',
+        angle: '2.74 万亿参数 MiniMax M4 实测：国产算力限制下的长板与差距',
+        narrativeTemplateId: 'experiment-review',
+        targetDurationSec: TARGET_DURATION_SEC,
+        mustKeepFacts: ['fact_param', 'fact_bench', 'fact_price', 'fact_speed'],
+        mustUseAssets: [imageId],
+        forbiddenClaims: [],
+        cta: '你在日常编程里会切到国产大模型吗，评论区聊聊',
+      },
+      facts: [
+        {
+          id: 'fact_param',
+          claim: 'MiniMax M4 总参数 2.74T，激活参数 66B，上下文窗口 100 万 Token',
+          scopeCondition: 'MiniMax M4 官方基础规格',
+          sourceBlockId: bParam.id,
+          sourceQuote: bParam.plain,
+          assetIds: [imageId],
+          locked: true,
+        },
+        {
+          id: 'fact_bench',
+          claim: 'MiniMax 技术报告 30 项评测中 27 项开源第一，Coding 11 项拿了 10 项第一',
+          scopeCondition: 'MiniMax 本次技术报告评测范围',
+          sourceBlockId: bBench.id,
+          sourceQuote: bBench.plain,
+          assetIds: [],
+          locked: true,
+        },
+        {
+          id: 'fact_price',
+          claim: 'API 每百万 Token 输入 5 元、输出 20 元、缓存命中 0.3 元',
+          scopeCondition: 'MiniMax M4 公布 API 定价',
+          sourceBlockId: bPrice.id,
+          sourceQuote: bPrice.plain,
+          assetIds: [],
+          locked: true,
+        },
+        {
+          id: 'fact_speed',
+          claim: '作者实测几个小时，输出速度基本稳定在 100Token/s 以上',
+          scopeCondition: '作者上线当晚个人实测',
+          sourceBlockId: bSpeed.id,
+          sourceQuote: bSpeed.plain,
+          assetIds: [imageId],
+          locked: true,
+        },
+      ],
+      scenes: [
+        {
+          id: 's01',
+          templateId: 'hook-hero',
+          role: 'hook',
+          factIds: ['fact_param'],
+          headline: '2.74T 参数：MiniMax M4 实测来了',
+          props: {
+            kicker: '实测评测 · MINIMAX M4',
+            subline: '从 M3 到 2.74 万亿原生多模态 MoE',
+            metric: { label: '总参数规模', from: 0, to: 2.74, unit: 'T' },
+          },
+          lines: [
+            {
+              id: 's01_l1',
+              text: 'MiniMax 终于拿出 2.74T、也就是 2.74 万亿参数的旗舰 M4。',
+              highlight: '2.74T',
+              pauseBeforeSec: 0.15,
+            },
+            {
+              id: 's01_l2',
+              text: '激活参数 66B，上下文 100 万 Token，支持多模态输入。',
+              highlight: '100 万 Token',
+              pauseBeforeSec: 0.2,
+            },
+          ],
+          tailPadSec: 0.35,
+        },
+        {
+          id: 's02',
+          templateId: 'media-focus',
+          role: 'context',
+          factIds: ['fact_bench'],
+          headline: '技术报告 30 项评测 27 项开源第一',
+          props: {
+            mediaRef: imageId,
+            caption: '原稿固化素材：MiniMax M4 实测证据图',
+            callout: '原稿核验',
+            highlightBox: { x: 0.1, y: 0.28, w: 0.8, h: 0.44, label: '核心数据区' },
+          },
+          lines: [
+            {
+              id: 's02_l1',
+              text: '看这一次技术报告，30 项评测里 27 项开源第一。',
+              highlight: '27 项',
+              pauseBeforeSec: 0.2,
+            },
+            {
+              id: 's02_l2',
+              text: 'Coding 11 项拿了 10 项第一，但硬核工程仍落后海外旗舰。',
+              highlight: '10 项第一',
+              pauseBeforeSec: 0.2,
+            },
+          ],
+          tailPadSec: 0.35,
+        },
+        {
+          id: 's03',
+          templateId: 'compare-split',
+          role: 'comparison',
+          factIds: ['fact_price'],
+          headline: '2.74T 模型定价打到新低',
+          props: {
+            leftTitle: '输入与输出定价',
+            leftMetric: '5 / 20 元',
+            leftDetail: '每百万 Token 输入 5 元、输出 20 元',
+            rightTitle: '缓存命中定价',
+            rightMetric: '0.3 元',
+            rightDetail: '每百万 Token 缓存命中仅需 0.3 元',
+          },
+          lines: [
+            {
+              id: 's03_l1',
+              text: '定价很狠：每百万 Token 输入 5 元、输出 20 元。',
+              highlight: '输入 5 元',
+              pauseBeforeSec: 0.2,
+            },
+            {
+              id: 's03_l2',
+              text: '缓存命中只要 0.3 元，高频写代码成本低很多。',
+              highlight: '0.3 元',
+              pauseBeforeSec: 0.2,
+            },
+          ],
+          tailPadSec: 0.35,
+        },
+        {
+          id: 's04',
+          templateId: 'media-focus',
+          role: 'evidence',
+          factIds: ['fact_speed'],
+          headline: '国产卡实测过 100Token/s',
+          props: {
+            mediaRef: imageId,
+            caption: '上线当晚连续数小时个人实测体感',
+            callout: '个人实测',
+          },
+          lines: [
+            {
+              id: 's04_l1',
+              text: '我上线后自己实测几小时，速度基本稳在 100Token/s 以上。',
+              highlight: '100Token/s',
+              pauseBeforeSec: 0.2,
+            },
+            {
+              id: 's04_l2',
+              text: '2.7 万亿模型全跑国产卡还能这么快，日常写代码很跟手。',
+              highlight: '很跟手',
+              pauseBeforeSec: 0.2,
+            },
+          ],
+          tailPadSec: 0.35,
+        },
+        {
+          id: 's05',
+          templateId: 'quote-outro',
+          role: 'conclusion',
+          factIds: [],
+          headline: '至暗之后，长板已能同台竞技',
+          props: {
+            quote: '正视算力差距，但这次 MiniMax 把速度与性价比长板拉到了顶级水准。',
+            authorNote: '个人实测复盘 · 供选型参考',
+            cta: '你在日常编程里会切到国产大模型吗，评论区聊聊',
+          },
+          lines: [
+            {
+              id: 's05_l1',
+              text: '它离海外顶级模型仍有差距，但速度和性价比足够能打。',
+              pauseBeforeSec: 0.2,
+            },
+            {
+              id: 's05_l2',
+              text: '你平时会用它写代码吗，评论区聊聊。',
+              highlight: '评论区聊聊',
+              pauseBeforeSec: 0.2,
+            },
+          ],
+          tailPadSec: 0.4,
+        },
+      ],
+    }
+  }
+
+  // 通用长文脚本构造（按真实段落摘取，无锁定数字漂移）
+  const excerpt = idx => plainBlocks[Math.min(idx, plainBlocks.length - 1)].plain.slice(0, 48)
+  return {
+    brief: {
+      audience: '技术与产品读者',
+      objective: `60 秒速览《${title}》的核心实测与结论`,
+      angle: title,
+      narrativeTemplateId: 'experiment-review',
+      targetDurationSec: TARGET_DURATION_SEC,
+      mustKeepFacts: [],
+      mustUseAssets: [imageId],
+      forbiddenClaims: [],
+      cta: '完整细节可以回看公众号原文，评论区一起交流',
+    },
+    facts: [],
+    scenes: [
+      {
+        id: 's01',
+        templateId: 'hook-hero',
+        role: 'hook',
+        factIds: [],
+        headline: title.slice(0, 28),
+        props: { kicker: '长文速览', subline: excerpt(0).slice(0, 32) },
+        lines: [
+          { id: 's01_l1', text: `今天用一分钟带你看懂这篇文章最核心的实测发现：${title.slice(0, 22)}。`, pauseBeforeSec: 0.15 },
+          { id: 's01_l2', text: `先说文章开篇给出的关键背景，${excerpt(0)}。`, pauseBeforeSec: 0.25 },
+        ],
+        tailPadSec: 0.4,
+      },
+      {
+        id: 's02',
+        templateId: 'media-focus',
+        role: 'evidence',
+        factIds: [],
+        headline: '原稿配图与核心论据',
+        props: { mediaRef: imageId, caption: '固化自原稿的真实配图素材', callout: '原稿素材' },
+        lines: [
+          { id: 's02_l1', text: `结合原稿里的真实配图，我们直接看文章里拆解出的第一段核心细节。`, pauseBeforeSec: 0.2 },
+          { id: 's02_l2', text: excerpt(Math.floor(plainBlocks.length * 0.25)), pauseBeforeSec: 0.25 },
+        ],
+        tailPadSec: 0.4,
+      },
+      {
+        id: 's03',
+        templateId: 'compare-split',
+        role: 'comparison',
+        factIds: [],
+        headline: '优势与边界对照看清',
+        props: {
+          leftTitle: '核心亮点',
+          leftMetric: '落地体验',
+          leftDetail: excerpt(Math.floor(plainBlocks.length * 0.5)).slice(0, 36),
+          rightTitle: '现实边界',
+          rightMetric: '注意前提',
+          rightDetail: excerpt(Math.floor(plainBlocks.length * 0.7)).slice(0, 36),
+        },
+        lines: [
+          { id: 's03_l1', text: excerpt(Math.floor(plainBlocks.length * 0.5)), pauseBeforeSec: 0.2 },
+          { id: 's03_l2', text: excerpt(Math.floor(plainBlocks.length * 0.7)), pauseBeforeSec: 0.25 },
+        ],
+        tailPadSec: 0.4,
+      },
+      {
+        id: 's04',
+        templateId: 'quote-outro',
+        role: 'conclusion',
+        factIds: [],
+        headline: '回到实际工作流怎么选',
+        props: {
+          quote: excerpt(plainBlocks.length - 1),
+          cta: '完整细节可以回看公众号原文，评论区一起交流',
+        },
+        lines: [
+          { id: 's04_l1', text: excerpt(plainBlocks.length - 1), pauseBeforeSec: 0.2 },
+          { id: 's04_l2', text: '完整的数据对比和实操细节都在原文里，你对这个方向怎么看，欢迎评论区留言。', pauseBeforeSec: 0.25 },
+        ],
+        tailPadSec: 0.45,
+      },
+    ],
+  }
+}
+
+async function probeMp4Streams(mp4Path) {
+  const ffprobePath = await findFfprobe()
+  const { stdout } = await execFileAsync(
+    ffprobePath,
+    [
+      '-v', 'error',
+      '-print_format', 'json',
+      '-show_format',
+      '-show_streams',
+      '-count_frames',
+      mp4Path,
+    ],
+    { maxBuffer: 8 * 1024 * 1024, timeout: 30_000 },
+  )
+  const parsed = JSON.parse(stdout)
+  const video = (parsed.streams ?? []).find(s => s.codec_type === 'video')
+  const audio = (parsed.streams ?? []).find(s => s.codec_type === 'audio')
+  if (!video) throw new Error(`MP4 缺少视频轨：${mp4Path}`)
+  if (!audio) throw new Error(`MP4 缺少音频轨：${mp4Path}`)
+
+  const parseRate = raw => {
+    const [num, den] = String(raw || '0/1').split('/').map(Number)
+    return den > 0 ? roundTo(num / den, 3) : 0
+  }
+  const frameCount = Number(video.nb_read_frames || video.nb_frames || 0)
+  const durationSec = roundTo(Number.parseFloat(parsed.format?.duration || video.duration || '0'), 3)
+
+  return {
+    videoCodec: video.codec_name,
+    audioCodec: audio.codec_name,
+    width: Number(video.width),
+    height: Number(video.height),
+    fps: parseRate(video.avg_frame_rate || video.r_frame_rate),
+    frameCount,
+    durationSec,
+    audioChannels: Number(audio.channels || 0),
+    audioSampleRate: Number(audio.sample_rate || 0),
+  }
+}
+
+async function measureAudioEnergyDb(ffmpegPath, mp4Path) {
+  const { stderr } = await execFileAsync(
+    ffmpegPath,
+    [
+      '-hide_banner',
+      '-i', mp4Path,
+      '-af', 'volumedetect',
+      '-f', 'null',
+      '-',
+    ],
+    { timeout: 30_000 },
+  )
+  const meanMatch = /mean_volume:\s*([-\d.]+)\s*dB/i.exec(stderr)
+  const maxMatch = /max_volume:\s*([-\d.]+)\s*dB/i.exec(stderr)
+  return {
+    meanVolumeDb: meanMatch ? Number(meanMatch[1]) : null,
+    maxVolumeDb: maxMatch ? Number(maxMatch[1]) : null,
+  }
+}
+
+async function verifyMediaFocusFrameRendered(ffmpegPath, mp4Path, { frameIndex, width, height }) {
+  const { stdout } = await execFileAsync(
+    ffmpegPath,
+    [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-i', mp4Path,
+      '-vf', `select=eq(n\\,${frameIndex})`,
+      '-vframes', '1',
+      '-f', 'rawvideo',
+      '-pix_fmt', 'rgb24',
+      'pipe:1',
+    ],
+    {
+      encoding: 'buffer',
+      maxBuffer: width * height * 3 + 1024 * 1024,
+      timeout: 30_000,
+    },
+  )
+  if (stdout.length !== width * height * 3) {
+    throw new Error(`无法提取 media-focus 帧 #${frameIndex}（期望 ${width * height * 3} 字节，实际 ${stdout.length}）`)
+  }
+  // 检查中央媒体展示区域的像素方差与独立色彩数量，确保真实截图已绘制而非纯色背景
+  const x0 = Math.floor(width * 0.12)
+  const x1 = Math.floor(width * 0.88)
+  const y0 = Math.floor(height * 0.22)
+  const y1 = Math.floor(height * 0.74)
+  let sumLuma = 0
+  let sumLumaSq = 0
+  let count = 0
+  const quantizedBuckets = new Set()
+
+  for (let y = y0; y < y1; y += 2) {
+    for (let x = x0; x < x1; x += 2) {
+      const idx = (y * width + x) * 3
+      const r = stdout[idx]
+      const g = stdout[idx + 1]
+      const b = stdout[idx + 2]
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b
+      sumLuma += luma
+      sumLumaSq += luma * luma
+      count += 1
+      quantizedBuckets.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4))
+    }
+  }
+  const mean = sumLuma / Math.max(1, count)
+  const stdDev = Math.sqrt(Math.max(0, sumLumaSq / Math.max(1, count) - mean * mean))
+  return {
+    frameIndex,
+    lumaStdDev: roundTo(stdDev, 2),
+    quantizedColorCount: quantizedBuckets.size,
+    ok: stdDev >= 8 && quantizedBuckets.size >= 8,
+  }
+}
+
+export async function runFinalAcceptance(argv = process.argv.slice(2)) {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      article: { type: 'string' },
+      'data-dir': { type: 'string' },
+      'out-dir': { type: 'string' },
+    },
+    strict: true,
+    allowPositionals: false,
+  })
+
+  const dataDir = values['data-dir']
+    || (process.env.DSH_HOME ? join(process.env.DSH_HOME, 'wechat-studio') : join(dshHome(), 'wechat-studio'))
+
+  const resolvedArticle = await resolveRealArticle({
+    explicitArticle: values.article,
+    dataDir,
+  })
+
+  const settings = await readSettings(dataDir)
+  const ttsConfig = resolveVideoTtsConfig(settings, process.env)
+
+  const missing = []
+  if (!ttsConfig.apiKey) missing.push('MINIMAX_API_KEY (videoTts.minimaxKey / minimaxKey)')
+  if (!ttsConfig.voiceId) missing.push('MINIMAX_VOICE_ID (videoTts.minimaxVoiceId)')
+
+  // 硬性 fail-closed 凭证门禁：缺少真实 MiniMax 克隆音色凭证即立刻中止并退出码 2，绝不用合成 WAV 替代
+  if (missing.length > 0) {
+    const blockedReport = {
+      status: 'BLOCKED / NOT VERIFIED',
+      reason: 'Missing real MiniMax cloned-voice credentials; synthetic WAV cannot substitute for Phase 1A Final Acceptance',
+      missing,
+      credentials: {
+        provider: ttsConfig.provider,
+        model: ttsConfig.model,
+        apiKeySet: Boolean(ttsConfig.apiKey),
+        groupIdSet: Boolean(ttsConfig.groupId),
+        voiceIdSet: Boolean(ttsConfig.voiceId),
+      },
+      articlePath: resolvedArticle?.path ?? null,
+      articleChars: resolvedArticle?.chars ?? 0,
+    }
+    process.stdout.write(`${JSON.stringify(blockedReport, null, 2)}\n`)
+    return { exitCode: 2, report: blockedReport }
+  }
+
+  if (!resolvedArticle) {
+    const failReport = {
+      status: 'FAIL',
+      reason: `未找到字数 >= ${MIN_ARTICLE_CHARS} 的真实文章 Markdown`,
+    }
+    process.stdout.write(`${JSON.stringify(failReport, null, 2)}\n`)
+    return { exitCode: 1, report: failReport }
+  }
+
+  const tempRoot = await mkdtemp(join(tmpdir(), 'ws-phase1a-final-acceptance-'))
+  const outDir = values['out-dir'] ? resolve(values['out-dir']) : join(tempRoot, 'export')
+  let shouldCleanupTemp = false
+
+  try {
+    const preparedSource = await prepareSourceMarkdownWithRealImage({
+      resolvedArticle,
+      dataDir,
+      tempRoot,
+    })
+
+    const cliEnv = {
+      ...process.env,
+      MINIMAX_TTS_API_KEY: ttsConfig.apiKey,
+      MINIMAX_VOICE_ID: ttsConfig.voiceId,
+      ...(ttsConfig.groupId ? { MINIMAX_GROUP_ID: ttsConfig.groupId } : {}),
+    }
+
+    // 1. derive video --prompt-only 获取真实段落与图片候选
+    const promptIo = makeBufferedIo(cliEnv)
+    const promptCode = await runCli([
+      'derive', 'video', preparedSource.markdownPath,
+      '--narrative', 'experiment-review',
+      '--duration', String(TARGET_DURATION_SEC),
+      '--aspect', '3:4',
+      '--prompt-only',
+      '--data-dir', tempRoot,
+      '--json',
+    ], promptIo)
+    if (promptCode !== 0) {
+      throw new Error(`derive video --prompt-only failed (${promptCode}): ${promptIo.read().out || promptIo.read().err}`)
+    }
+    const promptRes = JSON.parse(promptIo.read().out)
+
+    // 2. 构造真实溯源的 ~60s 导演脚本并执行 derive video apply（固化真实图片至 video_works/<workId>/assets/）
+    const directorScript = buildGroundedSixtySecondDirectorScript({
+      extractedBlocks: promptRes.extractedBlocks,
+      availableImages: promptRes.availableImages,
+      title: preparedSource.title,
+    })
+    const directorPath = join(tempRoot, 'director.json')
+    await writeFile(directorPath, JSON.stringify(directorScript, null, 2), 'utf8')
+
+    const applyIo = makeBufferedIo(cliEnv)
+    const applyCode = await runCli([
+      'derive', 'video', 'apply', preparedSource.markdownPath, directorPath,
+      '--narrative', 'experiment-review',
+      '--duration', String(TARGET_DURATION_SEC),
+      '--aspect', '3:4',
+      '--data-dir', tempRoot,
+      '--json',
+    ], applyIo)
+    if (applyCode !== 0) {
+      throw new Error(`derive video apply failed (${applyCode}): ${applyIo.read().out || applyIo.read().err}`)
+    }
+    const applyRes = JSON.parse(applyIo.read().out)
+    const { workId } = applyRes
+
+    // 3. derive video render --dry-run 校验内容门禁与配音成本预估
+    const dryIo = makeBufferedIo(cliEnv)
+    const dryCode = await runCli([
+      'derive', 'video', 'render', workId,
+      '--dry-run',
+      '--data-dir', tempRoot,
+      '--json',
+    ], dryIo)
+    if (dryCode !== 0) {
+      throw new Error(`derive video render --dry-run blocked (${dryCode}): ${dryIo.read().out || dryIo.read().err}`)
+    }
+    const dryRes = JSON.parse(dryIo.read().out)
+
+    // 4. derive video render 完整执行真实 MiniMax TTS + 校准 + 桌面端渲染
+    const renderIo = makeBufferedIo(cliEnv)
+    const renderCode = await runCli([
+      'derive', 'video', 'render', workId,
+      '--out-dir', outDir,
+      '--data-dir', tempRoot,
+      '--json',
+    ], renderIo)
+    if (renderCode !== 0) {
+      throw new Error(`derive video render failed (${renderCode}): ${renderIo.read().out || renderIo.read().err}`)
+    }
+    const renderRes = JSON.parse(renderIo.read().out)
+    const mp4Path = renderRes.render.mp4Path
+
+    // 5. 逐项验收输出 MP4（容器流、帧数、时长窗口、真实语音能量、media-focus 截图渲染、锁定事实门禁）
+    const ffmpegPath = await findFfmpeg()
+    const probe = await probeMp4Streams(mp4Path)
+    const audioEnergy = await measureAudioEnergyDb(ffmpegPath, mp4Path)
+
+    const workProject = JSON.parse(await readFile(join(tempRoot, 'video_works', workId, 'project.json'), 'utf8'))
+    const mediaFocusScene = workProject.scenes.find(s => s.templateId === 'media-focus')
+    let mediaFocusMidFrame = Math.floor(probe.frameCount / 2)
+    if (mediaFocusScene) {
+      const midSec = Number(mediaFocusScene.computedStartSec || 0) + Number(mediaFocusScene.localDuration || 2) / 2
+      mediaFocusMidFrame = Math.min(Math.max(0, Math.round(midSec * 24)), Math.max(0, probe.frameCount - 1))
+    }
+    const mediaFocusCheck = await verifyMediaFocusFrameRendered(ffmpegPath, mp4Path, {
+      frameIndex: mediaFocusMidFrame,
+      width: probe.width,
+      height: probe.height,
+    })
+
+    const failures = []
+    if (probe.videoCodec !== 'h264') failures.push(`videoCodec=${probe.videoCodec}, expected h264`)
+    if (probe.audioCodec !== 'aac') failures.push(`audioCodec=${probe.audioCodec}, expected aac`)
+    if (probe.width !== 1080 || probe.height !== 1440) failures.push(`resolution=${probe.width}x${probe.height}, expected 1080x1440`)
+    if (Math.abs(probe.fps - 24) > 0.05) failures.push(`fps=${probe.fps}, expected 24`)
+    if (probe.frameCount !== renderRes.render.frameCount) {
+      failures.push(`frameCount mismatch: ffprobe=${probe.frameCount}, renderer=${renderRes.render.frameCount}`)
+    }
+    if (probe.durationSec < MIN_DURATION_SEC || probe.durationSec > MAX_DURATION_SEC) {
+      failures.push(`durationSec=${probe.durationSec} outside target window ${MIN_DURATION_SEC}-${MAX_DURATION_SEC}s`)
+    }
+    if (audioEnergy.meanVolumeDb === null || audioEnergy.meanVolumeDb <= -60 || audioEnergy.maxVolumeDb <= -35) {
+      failures.push(`audio energy too low / silent: mean=${audioEnergy.meanVolumeDb}dB max=${audioEnergy.maxVolumeDb}dB`)
+    }
+    if (!mediaFocusCheck.ok) {
+      failures.push(`media-focus frame #${mediaFocusCheck.frameIndex} appears blank/uniform (stdDev=${mediaFocusCheck.lumaStdDev}, colors=${mediaFocusCheck.quantizedColorCount})`)
+    }
+    if (!dryRes.contentGate?.ok || (dryRes.contentGate?.blockers?.length ?? 0) > 0) {
+      failures.push('contentGate reported unwaived blockers')
+    }
+    if ((applyRes.assetCount ?? 0) < 1) {
+      failures.push('no materialized article images in assetManifest.original')
+    }
+
+    const report = {
+      status: failures.length === 0 ? 'PASS' : 'FAIL',
+      workId,
+      articlePath: resolvedArticle.path,
+      articleChars: resolvedArticle.chars,
+      imageOrigin: preparedSource.imageOriginNote,
+      materializedAssets: applyRes.assetCount,
+      mp4Path,
+      cleanMp4Path: renderRes.render.cleanMp4Path,
+      probe,
+      audioEnergy,
+      mediaFocusCheck,
+      contentGateOk: dryRes.contentGate.ok,
+      tts: renderRes.tts,
+      calibration: renderRes.calibration,
+      ...(failures.length > 0 ? { failures } : {}),
+    }
+
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    return { exitCode: failures.length === 0 ? 0 : 1, report }
+  } catch (err) {
+    shouldCleanupTemp = true
+    const failReport = {
+      status: 'FAIL',
+      reason: err?.message || String(err),
+      articlePath: resolvedArticle?.path ?? null,
+      articleChars: resolvedArticle?.chars ?? 0,
+    }
+    process.stdout.write(`${JSON.stringify(failReport, null, 2)}\n`)
+    return { exitCode: 1, report: failReport }
+  } finally {
+    if (shouldCleanupTemp) {
+      await rm(tempRoot, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const { exitCode } = await runFinalAcceptance()
+  process.exitCode = exitCode
+}

@@ -42,6 +42,7 @@ import {
 } from './prep.js'
 import { hasImageProviderAuth, imageProviderConfig, readPublicSettings, readSettings, updateSettings } from './settings.js'
 import { dshHome, JsonStore, Store } from './store.js'
+import { handleDeriveVideo, VIDEO_VALUE_FLAGS } from './video-cli.js'
 import { pushWechatDraft, pushWechatNewspicDraft, verifyCredentials } from './wechat.js'
 import { analyzeWritingStyle, applyWritingStyle, buildAnalyzePrompt, buildPreviewPrompt, previewWritingStyle, readStyleState, restoreDefaultStyle } from './writing-style.js'
 import { DEFAULT_ENDPOINT, detect, mapSegments } from './zhuque.js'
@@ -83,6 +84,7 @@ const VALUE_FLAGS = new Set([
   '--app-id', '--app-secret', '--cover', '--avatar', '--target', '--variant',
   '--bag', '--article', '--image', '--partner', '--date', '--selling-points', '--must-include', '--taboo', '--markdown',
   '--design-prompt', '--ref-image', '--decor', '--decor-scope', '--out-dir', '--preset',
+  ...VIDEO_VALUE_FLAGS,
 ])
 
 const HELP_TEXT = `wechat-studio v${VERSION} — 微信公众号成稿台 CLI（兼容 DeepSeek Harness 插件工作区）
@@ -104,8 +106,8 @@ const HELP_TEXT = `wechat-studio v${VERSION} — 微信公众号成稿台 CLI（
   insights <import|summary>      导入公众号后台数据或输出复盘指标
   style <status|analyze|preview|apply|restore>
                                  管理个人写作风格（支持 --prompt-only）
-  derive <markdown|thread|xhs> <id>
-                                 一稿多发：导出通用 Markdown 或生成串推/小红书
+  derive <markdown|thread|xhs|video> <id>
+                                 一稿多发：导出通用 Markdown 或生成串推/小红书/视频作品
 
 全局选项:
   --json                         仅在 stdout 输出单行结构化 JSON（供 Agent 解析）
@@ -269,6 +271,10 @@ push 选项:
   wechat-studio derive xhs push   <articleId> [--run <runId>] [--theme <preset>] [--decor <preset>] [--decor-scope <scope>] [--out-dir <dir>] [--new] [--dry-run]
   wechat-studio derive xhs history <articleId>
   wechat-studio derive xhs use <articleId> <runId>
+  wechat-studio derive video <articleId|file.md|-> [--narrative experiment-review|opinion-punch|tutorial-walkthrough] [--duration 60] [--aspect 3:4|9:16|16:9|1:1] [--prompt-only]
+  wechat-studio derive video apply <articleId|file.md|-> <script.json|->
+  wechat-studio derive video waive <workId> --rule <ruleId> [--scene <sceneId>] --match <text> --reason <text>
+  wechat-studio derive video render <workId> [--out-dir <dir>] [--only-scene <id>] [--dry-run]
 说明:
   基于工作区稿件或本地 Markdown 文件，导出通用 Markdown 或提炼即刻/X 串推、小红书图文。
   小红书支持 ${XHS_DESIGN_STYLE_OPTIONS.length} 套视觉风格、自定义设计想法、参考图、${XHS_STYLE_PRESETS.length} 套配色主题、6 套矢量背景氛围装饰，以及 --out-dir 直接输出文案、preview.html 与 2× 高清 PNG/GIF。
@@ -1398,6 +1404,21 @@ async function handleDerive(argv, io, secrets) {
   if (action === 'xhs') {
     return await handleDeriveXhs(rest, io, secrets)
   }
+  if (action === 'video') {
+    return await handleDeriveVideo(rest, io, secrets, {
+      UsageError,
+      parseSubcommandArgs,
+      assertPositionals,
+      resolveDataDir,
+      resolveCtx,
+      readTextFile,
+      readJsonFile,
+      emitSuccess,
+      writeLine,
+      openPrepStore,
+      LLM_OPTIONS,
+    })
+  }
   if (action === 'thread') {
     const platform = 'thread'
     const { values, positionals } = parseSubcommandArgs(rest, {
@@ -1443,7 +1464,7 @@ async function handleDerive(argv, io, secrets) {
     const human = `${threadClipboardText(record.payload.posts)}${warnText}`
     return emitSuccess(io, values.json, { id, ...record }, human)
   }
-  throw new UsageError(`未知的 derive 子命令：${action}（支持 markdown、thread、xhs）`)
+  throw new UsageError(`未知的 derive 子命令：${action}（支持 markdown、thread、xhs、video）`)
 }
 
 async function readReferenceImageDataUrl(filePath) {
