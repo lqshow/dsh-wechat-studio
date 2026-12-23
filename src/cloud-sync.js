@@ -205,7 +205,7 @@ async function cleanupEmptyParents(targetVfs, absPath) {
   let dir = parentDirOf(absPath)
   while (dir && dir.startsWith(`${WS}/`)) {
     const rel = dir.slice(WS.length + 1)
-    if (!rel || isHostLocal(rel)) break
+    if (!rel || isHostLocal(rel) || isCloudSyncExcluded(rel)) break
     const remaining = await targetVfs.listFiles(dir).catch(() => null)
     if (!remaining || remaining.length > 0) break
     await targetVfs.rm(dir, { recursive: true, force: true }).catch(() => {})
@@ -223,7 +223,7 @@ async function cleanupStaleJsonBackups(targetVfs, { targetFiles, tombstones = {}
   for (const absPath of allFiles) {
     if (!absPath.startsWith(`${WS}/`) || !absPath.endsWith('.json.bak')) continue
     const relBak = absPath.slice(WS.length + 1)
-    if (isHostLocal(relBak)) continue
+    if (isHostLocal(relBak) || isCloudSyncExcluded(relBak)) continue
     const mainRel = relBak.slice(0, -4)
     if (Object.hasOwn(targetFiles, mainRel)) continue
     if (!sweepAllMissing && !Object.hasOwn(tombstones, mainRel)) continue
@@ -281,12 +281,15 @@ function encodeUploadBytesForPath(relPath, rawBytes) {
   return toBytes(rawBytes)
 }
 
-function listSyncableRelPaths(allPaths) {
+// Phase 1A–1B cloud-sync hold: video_works/ stays local-backup-only until Phase 1C adds video-work entity conflict-copying.
+export const isCloudSyncExcluded = rel => /^video_works(?:\/|$)/.test(rel)
+
+export function listSyncableRelPaths(allPaths) {
   const rels = []
   for (const absPath of allPaths) {
     if (!absPath.startsWith(`${WS}/`)) continue
     const rel = absPath.slice(WS.length + 1)
-    if (!rel || isHostLocal(rel) || isSidecar(rel) || Object.hasOwn(SECRET_FILES, rel)) continue
+    if (!rel || isHostLocal(rel) || isCloudSyncExcluded(rel) || isSidecar(rel) || Object.hasOwn(SECRET_FILES, rel)) continue
     validateSyncRelPath(rel, '工作区文件路径')
     rels.push(rel)
   }

@@ -24,12 +24,14 @@ const SECRET_LABELS = {
   zhuqueKey: '朱雀 Key', arkKey: '火山方舟 Key', bailianKey: '百炼 Key', minimaxKey: 'MiniMax Key',
   geminiKey: 'Gemini Key', openaiKey: 'OpenAI Key', compatKey: '兼容生图 Key',
   'cloudinary.apiSecret': 'Cloudinary Secret', 'mp.appSecret': '公众号 AppSecret', 'r2.secretAccessKey': 'R2 Secret Access Key',
+  'videoTts.minimaxKey': 'MiniMax TTS Key', 'videoTts.minimaxGroupId': 'MiniMax TTS Group ID',
 }
 // Sidecars of atomic JSON writes (src/fs-json.js) and locks may hold old full settings: never export or restore them.
 export const isSidecar = path => /(\.bak|\.tmp|\.lock)$|\.corrupt-/.test(path.slice(path.lastIndexOf('/') + 1))
 // Per-machine state that must neither travel nor be wiped by a restore: job leases, restore scratch dirs,
-// Antigravity's own model config (.antigravity-llm.json holds an API key) and selection, onboarding marker, and cloud sync state.
-export const isHostLocal = rel => /^\.(?:jobs|restore-[^/]*|antigravity-[^/]*|sync-[^/]*|newspic-cache|onboarded(?:\.json)?|DS_Store)(?:\/|$)/.test(rel) || rel.endsWith('/.DS_Store')
+// Antigravity's own model config (.antigravity-llm.json holds an API key) and selection, onboarding marker,
+// host-local video caches/exports, and cloud sync state.
+export const isHostLocal = rel => /^\.(?:jobs|restore-[^/]*|antigravity-[^/]*|sync-[^/]*|newspic-cache|video-cache|video-exports|onboarded(?:\.json)?|DS_Store)(?:\/|$)/.test(rel) || rel.endsWith('/.DS_Store')
 // Whole files that are secrets (DSH ChatGPT subscription OAuth tokens): exported only with secrets.
 export const SECRET_FILES = { 'chatgpt-sub-auth.json': 'ChatGPT 订阅登录' }
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v)
