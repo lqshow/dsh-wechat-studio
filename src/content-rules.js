@@ -415,13 +415,14 @@ const CN_SMALL_UNIT = Object.freeze({
   千: 1000,
 })
 
-const CN_NON_NUMERIC_IDIOMS_RE = /一般|一定|一起|一直|一样|一下|一点|一切|一致|一贯|一再|一味|一概|一律|一面|一边|一开始|一方面|统一|唯一|单一|十分|十足|千万|万一|万分|百般|千方百计/g
+const CN_NON_NUMERIC_IDIOMS_RE = /(?<![零〇一二两三四五六七八九十百千万亿])(?:一般|一定|一起|一直|一样|一下|一切|一致|一贯|一再|一味|一概|一律|一面|一边|一开始|一方面|一点(?![零〇一二三四五六七八九]))|统一|唯一|单一|(?<![零〇一二两三四五六七八九十百千万亿])十分(?!钟|之)|十足|(?<![零〇一二两三四五六七八九十百])千万|(?<![零〇一二两三四五六七八九十百千])万一(?![十百千])|(?<![零〇一二两三四五六七八九十百千])万分|百般|千方百计/g
 
 function parseChineseInteger(raw) {
   const str = String(raw ?? '').trim()
   if (!str) return null
   if (/^\d+(?:\.\d+)?$/.test(str)) return Number(str)
-  let total = 0
+  let yiTotal = 0
+  let wanTotal = 0
   let section = 0
   let number = 0
   let seenAny = false
@@ -432,18 +433,20 @@ function parseChineseInteger(raw) {
       seenAny = true
     } else if (Object.hasOwn(CN_SMALL_UNIT, ch)) {
       const unit = CN_SMALL_UNIT[ch]
-      if (number === 0 && unit === 10 && section === 0 && !seenAny) {
-        number = 1
-      } else if (number === 0) {
-        number = 1
-      }
+      if (number === 0) number = 1
       section += number * unit
       number = 0
       seenAny = true
-    } else if (ch === '万' || ch === '亿') {
-      const big = ch === '万' ? 1e4 : 1e8
-      section = (section + number) || 1
-      total += section * big
+    } else if (ch === '万') {
+      const val = (section + number) || 1
+      wanTotal += val * 1e4
+      section = 0
+      number = 0
+      seenAny = true
+    } else if (ch === '亿') {
+      const val = (wanTotal + section + number) || 1
+      yiTotal += val * 1e8
+      wanTotal = 0
       section = 0
       number = 0
       seenAny = true
@@ -452,7 +455,7 @@ function parseChineseInteger(raw) {
     }
   }
   if (!seenAny) return null
-  return total + section + number
+  return yiTotal + wanTotal + section + number
 }
 
 function parseChineseNumber(raw) {
@@ -479,6 +482,7 @@ function formatCanonicalNumber(value) {
 }
 
 const ARABIC_UNIT_SUFFIX_RE = /^(?:ms|s|min|h|hr|hz|fps|px|kb|mb|gb|tb|k|m|b|g|t|x)(?![a-z0-9_])/i
+const CN_SCALE_MAP = Object.freeze({ 千: 1e3, 万: 1e4, 亿: 1e8, 万亿: 1e12 })
 
 function extractNumericTokens(text) {
   const tokens = new Set()
@@ -489,19 +493,22 @@ function extractNumericTokens(text) {
     tokens.add('percent:100')
     return ' '
   })
-  work = work.replace(/百分之([零〇一二两三四五六七八九十百千万点\d.]+)/g, (_, body) => {
+  work = work.replace(/百分之\s*([零〇一二两三四五六七八九十百千万点\d.]+)/g, (_, body) => {
     const val = /^\d+(?:\.\d+)?$/.test(body) ? Number(body) : parseChineseNumber(body)
     const fmt = formatCanonicalNumber(val)
     if (fmt !== null) tokens.add(`percent:${fmt}`)
     return ' '
   })
 
-  // 2. 中文「成」比例：七成 / 九成五
-  work = work.replace(/([一二两三四五六七八九])成([一二三四五六七八九])?/g, (_, d1, d2) => {
-    const val = CN_DIGIT[d1] * 10 + (d2 ? CN_DIGIT[d2] : 0)
-    tokens.add(`percent:${val}`)
-    return ' '
-  })
+  // 2. 中文「成」比例：七成 / 九成五（排除「这一成功 / 成果 / 成绩 / 成本 / 成员 / 成为」等非比例词组）
+  work = work.replace(
+    /(?<![第这那每某另统唯单])([一二两三四五六七八九])成(?:([一二三四五六七八九])|(?![功果绩本为熟立长交型品套就分语因像片名]|不变|员(?!工)))/g,
+    (_, d1, d2) => {
+      const val = CN_DIGIT[d1] * 10 + (d2 ? CN_DIGIT[d2] : 0)
+      tokens.add(`percent:${val}`)
+      return ' '
+    },
+  )
 
   // 3. 阿拉伯数字（整数、千分位、小数、百分比与量级单位）
   const arabicRe = /(?<![A-Za-z0-9_])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(万亿|亿|万|千)?\s*(%|％)?/g
@@ -516,29 +523,35 @@ function extractNumericTokens(text) {
 
     const base = Number(match[1].replace(/,/g, ''))
     if (!Number.isFinite(base)) continue
-    const scaleMap = { 千: 1e3, 万: 1e4, 亿: 1e8, 万亿: 1e12 }
-    const scale = match[2] ? scaleMap[match[2]] : 1
+    const scale = match[2] ? CN_SCALE_MAP[match[2]] : 1
     const value = base * scale
     const fmt = formatCanonicalNumber(value)
     if (fmt === null) continue
     tokens.add(match[3] ? `percent:${fmt}` : `num:${fmt}`)
   }
 
-  // 4. 中文小数：三点五 / 零点四五
-  work = work.replace(/([零〇一二两三四五六七八九十百千]+)点([零〇一二三四五六七八九]+)/g, (_, intRaw, fracRaw) => {
-    const val = parseChineseNumber(`${intRaw}点${fracRaw}`)
-    const fmt = formatCanonicalNumber(val)
-    if (fmt !== null) tokens.add(`num:${fmt}`)
-    return ' '
-  })
+  // 4. 中文小数：三点五 / 一点五 / 二十一点五 / 二点七万亿
+  work = work.replace(
+    /([零〇一二两三四五六七八九十百千]+)点([零〇一二三四五六七八九]+)(万亿|亿|万|千)?/g,
+    (_, intRaw, fracRaw, scaleRaw) => {
+      const base = parseChineseNumber(`${intRaw}点${fracRaw}`)
+      const scale = scaleRaw ? CN_SCALE_MAP[scaleRaw] : 1
+      const fmt = base === null ? null : formatCanonicalNumber(base * scale)
+      if (fmt !== null) tokens.add(`num:${fmt}`)
+      return ' '
+    },
+  )
 
-  // 5. 多字中文整数（十二、二十五、三百、两千、一万等）
-  work = work.replace(/(?:[一二两三四五六七八九][十百千万亿][零〇一二两三四五六七八九十百千万亿]*|十[一二三四五六七八九])/g, raw => {
-    const val = parseChineseInteger(raw)
-    const fmt = formatCanonicalNumber(val)
-    if (fmt !== null) tokens.add(`num:${fmt}`)
-    return ' '
-  })
+  // 5. 多字中文整数（十二、二十五、十万、十五万、十二亿、一万亿、一千万、两亿三千万、一万一千等）
+  work = work.replace(
+    /(?:[一二两三四五六七八九][十百千万亿][零〇一二两三四五六七八九十百千万亿]*|十[一二三四五六七八九百千万亿][零〇一二两三四五六七八九十百千万亿]*)/g,
+    raw => {
+      const val = parseChineseInteger(raw)
+      const fmt = formatCanonicalNumber(val)
+      if (fmt !== null) tokens.add(`num:${fmt}`)
+      return ' '
+    },
+  )
 
   // 6. 带量词的单字中文数字（十次、七次、三倍、一次等）
   const cnQuantifiedRe = /([二两三四五六七八九十])(?=[次个条项款家倍分秒毫秒小时天周月年元块人名位张页步轮组批份台核卡帧级档版])|([一])(?=[次倍秒毫秒分钟小时天周月年元块帧万亿千百])/g

@@ -354,3 +354,52 @@ test('8. 作品级豁免（sponsored-must-include）与锁定事实修改均会�
   assert.equal(expiredRes.expiredWaivers.length, 1)
   assert.equal(expiredRes.blockers.length, 1)
 })
+
+test('9. 中文数字解析回归：成语守卫不伤真实数值、十万/十五万/一万亿/百分之 70 正确解析、非比例「成」词组不误报', () => {
+  const checkPair = (sourceQuote, sceneText, expectPass = true, label = '') => {
+    const facts = [{ id: 'f1', sourceQuote, scopeCondition: '', locked: true }]
+    const scenes = [{ id: 's01', factIds: ['f1'], headline: '', lines: [{ id: 'l1', text: sceneText }] }]
+    const issues = checkLockedFactIntegrity(facts, scenes)
+    if (expectPass) {
+      assert.deepEqual(issues, [], `应等价通过（${label}）：${sourceQuote} <=> ${sceneText}`)
+    } else {
+      assert.ok(issues.some(i => i.kind === 'number-drift'), `应触发 number-drift（${label}）：${sourceQuote} vs ${sceneText}`)
+    }
+  }
+
+  // Finding 1: 成语守卫不破坏真实数字
+  checkPair('提速一点五倍', '提速 1.5 倍', true, '一点五倍')
+  checkPair('成绩二十一点五分', '成绩 21.5 分', true, '二十一点五')
+  checkPair('日活一千万', '日活 1000 万', true, '一千万')
+  checkPair('预算两千万', '预算 2000 万', true, '两千万')
+  checkPair('营收两亿三千万', '营收 2.3 亿', true, '两亿三千万')
+  checkPair('耗时十分钟', '耗时 10 分钟', true, '十分钟')
+  checkPair('耗时二十分', '耗时 20 分钟', true, '二十分')
+  checkPair('耗时三十分钟', '耗时 30 分钟', true, '三十分钟')
+  checkPair('共一万一千条', '共 11000 条', true, '一万一千')
+  checkPair('共一百万一千条', '共 1001000 条', true, '一百万一千')
+  // 真实成语仍被忽略，不产生幽灵数字
+  checkPair('有一点慢，十分明显，千万别急，万一出错，共测 10 次', '本次测试共 10 次', true, '真实成语忽略')
+
+  // Finding 2: 十万 / 十亿 / 十五万 / 十二亿 / 一万亿 / 二点七万亿 / 百分之 70
+  checkPair('样本十万条', '样本 10 万条', true, '十万')
+  checkPair('参数十亿', '参数 10 亿', true, '十亿')
+  checkPair('用户十五万', '用户 15 万', true, '十五万')
+  checkPair('收入十二亿', '收入 12 亿', true, '十二亿')
+  checkPair('参数规模一万亿', '参数规模 1 万亿', true, '一万亿')
+  checkPair('参数规模二点七万亿', '参数规模 2.7 万亿', true, '二点七万亿')
+  checkPair('成功率百分之 70', '成功率 70%', true, '百分之 70')
+  // 确保数值不等时仍正确阻断（不是因为漏提取才通过）
+  checkPair('参数规模一万亿', '参数规模 1 亿', false, '一万亿 vs 1亿 必须阻断')
+  checkPair('用户十五万', '用户 15 人', false, '十五万 vs 15 必须阻断')
+  checkPair('成功率百分之 70', '成功率 70 次', false, '百分之 70 vs 70 次 必须阻断')
+
+  // Finding 3: 非比例「成」复合词不注入幽灵 percent:10，真实比例仍生效
+  for (const phrase of ['这一成功', '这一成果', '这一成绩', '这一成本', '第一成为', '有一成员', '一成熟', '一成立', '一成长', '一成交', '一成型', '一成品', '一成套', '一成不变']) {
+    checkPair(`${phrase}，我实测了 10 次，其中 7 次成功`, '我这次实测 10 次，其中 7 次成功', true, phrase)
+  }
+  checkPair('我实测七成成功', '我这次实测 70% 成功', true, '七成成功')
+  checkPair('我实测三成员工参与', '我这次实测 30% 员工参与', true, '三成员工')
+  checkPair('成本降了一成', '成本降了 10%', true, '一成比例')
+  checkPair('成本降了一成', '成本降了 20%', false, '一成 vs 20% 必须阻断')
+})
