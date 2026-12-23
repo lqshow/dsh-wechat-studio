@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; object-src 'self';">
+  <title>WeChat Studio Video Stage</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+    }
+
+    #video-stage-canvas {
+      display: block;
+      width: 1080px;
+      height: 1440px;
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="video-stage-canvas" width="1080" height="1440"></canvas>
+  <script type="module" src="./video-stage-boot.mjs"></script>
+</body>
+</html>

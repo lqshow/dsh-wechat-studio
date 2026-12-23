@@ -1,0 +1,733 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import {
+  VIDEO_ASPECT_DIMENSIONS,
+  VIDEO_SAFE_ZONES,
+  VIDEO_STYLE_PACKS,
+  getVideoDimensions,
+  getVideoSafeZone,
+  getVideoStylePack,
+} from '../src/video-style-packs.js'
+import {
+  VIDEO_STAGE_RENDERER_VERSION,
+  computeKenBurnsCrop,
+  createVideoCanvasStage,
+} from '../src/video-stage-canvas.js'
+
+const ALL_ASPECT_RATIOS = ['3:4', '9:16', '16:9', '1:1']
+
+function createRecordingContext2D(canvas) {
+  const ops = []
+  const stack = []
+  let currentPathBounds = null
+  const state = {
+    fillStyle: '#000000',
+    strokeStyle: '#000000',
+    font: '400 24px sans-serif',
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    filter: 'none',
+    shadowBlur: 0,
+    shadowColor: 'transparent',
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    lineDash: [],
+    lineDashOffset: 0,
+    textAlign: 'left',
+    textBaseline: 'top',
+    clipBounds: null,
+  }
+
+  function updatePathPoint(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
+    if (!currentPathBounds) {
+      currentPathBounds = { minX: x, minY: y, maxX: x, maxY: y }
+    } else {
+      currentPathBounds.minX = Math.min(currentPathBounds.minX, x)
+      currentPathBounds.minY = Math.min(currentPathBounds.minY, y)
+      currentPathBounds.maxX = Math.max(currentPathBounds.maxX, x)
+      currentPathBounds.maxY = Math.max(currentPathBounds.maxY, y)
+    }
+  }
+
+  function parseFontSize(fontStr) {
+    const match = /(\d+(?:\.\d+)?)px/.exec(String(fontStr || ''))
+    return match ? Number(match[1]) : 24
+  }
+
+  const ctx = {
+    canvas,
+    ops,
+    get fillStyle() { return state.fillStyle },
+    set fillStyle(v) { state.fillStyle = v },
+    get strokeStyle() { return state.strokeStyle },
+    set strokeStyle(v) { state.strokeStyle = v },
+    get font() { return state.font },
+    set font(v) { state.font = v },
+    get globalAlpha() { return state.globalAlpha },
+    set globalAlpha(v) { state.globalAlpha = v },
+    get globalCompositeOperation() { return state.globalCompositeOperation },
+    set globalCompositeOperation(v) { state.globalCompositeOperation = v },
+    get filter() { return state.filter },
+    set filter(v) { state.filter = v },
+    get shadowBlur() { return state.shadowBlur },
+    set shadowBlur(v) { state.shadowBlur = v },
+    get shadowColor() { return state.shadowColor },
+    set shadowColor(v) { state.shadowColor = v },
+    get shadowOffsetX() { return state.shadowOffsetX },
+    set shadowOffsetX(v) { state.shadowOffsetX = v },
+    get shadowOffsetY() { return state.shadowOffsetY },
+    set shadowOffsetY(v) { state.shadowOffsetY = v },
+    get lineWidth() { return state.lineWidth },
+    set lineWidth(v) { state.lineWidth = v },
+    get lineCap() { return state.lineCap },
+    set lineCap(v) { state.lineCap = v },
+    get lineJoin() { return state.lineJoin },
+    set lineJoin(v) { state.lineJoin = v },
+    get lineDashOffset() { return state.lineDashOffset },
+    set lineDashOffset(v) { state.lineDashOffset = v },
+    get textAlign() { return state.textAlign },
+    set textAlign(v) { state.textAlign = v },
+    get textBaseline() { return state.textBaseline },
+    set textBaseline(v) { state.textBaseline = v },
+
+    save() {
+      stack.push({ ...state, lineDash: [...state.lineDash], clipBounds: state.clipBounds ? { ...state.clipBounds } : null })
+    },
+    restore() {
+      const prev = stack.pop()
+      if (prev) Object.assign(state, prev)
+    },
+    setTransform(a, b, c, d, e, f) {
+      ops.push({ op: 'setTransform', args: [a, b, c, d, e, f] })
+    },
+    setLineDash(segments) {
+      state.lineDash = Array.isArray(segments) ? [...segments] : []
+    },
+    clearRect(x, y, w, h) {
+      ops.push({ op: 'clearRect', x, y, w, h })
+    },
+    fillRect(x, y, w, h) {
+      ops.push({ op: 'fillRect', x, y, w, h, fillStyle: state.fillStyle, globalAlpha: state.globalAlpha })
+    },
+    strokeRect(x, y, w, h) {
+      ops.push({ op: 'strokeRect', x, y, w, h, strokeStyle: state.strokeStyle, lineWidth: state.lineWidth })
+    },
+    beginPath() {
+      currentPathBounds = null
+    },
+    moveTo(x, y) {
+      updatePathPoint(x, y)
+    },
+    lineTo(x, y) {
+      updatePathPoint(x, y)
+    },
+    rect(x, y, w, h) {
+      updatePathPoint(x, y)
+      updatePathPoint(x + w, y + h)
+    },
+    arc(cx, cy, r) {
+      updatePathPoint(cx - r, cy - r)
+      updatePathPoint(cx + r, cy + r)
+    },
+    arcTo(x1, y1, x2, y2) {
+      updatePathPoint(x1, y1)
+      updatePathPoint(x2, y2)
+    },
+    closePath() {},
+    clip() {
+      if (currentPathBounds) {
+        state.clipBounds = {
+          x: currentPathBounds.minX,
+          y: currentPathBounds.minY,
+          w: currentPathBounds.maxX - currentPathBounds.minX,
+          h: currentPathBounds.maxY - currentPathBounds.minY,
+        }
+        ops.push({ op: 'clip', bounds: { ...state.clipBounds } })
+      }
+    },
+    fill() {
+      ops.push({
+        op: 'fill',
+        fillStyle: state.fillStyle,
+        globalAlpha: state.globalAlpha,
+        bounds: currentPathBounds
+          ? {
+              x: currentPathBounds.minX,
+              y: currentPathBounds.minY,
+              w: currentPathBounds.maxX - currentPathBounds.minX,
+              h: currentPathBounds.maxY - currentPathBounds.minY,
+            }
+          : null,
+      })
+    },
+    stroke() {
+      ops.push({
+        op: 'stroke',
+        strokeStyle: state.strokeStyle,
+        lineWidth: state.lineWidth,
+        globalAlpha: state.globalAlpha,
+        bounds: currentPathBounds
+          ? {
+              x: currentPathBounds.minX,
+              y: currentPathBounds.minY,
+              w: currentPathBounds.maxX - currentPathBounds.minX,
+              h: currentPathBounds.maxY - currentPathBounds.minY,
+            }
+          : null,
+      })
+    },
+    fillText(text, x, y) {
+      ops.push({
+        op: 'fillText',
+        text: String(text),
+        x,
+        y,
+        fillStyle: state.fillStyle,
+        font: state.font,
+        textAlign: state.textAlign,
+        textBaseline: state.textBaseline,
+        globalAlpha: state.globalAlpha,
+      })
+    },
+    drawImage(image, x, y, w, h) {
+      ops.push({
+        op: 'drawImage',
+        image,
+        x,
+        y,
+        w,
+        h,
+        clipBounds: state.clipBounds ? { ...state.clipBounds } : null,
+      })
+    },
+    measureText(text) {
+      const size = parseFontSize(state.font)
+      let width = 0
+      for (const ch of String(text || '')) {
+        width += /[\u0000-\u007f]/.test(ch) ? size * 0.56 : size * 1.0
+      }
+      return { width }
+    },
+    createLinearGradient(x0, y0, x1, y1) {
+      const stops = []
+      return {
+        type: 'linearGradient',
+        coords: [x0, y0, x1, y1],
+        stops,
+        addColorStop(offset, color) {
+          stops.push([offset, color])
+        },
+      }
+    },
+    createRadialGradient(x0, y0, r0, x1, y1, r1) {
+      const stops = []
+      return {
+        type: 'radialGradient',
+        coords: [x0, y0, r0, x1, y1, r1],
+        stops,
+        addColorStop(offset, color) {
+          stops.push([offset, color])
+        },
+      }
+    },
+  }
+  return ctx
+}
+
+function createMockCanvas(width = 1080, height = 1440) {
+  let ctx = null
+  const canvas = {
+    width,
+    height,
+    getContext(kind) {
+      if (kind !== '2d') return null
+      if (!ctx) ctx = createRecordingContext2D(canvas)
+      return ctx
+    },
+  }
+  return canvas
+}
+
+function createMockDrawable(width = 1600, height = 1000) {
+  // Duck-typed drawable accepted by stage canvas in Node mock tests
+  return {
+    naturalWidth: width,
+    naturalHeight: height,
+    width,
+    height,
+    complete: true,
+  }
+}
+
+function createSampleWork(aspectRatio = '3:4') {
+  return {
+    schemaVersion: 1,
+    workId: 'vid_stage1atest01',
+    rev: 1,
+    title: '实测 MiniMax M4：10 次样本背后的真实变化',
+    aspectRatio,
+    stylePackId: 'storm-retro',
+    fps: 24,
+    brief: {
+      cta: '评论区留下你的实测体验',
+    },
+    scenes: [
+      {
+        id: 's01',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '10 次实测，7 次一次跑通',
+        props: {
+          kicker: '实测快报',
+          subline: '作者个人 M4 Mac 环境默认参数样本',
+          metric: { value: '7/10', label: '首轮成功样本' },
+        },
+        lines: [
+          {
+            id: 's01_l1',
+            text: '我实测10次里7次一次跑通',
+            highlight: '7次一次跑通',
+            startLocalSec: 0,
+            endLocalSec: 3.2,
+            durationSec: 3.2,
+          },
+        ],
+        localDuration: 3.6,
+        syncMarkersLocalSec: [0.5],
+      },
+      {
+        id: 's02',
+        templateId: 'media-focus',
+        role: 'evidence',
+        headline: '关键截图与耗时变化',
+        props: {
+          mediaRef: 'asset_img_01',
+          caption: '原生执行日志与响应耗时实拍',
+          callout: '首字延迟下降',
+          highlightBox: { x: 0.14, y: 0.22, w: 0.48, h: 0.32, label: '重点区域' },
+        },
+        lines: [
+          {
+            id: 's02_l1',
+            text: '看这张实拍截图里的关键耗时',
+            highlight: '关键耗时',
+            startLocalSec: 0,
+            endLocalSec: 4.0,
+            durationSec: 4.0,
+          },
+        ],
+        localDuration: 4.4,
+        syncMarkersLocalSec: [0.5],
+      },
+      {
+        id: 's03',
+        templateId: 'compare-split',
+        role: 'comparison',
+        headline: '串行等待 vs 并行拆分',
+        props: {
+          leftTitle: '旧串行链路',
+          leftPoints: ['整段重绘耗时高', '改一句字幕全片重编'],
+          rightTitle: '新局部缓存链路',
+          rightPoints: ['单镜独立缓存复用', '改字幕零重绘秒级合片'],
+          verdict: '局部改动不再牵连整片',
+          focusCueSec: 1.8,
+        },
+        lines: [
+          {
+            id: 's03_l1',
+            text: '以前改一句就得整片重新渲染',
+            highlight: '整片重新渲染',
+            startLocalSec: 0,
+            endLocalSec: 1.8,
+            durationSec: 1.8,
+          },
+          {
+            id: 's03_l2',
+            text: '现在单镜缓存直接秒级复用',
+            highlight: '秒级复用',
+            startLocalSec: 1.8,
+            endLocalSec: 3.8,
+            durationSec: 2.0,
+          },
+        ],
+        localDuration: 4.2,
+        syncMarkersLocalSec: [0.5],
+      },
+      {
+        id: 's04',
+        templateId: 'quote-outro',
+        role: 'conclusion',
+        headline: '先拿真实样本验证再下结论',
+        props: {
+          quote: '好工具不是跑分有多高，而是改第十稿时依然不崩。',
+          authorNote: '林月半子 · 实测笔记',
+          cta: '你平时剪片最卡哪一步？评论区聊聊',
+          badges: ['实测样本', '局部缓存', '人声克隆'],
+        },
+        lines: [
+          {
+            id: 's04_l1',
+            text: '好工具看的是改第十稿稳不稳',
+            highlight: '改第十稿',
+            startLocalSec: 0,
+            endLocalSec: 3.1,
+            durationSec: 3.1,
+          },
+        ],
+        localDuration: 3.5,
+        syncMarkersLocalSec: [0.5],
+      },
+    ],
+  }
+}
+
+test('1. Static purity: stage runtime & style packs have zero node:*, eval, new Function, Math.random, or timers', () => {
+  const files = [
+    '../src/video-stage-canvas.js',
+    '../src/video-style-packs.js',
+    '../src/video-stage-boot.mjs',
+  ]
+  for (const rel of files) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8')
+    assert.equal(/\bfrom\s+['"]node:/.test(src), false, `${rel} must not import node:*`)
+    assert.equal(/\bimport\s*\(\s*['"]node:/.test(src), false, `${rel} must not dynamically import node:*`)
+    assert.equal(/\beval\s*\(/.test(src), false, `${rel} must not call eval()`)
+    assert.equal(/\bnew\s+Function\b/.test(src), false, `${rel} must not call new Function`)
+    assert.equal(/\bMath\.random\s*\(/.test(src), false, `${rel} must not call Math.random()`)
+    assert.equal(/\bsetTimeout\s*\(/.test(src), false, `${rel} must not call setTimeout()`)
+    assert.equal(/\bsetInterval\s*\(/.test(src), false, `${rel} must not call setInterval()`)
+    assert.equal(/\brequestAnimationFrame\s*\(/.test(src), false, `${rel} must not call requestAnimationFrame()`)
+    assert.equal(/\bBuffer\b/.test(src), false, `${rel} must not reference Node Buffer`)
+  }
+})
+
+test('2. CSP shell & boot: video-stage-shell.html enforces exact MV3 CSP with zero inline scripts', () => {
+  const html = readFileSync(new URL('../src/video-stage-shell.html', import.meta.url), 'utf8')
+  assert.ok(
+    html.includes('<meta http-equiv="Content-Security-Policy" content="script-src \'self\' \'wasm-unsafe-eval\'; object-src \'self\';">'),
+    'must include exact strict MV3 CSP meta tag',
+  )
+
+  const scriptMatches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+  assert.equal(scriptMatches.length, 1, 'must have exactly one external module script tag')
+  const [, attrs, body] = scriptMatches[0]
+  assert.match(attrs, /\btype=["']module["']/)
+  assert.match(attrs, /\bsrc=["']\.\/video-stage-boot\.mjs["']/)
+  assert.equal(body.trim(), '', 'script tag must have zero inline script body')
+  assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'must have zero inline event handlers')
+  assert.match(html, /<canvas\b[^>]*\bid=["']video-stage-canvas["']/)
+
+  const bootSrc = readFileSync(new URL('../src/video-stage-boot.mjs', import.meta.url), 'utf8')
+  assert.match(bootSrc, /securitypolicyviolation/)
+  assert.match(bootSrc, /__videoStudioCspViolations/)
+  assert.match(bootSrc, /__videoStudioStage/)
+  assert.match(bootSrc, /renderSubtitleAt/)
+  assert.match(bootSrc, /getDimensions/)
+  assert.match(bootSrc, /document\.fonts/)
+})
+
+test('3. Style packs & safe zones expose exact Phase 1A tokens and dimensions', () => {
+  assert.equal(VIDEO_STAGE_RENDERER_VERSION, 'canvas-1a-0.1')
+  assert.deepEqual(VIDEO_ASPECT_DIMENSIONS, {
+    '3:4': { width: 1080, height: 1440 },
+    '9:16': { width: 1080, height: 1920 },
+    '16:9': { width: 1920, height: 1080 },
+    '1:1': { width: 1080, height: 1080 },
+  })
+  assert.equal(VIDEO_SAFE_ZONES['9:16'].top, 0.12)
+  assert.equal(VIDEO_SAFE_ZONES['9:16'].bottom, 0.20)
+  assert.equal(VIDEO_SAFE_ZONES['3:4'].top, 0.08)
+  assert.equal(VIDEO_SAFE_ZONES['3:4'].bottom, 0.16)
+  assert.equal(VIDEO_SAFE_ZONES['16:9'].top, 0.06)
+  assert.equal(VIDEO_SAFE_ZONES['16:9'].bottom, 0.12)
+  assert.equal(VIDEO_SAFE_ZONES['1:1'].top, 0.08)
+  assert.equal(VIDEO_SAFE_ZONES['1:1'].bottom, 0.14)
+
+  const pack = getVideoStylePack('storm-retro')
+  assert.equal(pack, VIDEO_STYLE_PACKS['storm-retro'])
+  assert.equal(pack.surfaces.paper.bg, '#F1ECE2')
+  assert.equal(pack.surfaces.charcoal.bg, '#1D1B18')
+  assert.equal(Object.keys(pack.palette).length, 5)
+  assert.equal(pack.triad.length, 3)
+  assert.deepEqual(getVideoDimensions('9:16'), { width: 1080, height: 1920 })
+  assert.equal(getVideoSafeZone('16:9').bottom, 0.12)
+})
+
+test('4. All 4 core blocks render cleanly across all 4 aspect ratios with subtitles strictly above bottom safe zone', async () => {
+  const pack = getVideoStylePack('storm-retro')
+
+  for (const aspectRatio of ALL_ASPECT_RATIOS) {
+    const dims = getVideoDimensions(aspectRatio)
+    const safeZone = getVideoSafeZone(aspectRatio)
+    const safeBottomLimitY = dims.height * (1 - safeZone.bottom)
+
+    const canvas = createMockCanvas()
+    const stage = createVideoCanvasStage(canvas)
+    assert.equal(stage.rendererVersion, VIDEO_STAGE_RENDERER_VERSION)
+
+    const work = createSampleWork(aspectRatio)
+    const initInfo = await stage.init(work, {
+      asset_img_01: createMockDrawable(1600, 1000),
+    })
+    assert.equal(initInfo.width, dims.width)
+    assert.equal(initInfo.height, dims.height)
+    assert.equal(initInfo.imagesDecoded, 1)
+    assert.equal(canvas.width, dims.width)
+    assert.equal(canvas.height, dims.height)
+
+    const ctx = canvas.getContext('2d')
+    const seenBgColors = new Set()
+
+    for (const scene of work.scenes) {
+      ctx.ops.length = 0
+      const midT = scene.id === 's03' ? 2.4 : scene.localDuration * 0.45
+      const result = stage.renderSceneAt(scene.id, midT, { showSubtitles: true, showSyncMarker: false })
+
+      assert.equal(result.sceneId, scene.id)
+      assert.equal(result.templateId, scene.templateId)
+      assert.ok(result.subtitleBounds, `${aspectRatio} ${scene.templateId} must render active subtitle capsule`)
+      assert.ok(
+        result.subtitleBounds.y + result.subtitleBounds.height < safeBottomLimitY,
+        `${aspectRatio} ${scene.templateId} subtitle bottom (${result.subtitleBounds.y + result.subtitleBounds.height}) must be strictly above safe bottom (${safeBottomLimitY})`,
+      )
+
+      const bgOp = ctx.ops.find(o => o.op === 'fillRect' && o.x === 0 && o.y === 0 && o.w === dims.width && o.h === dims.height)
+      assert.ok(bgOp, `${aspectRatio} ${scene.templateId} must paint full canvas background`)
+      seenBgColors.add(bgOp.fillStyle)
+
+      // Verify headline & highlighted subtitle text are drawn
+      const textOps = ctx.ops.filter(o => o.op === 'fillText')
+      assert.ok(textOps.length >= 3, `${aspectRatio} ${scene.templateId} must draw headline, body, and subtitle`)
+
+      const highlightColorOps = textOps.filter(o => o.fillStyle === pack.subtitle.highlight)
+      assert.ok(
+        highlightColorOps.length >= 1,
+        `${aspectRatio} ${scene.templateId} must highlight subtitle keyword in ${pack.subtitle.highlight}`,
+      )
+      for (const op of highlightColorOps) {
+        assert.ok(
+          op.y < safeBottomLimitY,
+          `${aspectRatio} ${scene.templateId} subtitle text Y (${op.y}) must be strictly above ${safeBottomLimitY}`,
+        )
+      }
+
+      // Clean mode (showSubtitles: false) must omit subtitle capsule
+      ctx.ops.length = 0
+      const cleanRes = stage.renderSceneAt(scene.id, midT, { showSubtitles: false })
+      assert.equal(cleanRes.subtitleBounds, null, `${aspectRatio} ${scene.templateId} clean render must not draw subtitle`)
+    }
+
+    assert.ok(seenBgColors.has('#F1ECE2'), `${aspectRatio} must use warm paper surface #F1ECE2`)
+    assert.ok(seenBgColors.has('#1D1B18'), `${aspectRatio} must use warm charcoal surface #1D1B18`)
+  }
+})
+
+test('5. media-focus Ken Burns crop guarantees zero bare edges across all 4 aspect ratios at t=0, mid, end', async () => {
+  // 5A. Pure geometry helper stress test across extreme source image shapes
+  const imageShapes = [
+    { w: 2400, h: 600 },
+    { w: 600, h: 2400 },
+    { w: 1920, h: 1080 },
+    { w: 1080, h: 1920 },
+    { w: 800, h: 800 },
+    { w: 320, h: 200 },
+  ]
+  const frames = [
+    { frameX: 64, frameY: 220, frameW: 952, frameH: 540 },
+    { frameX: 64, frameY: 320, frameW: 952, frameH: 920 },
+    { frameX: 96, frameY: 120, frameW: 1120, frameH: 720 },
+    { frameX: 64, frameY: 200, frameW: 952, frameH: 480 },
+  ]
+  for (const img of imageShapes) {
+    for (const frame of frames) {
+      for (const panDirection of [1, -1]) {
+        for (const progress of [0, 0.5, 1]) {
+          const crop = computeKenBurnsCrop({
+            imageWidth: img.w,
+            imageHeight: img.h,
+            ...frame,
+            progress,
+            panDirection,
+          })
+          assert.ok(crop.drawX <= frame.frameX, `drawX ${crop.drawX} > frameX ${frame.frameX}`)
+          assert.ok(
+            crop.drawX + crop.drawW >= frame.frameX + frame.frameW,
+            `drawX+drawW ${crop.drawX + crop.drawW} < frameRight ${frame.frameX + frame.frameW}`,
+          )
+          assert.ok(crop.drawY <= frame.frameY, `drawY ${crop.drawY} > frameY ${frame.frameY}`)
+          assert.ok(
+            crop.drawY + crop.drawH >= frame.frameY + frame.frameH,
+            `drawY+drawH ${crop.drawY + crop.drawH} < frameBottom ${frame.frameY + frame.frameH}`,
+          )
+        }
+      }
+    }
+  }
+
+  // 5B. Rendered media-focus stage verification across all 4 aspect ratios at localT = 0, mid, end
+  for (const aspectRatio of ALL_ASPECT_RATIOS) {
+    const canvas = createMockCanvas()
+    const stage = createVideoCanvasStage(canvas)
+    const work = createSampleWork(aspectRatio)
+    await stage.init(work, {
+      asset_img_01: createMockDrawable(1440, 900),
+    })
+
+    const ctx = canvas.getContext('2d')
+    const scene = work.scenes.find(s => s.templateId === 'media-focus')
+    const times = [0, scene.localDuration / 2, scene.localDuration]
+    const drawSnapshots = []
+
+    for (const t of times) {
+      ctx.ops.length = 0
+      stage.renderSceneAt(scene.id, t, { showSubtitles: true })
+      const drawOp = ctx.ops.find(o => o.op === 'drawImage')
+      assert.ok(drawOp, `${aspectRatio} t=${t}: media-focus must call drawImage`)
+      assert.ok(drawOp.clipBounds, `${aspectRatio} t=${t}: media-focus must clip image to frame`)
+
+      const frame = drawOp.clipBounds
+      assert.ok(
+        drawOp.x <= frame.x,
+        `${aspectRatio} t=${t}: drawX (${drawOp.x}) must be <= frameX (${frame.x})`,
+      )
+      assert.ok(
+        drawOp.x + drawOp.w >= frame.x + frame.w,
+        `${aspectRatio} t=${t}: drawRight (${drawOp.x + drawOp.w}) must be >= frameRight (${frame.x + frame.w})`,
+      )
+      assert.ok(
+        drawOp.y <= frame.y,
+        `${aspectRatio} t=${t}: drawY (${drawOp.y}) must be <= frameY (${frame.y})`,
+      )
+      assert.ok(
+        drawOp.y + drawOp.h >= frame.y + frame.h,
+        `${aspectRatio} t=${t}: drawBottom (${drawOp.y + drawOp.h}) must be >= frameBottom (${frame.y + frame.h})`,
+      )
+      drawSnapshots.push({ x: drawOp.x, y: drawOp.y, w: drawOp.w, h: drawOp.h })
+    }
+
+    // Confirm Ken Burns actually zooms/pans deterministically from start to end
+    assert.ok(
+      drawSnapshots[2].w > drawSnapshots[0].w,
+      `${aspectRatio}: Ken Burns must scale up from t=0 to end`,
+    )
+  }
+})
+
+test('6. subtitlesOnly overlay, showSyncMarker, compare-split focus cue, and determinism work cleanly', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = createSampleWork('3:4')
+  await stage.init(work, {
+    asset_img_01: createMockDrawable(1600, 1000),
+  })
+  const ctx = canvas.getContext('2d')
+  const safeBottomLimitY = 1440 * (1 - VIDEO_SAFE_ZONES['3:4'].bottom)
+
+  // 6A. subtitlesOnly clears to transparent and draws ONLY subtitle capsule
+  ctx.ops.length = 0
+  const subOnly = stage.renderSubtitleAt('s01', 1.0)
+  assert.equal(subOnly.subtitlesOnly, true)
+  assert.ok(subOnly.subtitleBounds)
+  assert.ok(subOnly.subtitleBounds.y + subOnly.subtitleBounds.height < safeBottomLimitY)
+  assert.ok(ctx.ops.some(o => o.op === 'clearRect' && o.x === 0 && o.y === 0 && o.w === 1080 && o.h === 1440))
+  assert.equal(
+    ctx.ops.some(o => o.op === 'fillRect' && o.x === 0 && o.y === 0 && o.w === 1080 && o.h === 1440),
+    false,
+    'subtitlesOnly must NOT paint an opaque background fillRect',
+  )
+
+  // 6B. showSyncMarker flashes 40x40 white square at top-right ONLY on marker frame
+  ctx.ops.length = 0
+  const onRes = stage.renderSceneAt('s01', 0.5, { showSubtitles: false, showSyncMarker: true })
+  assert.equal(onRes.syncMarkerOn, true)
+  assert.ok(
+    ctx.ops.some(o => o.op === 'fillRect' && o.x === 1040 && o.y === 0 && o.w === 40 && o.h === 40 && o.fillStyle === '#FFFFFF'),
+    'must draw 40x40 #FFFFFF sync marker at top-right when on marker frame',
+  )
+
+  ctx.ops.length = 0
+  const offRes = stage.renderSceneAt('s01', 1.2, { showSubtitles: false, showSyncMarker: true })
+  assert.equal(offRes.syncMarkerOn, false)
+  assert.equal(
+    ctx.ops.some(o => o.op === 'fillRect' && o.x === 1040 && o.y === 0 && o.w === 40 && o.h === 40 && o.fillStyle === '#FFFFFF'),
+    false,
+    'must NOT draw sync marker outside marker frame window',
+  )
+
+  // 6C. compare-split transitions focus across focusCueSec
+  const beforeCue = stage.renderSceneAt('s03', 0.8, { showSubtitles: true })
+  const afterCue = stage.renderSceneAt('s03', 2.4, { showSubtitles: true })
+  assert.equal(beforeCue.activeSide, 'left')
+  assert.equal(afterCue.activeSide, 'right')
+
+  // 6D. Strict determinism: identical inputs yield identical draw op logs
+  ctx.ops.length = 0
+  stage.renderSceneAt('s02', 1.75, { showSubtitles: true })
+  const firstRun = JSON.stringify(ctx.ops)
+
+  ctx.ops.length = 0
+  stage.renderSceneAt('s02', 1.75, { showSubtitles: true })
+  const secondRun = JSON.stringify(ctx.ops)
+  assert.equal(secondRun, firstRun)
+})
+
+test('7. Director alias props (subtitle/accentFigure/accentLabel) and untimed draft lines render cleanly', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const pack = getVideoStylePack('storm-retro')
+
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_aliascheck01',
+    rev: 1,
+    title: 'Director Alias Test',
+    aspectRatio: '3:4',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's01',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '先看结论再看细节',
+        props: {
+          kicker: '真实样本',
+          subtitle: '来自 repurpose-video.md 的别名字段',
+          accentFigure: '285%',
+          accentLabel: '吞吐实测提升',
+        },
+        lines: [
+          {
+            id: 's01_l1',
+            text: '这句超长未定时字幕会在中文换行处依然高亮关键短语词组测试',
+            highlight: '高亮关键短语词组',
+            startLocalSec: 0,
+            endLocalSec: 0,
+            durationSec: 0,
+          },
+        ],
+        localDuration: 3.0,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+  ctx.ops.length = 0
+  const res = stage.renderSceneAt('s01', 1.0, { showSubtitles: true })
+
+  assert.ok(res.subtitleBounds)
+  const textOps = ctx.ops.filter(o => o.op === 'fillText')
+  assert.ok(textOps.some(o => o.text.includes('285%')), 'must render accentFigure alias')
+  assert.ok(textOps.some(o => o.text.includes('吞吐实测提升')), 'must render accentLabel alias')
+  assert.ok(textOps.some(o => o.text.includes('repurpose-video.md')), 'must render subtitle alias')
+  assert.ok(
+    textOps.some(o => o.fillStyle === pack.subtitle.highlight),
+    'must highlight keyword even on untimed draft lines or wrapped boundaries',
+  )
+})
+
