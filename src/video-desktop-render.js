@@ -203,7 +203,7 @@ async function killProcessTreeTracked(child, spawnState, killedPidSet) {
 }
 
 function escapeConcatFilePath(filePath) {
-  return String(filePath).replace(/'/g, "'\\''")
+  return String(filePath).replace(/\\/g, '/').replace(/'/g, "'\\''")
 }
 
 function addAssetIdsFromContainer(container, targetSet) {

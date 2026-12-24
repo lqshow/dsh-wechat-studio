@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 
 import { loadSkill, SKILL_NAMES, skillSources } from '../src/ai.js'
@@ -108,7 +108,7 @@ test('prepareVideoDirectorPrompt injects writing style, sponsored rules, block I
   assert.equal(images[0].id, 'img_01')
   assert.equal(images[0].alt, '实测成功率截图')
   assert.equal(images[0].sourceType, 'local-file')
-  assert.equal(images[0].absPath, '/tmp/fake-article-dir/shots/result.png')
+  assert.equal(images[0].absPath, resolve('/tmp/fake-article-dir', 'shots/result.png'))
 
   const writingStyle = {
     active: true,

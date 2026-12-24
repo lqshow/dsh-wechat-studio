@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import {
   buildStageWorkPayload,
@@ -116,7 +116,7 @@ test('2. planAudioPlacements gives non-TTS audioClips strict precedence over sta
     // Scene 1: non-TTS recording wins over stale line.audioPath AND stale TTS clip
     assert.equal(placements[0].sceneId, 's01')
     assert.equal(placements[0].globalStartSec, 0)
-    assert.ok(placements[0].audioPath.endsWith('assets/human_voice_s1.wav'))
+    assert.ok(placements[0].audioPath.endsWith(join('assets', 'human_voice_s1.wav')))
 
     // Scene 2: no non-TTS clip -> uses per-line audioPath
     assert.equal(placements[1].sceneId, 's02')
@@ -150,15 +150,18 @@ test('3. buildSubtitleConcatManifest emits O(1) ffconcat timeline with gaps, 35-
   const manifest = buildSubtitleConcatManifest(subs, blankPath, 60.0)
   const lines = manifest.trim().split('\n')
 
+  const expectedBlank = resolve(blankPath).replace(/\\/g, '/')
+  const expectedFirst = resolve(subs[0].pngPath).replace(/\\/g, '/')
+
   assert.equal(lines[0], 'ffconcat version 1.0')
   // Initial 0.2s silent gap before first subtitle
-  assert.equal(lines[1], `file '${blankPath}'`)
+  assert.equal(lines[1], `file '${expectedBlank}'`)
   assert.equal(lines[2], 'duration 0.2')
   // First subtitle 1.4s
-  assert.equal(lines[3], `file '/tmp/sub-0000.png'`)
+  assert.equal(lines[3], `file '${expectedFirst}'`)
   assert.equal(lines[4], 'duration 1.4')
   // Trailing blank file (without duration) to flush final segment cleanly
-  assert.equal(lines.at(-1), `file '${blankPath}'`)
+  assert.equal(lines.at(-1), `file '${expectedBlank}'`)
 
   // Sum of all durations must equal exact totalDurationSec (60.0s)
   const totalDur = lines
