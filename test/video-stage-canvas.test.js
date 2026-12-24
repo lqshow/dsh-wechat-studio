@@ -1598,72 +1598,139 @@ test('18. hookStyle proof-whip defaults to paper, choreographs all 4 beats (0.15
   }
 })
 
-test('19. hookStyle 3d-object renders sculpted Dieter-Rams ceramic plaque, lens flare, dark-surface vermilion stamp, and Beat C preview strip', async () => {
-  const canvas = createMockCanvas()
-  const stage = createVideoCanvasStage(canvas)
-  const work = {
-    schemaVersion: 1,
-    workId: 'vid_3dobj01',
-    rev: 1,
-    title: 'Dieter Rams 3D Ceramic Hook',
-    aspectRatio: '3:4',
-    stylePackId: 'storm-retro',
-    scenes: [
-      {
-        id: 's_3d_hook',
-        templateId: 'hook-hero',
-        role: 'hook',
-        headline: '国产算力下的 2.74T 原生多模态架构',
-        props: {
-          hookStyle: '3d-object',
-          kicker: 'ARCHITECTURE · M4',
-          elementNumber: '04',
-          elementSymbol: 'M4',
-          glyph: '核',
-          subline: '66B 稀疏激活 · 100 万 Token 上下文',
-          metric: { label: '总参数规模', from: 0, to: 2.74, unit: 'T' },
-          stampText: '实测核验',
-          previewMetrics: [
-            { label: '开源基准', value: '27 / 30 第一', ratio: 0.90 },
-            { label: '缓存命中', value: '¥0.3 / M', ratio: 0.82 },
+test('19. hookStyle 3d-object defaults for hook-hero and renders 3-beat Dieter-Rams square ceramic cube, segmented energy comparison, and 3-widget telemetry strip', async () => {
+  for (const aspectRatio of ALL_ASPECT_RATIOS) {
+    const canvas = createMockCanvas()
+    const stage = createVideoCanvasStage(canvas)
+    const work = {
+      schemaVersion: 1,
+      workId: `vid_3dobj_${aspectRatio.replace(':', 'x')}`,
+      rev: 1,
+      title: 'Dieter Rams 3D Ceramic 3-Beat Hook',
+      aspectRatio,
+      stylePackId: 'storm-retro',
+      scenes: [
+        {
+          id: 's_3d_hook',
+          templateId: 'hook-hero',
+          role: 'hook',
+          headline: '2.74T 参数：MiniMax M4 实测',
+          props: {
+            hookStyle: '3d-object',
+            kicker: 'ELEMENT 04 · MINIMAX M4',
+            headlineTop: '沉寂太久的 MiniMax',
+            headlineAccent: '2.74T 旗舰 M4 到底多强？',
+            elementNumber: '04',
+            elementSymbol: 'M4',
+            glyph: '核',
+            metric: { label: '总参数规模', from: 0, to: 2.74, unit: 'T' },
+            stampText: '实测核验',
+            beat2Title: '2.74 万亿总参，每次只激活 66B',
+            energyLeft: { value: '2.74T', label: '原生多模态 MoE', sub: '100 万 Token 上下文', segments: 10, lit: 10 },
+            energyRight: { value: '66B', label: '单次稀疏激活', sub: '实测输出稳过 100 Token/s', segments: 12, lit: 4 },
+            beat3Title: '实测核心长板一览',
+            telemetryCards: [
+              { kind: 'gauge', value: '27/30', ratio: 0.9, label: '开源第一', sub: '技术报告综合基准', accent: '#E8744A' },
+              { kind: 'bars', value: '10/11', ratio: 0.91, label: 'Coding 登顶', sub: '编程评测表现突出', accent: '#769FB8' },
+              { kind: 'pulse', value: '¥0.3', ratio: 0.95, label: '缓存命中/M', sub: '输入5元 / 输出20元', accent: '#7FA688' },
+            ],
+            beat3Footer: '速度、审美、性价比三条长板同时在线',
+          },
+          lines: [
+            { id: 'l1', text: '沉寂太久的 MiniMax 拿出旗舰 M4', highlight: 'M4', startLocalSec: 0, endLocalSec: 2.8, durationSec: 2.8 },
+            { id: 'l2', text: '总参数 2.74T 每次只激活 66B', highlight: '2.74T', startLocalSec: 2.8, endLocalSec: 5.6, durationSec: 2.8 },
+            { id: 'l3', text: '实测完只想说它的长板够长', highlight: '长板够长', startLocalSec: 5.6, endLocalSec: 8.2, durationSec: 2.6 },
           ],
+          localDuration: 8.4,
         },
-        lines: [
-          { id: 'l1', text: '先看核心陶瓷铭牌参数规格', startLocalSec: 0, endLocalSec: 2.5, durationSec: 2.5 },
-          { id: 'l2', text: '下方紧跟两条实时实测指标', startLocalSec: 2.5, endLocalSec: 5.2, durationSec: 2.7 },
-        ],
-        localDuration: 5.4,
-      },
-    ],
+        {
+          id: 's_default_no_auto_proof',
+          templateId: 'hook-hero',
+          role: 'hook',
+          headline: '未显式指定 proof-whip 仍默认 3d-object',
+          props: {
+            proofQuote: '即使带了摘录或配图也不应自动切换成白卡',
+            mediaRef: 'asset_img_01',
+            elementSymbol: 'M4',
+          },
+          lines: [{ id: 'l4', text: '默认走 3D 陶瓷开场', startLocalSec: 0, endLocalSec: 3.0, durationSec: 3.0 }],
+          localDuration: 3.2,
+        },
+      ],
+    }
+
+    await stage.init(work, {})
+    const ctx = canvas.getContext('2d')
+
+    // Default routing check: hook-hero without explicit hookStyle:'proof-whip' must stay '3d-object' on charcoal
+    ctx.ops.length = 0
+    const defRes = stage.renderSceneAt('s_default_no_auto_proof', 1.0, { showSubtitles: false })
+    assert.equal(defRes.hookStyle, '3d-object', `${aspectRatio}: hook-hero must default to 3d-object unless proof-whip is explicit`)
+    assert.equal(defRes.surfaceId, 'charcoal', `${aspectRatio}: default 3d-object must use charcoal surface`)
+
+    // Beat 1 (1.65s): square 3D ceramic cube + anamorphic flare + depth-sorted orbital rings + exact 2.74T odometer + vermilion stamp
+    ctx.ops.length = 0
+    const b1 = stage.renderSceneAt('s_3d_hook', 1.65, { showSubtitles: true })
+    assert.equal(b1.hookStyle, '3d-object')
+    assert.equal(b1.surfaceId, 'charcoal')
+    assert.equal(b1.hookBeat, 'ceramic-cube')
+    assert.equal(b1.odometerValue, '2.74T')
+    assert.ok(b1.cubeBounds && b1.cubeBounds.bottomY <= b1.contentBottom)
+    assert.ok(b1.subtitleBounds && b1.cubeBounds.bottomY < b1.subtitleBounds.y)
+    assert.ok(b1.figureBounds.bottomY < b1.labelBounds.y)
+    if (aspectRatio === '3:4' || aspectRatio === '9:16') {
+      assert.equal(b1.cubeBounds.w, b1.cubeBounds.h, `${aspectRatio}: Beat 1 ceramic cube must be a true square`)
+      assert.ok(b1.cubeBounds.w >= 440, `${aspectRatio}: Beat 1 ceramic cube must be heroic (>=440px), got ${b1.cubeBounds.w}`)
+    }
+    const b1Texts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(b1Texts.includes('04'), `${aspectRatio} Beat 1 must render elementNumber`)
+    assert.ok(b1Texts.includes('M4'), `${aspectRatio} Beat 1 must render elementSymbol`)
+    assert.ok(b1Texts.includes('核'), `${aspectRatio} Beat 1 must render ceramic chin glyph`)
+    assert.ok(b1Texts.includes('2.74T'), `${aspectRatio} Beat 1 must preserve exact 2.74T decimal odometer`)
+    assert.equal(b1Texts.includes('3T'), false, `${aspectRatio} Beat 1 must never round 2.74T to 3T`)
+    assert.ok(
+      ctx.ops.some(o => o.op === 'fillText' && o.text === '实测核验' && o.fillStyle === '#E06C5A'),
+      `${aspectRatio} Beat 1 dark charcoal surface archival stamp must use bright vermilion #E06C5A`,
+    )
+    // Early anamorphic flare sweep (0.45s) + depth-sorted orbital strokes
+    ctx.ops.length = 0
+    stage.renderSceneAt('s_3d_hook', 0.45, { showSubtitles: true })
+    assert.ok(
+      ctx.ops.filter(o => o.op === 'stroke').length >= 6,
+      `${aspectRatio} Beat 1 must render radar + depth-sorted back/front 3D orbital arcs`,
+    )
+
+    // Beat 2 (4.2s): 3D segmented energy pillar (2.74T) vs white ceramic active core battery (66B)
+    ctx.ops.length = 0
+    const b2 = stage.renderSceneAt('s_3d_hook', 4.2, { showSubtitles: true })
+    assert.equal(b2.hookBeat, 'energy-compare')
+    assert.equal(b2.hasEnergyCompare, true)
+    assert.ok(b2.subtitleBounds && b2.contentBottom < b2.subtitleBounds.y)
+    const b2Texts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(b2Texts.includes('2.74T'), `${aspectRatio} Beat 2 must render energyLeft value 2.74T`)
+    assert.ok(b2Texts.includes('66B'), `${aspectRatio} Beat 2 must render energyRight value 66B`)
+    assert.ok(b2Texts.some(t => t.includes('01 · 架构拆解')), `${aspectRatio} Beat 2 must render chapter pill`)
+
+    // Beat 3 (7.2s): live 3-widget telemetry proof strip (gauge 27/30, bars 10/11, pulse ¥0.3)
+    ctx.ops.length = 0
+    const b3 = stage.renderSceneAt('s_3d_hook', 7.2, { showSubtitles: true })
+    assert.equal(b3.hookBeat, 'telemetry-strip')
+    assert.equal(b3.hasTelemetryStrip, true)
+    assert.equal(b3.telemetryCount, 3)
+    assert.ok(b3.subtitleBounds && b3.contentBottom < b3.subtitleBounds.y)
+    const b3Texts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(b3Texts.includes('27/30'), `${aspectRatio} Beat 3 must render gauge value 27/30`)
+    assert.ok(b3Texts.includes('10/11'), `${aspectRatio} Beat 3 must render bars value 10/11`)
+    assert.ok(b3Texts.includes('¥0.3'), `${aspectRatio} Beat 3 must render pulse value ¥0.3`)
+    assert.ok(b3Texts.some(t => t.includes('02 · 核心实证')), `${aspectRatio} Beat 3 must render chapter pill`)
+    assert.ok(b3Texts.some(t => t.includes('三条长板')), `${aspectRatio} Beat 3 must render footer takeaway`)
+
+    // Strict determinism check on Beat 3
+    const firstLog = JSON.stringify(ctx.ops)
+    ctx.ops.length = 0
+    stage.renderSceneAt('s_3d_hook', 7.2, { showSubtitles: true })
+    assert.equal(JSON.stringify(ctx.ops), firstLog, `${aspectRatio} Beat 3 must be deterministic`)
   }
-
-  await stage.init(work, {})
-  const ctx = canvas.getContext('2d')
-
-  // Early beat (0.45s): lens flare + ceramic plaque + orbital rings + bright vermilion stamp on charcoal
-  ctx.ops.length = 0
-  const early = stage.renderSceneAt('s_3d_hook', 0.45, { showSubtitles: true })
-  assert.equal(early.hookStyle, '3d-object')
-  assert.equal(early.surfaceId, 'charcoal')
-  assert.ok(early.plaqueBounds && early.plaqueBounds.bottomY <= early.contentBottom)
-  assert.ok(early.figureBounds.bottomY < early.labelBounds.y)
-  const earlyTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
-  assert.ok(earlyTexts.includes('04'), 'must render periodic-table elementNumber')
-  assert.ok(earlyTexts.includes('M4'), 'must render elementSymbol')
-  assert.ok(earlyTexts.includes('核'), 'must render ceramic emblem glyph')
-  assert.ok(
-    ctx.ops.some(o => o.op === 'fillText' && o.text === '实测核验' && o.fillStyle === '#E06C5A'),
-    'dark charcoal surface archival stamp must use high-contrast bright vermilion #E06C5A',
-  )
-
-  // Late beat (4.2s): exact 2.74T odometer + morphed Beat C live previewMetrics strip
-  ctx.ops.length = 0
-  const late = stage.renderSceneAt('s_3d_hook', 4.2, { showSubtitles: true })
-  assert.equal(late.hasPreviewStrip, true)
-  const lateTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
-  assert.ok(lateTexts.includes('2.74T'), 'must preserve exact 2.74T decimal in 3d-object odometer')
-  assert.ok(lateTexts.includes('27 / 30 第一'), 'must render previewMetrics strip in Beat C')
-  assert.ok(lateTexts.includes('¥0.3 / M'), 'must render second previewMetric in Beat C')
 })
 
 test('20. hookStyle kinetic-starburst progresses obsidian particle hero -> star split -> metallic punchline -> cream paper hard-cut', async () => {

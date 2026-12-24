@@ -2571,15 +2571,29 @@ export function resolveHookHeroStyle(scene) {
   const props = scene?.props || {}
   const raw = typeof props.hookStyle === 'string' ? props.hookStyle.trim().toLowerCase() : ''
   if (VALID_HOOK_STYLES.has(raw)) return raw
-  if (
-    props.proofQuote
-    || props.proofTitle
-    || (Array.isArray(props.threadCards) && props.threadCards.length > 0)
-    || props.mediaRef
-  ) {
-    return 'proof-whip'
-  }
   return '3d-object'
+}
+
+function traceEllipseArc(ctx, cx, cy, rx, ry, rot, startAngle, endAngle) {
+  const safeRx = Math.max(0.5, rx)
+  const safeRy = Math.max(0.5, ry)
+  ctx.beginPath()
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, cy, safeRx, safeRy, rot, startAngle, endAngle)
+    return
+  }
+  const steps = 24
+  const cosR = Math.cos(rot)
+  const sinR = Math.sin(rot)
+  for (let i = 0; i <= steps; i += 1) {
+    const a = startAngle + ((endAngle - startAngle) * i) / steps
+    const lx = Math.cos(a) * safeRx
+    const ly = Math.sin(a) * safeRy
+    const px = cx + lx * cosR - ly * sinR
+    const py = cy + lx * sinR + ly * cosR
+    if (i === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  }
 }
 
 function countDecimalsLocal(num) {
@@ -3319,15 +3333,20 @@ function drawProofWhipHook(ctx, scene, localT, duration, layout, surface, styleP
   }
 }
 
-function draw3DObjectHook(ctx, scene, localT, duration, layout, surface, stylePack, opts = {}) {
+export function drawHook3DObject(ctx, scene, localT, duration, layout, surface, stylePack, opts = {}) {
   const props = scene?.props || {}
   const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
   const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
   const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
   const isDark = surface?.id === 'charcoal'
 
+  // 严格保留字幕胶囊上方呼吸余量
+  const subtitleTop = Number.isFinite(Number(layout.subtitleTop)) ? Number(layout.subtitleTop) : contentBottom
+  const usableBottom = Math.min(contentBottom, subtitleTop - Math.round(12 * unit))
+  const usableH = Math.max(Math.round(160 * unit), usableBottom - safeTop)
+
+  // 1. 深暖黑曜石摄影棚背景 + 确定性余烬星尘 + 中央暖光聚光灯
   if (isDark) {
-    // 深暖黑曜石摄影棚背景层次 + 余烬微尘
     const studio = safeRadialGrad(
       ctx,
       width * 0.5,
@@ -3335,426 +3354,1296 @@ function draw3DObjectHook(ctx, scene, localT, duration, layout, surface, stylePa
       Math.min(width, height) * 0.04,
       width * 0.5,
       height * 0.48,
-      Math.max(width, height) * 0.68,
+      Math.max(width, height) * 0.72,
       [
-        [0, '#1E1B18'],
-        [0.58, '#11100E'],
-        [1, '#080807'],
+        [0, '#221D19'],
+        [0.54, '#12100E'],
+        [1, '#070707'],
       ],
-      '#12110F',
+      '#12100E',
     )
     ctx.fillStyle = studio
     ctx.fillRect(0, 0, width, height)
     drawEmberStarfield(ctx, width, height, localT, 20261218)
+
+    const spotY = safeTop + usableH * 0.56
+    const spotR = Math.min(width, height) * 0.48
+    const spot = safeRadialGrad(
+      ctx,
+      width * 0.5,
+      spotY,
+      spotR * 0.06,
+      width * 0.5,
+      spotY,
+      spotR,
+      [
+        [0, 'rgba(242, 122, 73, 0.16)'],
+        [0.48, 'rgba(196, 98, 56, 0.06)'],
+        [1, 'rgba(0, 0, 0, 0)'],
+      ],
+      'rgba(242, 122, 73, 0.05)',
+    )
+    ctx.fillStyle = spot
+    ctx.beginPath()
+    ctx.arc(width * 0.5, spotY, spotR, 0, Math.PI * 2)
+    ctx.fill()
   }
 
   const safeDur = Math.max(1.0, Number(duration) || 3.4)
-  const enter = easeOutCubic(clamp(localT / 0.45, 0, 1))
-  const kicker = String(props.kicker || scene?.role || '实测观察').trim().toUpperCase()
+  const kicker = String(props.kicker || scene?.role || 'ELEMENT 04 · DEEP REVIEW').trim().toUpperCase()
   const headlineText = String(scene?.headline || props.headline || opts.workTitle || '').trim()
   const subline = String(props.subline ?? props.subtitle ?? '').trim()
 
   const rawMetric = props.metric !== undefined ? props.metric : props.accentFigure
-  const metricInfo = formatHookOdometer(
-    rawMetric,
-    props.accentLabel,
-    localT,
-    0,
-    Math.max(0.4, Math.min(1.2, safeDur * 0.55)),
-  )
+  const odoAnimDur = Math.max(0.45, Math.min(1.25, safeDur * 0.36))
+  const metricInfo = formatHookOdometer(rawMetric, props.accentLabel, localT, 0.12, odoAnimDur)
 
   const elementNumber = String(props.elementNumber || '04').trim()
-  const elementSymbol = String(props.elementSymbol || (metricInfo ? '' : 'M4')).trim()
+  const hasExplicitSymbol = typeof props.elementSymbol === 'string' && props.elementSymbol.trim().length > 0
+  const elementSymbol = hasExplicitSymbol ? props.elementSymbol.trim() : ''
   const glyphChar = String(props.glyph || '核').trim().slice(0, 2)
 
-  // Beat C: 长镜 (>4.5s) 在 cue1 / 48% 时平滑上收 3D 陶瓷硬件并在下方滑出实测证据条
-  const previewMetrics = Array.isArray(props.previewMetrics) && props.previewMetrics.length > 0
-    ? props.previewMetrics.slice(0, 3)
-    : (safeDur > 4.5
-      ? [
-          { label: metricInfo?.label || '核心规格', value: metricInfo?.value || elementSymbol || 'LIVE', ratio: 0.90, color: '#E0724A' },
-          { label: '实测状态', value: subline ? subline.slice(0, 14) : '全链路验证', ratio: 0.78, color: '#7FA688' },
-        ]
-      : [])
-  const morphStart = resolveHookCueSec(scene, 1, safeDur * 0.48)
-  const hasPreviewBeat = safeDur > 4.5 && previewMetrics.length > 0
-  const morphP = hasPreviewBeat ? easeInOutCubic(clamp((localT - morphStart) / 0.50, 0, 1)) : 0
+  // 标准化 Beat 3 遥测证明卡（支持 telemetryCards 与向后兼容 previewMetrics）
+  const defaultKinds = ['gauge', 'bars', 'pulse']
+  const defaultAccents = ['#E8744A', '#769FB8', '#7FA688']
+  const rawTelemetry = Array.isArray(props.telemetryCards) && props.telemetryCards.length > 0
+    ? props.telemetryCards
+    : (Array.isArray(props.previewMetrics) && props.previewMetrics.length > 0 ? props.previewMetrics : [])
+  const telemetryCards = rawTelemetry.slice(0, 3).map((item, idx) => ({
+    kind: (item?.kind === 'gauge' || item?.kind === 'bars' || item?.kind === 'pulse')
+      ? item.kind
+      : defaultKinds[idx % defaultKinds.length],
+    value: String(item?.value ?? '').trim() || '--',
+    ratio: clamp(Number(item?.ratio ?? 0.85), 0.12, 1),
+    label: String(item?.label ?? '').trim() || `维度 0${idx + 1}`,
+    sub: String(item?.sub ?? '').trim(),
+    accent: String(item?.accent || item?.color || defaultAccents[idx % defaultAccents.length]),
+  }))
 
-  // 暗面朱红核验印（在暗面使用亮朱红 #E06C5A 保证高对比）
-  const showStamp = props.showStamp !== false
+  // 3-Beat 节拍编排（零生硬闪烁、零 >2.5s 静止）
+  const cue1Raw = resolveHookCueSec(scene, 1, 0)
+  const cue2Raw = resolveHookCueSec(scene, 2, 0)
+  const hasBeat2 = safeDur >= 4.2
+  const beat2Start = hasBeat2
+    ? (cue1Raw >= 1.5 && cue1Raw <= safeDur - 1.2 ? cue1Raw : Math.min(3.1, safeDur * 0.36))
+    : safeDur + 10
+  const hasBeat3 = safeDur >= 6.4 && telemetryCards.length > 0
+  const beat3Start = hasBeat3
+    ? (cue2Raw >= beat2Start + 1.4 && cue2Raw <= safeDur - 1.0
+      ? cue2Raw
+      : Math.min(5.9, Math.max(beat2Start + 1.8, safeDur * 0.68)))
+    : safeDur + 10
+
+  const transDur = 0.26
+  const t12 = hasBeat2 ? easeInOutCubic(clamp((localT - beat2Start) / transDur, 0, 1)) : 0
+  const t23 = hasBeat3 ? easeInOutCubic(clamp((localT - beat3Start) / transDur, 0, 1)) : 0
+  const w1 = 1 - t12
+  const w2 = hasBeat2 ? t12 * (1 - t23) : 0
+  const w3 = hasBeat3 ? t23 : 0
+
+  let hookBeat = 'ceramic-cube'
+  if (hasBeat3 && localT >= beat3Start) hookBeat = 'telemetry-strip'
+  else if (hasBeat2 && localT >= beat2Start) hookBeat = 'energy-compare'
+
+  // 仅当显式传入 stampText 或 showStamp: true 时绘制暗面朱红核验印，保持默认博朗立方体纯粹度
+  const showStamp = props.showStamp !== false && (Boolean(props.stampText) || props.showStamp === true)
   const stampText = String(props.stampText || '实测核验').trim()
-  const stampDelay = 0.28
-  const stampP = showStamp ? clamp((localT - stampDelay) / 0.24, 0, 1) : 0
+  const stampP = showStamp ? clamp((localT - 0.28) / 0.24, 0, 1) : 0
 
-  // 1) 顶部极细 Mono 眉标（无厚重橙色胶囊！）+ 双色逐词动效标题
-  const drawHeaderArea = (x, y, maxW, maxTitleLines) => {
+  /* --------------------------------------------------------------------------
+   * Beat 1: Heroic Square 3D Dieter-Rams Ceramic Element Cube + Depth-Sorted Orbits
+   * -------------------------------------------------------------------------- */
+  const drawBeat1Header = (x, y, maxW, centered, maxTitleLines) => {
+    const cx = centered ? x + maxW / 2 : x
+    const align = centered ? 'center' : 'left'
     let curY = y
+
     if (kicker) {
-      const kSize = Math.round(19 * unit)
+      const kSize = Math.round(18 * unit)
       ctx.save()
-      ctx.fillStyle = '#E8744A'
+      ctx.font = `700 ${kSize}px ${mono}`
+      ctx.textAlign = align
+      ctx.textBaseline = 'top'
+      const kText = wrapTextLocal(ctx, kicker, maxW - Math.round(28 * unit), 1)[0] || kicker
+      const kW = ctx.measureText(kText).width
+      const dotX = centered ? cx - kW / 2 - Math.round(12 * unit) : x + Math.round(5 * unit)
+      ctx.fillStyle = '#F27A49'
       ctx.beginPath()
-      ctx.arc(x + Math.round(6 * unit), curY + Math.round(kSize * 0.52), Math.round(4.5 * unit), 0, Math.PI * 2)
+      ctx.arc(dotX, curY + Math.round(kSize * 0.52), Math.round(4 * unit), 0, Math.PI * 2)
       ctx.fill()
 
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'top'
-      ctx.font = `700 ${kSize}px ${mono}`
-      ctx.fillStyle = isDark ? '#A39A8E' : '#6B655D'
-      ctx.fillText(wrapTextLocal(ctx, kicker, maxW - Math.round(24 * unit), 1)[0] || kicker, x + Math.round(20 * unit), curY)
+      ctx.fillStyle = isDark ? '#9C948A' : '#6B655D'
+      ctx.fillText(kText, centered ? cx + Math.round(4 * unit) : x + Math.round(18 * unit), curY)
       ctx.restore()
       curY += Math.round(kSize * 1.55)
     }
 
-    // 逐词显现双色主标题（首行暖米白 #F5EFE6，次行发光珊瑚橙 #F07A4B）
-    const titleSize = Math.round((isLandscape ? 58 : (layout.isTall ? 64 : 58)) * unit)
-    const titleLineH = Math.round(titleSize * 1.22)
-    ctx.save()
-    ctx.font = `800 ${titleSize}px ${sans}`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
-    const rawLines = wrapTextLocal(ctx, headlineText, maxW, maxTitleLines)
-    // 0.08s..0.72s 快速逐字推进（保证 0.5s 已有清晰抓手，1.0s 完整显示）
-    const totalChars = rawLines.reduce((s, l) => s + l.length, 0)
-    const revealChars = localT <= 0.02
-      ? totalChars
-      : Math.max(Math.ceil(totalChars * 0.45), Math.ceil(clamp((localT + 0.15) / 0.72, 0, 1) * totalChars))
-    let budget = revealChars
-    for (let i = 0; i < rawLines.length; i += 1) {
-      const ln = rawLines[i]
-      const vis = ln.slice(0, Math.max(0, Math.min(ln.length, budget)))
-      budget -= ln.length
-      if (!vis) continue
-      const isAccentLine = rawLines.length >= 2 && i === rawLines.length - 1
-      ctx.fillStyle = isAccentLine ? (isDark ? '#F07A4B' : '#9E332B') : (isDark ? '#F5EFE6' : '#1F1E1C')
-      if (isAccentLine && isDark) {
-        safeShadow(ctx, 'rgba(240, 122, 75, 0.28)', Math.round(18 * unit))
-      }
-      ctx.fillText(vis, x, curY + i * titleLineH)
-      clearShadow(ctx)
-    }
-    ctx.restore()
-    curY += rawLines.length * titleLineH + Math.round(14 * unit)
+    const explicitDual = Boolean(
+      (typeof props.headlineTop === 'string' && props.headlineTop.trim())
+      || (typeof props.headlineAccent === 'string' && props.headlineAccent.trim()),
+    )
 
-    if (subline) {
-      const subSize = Math.round(28 * unit)
-      const subLineH = Math.round(subSize * 1.38)
+    if (explicitDual) {
+      const topStr = String(props.headlineTop || headlineText).trim()
+      const accStr = String(props.headlineAccent || '').trim()
+      const topSize = Math.round((isLandscape ? 52 : (usableH < 700 * unit ? 46 : 54)) * unit)
+      const accSize = Math.round((isLandscape ? 56 : (usableH < 700 * unit ? 50 : 60)) * unit)
+      const topLineH = Math.round(topSize * 1.18)
+      const accLineH = Math.round(accSize * 1.20)
+
       ctx.save()
-      ctx.font = `500 ${subSize}px ${sans}`
-      ctx.fillStyle = isDark ? '#C2B8A8' : '#544E46'
-      ctx.textAlign = 'left'
+      ctx.textAlign = align
       ctx.textBaseline = 'top'
-      const subLines = wrapTextLocal(ctx, subline, maxW, 2)
-      for (let i = 0; i < subLines.length; i += 1) {
-        ctx.fillText(subLines[i], x, curY + i * subLineH)
+
+      if (topStr) {
+        ctx.font = `900 ${topSize}px ${sans}`
+        const topLines = wrapTextLocal(ctx, topStr, maxW, isLandscape ? 2 : 1)
+        const totalChars = topLines.reduce((s, l) => s + l.length, 0)
+        const pTop = localT <= 0.02 ? 1 : clamp((localT + 0.12) / 0.85, 0.52, 1)
+        let budget = Math.ceil(totalChars * pTop)
+        ctx.fillStyle = isDark ? '#F5EFE6' : '#1F1E1C'
+        for (let i = 0; i < topLines.length; i += 1) {
+          const vis = topLines[i].slice(0, Math.max(0, Math.min(topLines[i].length, budget)))
+          budget -= topLines[i].length
+          if (vis) ctx.fillText(vis, cx, curY + i * topLineH)
+        }
+        curY += topLines.length * topLineH + Math.round(6 * unit)
+      }
+
+      if (accStr) {
+        ctx.font = `900 ${accSize}px ${sans}`
+        const accLines = wrapTextLocal(ctx, accStr, maxW, isLandscape ? 2 : 1)
+        const totalChars = accLines.reduce((s, l) => s + l.length, 0)
+        const pAcc = localT <= 0.02 ? 1 : clamp((localT - 0.12) / 0.95, 0.42, 1)
+        const accLift = localT <= 0.02 ? 0 : Math.round((1 - easeOutBack(clamp((localT - 0.10) / 0.55, 0, 1))) * 14 * unit)
+        let budget = Math.ceil(totalChars * pAcc)
+        ctx.fillStyle = isDark ? '#F27A49' : '#9E332B'
+        if (isDark) safeShadow(ctx, 'rgba(242, 122, 73, 0.36)', Math.round(22 * unit))
+        for (let i = 0; i < accLines.length; i += 1) {
+          const vis = accLines[i].slice(0, Math.max(0, Math.min(accLines[i].length, budget)))
+          budget -= accLines[i].length
+          if (vis) ctx.fillText(vis, cx, curY + accLift + i * accLineH)
+        }
+        clearShadow(ctx)
+        curY += accLines.length * accLineH + Math.round(10 * unit)
       }
       ctx.restore()
-      curY += subLines.length * subLineH + Math.round(16 * unit)
+    } else if (headlineText) {
+      const titleSize = Math.round((isLandscape ? 54 : (usableH < 720 * unit ? 46 : 56)) * unit)
+      const titleLineH = Math.round(titleSize * 1.20)
+      ctx.save()
+      ctx.font = `900 ${titleSize}px ${sans}`
+      ctx.textAlign = align
+      ctx.textBaseline = 'top'
+      const rawLines = wrapTextLocal(ctx, headlineText, maxW, maxTitleLines)
+      const totalChars = rawLines.reduce((s, l) => s + l.length, 0)
+      const revealChars = localT <= 0.02
+        ? totalChars
+        : Math.max(Math.ceil(totalChars * 0.48), Math.ceil(clamp((localT + 0.15) / 0.80, 0, 1) * totalChars))
+      let budget = revealChars
+      for (let i = 0; i < rawLines.length; i += 1) {
+        const ln = rawLines[i]
+        const vis = ln.slice(0, Math.max(0, Math.min(ln.length, budget)))
+        budget -= ln.length
+        if (!vis) continue
+        const isAccentLine = rawLines.length >= 2 && i === rawLines.length - 1
+        ctx.fillStyle = isAccentLine ? (isDark ? '#F27A49' : '#9E332B') : (isDark ? '#F5EFE6' : '#1F1E1C')
+        if (isAccentLine && isDark) safeShadow(ctx, 'rgba(242, 122, 73, 0.34)', Math.round(20 * unit))
+        ctx.fillText(vis, cx, curY + i * titleLineH)
+        clearShadow(ctx)
+      }
+      ctx.restore()
+      curY += rawLines.length * titleLineH + Math.round(10 * unit)
     }
+
+    if (subline) {
+      const subSize = Math.round((usableH < 720 * unit ? 23 : 26) * unit)
+      const subLineH = Math.round(subSize * 1.34)
+      ctx.save()
+      ctx.font = `500 ${subSize}px ${sans}`
+      ctx.fillStyle = isDark ? '#BDB3A4' : '#544E46'
+      ctx.textAlign = align
+      ctx.textBaseline = 'top'
+      const subLines = wrapTextLocal(ctx, subline, maxW, usableH < 720 * unit ? 2 : 1)
+      for (let i = 0; i < subLines.length; i += 1) {
+        ctx.fillText(subLines[i], cx, curY + i * subLineH)
+      }
+      ctx.restore()
+      curY += subLines.length * subLineH + Math.round(10 * unit)
+    }
+
     return curY
   }
 
-  // 2) 雕塑级博朗 3D 陶瓷元素铭牌（直接以舞台坐标绘制，保证精确几何边界与零重叠）
-  const drawDieterRamsCeramicUnit = (x, y, w, h) => {
-    const cx = x + w / 2
-    const cy = y + h / 2
+  const drawSculptedCeramicCube = (x, y, cubeW, cubeH) => {
+    const cx = x + cubeW / 2
+    const cy = y + cubeH / 2
+    const enterP = localT <= 0.001 ? 1 : easeOutBack(clamp(localT / 0.65, 0, 1))
+    const cubeScale = localT <= 0.001 ? 1 : lerp(0.84, 1.0, enterP)
+    const floatY = localT <= 0.001 ? 0 : Math.sin(localT * 2.2) * 5 * unit
 
-    // 双 3D 发光轨道环（暖珊瑚橙 #E8744A + 猩红雷达环 + 光珠）
+    const depthX = Math.round(Math.min(20 * unit, cubeW * 0.042))
+    const depthY = Math.round(Math.min(26 * unit, cubeH * 0.052))
+    const faceW = Math.max(80, cubeW - depthX)
+    const faceH = Math.max(80, cubeH - depthY)
+    const faceX = x
+    const faceY = y
+    const faceCx = faceX + faceW / 2
+    const faceCy = faceY + faceH / 2
+    const radius = Math.round(Math.min(38 * unit, Math.min(faceW, faceH) * 0.14))
+
+    // 2 tilted 3D orbital rings (depth-sorted: back π..2π behind cube, front 0..π in front!)
+    const orbitConfigs = [
+      {
+        rx: Math.min(contentW * 0.49, cubeW * 0.72),
+        ry: Math.min(cubeH * 0.24, 118 * unit),
+        rot: -0.28 + Math.sin(localT * 0.55) * 0.03,
+        backColor: 'rgba(232, 116, 74, 0.34)',
+        frontColor: 'rgba(242, 138, 91, 0.80)',
+        beadColor: '#FFD2B3',
+        beadGlow: 'rgba(242, 122, 73, 0.85)',
+        lineW: Math.max(1.8, 2.8 * unit),
+        ang: localT * 1.65 + 0.5,
+      },
+      {
+        rx: Math.min(contentW * 0.51, cubeW * 0.78),
+        ry: Math.min(cubeH * 0.21, 104 * unit),
+        rot: 0.24 - Math.sin(localT * 0.48) * 0.03,
+        backColor: 'rgba(126, 170, 196, 0.28)',
+        frontColor: 'rgba(150, 196, 223, 0.72)',
+        beadColor: '#D4EEFF',
+        beadGlow: 'rgba(126, 170, 196, 0.82)',
+        lineW: Math.max(1.5, 2.2 * unit),
+        ang: -localT * 1.32 + 2.35,
+      },
+    ]
+
+    const drawOrbitHalf = (isFront) => {
+      for (const orb of orbitConfigs) {
+        const startA = isFront ? 0 : Math.PI
+        const endA = isFront ? Math.PI : Math.PI * 2
+        ctx.save()
+        ctx.strokeStyle = isFront ? orb.frontColor : orb.backColor
+        ctx.lineWidth = isFront ? orb.lineW : orb.lineW * 0.82
+        if (isFront) safeShadow(ctx, orb.beadGlow, Math.round(12 * unit))
+        traceEllipseArc(ctx, faceCx, faceCy + Math.round(faceH * 0.06), orb.rx, orb.ry, orb.rot, startA, endA)
+        ctx.stroke()
+        clearShadow(ctx)
+
+        // 沿 3D 轨道运行的高亮发光珠（按 sin(ang) >= 0 自动分前后遮挡层）
+        const beadIsFront = Math.sin(orb.ang) >= 0
+        if (beadIsFront === isFront) {
+          const lx = Math.cos(orb.ang) * orb.rx
+          const ly = Math.sin(orb.ang) * orb.ry
+          const cosR = Math.cos(orb.rot)
+          const sinR = Math.sin(orb.rot)
+          const bx = faceCx + lx * cosR - ly * sinR
+          const by = faceCy + Math.round(faceH * 0.06) + lx * sinR + ly * cosR
+          const beadR = Math.max(4, (isFront ? 6.5 : 5) * unit)
+
+          const halo = safeRadialGrad(ctx, bx, by, 1, bx, by, beadR * 3.2, [
+            [0, orb.beadGlow],
+            [1, 'rgba(0,0,0,0)'],
+          ], orb.beadGlow)
+          ctx.fillStyle = halo
+          ctx.beginPath()
+          ctx.arc(bx, by, beadR * 3.2, 0, Math.PI * 2)
+          ctx.fill()
+
+          ctx.fillStyle = orb.beadColor
+          ctx.beginPath()
+          ctx.arc(bx, by, beadR, 0, Math.PI * 2)
+          ctx.fill()
+        }
+        ctx.restore()
+      }
+    }
+
     ctx.save()
-    safeTranslate(ctx, cx, cy)
-    for (let k = 0; k < 2; k += 1) {
-      ctx.save()
-      safeRotate(ctx, (k === 0 ? -0.24 : 0.22) + localT * (k === 0 ? 0.14 : -0.10))
-      ctx.strokeStyle = k === 0 ? 'rgba(232, 116, 74, 0.44)' : 'rgba(196, 77, 52, 0.30)'
-      ctx.lineWidth = Math.max(1.5, (k === 0 ? 2.4 : 1.8) * unit)
-      traceEllipse(ctx, 0, 0, w * (k === 0 ? 0.56 : 0.60), Math.min(h * 0.42, 116 * unit), 0)
-      ctx.stroke()
+    if (cubeScale !== 1 || floatY !== 0) {
+      safeTranslate(ctx, cx, cy + floatY)
+      safeScale(ctx, cubeScale, cubeScale)
+      safeTranslate(ctx, -cx, -cy)
+    }
 
-      const ang = localT * (k === 0 ? 1.85 : -1.45) + k * 2.4
-      const bx = Math.cos(ang) * w * (k === 0 ? 0.56 : 0.60)
-      const by = Math.sin(ang) * Math.min(h * 0.42, 116 * unit)
-      ctx.fillStyle = k === 0 ? '#F6A279' : '#E06C5A'
-      safeShadow(ctx, k === 0 ? 'rgba(246,162,121,0.68)' : 'rgba(224,108,90,0.62)', 12)
+    // === BACK DEPTH LAYER (behind the 3D ceramic cube) ===
+    const radarPulse = 0.985 + 0.025 * Math.sin(localT * 2.5)
+    const radarR = Math.min(contentW * 0.46, Math.max(cubeW, cubeH) * 0.66) * radarPulse
+    ctx.save()
+    ctx.strokeStyle = 'rgba(224, 114, 74, 0.22)'
+    ctx.lineWidth = Math.max(1.5, 2.2 * unit)
+    ctx.beginPath()
+    ctx.arc(faceCx, faceCy, radarR, 0, Math.PI * 2)
+    ctx.stroke()
+
+    safeSetLineDash(ctx, [6, 10])
+    ctx.strokeStyle = 'rgba(224, 114, 74, 0.11)'
+    ctx.lineWidth = Math.max(1, 1.4 * unit)
+    ctx.beginPath()
+    ctx.arc(faceCx, faceCy, radarR * 1.12, 0, Math.PI * 2)
+    ctx.stroke()
+    safeSetLineDash(ctx, [])
+    ctx.restore()
+
+    drawOrbitHalf(false)
+
+    // === STUDIO FLOOR DROP SHADOW ===
+    const shadowCy = y + cubeH + Math.round(12 * unit)
+    const floorGrad = safeRadialGrad(ctx, cx, shadowCy, Math.round(18 * unit), cx, shadowCy, cubeW * 0.56, [
+      [0, 'rgba(0, 0, 0, 0.68)'],
+      [0.65, 'rgba(0, 0, 0, 0.26)'],
+      [1, 'rgba(0, 0, 0, 0)'],
+    ], 'rgba(0, 0, 0, 0.28)')
+    ctx.fillStyle = floorGrad
+    traceEllipse(ctx, cx, shadowCy, cubeW * 0.52, Math.round(18 * unit))
+    ctx.fill()
+
+    // === MIDDLE LAYER: TRUE 3D EXTRUDED DIETER-RAMS CERAMIC CUBE ===
+    // 5 层连续斜向倒角挤压实体侧壁 + 底壁，呈现厚重陶瓷物理块感
+    const extrudeSteps = 5
+    for (let s = extrudeSteps; s >= 1; s -= 1) {
+      const f = s / extrudeSteps
+      const sx = faceX + depthX * f
+      const sy = faceY + depthY * f
+      const wallGrad = safeLinearGrad(ctx, sx, sy, sx + faceW, sy + faceH, [
+        [0, '#D4CCBE'],
+        [0.48, '#BEB5A6'],
+        [1, '#988F81'],
+      ], '#BEB5A6')
+      traceRoundedRect(ctx, sx, sy, faceW, faceH, radius)
+      ctx.fillStyle = wallGrad
+      ctx.fill()
+    }
+    // 3D 外壳底边微弱暗角边线
+    traceRoundedRect(ctx, faceX + depthX, faceY + depthY, faceW, faceH, radius)
+    ctx.strokeStyle = 'rgba(30, 26, 22, 0.36)'
+    ctx.lineWidth = Math.max(1, 1.4 * unit)
+    ctx.stroke()
+
+    // 正面哑光米白陶瓷面板
+    const frontGrad = safeLinearGrad(ctx, faceX, faceY, faceX + faceW, faceY + faceH, [
+      [0, '#F7F3EB'],
+      [0.52, '#EBE3D5'],
+      [1, '#DED5C4'],
+    ], '#EAE3D6')
+    traceRoundedRect(ctx, faceX, faceY, faceW, faceH, radius)
+    ctx.fillStyle = frontGrad
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.80)'
+    ctx.lineWidth = Math.max(1.5, 2.2 * unit)
+    ctx.stroke()
+
+    // 陶瓷面板内嵌深黑光泽玻璃屏（顶部/左右统一留边，底部留出博朗陶瓷下巴）
+    const bezelPad = Math.round(Math.min(28 * unit, Math.max(12 * unit, Math.min(faceW, faceH) * 0.06)))
+    const showChin = faceH >= Math.round(230 * unit)
+    const chinH = showChin ? Math.round(Math.min(66 * unit, Math.max(40 * unit, faceH * 0.14))) : bezelPad
+    const scrX = faceX + bezelPad
+    const scrY = faceY + bezelPad
+    const scrW = Math.max(60, faceW - bezelPad * 2)
+    const scrH = Math.max(60, faceH - bezelPad - chinH)
+    const scrR = Math.round(Math.min(22 * unit, Math.min(scrW, scrH) * 0.10))
+
+    // 玻璃屏外凹槽暗圈
+    traceRoundedRect(ctx, scrX - 2, scrY - 2, scrW + 4, scrH + 4, scrR + 2)
+    ctx.fillStyle = 'rgba(35, 30, 25, 0.26)'
+    ctx.fill()
+
+    // 深邃黑曜石光泽玻璃屏
+    traceRoundedRect(ctx, scrX, scrY, scrW, scrH, scrR)
+    const glassGrad = safeLinearGrad(ctx, scrX, scrY, scrX + scrW, scrY + scrH, [
+      [0, '#1B1E25'],
+      [0.44, '#111318'],
+      [1, '#08090C'],
+    ], '#101216')
+    ctx.fillStyle = glassGrad
+    ctx.fill()
+
+    // 玻璃屏左上对角镜面高光 + 0.08s..1.05s 横向变宽镜眩光
+    ctx.save()
+    traceRoundedRect(ctx, scrX, scrY, scrW, scrH, scrR)
+    ctx.clip()
+
+    const sheenGrad = safeLinearGrad(ctx, scrX, scrY, scrX + scrW * 0.65, scrY + scrH * 0.55, [
+      [0, 'rgba(255, 255, 255, 0.085)'],
+      [0.52, 'rgba(255, 255, 255, 0.025)'],
+      [1, 'rgba(255, 255, 255, 0)'],
+    ], 'rgba(255, 255, 255, 0.04)')
+    ctx.fillStyle = sheenGrad
+    ctx.beginPath()
+    ctx.moveTo(scrX, scrY)
+    ctx.lineTo(scrX + scrW * 0.72, scrY)
+    ctx.lineTo(scrX + scrW * 0.28, scrY + scrH * 0.62)
+    ctx.lineTo(scrX, scrY + scrH * 0.62)
+    ctx.closePath()
+    ctx.fill()
+
+    // 玻璃屏内部微妙微点阵质感
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.024)'
+    const dotStep = Math.max(24, Math.round(32 * unit))
+    for (let gy = scrY + dotStep; gy < scrY + scrH - 8; gy += dotStep) {
+      for (let gx = scrX + dotStep; gx < scrX + scrW - 8; gx += dotStep) {
+        ctx.fillRect(gx, gy, 1.5, 1.5)
+      }
+    }
+
+    // 屏幕顶部金属序号（左上）+ 小数精度里程表（右上）
+    const showTopMeta = scrH >= Math.round(138 * unit)
+    const metaTopPad = Math.round(Math.min(20 * unit, Math.max(10 * unit, scrH * 0.055)))
+    const metaFontSize = Math.round(Math.min(24 * unit, Math.max(15 * unit, scrH * 0.075)))
+    let figureBounds
+    let labelBounds
+
+    if (showTopMeta) {
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `700 ${metaFontSize}px ${mono}`
+      ctx.fillStyle = '#9EA6B0'
+      ctx.fillText(elementNumber, scrX + Math.round(20 * unit), scrY + metaTopPad)
+    }
+
+    const bottomPad = Math.round(Math.min(22 * unit, Math.max(8 * unit, scrH * 0.065)))
+    const labelSize = Math.round(Math.min(24 * unit, Math.max(15 * unit, scrH * 0.085)))
+    const labelLineH = Math.round(labelSize * 1.24)
+    const maxLabelLines = scrH < Math.round(145 * unit) ? 1 : 2
+    const labelText = metricInfo ? metricInfo.label : (subline || headlineText)
+
+    ctx.font = `600 ${labelSize}px ${sans}`
+    const labelLines = labelText ? wrapTextLocal(ctx, labelText, scrW - Math.round(36 * unit), maxLabelLines) : []
+    const labelBlockH = labelLines.length * labelLineH
+    const labelBaseY = scrY + scrH - bottomPad - labelBlockH
+
+    const topMetaBottom = showTopMeta ? scrY + metaTopPad + Math.round(metaFontSize * 1.35) : scrY + Math.round(8 * unit)
+
+    if (hasExplicitSymbol) {
+      // 英雄元素模式（如 M4）：右上角滚屏里程表 (2.74T) + 中央巨型金属香槟铜符号 (M4) + 底部指标标签
+      const odoSize = Math.round(Math.min(26 * unit, Math.max(16 * unit, scrH * 0.085)))
+      if (metricInfo && showTopMeta) {
+        ctx.textAlign = 'right'
+        ctx.textBaseline = 'top'
+        ctx.font = `800 ${odoSize}px ${mono}`
+        ctx.fillStyle = '#E8B968'
+        ctx.fillText(metricInfo.value, scrX + scrW - Math.round(20 * unit), scrY + metaTopPad - Math.round(1 * unit))
+        figureBounds = {
+          y: scrY + metaTopPad - Math.round(1 * unit),
+          height: odoSize,
+          bottomY: scrY + metaTopPad - Math.round(1 * unit) + odoSize,
+        }
+      }
+
+      const symGap = Math.round(Math.max(6 * unit, scrH * 0.03))
+      const symTopLimit = topMetaBottom + symGap
+      const symAvailH = Math.max(Math.round(32 * unit), labelBaseY - symGap - symTopLimit)
+      const maxSymSize = Math.floor(Math.min(186 * unit, scrH * 0.54, symAvailH * 0.96))
+      const symSize = fitMonoFontSize(ctx, elementSymbol, scrW - Math.round(36 * unit), maxSymSize, Math.round(32 * unit), mono)
+      const symY = symTopLimit + Math.max(0, Math.floor((symAvailH - symSize) * 0.45))
+
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.font = `900 ${symSize}px ${mono}`
+      ctx.fillStyle = safeLinearGrad(ctx, scrX, symY, scrX, symY + symSize, [
+        [0, '#FCE4C4'],
+        [0.52, '#E69E68'],
+        [1, '#B86538'],
+      ], '#E69E68')
+      safeShadow(ctx, 'rgba(230, 158, 104, 0.42)', Math.round(26 * unit))
+      ctx.fillText(elementSymbol, scrX + scrW / 2, symY)
+      clearShadow(ctx)
+
+      if (!figureBounds) {
+        figureBounds = { y: symY, height: symSize, bottomY: symY + symSize }
+      }
+    } else {
+      // 数据主角模式（无显式 elementSymbol，如 2.74T / 285% / 7/10）：中央巨型金属指标 + 底部标签（严格零碰撞）
+      const heroVal = metricInfo ? metricInfo.value : 'M4'
+      const figGap = Math.round(Math.max(8 * unit, scrH * 0.05))
+      const figTopLimit = topMetaBottom + Math.round(Math.max(4 * unit, scrH * 0.03))
+      const figAvailH = Math.max(Math.round(20 * unit), labelBaseY - figGap - figTopLimit)
+      const maxFigSize = Math.floor(Math.min(148 * unit, scrH * 0.48, figAvailH * 0.94))
+      const figSize = fitMonoFontSize(ctx, heroVal, scrW - Math.round(36 * unit), maxFigSize, Math.round(18 * unit), mono)
+      const figY = figTopLimit + Math.max(0, Math.floor((figAvailH - figSize) * 0.45))
+
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.font = `900 ${figSize}px ${mono}`
+      ctx.fillStyle = safeLinearGrad(ctx, scrX, figY, scrX, figY + figSize, [
+        [0, '#FCE4C4'],
+        [0.52, '#E69E68'],
+        [1, '#B86538'],
+      ], '#E69E68')
+      safeShadow(ctx, 'rgba(230, 158, 104, 0.38)', Math.round(20 * unit))
+      ctx.fillText(heroVal, scrX + scrW / 2, figY)
+      clearShadow(ctx)
+
+      figureBounds = { y: figY, height: figSize, bottomY: figY + figSize }
+    }
+
+    // 玻璃屏底部说明文字
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'top'
+    ctx.font = `600 ${labelSize}px ${sans}`
+    ctx.fillStyle = '#CFC7B9'
+    for (let i = 0; i < labelLines.length; i += 1) {
+      ctx.fillText(labelLines[i], scrX + scrW / 2, labelBaseY + i * labelLineH)
+    }
+    labelBounds = { y: labelBaseY, height: labelBlockH, bottomY: labelBaseY + labelBlockH }
+
+    // 0.08s -> 1.05s 横向变宽镜眩光光束扫过玻璃屏（含高光核心热斑）
+    const flareP = clamp((localT - 0.08) / 0.97, 0, 1)
+    if (localT >= 0.08 && localT <= 1.08) {
+      const flareAlpha = Math.sin(flareP * Math.PI)
+      const flareX = lerp(scrX - scrW * 0.12, scrX + scrW * 1.12, easeOutQuart(flareP))
+      const flareY = scrY + scrH * 0.44
+      ctx.save()
+      ctx.globalAlpha = flareAlpha * 0.92
+      const beamW = scrW * 0.96
+      const outerH = Math.max(10, Math.round(26 * unit))
+      ctx.fillStyle = safeLinearGrad(ctx, flareX - beamW / 2, flareY, flareX + beamW / 2, flareY, [
+        [0, 'rgba(255, 240, 214, 0)'],
+        [0.35, 'rgba(246, 178, 124, 0.42)'],
+        [0.5, 'rgba(255, 252, 244, 0.92)'],
+        [0.65, 'rgba(246, 178, 124, 0.42)'],
+        [1, 'rgba(255, 240, 214, 0)'],
+      ], 'rgba(255, 246, 228, 0.45)')
+      ctx.fillRect(flareX - beamW / 2, flareY - outerH / 2, beamW, outerH)
+
+      const coreH = Math.max(2, Math.round(4 * unit))
+      ctx.fillStyle = safeLinearGrad(ctx, flareX - beamW * 0.4, flareY, flareX + beamW * 0.4, flareY, [
+        [0, 'rgba(255, 255, 255, 0)'],
+        [0.5, 'rgba(255, 255, 255, 0.98)'],
+        [1, 'rgba(255, 255, 255, 0)'],
+      ], '#FFFFFF')
+      ctx.fillRect(flareX - beamW * 0.4, flareY - coreH / 2, beamW * 0.8, coreH)
+
+      const hotR = Math.round(36 * unit)
+      const hotGrad = safeRadialGrad(ctx, flareX, flareY, 2, flareX, flareY, hotR, [
+        [0, 'rgba(255, 254, 248, 0.95)'],
+        [0.45, 'rgba(246, 188, 132, 0.45)'],
+        [1, 'rgba(246, 188, 132, 0)'],
+      ], 'rgba(255, 250, 240, 0.55)')
+      ctx.fillStyle = hotGrad
       ctx.beginPath()
-      ctx.arc(bx, by, Math.max(3.5, 5.5 * unit), 0, Math.PI * 2)
+      ctx.arc(flareX, flareY, hotR, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+    }
+
+    ctx.restore() // 结束玻璃屏裁剪
+
+    // 玻璃屏细高光描边
+    traceRoundedRect(ctx, scrX, scrY, scrW, scrH, scrR)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+    ctx.lineWidth = Math.max(1, 1.3 * unit)
+    ctx.stroke()
+
+    // 博朗陶瓷下巴区：左下双音孔 + 中央雕刻中文微标 + 右下脉冲状态灯
+    if (showChin) {
+      const chinCy = scrY + scrH + chinH * 0.52
+      ctx.fillStyle = '#4B453F'
+      const dotR = Math.max(2.5, 4 * unit)
+      ctx.beginPath()
+      ctx.arc(scrX + Math.round(14 * unit), chinCy, dotR, 0, Math.PI * 2)
+      ctx.arc(scrX + Math.round(28 * unit), chinCy, dotR, 0, Math.PI * 2)
+      ctx.fill()
+
+      if (glyphChar) {
+        ctx.fillStyle = '#3B3732'
+        ctx.font = `800 ${Math.round(Math.min(30 * unit, chinH * 0.48))}px ${sans}`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(glyphChar, faceCx, chinCy + Math.round(1 * unit))
+      }
+
+      const ledPulse = 0.65 + 0.35 * Math.sin(localT * 5.2)
+      const ledX = scrX + scrW - Math.round(16 * unit)
+      ctx.save()
+      ctx.globalAlpha = ledPulse
+      ctx.fillStyle = '#E8744A'
+      safeShadow(ctx, 'rgba(232, 116, 74, 0.78)', Math.round(8 * unit))
+      ctx.beginPath()
+      ctx.arc(ledX, chinCy, Math.max(3, 4.2 * unit), 0, Math.PI * 2)
       ctx.fill()
       clearShadow(ctx)
       ctx.restore()
     }
-    ctx.restore()
 
-    // 底部摄影棚柔影
-    const floorShadow = safeRadialGrad(ctx, cx, y + h + Math.round(8 * unit), Math.round(24 * unit), cx, y + h + Math.round(8 * unit), w * 0.52, [
-      [0, 'rgba(0,0,0,0.62)'],
-      [1, 'rgba(0,0,0,0)'],
-    ], 'rgba(0,0,0,0.22)')
-    ctx.fillStyle = floorShadow
-    traceEllipse(ctx, cx, y + h + Math.round(8 * unit), w * 0.48, Math.round(16 * unit))
-    ctx.fill()
-
-    const radius = Math.round(Math.min(28 * unit, h * 0.16))
-    const bevelD = Math.round(Math.min(12 * unit, h * 0.06))
-
-    // 3D 陶瓷底部厚度挤压层
-    ctx.save()
-    traceRoundedRect(ctx, x, y + bevelD, w, Math.max(20, h - bevelD), radius)
-    ctx.fillStyle = '#B8AEA0'
-    ctx.fill()
-
-    // 博朗哑光米白陶瓷主体（顶部高光倒角）
-    const bodyH = Math.max(20, h - bevelD)
-    const ceramicGrad = safeLinearGrad(ctx, x, y, x + w, y + bodyH, [
-      [0, '#F5F0E6'],
-      [0.52, '#E5DDD0'],
-      [1, '#D3C9B9'],
-    ], '#EAE3D6')
-    traceRoundedRect(ctx, x, y, w, bodyH, radius)
-    ctx.fillStyle = ceramicGrad
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)'
-    ctx.lineWidth = Math.max(1.2, 1.8 * unit)
-    ctx.stroke()
-
-    // 顶部两枚博朗微孔装饰点
-    const bezelPad = Math.round(Math.min(22 * unit, Math.max(10 * unit, bodyH * 0.085)))
-    const showTopBezel = bodyH >= Math.round(180 * unit)
-    if (showTopBezel) {
-      const dotY = y + Math.round(bezelPad * 0.62)
-      ctx.fillStyle = '#524B43'
-      ctx.beginPath()
-      ctx.arc(x + Math.round(30 * unit), dotY, Math.round(3.5 * unit), 0, Math.PI * 2)
-      ctx.arc(x + Math.round(44 * unit), dotY, Math.round(3.5 * unit), 0, Math.PI * 2)
-      ctx.fill()
-    }
-
-    // 内嵌光泽深黑玻璃屏 (#101215)
-    const scrX = x + bezelPad
-    const scrY = y + (showTopBezel ? Math.round(bezelPad * 1.25) : Math.round(bezelPad * 0.72))
-    const scrW = Math.max(40, w - bezelPad * 2)
-    const bottomEmblemReserve = bodyH >= Math.round(220 * unit) ? Math.round(32 * unit) : Math.round(bezelPad * 0.72)
-    const scrH = Math.max(40, bodyH - (scrY - y) - bottomEmblemReserve)
-    const scrR = Math.round(Math.min(18 * unit, scrH * 0.14))
-
-    traceRoundedRect(ctx, scrX, scrY, scrW, scrH, scrR)
-    const glassGrad = safeLinearGrad(ctx, scrX, scrY, scrX + scrW, scrY + scrH, [
-      [0, '#181C21'],
-      [0.45, '#101215'],
-      [1, '#090A0C'],
-    ], '#101215')
-    ctx.fillStyle = glassGrad
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
-    ctx.lineWidth = Math.max(1, 1.2 * unit)
-    ctx.stroke()
-
-    // 左上元素周期表序号 + 右上微标签
-    const showPeriodicHeader = scrH >= Math.round(132 * unit)
-    const headerInsetH = showPeriodicHeader ? Math.round(34 * unit) : Math.round(8 * unit)
-    if (showPeriodicHeader) {
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'top'
-      ctx.font = `800 ${Math.round(18 * unit)}px ${mono}`
-      ctx.fillStyle = '#D4A06A'
-      ctx.fillText(elementNumber, scrX + Math.round(20 * unit), scrY + Math.round(14 * unit))
-
-      const rightTag = elementSymbol || (metricInfo ? 'SPEC' : 'CORE')
-      ctx.textAlign = 'right'
-      ctx.fillStyle = 'rgba(244, 239, 230, 0.56)'
-      ctx.fillText(rightTag, scrX + scrW - Math.round(20 * unit), scrY + Math.round(14 * unit))
-    }
-
-    // 计算核心数值与说明文字精确布局（保证 figureBounds.bottomY < labelBounds.y 且零碰撞！）
-    const displayValue = metricInfo ? metricInfo.value : (elementSymbol || 'M4')
-    const displayLabel = metricInfo ? metricInfo.label : (subline || headlineText)
-
-    const bottomPad = Math.round(Math.min(24 * unit, Math.max(8 * unit, scrH * 0.09)))
-    const labelSize = Math.round(Math.min(26 * unit, Math.max(16 * unit, scrH * 0.14)))
-    const labelLineH = Math.round(labelSize * 1.26)
-    const maxLabelLines = scrH < Math.round(148 * unit) ? 1 : 2
-
-    ctx.font = `600 ${labelSize}px ${sans}`
-    const labelLines = wrapTextLocal(ctx, displayLabel, scrW - Math.round(44 * unit), maxLabelLines)
-    const labelBlockH = labelLines.length * labelLineH
-    const labelBaseY = scrY + scrH - bottomPad - labelBlockH
-
-    const figureGap = Math.round(Math.max(8 * unit, scrH * 0.06))
-    const figureTopY = scrY + headerInsetH + Math.round(Math.max(6 * unit, scrH * 0.04))
-    const availFigureH = Math.max(Math.round(18 * unit), labelBaseY - figureGap - figureTopY)
-    const maxFigSize = Math.floor(Math.min(108 * unit, scrH * 0.44, availFigureH))
-    const figureSize = fitMonoFontSize(ctx, displayValue, scrW - Math.round(44 * unit), maxFigSize, Math.round(18 * unit), mono)
-    const figureY = figureTopY + Math.max(0, Math.floor((availFigureH - figureSize) * 0.45))
-
-    // 暖金金属质感核心数值 / 元素符号
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
-    ctx.font = `900 ${figureSize}px ${mono}`
-    ctx.fillStyle = safeLinearGrad(ctx, scrX, figureY, scrX + scrW * 0.7, figureY + figureSize, [
-      [0, '#FCE7C4'],
-      [0.52, '#E8B968'],
-      [1, '#D87A4E'],
-    ], '#E8B968')
-    safeShadow(ctx, 'rgba(232, 185, 104, 0.34)', Math.round(16 * unit))
-    ctx.fillText(displayValue, scrX + Math.round(22 * unit), figureY)
-    clearShadow(ctx)
-
-    // 清晰暖米色指标说明
-    ctx.font = `600 ${labelSize}px ${sans}`
-    ctx.fillStyle = '#DED6C8'
-    for (let i = 0; i < labelLines.length; i += 1) {
-      ctx.fillText(labelLines[i], scrX + Math.round(22 * unit), labelBaseY + i * labelLineH)
-    }
-
-    // 0.05s -> 0.85s 变宽镜横向白金眩光扫过玻璃面板
-    const flareP = clamp((localT - 0.05) / 0.80, 0, 1)
-    if (localT >= 0.05 && localT <= 0.90) {
-      const flareAlpha = Math.sin(flareP * Math.PI)
-      const flareX = lerp(scrX - scrW * 0.15, scrX + scrW * 1.15, easeOutQuart(flareP))
-      const flareY = scrY + scrH * 0.36
-      ctx.save()
-      traceRoundedRect(ctx, scrX, scrY, scrW, scrH, scrR)
-      ctx.clip()
-      ctx.globalAlpha = flareAlpha * 0.85
-      const beamW = scrW * 0.85
-      const beamH = Math.max(8, Math.round(18 * unit))
-      ctx.fillStyle = safeLinearGrad(ctx, flareX - beamW / 2, flareY, flareX + beamW / 2, flareY, [
-        [0, 'rgba(255, 244, 224, 0)'],
-        [0.42, 'rgba(246, 178, 124, 0.55)'],
-        [0.5, 'rgba(255, 250, 240, 0.96)'],
-        [0.58, 'rgba(246, 178, 124, 0.55)'],
-        [1, 'rgba(255, 244, 224, 0)'],
-      ], 'rgba(255, 248, 232, 0.55)')
-      ctx.fillRect(flareX - beamW / 2, flareY - beamH / 2, beamW, beamH)
-      ctx.restore()
-    }
-
-    // 底部陶瓷微雕中文徽标（如「核」）
-    if (bodyH >= Math.round(220 * unit) && glyphChar) {
-      ctx.fillStyle = '#6B645B'
-      ctx.font = `800 ${Math.round(17 * unit)}px ${sans}`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(glyphChar, cx, scrY + scrH + Math.round(bottomEmblemReserve * 0.52))
-    }
+    // === FRONT DEPTH LAYER (drawn IN FRONT of the 3D ceramic cube!) ===
+    drawOrbitHalf(true)
 
     ctx.restore()
 
     return {
-      plaqueBounds: { x, y, w, h, bottomY: y + h },
-      figureBounds: { y: figureY, height: figureSize, bottomY: figureY + figureSize },
-      labelBounds: { y: labelBaseY, height: labelBlockH, bottomY: labelBaseY + labelBlockH },
+      plaqueBounds: { x, y, w: cubeW, h: cubeH, bottomY: y + cubeH },
+      figureBounds,
+      labelBounds,
     }
   }
 
-  const drawPreviewStrip = (x, y, w, h, p) => {
-    if (p <= 0.02 || previewMetrics.length === 0) return
-    const count = previewMetrics.length
-    const gap = Math.round(12 * unit)
-    const rowH = Math.min(Math.round(68 * unit), Math.floor((h - gap * (count - 1)) / count))
-    if (rowH < Math.round(38 * unit)) return
-
+  /* --------------------------------------------------------------------------
+   * Beat 2: Code2Video 3D Segmented Energy Pillar & White-Ceramic Active Core
+   * -------------------------------------------------------------------------- */
+  const drawChapterPill = (centerX, pillY, pillText, progressRatio, showDots = true) => {
+    const pillH = Math.round(40 * unit)
     ctx.save()
-    ctx.globalAlpha = clamp(p * 1.4, 0, 1)
-    const paletteFallback = ['#E0724A', '#7FA688', '#769FB8']
-    for (let i = 0; i < count; i += 1) {
-      const item = previewMetrics[i]
-      const ry = y + i * (rowH + gap) + Math.round((1 - p) * 20 * unit)
-      const col = item.color || paletteFallback[i % paletteFallback.length]
-      const ratio = clamp(Number(item.ratio ?? 0.8), 0.15, 1) * easeOutQuart(p)
+    ctx.font = `700 ${Math.round(19 * unit)}px ${mono}`
+    const txtW = ctx.measureText(pillText).width
+    const pillW = Math.min(contentW * 0.76, Math.ceil(txtW + 52 * unit))
+    const px = Math.round(centerX - pillW / 2)
 
-      traceRoundedRect(ctx, x, ry, w, rowH, Math.round(14 * unit))
-      ctx.fillStyle = 'rgba(26, 28, 32, 0.90)'
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
-      ctx.lineWidth = Math.max(1, 1.2 * unit)
-      ctx.stroke()
+    traceRoundedRect(ctx, px, pillY, pillW, pillH, Math.round(20 * unit))
+    ctx.fillStyle = 'rgba(24, 26, 30, 0.92)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+    ctx.lineWidth = Math.max(1, 1.2 * unit)
+    ctx.stroke()
 
-      // 底部莫兰迪动态进度条
-      const barPad = Math.round(18 * unit)
-      const barW = Math.max(20, (w - barPad * 2) * ratio)
-      traceRoundedRect(ctx, x + barPad, ry + rowH - Math.round(11 * unit), barW, Math.round(4 * unit), Math.round(2 * unit))
-      ctx.fillStyle = col
-      ctx.fill()
+    ctx.fillStyle = '#F27A49'
+    ctx.beginPath()
+    ctx.arc(px + Math.round(20 * unit), pillY + pillH / 2, Math.round(4.5 * unit), 0, Math.PI * 2)
+    ctx.fill()
 
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'middle'
-      ctx.font = `700 ${Math.round(20 * unit)}px ${sans}`
-      ctx.fillStyle = '#CBC2B3'
-      ctx.fillText(String(item.label || ''), x + barPad, ry + Math.round(rowH * 0.44))
+    ctx.fillStyle = '#EFE8DC'
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(pillText, px + Math.round(34 * unit), pillY + pillH / 2 + 0.5)
 
-      ctx.textAlign = 'right'
-      ctx.font = `800 ${Math.round(22 * unit)}px ${mono}`
-      ctx.fillStyle = '#F8F4EC'
-      ctx.fillText(String(item.value || ''), x + w - barPad, ry + Math.round(rowH * 0.44))
+    if (showDots) {
+      const nDots = 12
+      const dotGap = Math.round(12 * unit)
+      const dotsW = (nDots - 1) * dotGap
+      const dotStartX = centerX - dotsW / 2
+      const dotY = pillY + pillH + Math.round(14 * unit)
+      const litDots = Math.max(1, Math.round(clamp(progressRatio, 0, 1) * nDots))
+      for (let i = 0; i < nDots; i += 1) {
+        ctx.fillStyle = i < litDots ? '#F27A49' : 'rgba(255, 255, 255, 0.18)'
+        ctx.beginPath()
+        ctx.arc(dotStartX + i * dotGap, dotY, Math.round(2.8 * unit), 0, Math.PI * 2)
+        ctx.fill()
+      }
     }
     ctx.restore()
   }
 
-  let plaqueMeta = { plaqueBounds: null, figureBounds: null, labelBounds: null }
+  const drawBeat2EnergyCompare = (alpha) => {
+    const bt2 = Math.max(0, localT - beat2Start)
+    const enter2 = easeOutCubic(clamp(bt2 / 0.34, 0, 1))
+    const beat2Title = String(props.beat2Title || '稀疏架构 · 算力效率反差').trim()
+    const eLeft = {
+      value: String(props.energyLeft?.value || metricInfo?.value || '2.74T'),
+      label: String(props.energyLeft?.label || metricInfo?.label || '总参数容量'),
+      sub: String(props.energyLeft?.sub || subline || '原生多模态 MoE'),
+      segments: Math.max(5, Math.min(16, Math.round(Number(props.energyLeft?.segments) || 10))),
+      lit: Math.max(1, Math.min(16, Math.round(Number(props.energyLeft?.lit) || 10))),
+    }
+    const eRight = {
+      value: String(props.energyRight?.value || '66B'),
+      label: String(props.energyRight?.label || '单次稀疏激活'),
+      sub: String(props.energyRight?.sub || '仅激活 2.4% · 推理飙速'),
+      segments: Math.max(6, Math.min(16, Math.round(Number(props.energyRight?.segments) || 12))),
+      lit: Math.max(1, Math.min(16, Math.round(Number(props.energyRight?.lit) || 4))),
+    }
 
-  if (isLandscape) {
-    const leftW = Math.round(contentW * 0.54)
-    drawHeaderArea(safeLeft, safeTop + Math.round((1 - enter) * 16 * unit), leftW, 3)
+    const scale2 = lerp(1.04, 1.0, enter2) * lerp(1.0, 0.94, t23)
+    const stageCx = safeLeft + contentW / 2
+    const stageCy = safeTop + usableH / 2
 
-    const cardX = safeLeft + leftW + Math.round(36 * unit)
-    const cardW = contentW - leftW - Math.round(36 * unit)
-    const availH = Math.max(0, contentBottom - safeTop - Math.round(16 * unit))
-    const stripReserve = hasPreviewBeat ? Math.round(lerp(0, Math.min(160 * unit, availH * 0.36), morphP)) : 0
-    const cardH = Math.min(Math.round(420 * unit), Math.max(0, availH - stripReserve))
-    const cardY = safeTop + Math.round((availH - stripReserve - cardH) / 2)
+    ctx.save()
+    ctx.globalAlpha = alpha
+    if (scale2 !== 1) {
+      safeTranslate(ctx, stageCx, stageCy)
+      safeScale(ctx, scale2, scale2)
+      safeTranslate(ctx, -stageCx, -stageCy)
+    }
 
-    if (cardH >= Math.round(96 * unit)) {
-      plaqueMeta = drawDieterRamsCeramicUnit(cardX, cardY, cardW, cardH)
-      if (hasPreviewBeat && morphP > 0.02) {
-        drawPreviewStrip(cardX, cardY + cardH + Math.round(14 * unit), cardW, Math.max(0, contentBottom - (cardY + cardH + Math.round(14 * unit))), morphP)
-      }
-      if (showStamp && stampP > 0.01) {
-        drawArchivalStamp(ctx, cardX + cardW - Math.round(64 * unit), cardY + Math.round(60 * unit), stampText, stampP, null, isDark, clamp(unit, 0.78, 1.0))
+    // 顶部章节标题 + 右上微标
+    const headSize = Math.round((isLandscape ? 42 : 44) * unit)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.font = `900 ${headSize}px ${sans}`
+    ctx.fillStyle = isDark ? '#F5EFE6' : '#1F1E1C'
+    const headLines = wrapTextLocal(ctx, beat2Title, contentW - Math.round(140 * unit), 2)
+    const headLineH = Math.round(headSize * 1.20)
+    for (let i = 0; i < headLines.length; i += 1) {
+      ctx.fillText(headLines[i], safeLeft, safeTop + i * headLineH)
+    }
+
+    const tagText = 'SPARSE MOE'
+    ctx.font = `700 ${Math.round(17 * unit)}px ${mono}`
+    const tagW = Math.ceil(ctx.measureText(tagText).width + 24 * unit)
+    const tagH = Math.round(32 * unit)
+    traceRoundedRect(ctx, safeLeft + contentW - tagW, safeTop + Math.round(6 * unit), tagW, tagH, Math.round(10 * unit))
+    ctx.fillStyle = 'rgba(242, 122, 73, 0.16)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(242, 122, 73, 0.42)'
+    ctx.lineWidth = 1.2
+    ctx.stroke()
+    ctx.fillStyle = '#F29A6E'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(tagText, safeLeft + contentW - tagW / 2, safeTop + Math.round(6 * unit) + tagH / 2)
+
+    // 底部章节进度条预留
+    const pillReserve = Math.round(72 * unit)
+    const colTop = safeTop + headLines.length * headLineH + Math.round(24 * unit)
+    const colH = Math.max(Math.round(260 * unit), usableBottom - pillReserve - colTop - Math.round(16 * unit))
+    const centerGap = Math.round((isLandscape ? 110 : 68) * unit)
+    const colW = Math.floor((contentW - centerGap) / 2)
+    const leftX = safeLeft
+    const rightX = safeLeft + colW + centerGap
+
+    // --- Left Column: Dark Matte Architectural Energy Pillar (e.g. 2.74T) ---
+    const colR = Math.round(24 * unit)
+    const depth = Math.round(10 * unit)
+    traceRoundedRect(ctx, leftX + depth * 0.5, colTop + depth, colW, colH - depth, colR)
+    ctx.fillStyle = '#0A0B0E'
+    ctx.fill()
+
+    const leftBodyH = colH - depth
+    const leftGrad = safeLinearGrad(ctx, leftX, colTop, leftX, colTop + leftBodyH, [
+      [0, '#1E2128'],
+      [1, '#121418'],
+    ], '#181B20')
+    traceRoundedRect(ctx, leftX, colTop, colW, leftBodyH, colR)
+    ctx.fillStyle = leftGrad
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+    ctx.lineWidth = Math.max(1.2, 1.5 * unit)
+    ctx.stroke()
+
+    const lPad = Math.round(24 * unit)
+    const lInnerW = colW - lPad * 2
+    const valSize = fitMonoFontSize(ctx, eLeft.value, lInnerW, Math.round(54 * unit), Math.round(32 * unit), mono)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.font = `900 ${valSize}px ${mono}`
+    ctx.fillStyle = '#F6B07B'
+    ctx.fillText(eLeft.value, leftX + lPad, colTop + Math.round(20 * unit))
+
+    const lblSize = Math.round(22 * unit)
+    ctx.font = `700 ${lblSize}px ${sans}`
+    ctx.fillStyle = '#F2ECE2'
+    ctx.fillText(
+      wrapTextLocal(ctx, eLeft.label, lInnerW, 1)[0] || eLeft.label,
+      leftX + lPad,
+      colTop + Math.round(20 * unit) + Math.round(valSize * 1.12),
+    )
+
+    const segAreaTop = colTop + Math.round(24 * unit) + Math.round(valSize * 1.12) + Math.round(lblSize * 1.65)
+    const subReserve = Math.round(44 * unit)
+    const segAreaH = Math.max(Math.round(90 * unit), colTop + leftBodyH - subReserve - segAreaTop)
+    const segGap = Math.round(Math.max(5 * unit, segAreaH * 0.025))
+    const segH = Math.max(6, Math.floor((segAreaH - segGap * (eLeft.segments - 1)) / eLeft.segments))
+
+    for (let i = 0; i < eLeft.segments; i += 1) {
+      // 从下往上逐节爆发点亮
+      const fromBottomIdx = eLeft.segments - 1 - i
+      const sy = segAreaTop + i * (segH + segGap)
+      const isTargetLit = fromBottomIdx < eLeft.lit
+      const segDelay = 0.08 + fromBottomIdx * 0.085
+      const segP = isTargetLit ? easeOutCubic(clamp((bt2 - segDelay) / 0.24, 0, 1)) : 0
+
+      traceRoundedRect(ctx, leftX + lPad, sy, lInnerW, segH, Math.round(6 * unit))
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)'
+      ctx.fill()
+
+      if (segP > 0.01) {
+        const barW = Math.max(8, lInnerW * segP)
+        traceRoundedRect(ctx, leftX + lPad, sy, barW, segH, Math.round(6 * unit))
+        ctx.fillStyle = safeLinearGrad(ctx, leftX + lPad, sy, leftX + lPad + lInnerW, sy, [
+          [0, '#F6A76A'],
+          [0.6, '#E87C4C'],
+          [1, '#C95436'],
+        ], '#E88252')
+        ctx.fill()
       }
     }
-  } else {
-    const cursorY = drawHeaderArea(safeLeft, safeTop + Math.round((1 - enter) * 18 * unit), contentW, 3)
-    const availableH = Math.max(0, contentBottom - cursorY - Math.round(10 * unit))
-    if (availableH >= Math.round(96 * unit)) {
-      const stripMaxH = hasPreviewBeat ? Math.min(Math.round(168 * unit), Math.round(availableH * 0.38)) : 0
-      const stripReserve = Math.round(lerp(0, stripMaxH, morphP))
-      const basePlaqueH = Math.min(Math.round(360 * unit), availableH)
-      const morphedPlaqueH = Math.max(Math.round(160 * unit), Math.min(Math.round(basePlaqueH * 0.78), availableH - stripReserve - Math.round(14 * unit)))
-      const plaqueH = hasPreviewBeat ? Math.round(lerp(basePlaqueH, morphedPlaqueH, morphP)) : basePlaqueH
-      const plaqueY = hasPreviewBeat
-        ? Math.round(lerp(cursorY + (availableH - basePlaqueH) / 2, cursorY, morphP))
-        : cursorY + Math.round((availableH - plaqueH) / 2)
 
-      plaqueMeta = drawDieterRamsCeramicUnit(safeLeft, plaqueY, contentW, plaqueH)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.font = `600 ${Math.round(18 * unit)}px ${sans}`
+    ctx.fillStyle = '#A69E92'
+    ctx.fillText(
+      wrapTextLocal(ctx, eLeft.sub, lInnerW, 1)[0] || eLeft.sub,
+      leftX + lPad,
+      colTop + leftBodyH - Math.round(subReserve * 0.5),
+    )
 
-      if (hasPreviewBeat && morphP > 0.02) {
-        const stripY = plaqueY + plaqueH + Math.round(16 * unit)
-        drawPreviewStrip(safeLeft, stripY, contentW, Math.max(0, contentBottom - stripY - Math.round(6 * unit)), morphP)
+    // --- Right Column: 3D White-Ceramic Beveled Battery / Core Housing (e.g. 66B) ---
+    const capH = Math.round(14 * unit)
+    const capW = Math.round(colW * 0.34)
+    const batTop = colTop + capH
+    const batH = leftBodyH - capH
+    const batDepth = Math.round(12 * unit)
+
+    // 电池顶部陶瓷电极帽
+    traceRoundedRect(ctx, rightX + (colW - capW) / 2, colTop, capW, capH + 4, [Math.round(7 * unit), Math.round(7 * unit), 0, 0])
+    ctx.fillStyle = '#D5CCBD'
+    ctx.fill()
+
+    // 3D 陶瓷厚度挤压层
+    traceRoundedRect(ctx, rightX + batDepth * 0.6, batTop + batDepth * 0.85, colW - batDepth * 0.6, batH, colR)
+    ctx.fillStyle = '#B5ACA0'
+    ctx.fill()
+
+    // 白色博朗哑光陶瓷电池壳体
+    const ceramW = colW - batDepth * 0.6
+    const ceramGrad = safeLinearGrad(ctx, rightX, batTop, rightX + ceramW, batTop + batH, [
+      [0, '#F8F4EC'],
+      [0.52, '#EAE2D4'],
+      [1, '#D8CEBD'],
+    ], '#EAE2D4')
+    traceRoundedRect(ctx, rightX, batTop, ceramW, batH, colR)
+    ctx.fillStyle = ceramGrad
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
+    ctx.lineWidth = Math.max(1.5, 2 * unit)
+    ctx.stroke()
+
+    const rPad = Math.round(22 * unit)
+    const rInnerW = ceramW - rPad * 2
+    const rValSize = fitMonoFontSize(ctx, eRight.value, rInnerW, Math.round(54 * unit), Math.round(32 * unit), mono)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.font = `900 ${rValSize}px ${mono}`
+    ctx.fillStyle = '#1E313D'
+    ctx.fillText(eRight.value, rightX + rPad, batTop + Math.round(18 * unit))
+
+    ctx.font = `800 ${lblSize}px ${sans}`
+    ctx.fillStyle = '#3B3732'
+    ctx.fillText(
+      wrapTextLocal(ctx, eRight.label, rInnerW, 1)[0] || eRight.label,
+      rightX + rPad,
+      batTop + Math.round(18 * unit) + Math.round(rValSize * 1.10),
+    )
+
+    // 深色内嵌电池核心仓（雾霾蓝/鼠尾草绿脉冲激活格 + 磨砂玻璃闲置格）
+    const bayTop = batTop + Math.round(22 * unit) + Math.round(rValSize * 1.10) + Math.round(lblSize * 1.55)
+    const bayBottom = batTop + batH - Math.round(subReserve)
+    const bayH = Math.max(Math.round(84 * unit), bayBottom - bayTop)
+    traceRoundedRect(ctx, rightX + rPad, bayTop, rInnerW, bayH, Math.round(14 * unit))
+    ctx.fillStyle = '#12161B'
+    ctx.fill()
+
+    const cellPad = Math.round(10 * unit)
+    const cellW = rInnerW - cellPad * 2
+    const cellAreaH = Math.max(40, bayH - cellPad * 2)
+    const cellGap = Math.round(Math.max(4 * unit, cellAreaH * 0.022))
+    const cellH = Math.max(5, Math.floor((cellAreaH - cellGap * (eRight.segments - 1)) / eRight.segments))
+
+    for (let i = 0; i < eRight.segments; i += 1) {
+      const fromBottomIdx = eRight.segments - 1 - i
+      const cyCell = bayTop + cellPad + i * (cellH + cellGap)
+      const isLit = fromBottomIdx < eRight.lit
+      const cellDelay = 0.24 + fromBottomIdx * 0.11
+      const cellP = isLit ? easeOutCubic(clamp((bt2 - cellDelay) / 0.26, 0, 1)) : 0
+
+      traceRoundedRect(ctx, rightX + rPad + cellPad, cyCell, cellW, cellH, Math.round(4 * unit))
+      ctx.fillStyle = 'rgba(212, 228, 240, 0.10)'
+      ctx.fill()
+
+      if (cellP > 0.01) {
+        const pulse = 0.86 + 0.14 * Math.sin(bt2 * 5.4 + fromBottomIdx * 0.7)
+        ctx.save()
+        ctx.globalAlpha = alpha * pulse
+        traceRoundedRect(ctx, rightX + rPad + cellPad, cyCell, Math.max(6, cellW * cellP), cellH, Math.round(4 * unit))
+        ctx.fillStyle = safeLinearGrad(ctx, rightX + rPad + cellPad, cyCell, rightX + rPad + cellPad + cellW, cyCell, [
+          [0, '#8AD0EC'],
+          [0.55, '#6EB4C4'],
+          [1, '#7FC29B'],
+        ], '#76B8C8')
+        safeShadow(ctx, 'rgba(122, 198, 224, 0.65)', Math.round(10 * unit))
+        ctx.fill()
+        clearShadow(ctx)
+        ctx.restore()
       }
-
-      if (showStamp && stampP > 0.01) {
-        const stampCy = plaqueH < Math.round(170 * unit)
-          ? safeTop + Math.round(62 * unit)
-          : plaqueY + Math.max(Math.round(54 * unit), Math.round(plaqueH * 0.28))
-        drawArchivalStamp(
-          ctx,
-          safeLeft + contentW - Math.round(74 * unit),
-          stampCy,
-          stampText,
-          stampP,
-          null,
-          isDark,
-          clamp(unit, 0.78, 1.0),
-        )
-      }
-    } else if (showStamp && stampP > 0.01) {
-      drawArchivalStamp(ctx, safeLeft + contentW - Math.round(68 * unit), safeTop + Math.round(64 * unit), stampText, stampP, null, isDark, clamp(unit, 0.78, 1.0))
     }
+
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.font = `700 ${Math.round(18 * unit)}px ${sans}`
+    ctx.fillStyle = '#544E46'
+    ctx.fillText(
+      wrapTextLocal(ctx, eRight.sub, rInnerW, 1)[0] || eRight.sub,
+      rightX + rPad,
+      batTop + batH - Math.round(subReserve * 0.5),
+    )
+
+    // --- Animated Luminous Energy Transfer Arcs (Left -> Right) ---
+    const arcX0 = leftX + colW - Math.round(4 * unit)
+    const arcX1 = rightX + Math.round(4 * unit)
+    const arcMidX = (arcX0 + arcX1) / 2
+    const arcYs = [colTop + leftBodyH * 0.42, colTop + leftBodyH * 0.66]
+
+    for (let k = 0; k < arcYs.length; k += 1) {
+      const y0 = arcYs[k]
+      const y1 = arcYs[k] + (k === 0 ? -12 : 12) * unit
+      const cpy = (y0 + y1) / 2 + (k === 0 ? -24 : 24) * unit
+
+      ctx.save()
+      safeSetLineDash(ctx, [6, 6])
+      ctx.strokeStyle = k === 0 ? 'rgba(242, 154, 94, 0.68)' : 'rgba(134, 194, 223, 0.68)'
+      ctx.lineWidth = Math.max(1.8, 2.4 * unit)
+      ctx.beginPath()
+      ctx.moveTo(arcX0, y0)
+      safeQuadTo(ctx, arcMidX, cpy, arcX1, y1)
+      ctx.stroke()
+      safeSetLineDash(ctx, [])
+
+      // 沿二次贝塞尔能量弧高速传输的光珠
+      const u = (bt2 * 0.95 + k * 0.5) % 1
+      const inv = 1 - u
+      const bx = inv * inv * arcX0 + 2 * inv * u * arcMidX + u * u * arcX1
+      const by = inv * inv * y0 + 2 * inv * u * cpy + u * u * y1
+      ctx.fillStyle = k === 0 ? '#FFD4A8' : '#BCEBFF'
+      safeShadow(ctx, k === 0 ? 'rgba(242, 154, 94, 0.9)' : 'rgba(134, 194, 223, 0.9)', Math.round(10 * unit))
+      ctx.beginPath()
+      ctx.arc(bx, by, Math.round(5 * unit), 0, Math.PI * 2)
+      ctx.fill()
+      clearShadow(ctx)
+      ctx.restore()
+    }
+
+    // 底部章节指示胶囊 + 12 点进度条
+    const b2Span = Math.max(1.2, (hasBeat3 ? beat3Start : safeDur) - beat2Start)
+    drawChapterPill(stageCx, usableBottom - pillReserve + Math.round(8 * unit), '01 · 架构拆解', clamp(bt2 / b2Span, 0, 1), true)
+
+    ctx.restore()
+  }
+
+  /* --------------------------------------------------------------------------
+   * Beat 3: Code2Video Live 3-Widget Telemetry Proof Strip
+   * -------------------------------------------------------------------------- */
+  const drawBeat3TelemetryStrip = (alpha) => {
+    const bt3 = Math.max(0, localT - beat3Start)
+    const enter3 = easeOutCubic(clamp(bt3 / 0.34, 0, 1))
+    const beat3Title = String(props.beat3Title || '实测数据 · 长板直接拉满').trim()
+    const beat3Footer = String(props.beat3Footer || '速度 · 审美 · 性价比，三条长板同时拉满').trim()
+
+    const scale3 = lerp(1.04, 1.0, enter3)
+    const stageCx = safeLeft + contentW / 2
+    const stageCy = safeTop + usableH / 2
+
+    ctx.save()
+    ctx.globalAlpha = alpha
+    if (scale3 !== 1) {
+      safeTranslate(ctx, stageCx, stageCy)
+      safeScale(ctx, scale3, scale3)
+      safeTranslate(ctx, -stageCx, -stageCy)
+    }
+
+    // 顶部微标 + 核心实证大标题
+    const subKicker = 'TELEMETRY · HANDS-ON PROOF'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'top'
+    ctx.font = `700 ${Math.round(17 * unit)}px ${mono}`
+    ctx.fillStyle = '#9C948A'
+    ctx.fillText(subKicker, stageCx, safeTop)
+
+    const headSize = Math.round((isLandscape ? 44 : 46) * unit)
+    ctx.font = `900 ${headSize}px ${sans}`
+    ctx.fillStyle = isDark ? '#F5EFE6' : '#1F1E1C'
+    const headLines = wrapTextLocal(ctx, beat3Title, contentW, 2)
+    const headLineH = Math.round(headSize * 1.20)
+    const headY = safeTop + Math.round(28 * unit)
+    for (let i = 0; i < headLines.length; i += 1) {
+      ctx.fillText(headLines[i], stageCx, headY + i * headLineH)
+    }
+
+    const footerPillH = Math.round(44 * unit)
+    const conclusionH = Math.round(70 * unit)
+    const footerGap = Math.round(14 * unit)
+    const cardsTop = headY + headLines.length * headLineH + Math.round(24 * unit)
+    const cardsBottomLimit = usableBottom - footerPillH - conclusionH - footerGap * 2
+    const cardsH = Math.max(Math.round(240 * unit), Math.min(Math.round(470 * unit), cardsBottomLimit - cardsTop))
+
+    const count = Math.max(1, telemetryCards.length)
+    const cardGap = Math.round(18 * unit)
+    const cardW = Math.floor((contentW - cardGap * (count - 1)) / count)
+
+    for (let i = 0; i < count; i += 1) {
+      const card = telemetryCards[i]
+      const delay = i * 0.16
+      const cardP = easeOutBack(clamp((bt3 - delay) / 0.44, 0, 1))
+      const cardAlpha = clamp((bt3 - delay + 0.04) / 0.24, 0, 1)
+      const animP = easeOutQuart(clamp((bt3 - delay - 0.08) / 0.72, 0, 1))
+      const cxCard = safeLeft + i * (cardW + cardGap)
+      const cyCard = cardsTop + Math.round((1 - cardP) * 28 * unit)
+      const cardCenterX = cxCard + cardW / 2
+
+      ctx.save()
+      ctx.globalAlpha = alpha * Math.max(0.18, cardAlpha)
+
+      // 暗玻璃卡片主体
+      safeShadow(ctx, 'rgba(0, 0, 0, 0.42)', Math.round(24 * unit), 0, Math.round(12 * unit))
+      traceRoundedRect(ctx, cxCard, cyCard, cardW, cardsH, Math.round(22 * unit))
+      ctx.fillStyle = safeLinearGrad(ctx, cxCard, cyCard, cxCard, cyCard + cardsH, [
+        [0, '#1B1E24'],
+        [1, '#111318'],
+      ], '#16181D')
+      ctx.fill()
+      clearShadow(ctx)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+      ctx.lineWidth = Math.max(1.2, 1.5 * unit)
+      ctx.stroke()
+
+      // 顶部彩色细强调条
+      traceRoundedRect(ctx, cxCard + Math.round(22 * unit), cyCard + Math.round(14 * unit), cardW - Math.round(44 * unit), Math.round(5 * unit), Math.round(3 * unit))
+      ctx.fillStyle = card.accent
+      ctx.fill()
+
+      const vizTop = cyCard + Math.round(34 * unit)
+      const textAreaH = Math.round(Math.min(110 * unit, cardsH * 0.30))
+      const vizH = Math.max(Math.round(110 * unit), cardsH - textAreaH - Math.round(44 * unit))
+      const vizCy = vizTop + vizH / 2
+
+      if (card.kind === 'gauge') {
+        // 环形发光进度仪表盘
+        const r = Math.max(Math.round(38 * unit), Math.min(cardW * 0.34, vizH * 0.42))
+        const ringW = Math.max(6, Math.round(11 * unit))
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)'
+        ctx.lineWidth = ringW
+        ctx.beginPath()
+        ctx.arc(cardCenterX, vizCy, r, 0, Math.PI * 2)
+        ctx.stroke()
+
+        const startA = -Math.PI / 2
+        const endA = startA + Math.PI * 2 * card.ratio * animP
+        ctx.strokeStyle = card.accent
+        ctx.lineCap = 'round'
+        safeShadow(ctx, card.accent, Math.round(14 * unit))
+        ctx.beginPath()
+        ctx.arc(cardCenterX, vizCy, r, startA, endA)
+        ctx.stroke()
+        clearShadow(ctx)
+        ctx.lineCap = 'butt'
+
+        // 环形末端高亮珠
+        const tipX = cardCenterX + Math.cos(endA) * r
+        const tipY = vizCy + Math.sin(endA) * r
+        ctx.fillStyle = '#FFF9F0'
+        ctx.beginPath()
+        ctx.arc(tipX, tipY, Math.round(4.5 * unit), 0, Math.PI * 2)
+        ctx.fill()
+
+        const valSize = fitMonoFontSize(ctx, card.value, r * 1.65, Math.round(42 * unit), Math.round(22 * unit), mono)
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.font = `900 ${valSize}px ${mono}`
+        ctx.fillStyle = '#FAF6F0'
+        ctx.fillText(card.value, cardCenterX, vizCy + 1)
+      } else if (card.kind === 'bars') {
+        // 顶部大号数值 + 6 根动态升起莫兰迪柱形图
+        const valSize = fitMonoFontSize(ctx, card.value, cardW - Math.round(28 * unit), Math.round(44 * unit), Math.round(24 * unit), mono)
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'top'
+        ctx.font = `900 ${valSize}px ${mono}`
+        ctx.fillStyle = '#FAF6F0'
+        ctx.fillText(card.value, cardCenterX, vizTop + Math.round(4 * unit))
+
+        const chartTop = vizTop + Math.round(valSize * 1.28)
+        const chartH = Math.max(Math.round(52 * unit), vizTop + vizH - chartTop - Math.round(8 * unit))
+        const nBars = 6
+        const chartPad = Math.round(24 * unit)
+        const chartW = Math.max(60, cardW - chartPad * 2)
+        const barGap = Math.round(8 * unit)
+        const barW = Math.max(8, Math.floor((chartW - barGap * (nBars - 1)) / nBars))
+        const heights = [0.42, 0.64, 0.56, 0.82, 0.94, 1.0]
+
+        // 微弱参考底线
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)'
+        ctx.fillRect(cxCard + chartPad, chartTop + chartH, chartW, 1.5)
+
+        for (let b = 0; b < nBars; b += 1) {
+          const bp = easeOutQuart(clamp((bt3 - delay - b * 0.06) / 0.48, 0, 1))
+          const bh = Math.max(6, Math.round(chartH * heights[b] * card.ratio * bp))
+          const bx = cxCard + chartPad + b * (barW + barGap)
+          const by = chartTop + chartH - bh
+          const isPeak = b >= nBars - 2
+          traceRoundedRect(ctx, bx, by, barW, bh, [Math.round(5 * unit), Math.round(5 * unit), 0, 0])
+          ctx.fillStyle = isPeak
+            ? (b === nBars - 1 ? '#E8B968' : card.accent)
+            : 'rgba(118, 159, 184, 0.34)'
+          ctx.fill()
+        }
+      } else {
+        // 脉冲雷达核心徽章（适合价格/速度极致长板）
+        const coreR = Math.max(Math.round(36 * unit), Math.min(cardW * 0.28, vizH * 0.34))
+        for (let ring = 0; ring < 3; ring += 1) {
+          const rp = (bt3 * 0.72 + ring * 0.33) % 1
+          const rr = coreR + rp * Math.round(34 * unit)
+          ctx.save()
+          ctx.globalAlpha = alpha * Math.max(0, (1 - rp) * 0.55)
+          ctx.strokeStyle = card.accent
+          ctx.lineWidth = Math.max(1.4, 2 * unit)
+          ctx.beginPath()
+          ctx.arc(cardCenterX, vizCy, rr, 0, Math.PI * 2)
+          ctx.stroke()
+          ctx.restore()
+        }
+
+        const discGrad = safeRadialGrad(ctx, cardCenterX, vizCy - coreR * 0.25, coreR * 0.1, cardCenterX, vizCy, coreR, [
+          [0, 'rgba(127, 166, 136, 0.38)'],
+          [0.7, 'rgba(232, 185, 104, 0.16)'],
+          [1, 'rgba(20, 24, 22, 0.85)'],
+        ], 'rgba(127, 166, 136, 0.24)')
+        ctx.fillStyle = discGrad
+        ctx.beginPath()
+        ctx.arc(cardCenterX, vizCy, coreR, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.strokeStyle = card.accent
+        ctx.lineWidth = Math.max(2, 2.5 * unit)
+        ctx.stroke()
+
+        const valSize = fitMonoFontSize(ctx, card.value, coreR * 1.72, Math.round(40 * unit), Math.round(22 * unit), mono)
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.font = `900 ${valSize}px ${mono}`
+        ctx.fillStyle = '#F8E6BD'
+        ctx.fillText(card.value, cardCenterX, vizCy + 1)
+      }
+
+      // 卡片底部主标签 + 副说明
+      const labelY = cyCard + cardsH - textAreaH + Math.round(6 * unit)
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.font = `800 ${Math.round((cardW < 260 * unit ? 21 : 25) * unit)}px ${sans}`
+      ctx.fillStyle = '#F5EFE6'
+      ctx.fillText(
+        wrapTextLocal(ctx, card.label, cardW - Math.round(24 * unit), 1)[0] || card.label,
+        cardCenterX,
+        labelY,
+      )
+
+      if (card.sub) {
+        ctx.font = `500 ${Math.round((cardW < 260 * unit ? 16 : 18) * unit)}px ${sans}`
+        ctx.fillStyle = '#9E968B'
+        const subLines = wrapTextLocal(ctx, card.sub, cardW - Math.round(24 * unit), 2)
+        for (let si = 0; si < subLines.length; si += 1) {
+          ctx.fillText(subLines[si], cardCenterX, labelY + Math.round(34 * unit) + si * Math.round(22 * unit))
+        }
+      }
+
+      ctx.restore()
+    }
+
+    // 底部结论玻璃条（左侧珊瑚橙发光竖条 + 一句话核心收束）
+    const concY = cardsTop + cardsH + footerGap
+    if (concY + conclusionH <= usableBottom - footerPillH) {
+      traceRoundedRect(ctx, safeLeft, concY, contentW, conclusionH, Math.round(16 * unit))
+      ctx.fillStyle = 'rgba(27, 29, 34, 0.94)'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+      ctx.lineWidth = Math.max(1.2, 1.5 * unit)
+      ctx.stroke()
+
+      traceRoundedRect(ctx, safeLeft + Math.round(16 * unit), concY + Math.round(14 * unit), Math.round(6 * unit), conclusionH - Math.round(28 * unit), Math.round(3 * unit))
+      ctx.fillStyle = '#F27A49'
+      ctx.fill()
+
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'middle'
+      ctx.font = `800 ${Math.round(24 * unit)}px ${sans}`
+      ctx.fillStyle = '#F5EFE6'
+      ctx.fillText(
+        wrapTextLocal(ctx, beat3Footer, contentW - Math.round(58 * unit), 1)[0] || beat3Footer,
+        safeLeft + Math.round(36 * unit),
+        concY + conclusionH / 2 + 1,
+      )
+    }
+
+    // 底部章节胶囊
+    drawChapterPill(stageCx, usableBottom - footerPillH + Math.round(4 * unit), '02 · 核心实证', 1, false)
+
+    ctx.restore()
+  }
+
+  /* --------------------------------------------------------------------------
+   * Render Active Beats with Smooth Cross-Dissolve Transitions
+   * -------------------------------------------------------------------------- */
+  let cubeMeta = { plaqueBounds: null, figureBounds: null, labelBounds: null }
+
+  if (w1 > 0.01) {
+    ctx.save()
+    ctx.globalAlpha = w1
+    if (t12 > 0.001) {
+      const outScale = lerp(1.0, 0.94, t12)
+      const scx = safeLeft + contentW / 2
+      const scy = safeTop + usableH / 2
+      safeTranslate(ctx, scx, scy)
+      safeScale(ctx, outScale, outScale)
+      safeTranslate(ctx, -scx, -scy)
+    }
+
+    if (isLandscape) {
+      const leftW = Math.round(contentW * 0.50)
+      drawBeat1Header(safeLeft, safeTop + Math.round(16 * unit), leftW, false, 3)
+
+      const rightX = safeLeft + leftW + Math.round(36 * unit)
+      const rightW = contentW - leftW - Math.round(36 * unit)
+      const maxSquare = Math.min(rightW * 0.82, usableH * 0.86, Math.round(480 * unit))
+      const cubeSize = Math.max(Math.round(180 * unit), Math.round(maxSquare))
+      const cubeX = rightX + Math.round((rightW - cubeSize) / 2)
+      const cubeY = safeTop + Math.round((usableH - cubeSize) / 2)
+
+      cubeMeta = drawSculptedCeramicCube(cubeX, cubeY, cubeSize, cubeSize)
+      if (showStamp && stampP > 0.01) {
+        drawArchivalStamp(ctx, cubeX + cubeSize - Math.round(52 * unit), cubeY + Math.round(52 * unit), stampText, stampP, null, isDark, clamp(unit, 0.78, 1.0))
+      }
+    } else {
+      const headerEndY = drawBeat1Header(safeLeft, safeTop, contentW, true, 3)
+      const availableH = Math.max(0, usableBottom - headerEndY - Math.round(12 * unit))
+      if (availableH >= Math.round(108 * unit)) {
+        // 标准画幅优先呈现 510×510px 级正方体博朗陶瓷立方体；极限紧凑 1:1 优雅放宽确保数字与标签零碰撞
+        const idealSquare = Math.min(Math.round(contentW * 0.56), Math.round(layout.contentH * 0.55), Math.round(516 * unit))
+        const cubeH = Math.min(idealSquare, Math.max(Math.round(108 * unit), availableH - Math.round(18 * unit)))
+        const cubeW = cubeH >= Math.round(280 * unit)
+          ? cubeH
+          : Math.min(contentW, Math.max(cubeH, Math.round(Math.min(contentW * 0.82, Math.max(cubeH * 1.65, 360 * unit)))))
+        const cubeX = safeLeft + Math.round((contentW - cubeW) / 2)
+        const cubeY = headerEndY + Math.round((availableH - cubeH) / 2)
+
+        cubeMeta = drawSculptedCeramicCube(cubeX, cubeY, cubeW, cubeH)
+
+        if (showStamp && stampP > 0.01) {
+          const stampCy = cubeH < Math.round(170 * unit)
+            ? safeTop + Math.round(58 * unit)
+            : cubeY + Math.max(Math.round(54 * unit), Math.round(cubeH * 0.18))
+          drawArchivalStamp(
+            ctx,
+            Math.min(safeLeft + contentW - Math.round(62 * unit), cubeX + cubeW - Math.round(32 * unit)),
+            stampCy,
+            stampText,
+            stampP,
+            null,
+            isDark,
+            clamp(unit, 0.78, 1.0),
+          )
+        }
+      } else if (showStamp && stampP > 0.01) {
+        drawArchivalStamp(ctx, safeLeft + contentW - Math.round(64 * unit), safeTop + Math.round(62 * unit), stampText, stampP, null, isDark, clamp(unit, 0.78, 1.0))
+      }
+    }
+    ctx.restore()
+  }
+
+  if (w2 > 0.01) {
+    drawBeat2EnergyCompare(w2)
+  }
+
+  if (w3 > 0.01) {
+    drawBeat3TelemetryStrip(w3)
   }
 
   return {
     hookStyle: '3d-object',
-    ...plaqueMeta,
-    hasPreviewStrip: hasPreviewBeat && morphP > 0.02,
+    hookBeat,
+    ...cubeMeta,
+    cubeBounds: cubeMeta.plaqueBounds,
+    odometerValue: metricInfo?.value || null,
+    hasEnergyCompare: hasBeat2 && w2 > 0.05,
+    hasTelemetryStrip: hasBeat3 && w3 > 0.05,
+    hasPreviewStrip: hasBeat3 && w3 > 0.05,
+    telemetryCount: telemetryCards.length,
     stampText: showStamp ? stampText : null,
   }
 }
@@ -4010,5 +4899,5 @@ export function drawHookHeroArchetype(ctx, scene, localT, duration, layout, surf
   if (hookStyle === 'kinetic-starburst') {
     return drawKineticStarburstHook(ctx, scene, localT, duration, layout, surface, stylePack, opts)
   }
-  return draw3DObjectHook(ctx, scene, localT, duration, layout, surface, stylePack, opts)
+  return drawHook3DObject(ctx, scene, localT, duration, layout, surface, stylePack, opts)
 }

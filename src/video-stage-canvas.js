@@ -668,6 +668,8 @@ export function createVideoCanvasStage(canvas) {
       safeLeft,
       safeRight,
       contentW,
+      subtitleReserve,
+      subtitleTop: contentBottom,
       contentBottom,
       contentH,
     }
