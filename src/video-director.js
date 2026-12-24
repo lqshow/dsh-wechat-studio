@@ -657,6 +657,10 @@ function clampTemplateId(rawTemplateId, role, index, totalScenes) {
   let fallback = 'media-focus'
   if (lowerRole === 'hook' || index === 0) {
     fallback = 'hook-hero'
+  } else if (lowerRole === 'sizzle') {
+    fallback = 'broll-sizzle'
+  } else if (lowerRole === 'divider') {
+    fallback = 'divider-beat'
   } else if (['conclusion', 'verdict', 'summary', 'outro'].includes(lowerRole) || (totalScenes > 1 && index === totalScenes - 1)) {
     fallback = 'quote-outro'
   } else if (['comparison', 'compare', 'myth', 'caveats'].includes(lowerRole)) {
@@ -680,7 +684,8 @@ function quoteMatchesBlock(quote, blockText) {
  * - 校验并解析 VideoFact.sourceBlockId → 精确 sourceBlockHash 与原文落地 sourceQuote；
  * - 对含数字的事实自动强制 locked = true；
  * - 剔除幻觉 assetIds 与 mediaRef（仅保留真实 images 列表中的候选 ID）；
- * - 将未知或非 Phase 1A 模板收敛到 Phase 1A 的 4 类核心积木并记录警告；
+ * - 将未知或非 Phase 1A 模板收敛到 Phase 1A 的 8 类核心积木并记录警告；
+ * - 对无口播纯视觉镜（如 `broll-sizzle` / `divider-beat`）自动保障合法 `visualDurationSec`；
  * - 为每个镜头补齐默认 locks。
  */
 export function parseAndValidateDirectorOutput(
@@ -863,6 +868,16 @@ export function parseAndValidateDirectorOutput(
       })
     }).filter(line => line.text.length > 0 || (line.ttsText && line.ttsText.length > 0))
 
+    const rawVisualDur = Number(src.visualDurationSec)
+    let resolvedVisualDurationSec = src.visualDurationSec
+    if (lines.length === 0 && (!Number.isFinite(rawVisualDur) || rawVisualDur <= 0)) {
+      if (templateId === 'broll-sizzle') {
+        resolvedVisualDurationSec = 3.6
+      } else if (templateId === 'divider-beat') {
+        resolvedVisualDurationSec = 2.0
+      }
+    }
+
     return createVideoScene({
       id: sceneId,
       templateId,
@@ -871,8 +886,8 @@ export function parseAndValidateDirectorOutput(
       headline: cleanStr(src.headline, 120),
       props,
       lines,
-      tailPadSec: src.tailPadSec,
-      visualDurationSec: src.visualDurationSec,
+      tailPadSec: templateId === 'broll-sizzle' && lines.length === 0 ? 0 : src.tailPadSec,
+      visualDurationSec: resolvedVisualDurationSec,
       locks: { ...DEFAULT_SCENE_LOCKS },
     })
   })

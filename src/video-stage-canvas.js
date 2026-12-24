@@ -7,8 +7,28 @@ import {
   getVideoSafeZone,
   getVideoStylePack,
 } from './video-style-packs.js'
+import {
+  easeOutBack,
+  drawEmberStarfield,
+  drawPlaqueOrbit,
+  drawRibbonWave,
+  drawMiniEq,
+  drawArchivalStamp,
+  drawHighlighterSweep,
+  drawBlueprintDots,
+  drawBrollSizzleBlock,
+  drawCode2Video3DBlock,
+  drawTerminalBrollBlock,
+  drawDividerBeatBlock,
+  safeShadow,
+  clearShadow,
+  safeLinearGrad,
+  safeRadialGrad,
+  safeSetLineDash,
+  safeTranslate,
+} from './video-stage-code2video.js'
 
-export const VIDEO_STAGE_RENDERER_VERSION = 'canvas-1a-0.1'
+export const VIDEO_STAGE_RENDERER_VERSION = 'canvas-1a-0.2'
 
 const NO_LINE_START_PUNCT = new Set([
   '，', '。', '、', '；', '：', '！', '？', '）', '》', '】', '」', '』', '”', '’',
@@ -711,22 +731,39 @@ export function createVideoCanvasStage(canvas) {
 
   function drawSurfaceBackground(targetCtx, layout, surface) {
     const { width, height, unit, safeLeft, safeTop, contentW } = layout
+    // 基础实色铺底（同时保持测试对表面主色 Token 的确定性观测）
     targetCtx.fillStyle = surface.bg
     targetCtx.fillRect(0, 0, width, height)
 
-    // 柔和复古纸墨光晕（严格避开右上 40×40 同步测试块区域）
-    const glow = targetCtx.createRadialGradient(
-      width * 0.2,
-      height * 0.25,
-      0,
-      width * 0.2,
-      height * 0.25,
-      width * 0.72,
+    // lin-video-studio 温润径向光晕渐变（纸墨米纸 / 暗房炭黑，严格避开右上 40×40 同步测试块语义干扰）
+    const isPaper = surface.id === 'paper'
+    const radialStops = isPaper
+      ? [
+          [0, '#F3EFE6'],
+          [0.62, '#E7DFD2'],
+          [1, '#DDD3C3'],
+        ]
+      : [
+          [0, '#23201C'],
+          [0.65, '#141210'],
+          [1, '#0A0A09'],
+        ]
+    const radial = safeRadialGrad(
+      targetCtx,
+      width * 0.5,
+      height * (isPaper ? 0.40 : 0.38),
+      Math.min(width, height) * 0.04,
+      width * 0.5,
+      height * 0.44,
+      Math.max(width, height) * 0.68,
+      radialStops,
+      surface.bg,
     )
-    glow.addColorStop(0, surface.scrim)
-    glow.addColorStop(1, 'rgba(0, 0, 0, 0)')
-    targetCtx.fillStyle = glow
+    targetCtx.fillStyle = radial
     targetCtx.fillRect(0, 0, width, height)
+
+    // 克制的建筑蓝图微点阵
+    drawBlueprintDots(targetCtx, width, height, surface.gridDot, Math.round(44 * unit))
 
     // 编辑部顶部细标尺线 + 左上三色莫兰迪微型印记
     const ruleY = safeTop - Math.round(18 * unit)
@@ -768,13 +805,40 @@ export function createVideoCanvasStage(canvas) {
 
   function drawHookHeroBlock(targetCtx, scene, localT, duration, layout, surface) {
     const props = scene.props || {}
-    const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom } = layout
+    const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
     const enter = easeOutCubic(localT / stylePack.motion.enterSec)
     const offsetY = Math.round((1 - enter) * 22 * unit)
     const { terracotta, ochre, sage } = stylePack.palette
 
+    // 暗面余烬星尘氛围（零 Math.random，严格确定性）
+    if (surface.id === 'charcoal') {
+      drawEmberStarfield(targetCtx, width, height, localT, 20261218)
+    }
+
+    // 盖章瞬间的克制微震动（0.28s..0.46s，幅度 <= 3px，绝不越界）
+    const showStamp = props.showStamp !== false
+    const stampText = String(props.stampText || '实测核验').trim()
+    const stampDelay = 0.28
+    const stampP = showStamp ? clamp01((localT - stampDelay) / 0.22) : 0
+    const shakeWin = showStamp && localT >= stampDelay && localT <= stampDelay + 0.18
+    const shakeDecay = shakeWin ? 1 - (localT - stampDelay) / 0.18 : 0
+    const shakeX = shakeWin ? Math.sin(localT * 64) * 3 * unit * shakeDecay : 0
+    const shakeY = shakeWin ? Math.cos(localT * 52) * 2 * unit * shakeDecay : 0
+
+    // 多阶段呼吸与高亮推进（避免长镜静态凝固）
+    const cuePhase = Array.isArray(scene.localCuePoints) && scene.localCuePoints.length > 0
+      ? scene.localCuePoints.filter(c => Number(c?.atSec) <= localT).length
+      : (localT > duration * 0.5 ? 1 : 0)
+    const breatheBarW = Math.round((88 + Math.sin(localT * 2.4) * 14 + cuePhase * 12) * unit)
+
     const headlineText = String(scene.headline || props.headline || workState?.title || '').trim()
     const kicker = props.kicker || scene.role || '实测观察'
+
+    targetCtx.save()
+    if (shakeX !== 0 || shakeY !== 0) {
+      safeTranslate(targetCtx, shakeX, shakeY)
+    }
+
     const badgeH = drawTopBadge(targetCtx, layout, surface, kicker, terracotta)
 
     const metricInfo = formatMetricDisplay(
@@ -802,7 +866,7 @@ export function createVideoCanvasStage(canvas) {
 
       const afterTitleY = headlineY + lines.length * lineH + Math.round(24 * unit)
       targetCtx.fillStyle = ochre
-      targetCtx.fillRect(safeLeft, afterTitleY, Math.round(88 * unit), Math.round(5 * unit))
+      targetCtx.fillRect(safeLeft, afterTitleY, breatheBarW, Math.round(5 * unit))
 
       if (subline) {
         targetCtx.font = `500 ${Math.round(32 * unit)}px ${stylePack.typography.sans}`
@@ -814,17 +878,39 @@ export function createVideoCanvasStage(canvas) {
       }
       targetCtx.restore()
 
+      let meta = { plaqueBounds: null, stampText: showStamp ? stampText : null }
       if (metricInfo) {
         const cardX = safeLeft + leftW + Math.round(40 * unit)
         const cardW = contentW - leftW - Math.round(40 * unit)
         const cardH = Math.min(Math.round(420 * unit), Math.max(0, contentBottom - safeTop - Math.round(24 * unit)))
         const cardY = safeTop + Math.round((contentBottom - safeTop - cardH) / 2)
         if (cardH >= Math.round(96 * unit)) {
+          drawPlaqueOrbit(targetCtx, cardX + cardW / 2, cardY + cardH / 2, cardW * 0.54, cardH * 0.24, localT)
           const plaqueMeta = drawCeramicMetricPlaque(targetCtx, cardX, cardY, cardW, cardH, metricInfo, unit, surface, terracotta, ochre)
-          return { ...plaqueMeta }
+          if (showStamp && stampP > 0.01) {
+            drawArchivalStamp(
+              targetCtx,
+              cardX + cardW - Math.round(68 * unit),
+              cardY + Math.round(64 * unit),
+              stampText,
+              stampP,
+              '#9E332B',
+            )
+          }
+          meta = { ...plaqueMeta, stampText: showStamp ? stampText : null }
         }
+      } else if (showStamp && stampP > 0.01) {
+        drawArchivalStamp(
+          targetCtx,
+          safeLeft + contentW - Math.round(74 * unit),
+          safeTop + Math.round(78 * unit),
+          stampText,
+          stampP,
+          '#9E332B',
+        )
       }
-      return { plaqueBounds: null }
+      targetCtx.restore()
+      return meta
     }
 
     // 竖屏 / 方形布局：自上而下均衡填充，且严格钳制在 contentBottom 之上，绝不侵入字幕安全区
@@ -842,7 +928,7 @@ export function createVideoCanvasStage(canvas) {
 
     let cursorY = headlineY + lines.length * lineH + Math.round(28 * unit)
     targetCtx.fillStyle = ochre
-    targetCtx.fillRect(safeLeft, cursorY, Math.round(96 * unit), Math.round(5 * unit))
+    targetCtx.fillRect(safeLeft, cursorY, breatheBarW, Math.round(5 * unit))
     cursorY += Math.round(28 * unit)
 
     if (subline) {
@@ -860,14 +946,50 @@ export function createVideoCanvasStage(canvas) {
 
     const availableH = Math.max(0, contentBottom - cursorY - Math.round(12 * unit))
     if (availableH < Math.round(96 * unit)) {
-      return { plaqueBounds: null }
+      if (showStamp && stampP > 0.01) {
+        drawArchivalStamp(
+          targetCtx,
+          safeLeft + contentW - Math.round(68 * unit),
+          safeTop + Math.round(66 * unit),
+          stampText,
+          stampP,
+          '#9E332B',
+        )
+      }
+      targetCtx.restore()
+      return { plaqueBounds: null, stampText: showStamp ? stampText : null }
     }
 
     const plaqueH = Math.min(Math.round(340 * unit), availableH)
     const plaqueY = cursorY + Math.round((availableH - plaqueH) / 2)
 
     if (metricInfo) {
-      return drawCeramicMetricPlaque(targetCtx, safeLeft, plaqueY, contentW, plaqueH, metricInfo, unit, surface, terracotta, ochre)
+      // 双倾斜发光轨道环衬托核心陶瓷铭牌
+      drawPlaqueOrbit(
+        targetCtx,
+        safeLeft + contentW / 2,
+        plaqueY + plaqueH / 2,
+        contentW * 0.48,
+        Math.min(plaqueH * 0.42, 110 * unit),
+        localT,
+      )
+      const plaqueMeta = drawCeramicMetricPlaque(targetCtx, safeLeft, plaqueY, contentW, plaqueH, metricInfo, unit, surface, terracotta, ochre)
+      if (showStamp && stampP > 0.01) {
+        const stampR = Math.round(54 * unit)
+        const stampCy = plaqueH < Math.round(170 * unit)
+          ? safeTop + Math.round(64 * unit)
+          : plaqueY + Math.max(stampR + 6, Math.round(plaqueH * 0.36))
+        drawArchivalStamp(
+          targetCtx,
+          safeLeft + contentW - Math.round(76 * unit),
+          stampCy,
+          stampText,
+          stampP,
+          '#9E332B',
+        )
+      }
+      targetCtx.restore()
+      return { ...plaqueMeta, stampText: showStamp ? stampText : null }
     }
 
     // 无数字指标时以编辑部观点卡片填实视觉重心，且自适应紧凑高度
@@ -897,8 +1019,21 @@ export function createVideoCanvasStage(canvas) {
       targetCtx.fillText(bodyLines[i], safeLeft + Math.round(64 * unit), textStartY + i * cardLineH)
     }
     targetCtx.restore()
+
+    if (showStamp && stampP > 0.01) {
+      drawArchivalStamp(
+        targetCtx,
+        safeLeft + contentW - Math.round(76 * unit),
+        plaqueY + Math.round(64 * unit),
+        stampText,
+        stampP,
+        '#9E332B',
+      )
+    }
+    targetCtx.restore()
     return {
       plaqueBounds: { x: safeLeft, y: plaqueY, w: contentW, h: plaqueH, bottomY: plaqueY + plaqueH },
+      stampText: showStamp ? stampText : null,
     }
   }
 
@@ -1005,6 +1140,15 @@ export function createVideoCanvasStage(canvas) {
       sideY += headLines.length * Math.round(62 * unit) + Math.round(24 * unit)
 
       if (callout) {
+        drawHighlighterSweep(
+          targetCtx,
+          sideX,
+          sideY,
+          sideW,
+          Math.round(58 * unit),
+          clamp01((localT - 0.16) / 0.5),
+          'rgba(212, 160, 106, 0.26)',
+        )
         traceRoundedRect(targetCtx, sideX, sideY, sideW, Math.round(58 * unit), Math.round(12 * unit))
         targetCtx.fillStyle = terracotta
         targetCtx.fill()
@@ -1056,6 +1200,17 @@ export function createVideoCanvasStage(canvas) {
         targetCtx.strokeStyle = surface.border
         targetCtx.stroke()
 
+        // 编辑部荧光笔横扫标注条（左→右）
+        drawHighlighterSweep(
+          targetCtx,
+          safeLeft + Math.round(28 * unit),
+          barY + Math.round(14 * unit),
+          contentW - Math.round(52 * unit),
+          captionBarH - Math.round(28 * unit),
+          clamp01((localT - 0.16) / 0.52),
+          'rgba(212, 160, 106, 0.20)',
+        )
+
         targetCtx.fillStyle = terracotta
         targetCtx.fillRect(safeLeft + Math.round(18 * unit), barY + Math.round(18 * unit), Math.round(6 * unit), captionBarH - Math.round(36 * unit))
 
@@ -1085,19 +1240,29 @@ export function createVideoCanvasStage(canvas) {
       }
     }
 
-    // 绘制截图主视窗（严格裁剪 + Ken Burns 零露边）
+    // 绘制截图主视窗（.floating-viewport 柔影 + 严格裁剪 + 0..0.45s 入场拉远衔接 Ken Burns 零露边）
     const radius = Math.round(22 * unit)
     let kenBurnsCrop = null
 
     targetCtx.save()
+    safeShadow(
+      targetCtx,
+      surface.id === 'paper' ? 'rgba(24, 20, 15, 0.16)' : 'rgba(0, 0, 0, 0.54)',
+      Math.round(36 * unit),
+      0,
+      Math.round(18 * unit),
+    )
     traceRoundedRect(targetCtx, frameX, frameY, frameW, frameH, radius)
     targetCtx.fillStyle = stylePack.surfaces.charcoal.surfaceMuted
     targetCtx.fill()
+    clearShadow(targetCtx)
     targetCtx.clip()
 
     if (drawable) {
       const dims = getAssetDimensions(drawable)
       if (dims.width > 0 && dims.height > 0) {
+        // 入场 0..0.45s 轻度 whip-zoom-out（+0.04 -> 0），同时保证终点 zoomSpan(0.10) 依然大于起点
+        const whipBoost = 0.04 * (1 - easeOutCubic(localT / 0.45))
         kenBurnsCrop = computeKenBurnsCrop({
           imageWidth: dims.width,
           imageHeight: dims.height,
@@ -1107,7 +1272,7 @@ export function createVideoCanvasStage(canvas) {
           frameH,
           progress,
           panDirection: stringHashParity(scene.id),
-          overscan: stylePack.motion.kenBurnsOverscan,
+          overscan: stylePack.motion.kenBurnsOverscan + whipBoost,
           zoomSpan: stylePack.motion.kenBurnsZoomSpan,
           maxPanShiftX: stylePack.motion.kenBurnsPanX * unit,
           maxPanShiftY: stylePack.motion.kenBurnsPanY * unit,
@@ -1124,6 +1289,42 @@ export function createVideoCanvasStage(canvas) {
       targetCtx.textBaseline = 'middle'
       targetCtx.fillText(caption || scene.headline || '证据视图', frameX + frameW / 2, frameY + frameH / 2)
     }
+
+    // 顶部极细暗玻璃 .floating-viewport 顶条 + 实时 Mini EQ
+    const chromeH = Math.round(36 * unit)
+    targetCtx.save()
+    targetCtx.fillStyle = 'rgba(18, 20, 24, 0.72)'
+    targetCtx.fillRect(frameX, frameY, frameW, chromeH)
+    const chromeDots = ['#E06C5A', '#D4A06A', '#7FA688']
+    for (let i = 0; i < 3; i += 1) {
+      targetCtx.fillStyle = chromeDots[i]
+      targetCtx.beginPath()
+      targetCtx.arc(frameX + Math.round((20 + i * 16) * unit), frameY + chromeH / 2, Math.round(4.5 * unit), 0, Math.PI * 2)
+      targetCtx.fill()
+    }
+    const eqW = Math.round(86 * unit)
+    const eqH = Math.round(16 * unit)
+    drawMiniEq(targetCtx, frameX + frameW - eqW - Math.round(16 * unit), frameY + (chromeH - eqH) / 2, eqW, eqH, localT, duration, false)
+    targetCtx.restore()
+
+    // 视窗四角动效对焦标尺
+    const retLen = Math.round(22 * unit)
+    const retPad = Math.round(16 * unit)
+    const retPulse = 0.55 + 0.35 * Math.sin(localT * 4.2)
+    targetCtx.save()
+    targetCtx.strokeStyle = `rgba(246, 162, 121, ${retPulse.toFixed(2)})`
+    targetCtx.lineWidth = Math.max(1.5, Math.round(2.5 * unit))
+    const rx0 = frameX + retPad
+    const ry0 = frameY + chromeH + retPad
+    const rx1 = frameX + frameW - retPad
+    const ry1 = frameY + frameH - retPad
+    targetCtx.beginPath()
+    targetCtx.moveTo(rx0, ry0 + retLen); targetCtx.lineTo(rx0, ry0); targetCtx.lineTo(rx0 + retLen, ry0)
+    targetCtx.moveTo(rx1 - retLen, ry0); targetCtx.lineTo(rx1, ry0); targetCtx.lineTo(rx1, ry0 + retLen)
+    targetCtx.moveTo(rx0, ry1 - retLen); targetCtx.lineTo(rx0, ry1); targetCtx.lineTo(rx0 + retLen, ry1)
+    targetCtx.moveTo(rx1 - retLen, ry1); targetCtx.lineTo(rx1, ry1); targetCtx.lineTo(rx1, ry1 - retLen)
+    targetCtx.stroke()
+    targetCtx.restore()
 
     // 可选红框标注 highlightBox（归一化 0..1 坐标）
     if (props.highlightBox && typeof props.highlightBox === 'object') {
@@ -1152,7 +1353,7 @@ export function createVideoCanvasStage(canvas) {
           targetCtx.font = `700 ${Math.round(20 * unit)}px ${stylePack.typography.sans}`
           const tagW = Math.ceil(targetCtx.measureText(box.label.trim()).width + 24 * unit)
           const tagH = Math.round(34 * unit)
-          const tagY = Math.max(frameY + Math.round(8 * unit), normY - tagH - Math.round(6 * unit))
+          const tagY = Math.max(frameY + chromeH + Math.round(6 * unit), normY - tagH - Math.round(6 * unit))
           traceRoundedRect(targetCtx, normX, tagY, tagW, tagH, Math.round(8 * unit))
           targetCtx.fillStyle = terracotta
           targetCtx.fill()
@@ -1167,11 +1368,11 @@ export function createVideoCanvasStage(canvas) {
 
     targetCtx.restore()
 
-    // 暗房外框描边
+    // 暗房极细高光外框描边
     targetCtx.save()
     traceRoundedRect(targetCtx, frameX, frameY, frameW, frameH, radius)
-    targetCtx.lineWidth = Math.max(1.5, Math.round(2 * unit))
-    targetCtx.strokeStyle = surface.borderStrong
+    targetCtx.lineWidth = Math.max(1.2, Math.round(1.5 * unit))
+    targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
     targetCtx.stroke()
     targetCtx.restore()
 
@@ -1193,9 +1394,20 @@ export function createVideoCanvasStage(canvas) {
     targetCtx.strokeStyle = isFocused ? accentColor : surface.border
     targetCtx.stroke()
 
-    // 顶部强调条
+    // 顶部莫兰迪渐变强调色带
     traceRoundedRect(targetCtx, x + Math.round(24 * unit), y + Math.round(22 * unit), w - Math.round(48 * unit), Math.round(8 * unit), Math.round(4 * unit))
-    targetCtx.fillStyle = accentColor
+    targetCtx.fillStyle = safeLinearGrad(
+      targetCtx,
+      x + Math.round(24 * unit),
+      y + Math.round(22 * unit),
+      x + w - Math.round(24 * unit),
+      y + Math.round(22 * unit),
+      [
+        [0, accentColor],
+        [1, stylePack.palette.ochre],
+      ],
+      accentColor,
+    )
     targetCtx.fill()
 
     // 状态标签
@@ -1286,13 +1498,18 @@ export function createVideoCanvasStage(canvas) {
     const leftPoints = resolveSidePoints(props.leftPoints, props.leftMetric, props.leftDetail)
     const rightPoints = resolveSidePoints(props.rightPoints, props.rightMetric, props.rightDetail)
 
+    const shouldSlashLeft = props.slashLeft !== false && activeSide === 'right'
+    const slashProgress = shouldSlashLeft ? easeOutCubic((localT - focusCueSec) / 0.36) : 0
+    let leftCardRect = null
+
     if (isTall) {
       // 9:16 竖屏：上下双卡布局，填满高画幅并保持大号中文可读性
       const gap = Math.round(24 * unit)
       const cardH = Math.floor((cardsAreaH - gap) / 2)
+      leftCardRect = { x: safeLeft, y: cardsTop, w: contentW, h: cardH }
       drawCompareCard(
         targetCtx,
-        { x: safeLeft, y: cardsTop, w: contentW, h: cardH },
+        leftCardRect,
         {
           title: leftTitle,
           points: leftPoints,
@@ -1322,9 +1539,10 @@ export function createVideoCanvasStage(canvas) {
       // 3:4 / 1:1 / 16:9：左右并排双栏 + 中央 VS 徽章
       const gap = Math.round(28 * unit)
       const cardW = Math.floor((contentW - gap) / 2)
+      leftCardRect = { x: safeLeft, y: cardsTop, w: cardW, h: cardsAreaH }
       drawCompareCard(
         targetCtx,
-        { x: safeLeft, y: cardsTop, w: cardW, h: cardsAreaH },
+        leftCardRect,
         {
           title: leftTitle,
           points: leftPoints,
@@ -1371,43 +1589,77 @@ export function createVideoCanvasStage(canvas) {
       targetCtx.restore()
     }
 
+    // 焦点切到右侧新方案后，在旧方案卡上划出动画猩红斜杠
+    if (leftCardRect && slashProgress > 0.02) {
+      const pad = Math.round(26 * unit)
+      const sx0 = leftCardRect.x + pad
+      const sy0 = leftCardRect.y + pad
+      const sx1 = leftCardRect.x + leftCardRect.w - pad
+      const sy1 = leftCardRect.y + leftCardRect.h - pad
+      const curX = sx0 + (sx1 - sx0) * slashProgress
+      const curY = sy0 + (sy1 - sy0) * slashProgress
+      targetCtx.save()
+      targetCtx.strokeStyle = 'rgba(158, 51, 43, 0.82)'
+      targetCtx.lineWidth = Math.max(4, Math.round(6 * unit))
+      targetCtx.lineCap = 'round'
+      targetCtx.beginPath()
+      targetCtx.moveTo(sx0, sy0)
+      targetCtx.lineTo(curX, curY)
+      targetCtx.stroke()
+      targetCtx.restore()
+    }
+
     if (verdict) {
       const vy = cardsTop + cardsAreaH + verdictGap
+      const pop = activeSide === 'right' ? easeOutBack(clamp01((localT - focusCueSec) / 0.35)) : 1
+      const scaleLift = activeSide === 'right' ? Math.round((1 - pop) * 10 * unit) : 0
       targetCtx.save()
-      traceRoundedRect(targetCtx, safeLeft, vy, contentW, verdictH, Math.round(14 * unit))
+      targetCtx.globalAlpha = activeSide === 'right' ? 0.85 + 0.15 * clamp01(pop) : 0.78
+      traceRoundedRect(targetCtx, safeLeft, vy + scaleLift, contentW, verdictH, Math.round(14 * unit))
       targetCtx.fillStyle = surface.surface
       targetCtx.fill()
-      targetCtx.lineWidth = Math.max(1, Math.round(1.5 * unit))
+      targetCtx.lineWidth = activeSide === 'right' ? Math.max(2, Math.round(2.5 * unit)) : Math.max(1, Math.round(1.5 * unit))
       targetCtx.strokeStyle = ochre
       targetCtx.stroke()
       targetCtx.font = `700 ${Math.round(24 * unit)}px ${stylePack.typography.sans}`
       targetCtx.fillStyle = ochre
       targetCtx.textAlign = 'center'
       targetCtx.textBaseline = 'middle'
-      targetCtx.fillText(wrapText(targetCtx, verdict, contentW - Math.round(48 * unit), 1)[0], safeLeft + contentW / 2, vy + verdictH / 2)
+      targetCtx.fillText(wrapText(targetCtx, verdict, contentW - Math.round(48 * unit), 1)[0], safeLeft + contentW / 2, vy + scaleLift + verdictH / 2)
       targetCtx.restore()
     }
 
     return {
       activeSide,
       focusCueSec,
+      slashedLeft: slashProgress > 0.02,
     }
   }
 
   function drawQuoteOutroBlock(targetCtx, scene, localT, duration, layout, surface) {
     const props = scene.props || {}
-    const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom } = layout
+    const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
     const { terracotta, ochre } = stylePack.palette
     const enter = easeOutCubic(localT / stylePack.motion.enterSec)
 
+    // 暗面余烬星尘或米纸双线档案外框
+    if (surface.id === 'charcoal') {
+      drawEmberStarfield(targetCtx, width, height, localT, 20261230)
+    }
+
     const quote = String(props.quote || scene.headline || '').trim()
     const authorNote = String(props.authorNote || workState?.title || '').trim()
-    const cta = String(props.cta || workState?.brief?.cta || '评论区聊聊你的看法').trim()
-    const rawBadges = Array.isArray(props.badges) && props.badges.length > 0
-      ? props.badges.slice(0, 3).map(b => String(b ?? '').trim()).filter(Boolean)
-      : ['实测结论', '收藏备用', '欢迎讨论']
+    const discussionPrompt = String(props.discussionPrompt || props.cta || workState?.brief?.cta || '评论区聊聊你的看法').trim()
+    const bannedBaitPattern = /(点赞|收藏|关注|一键三连)/
+    const sanitizeBadges = (list) => list
+      .map(b => String(b ?? '').trim())
+      .filter(b => b.length > 0 && !bannedBaitPattern.test(b))
+    const filteredCustomBadges = Array.isArray(props.badges) ? sanitizeBadges(props.badges).slice(0, 3) : []
+    const rawBadges = filteredCustomBadges.length > 0
+      ? filteredCustomBadges
+      : ['实测结论', '方法复盘', '欢迎讨论']
 
-    // 三色莫兰迪徽章高度预留 + CTA 条高度预留
+    // 三色莫兰迪主题标签高度预留 + 纯讨论引导条高度预留（严禁点赞/收藏/关注诱导按钮）
     const badgesH = Math.round(52 * unit)
     const ctaH = Math.round(72 * unit)
     const sectionGap = Math.round(22 * unit)
@@ -1418,12 +1670,39 @@ export function createVideoCanvasStage(canvas) {
 
     // 1. 核心金句主卡
     targetCtx.save()
+    safeShadow(
+      targetCtx,
+      surface.id === 'paper' ? 'rgba(24, 20, 15, 0.11)' : 'rgba(0, 0, 0, 0.45)',
+      Math.round(28 * unit),
+      0,
+      Math.round(14 * unit),
+    )
     traceRoundedRect(targetCtx, safeLeft, safeTop, contentW, quoteCardH, Math.round(26 * unit))
     targetCtx.fillStyle = surface.surface
     targetCtx.fill()
+    clearShadow(targetCtx)
     targetCtx.lineWidth = Math.max(1.5, Math.round(2 * unit))
     targetCtx.strokeStyle = surface.borderStrong
     targetCtx.stroke()
+
+    // 温润米纸双线档案细内框
+    if (surface.id === 'paper') {
+      targetCtx.save()
+      safeSetLineDash(targetCtx, [6, 6])
+      traceRoundedRect(
+        targetCtx,
+        safeLeft + Math.round(12 * unit),
+        safeTop + Math.round(12 * unit),
+        contentW - Math.round(24 * unit),
+        quoteCardH - Math.round(24 * unit),
+        Math.round(18 * unit),
+      )
+      targetCtx.lineWidth = 1
+      targetCtx.strokeStyle = surface.border
+      targetCtx.stroke()
+      safeSetLineDash(targetCtx, [])
+      targetCtx.restore()
+    }
 
     // 顶部大引号装饰
     targetCtx.font = `800 ${Math.round(120 * unit)}px ${stylePack.typography.serif}`
@@ -1431,7 +1710,7 @@ export function createVideoCanvasStage(canvas) {
     targetCtx.globalAlpha = 0.28 + 0.12 * enter
     targetCtx.fillText('“', safeLeft + Math.round(32 * unit), safeTop + Math.round(16 * unit))
 
-    // 金句正文
+    // 金句正文（编辑部衬线大字）
     targetCtx.globalAlpha = 0.8 + 0.2 * enter
     const quoteFontSize = Math.round((isLandscape ? 52 : 48) * unit)
     targetCtx.font = `700 ${quoteFontSize}px ${stylePack.typography.serif}`
@@ -1439,13 +1718,27 @@ export function createVideoCanvasStage(canvas) {
     const quoteLines = wrapText(targetCtx, quote, contentW - Math.round(96 * unit), isLandscape ? 3 : 4)
     const quoteLineH = Math.round(quoteFontSize * 1.42)
     const totalQuoteTextH = quoteLines.length * quoteLineH
-    const quoteStartY = safeTop + Math.round((quoteCardH - totalQuoteTextH - Math.round(54 * unit)) / 2) + Math.round(10 * unit)
+    const ribbonSpace = Math.round(52 * unit)
+    const quoteStartY = safeTop + Math.round((quoteCardH - totalQuoteTextH - Math.round(64 * unit) - ribbonSpace) / 2) + Math.round(10 * unit)
     for (let i = 0; i < quoteLines.length; i += 1) {
       targetCtx.fillText(quoteLines[i], safeLeft + Math.round(48 * unit), quoteStartY + i * quoteLineH)
     }
 
-    // 底部分隔与作者注记
+    // 三曲线莫兰迪动态丝带波
     const noteY = safeTop + quoteCardH - Math.round(62 * unit)
+    const ribbonY = noteY - Math.round(64 * unit)
+    if (ribbonY > quoteStartY + totalQuoteTextH) {
+      drawRibbonWave(
+        targetCtx,
+        safeLeft + Math.round(44 * unit),
+        ribbonY,
+        contentW - Math.round(88 * unit),
+        Math.round(40 * unit),
+        localT,
+      )
+    }
+
+    // 底部分隔与作者注记
     targetCtx.fillStyle = ochre
     targetCtx.fillRect(safeLeft + Math.round(48 * unit), noteY - Math.round(16 * unit), Math.round(56 * unit), Math.round(4 * unit))
     if (authorNote) {
@@ -1459,7 +1752,7 @@ export function createVideoCanvasStage(canvas) {
     }
     targetCtx.restore()
 
-    // 2. 互动 CTA 横条
+    // 2. 纯讨论引导条（零点赞/收藏/关注按钮）
     const ctaY = safeTop + quoteCardH + sectionGap
     targetCtx.save()
     traceRoundedRect(targetCtx, safeLeft, ctaY, contentW, ctaH, Math.round(16 * unit))
@@ -1476,13 +1769,13 @@ export function createVideoCanvasStage(canvas) {
     targetCtx.textAlign = 'left'
     targetCtx.textBaseline = 'middle'
     targetCtx.fillText(
-      wrapText(targetCtx, cta, contentW - Math.round(96 * unit), 1)[0],
+      wrapText(targetCtx, discussionPrompt, contentW - Math.round(96 * unit), 1)[0],
       safeLeft + Math.round(60 * unit),
       ctaY + ctaH / 2,
     )
     targetCtx.restore()
 
-    // 3. 三色莫兰迪 Triad 徽章
+    // 3. 三色莫兰迪 Triad 主题标签
     const badgesY = ctaY + ctaH + sectionGap
     const badgeGap = Math.round(16 * unit)
     const count = rawBadges.length
@@ -1519,6 +1812,11 @@ export function createVideoCanvasStage(canvas) {
 
   function drawSubtitleCapsule(targetCtx, layout, subtitleLine) {
     if (!subtitleLine || !subtitleLine.text) return null
+    const rawText = String(subtitleLine.text).trim()
+    const cleanText = rawText.replace(/[，。：、！？]+$/, '') || rawText
+    const cleanHighlight = typeof subtitleLine.highlight === 'string'
+      ? subtitleLine.highlight.trim().replace(/[，。：、！？]+$/, '')
+      : ''
     const { width, unit, safeBottomY, isLandscape } = layout
     const subTokens = stylePack.subtitle
 
@@ -1532,11 +1830,11 @@ export function createVideoCanvasStage(canvas) {
     targetCtx.save()
     const normalFont = `600 ${fontSize}px ${stylePack.typography.sans}`
     const highlightFont = `800 ${fontSize}px ${stylePack.typography.sans}`
-    targetCtx.font = subtitleLine.highlight ? highlightFont : normalFont
+    targetCtx.font = cleanHighlight ? highlightFont : normalFont
 
-    const wrapLimitW = maxCapsuleW - padX * 2 - (subtitleLine.highlight ? Math.round(12 * unit) : 0)
-    const lines = wrapText(targetCtx, subtitleLine.text, wrapLimitW, 2)
-    const lineSegments = splitWrappedLinesWithHighlight(lines, subtitleLine.text, subtitleLine.highlight)
+    const wrapLimitW = maxCapsuleW - padX * 2 - (cleanHighlight ? Math.round(12 * unit) : 0)
+    const lines = wrapText(targetCtx, cleanText, wrapLimitW, 2)
+    const lineSegments = splitWrappedLinesWithHighlight(lines, cleanText, cleanHighlight)
     const lineWidths = lineSegments.map(segments => {
       let total = 0
       for (const seg of segments) {
@@ -1652,7 +1950,10 @@ export function createVideoCanvasStage(canvas) {
     }
 
     const surface = resolveSceneSurface(stylePack, scene)
-    drawSurfaceBackground(ctx, layout, surface)
+    const isSizzle = scene.templateId === 'broll-sizzle'
+    if (!isSizzle) {
+      drawSurfaceBackground(ctx, layout, surface)
+    }
 
     let blockMeta = {}
     switch (scene.templateId) {
@@ -1668,12 +1969,25 @@ export function createVideoCanvasStage(canvas) {
       case 'quote-outro':
         blockMeta = drawQuoteOutroBlock(ctx, scene, clampedT, duration, layout, surface)
         break
+      case 'broll-sizzle':
+        blockMeta = drawBrollSizzleBlock(ctx, scene, clampedT, duration, layout, surface, stylePack)
+        break
+      case 'code2video-3d':
+        blockMeta = drawCode2Video3DBlock(ctx, scene, clampedT, duration, layout, surface, stylePack)
+        break
+      case 'terminal-broll':
+        blockMeta = drawTerminalBrollBlock(ctx, scene, clampedT, duration, layout, surface, stylePack)
+        break
+      case 'divider-beat':
+        blockMeta = drawDividerBeatBlock(ctx, scene, clampedT, duration, layout, surface, stylePack)
+        break
       default:
         blockMeta = drawHookHeroBlock(ctx, scene, clampedT, duration, layout, surface)
         break
     }
 
-    const subtitleBounds = showSubtitles && activeSubtitle
+    const effectiveShowSubtitles = showSubtitles && !isSizzle
+    const subtitleBounds = effectiveShowSubtitles && activeSubtitle
       ? drawSubtitleCapsule(ctx, layout, activeSubtitle)
       : null
 

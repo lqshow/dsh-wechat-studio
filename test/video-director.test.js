@@ -75,8 +75,12 @@ test('repurpose-video skill is registered in SKILL_NAMES and loadable via loadSk
   const content = await loadSkill('repurpose-video')
   assert.ok(content.length > 100)
   assert.match(content, /hook-hero/)
+  assert.match(content, /broll-sizzle/)
   assert.match(content, /media-focus/)
+  assert.match(content, /code2video-3d/)
+  assert.match(content, /terminal-broll/)
   assert.match(content, /compare-split/)
+  assert.match(content, /divider-beat/)
   assert.match(content, /quote-outro/)
   const sources = await skillSources()
   assert.ok(sources.some(item => item.name === 'repurpose-video' && item.source === 'bundled'))
@@ -862,4 +866,105 @@ test('external https images and unresolved studio routes are excluded from Direc
     await rm(workspaceRoot, { recursive: true, force: true })
     await rm(articleDir, { recursive: true, force: true })
   }
+})
+
+test('parseAndValidateDirectorOutput accepts silent broll-sizzle, code2video-3d, terminal-broll, and divider-beat with zero warnings', () => {
+  const blocks = [
+    { id: 'b_01', text: '本次实测总参数 2.74T，激活参数 66B，输出速度稳在 100Token/s 以上。' },
+  ]
+  const rawOutput = JSON.stringify({
+    brief: {
+      audience: 'AI 开发者',
+      objective: '验证 8 模板全覆盖与静默 B-Roll 校验',
+      angle: '2.74T 模型实测节奏演示',
+      narrativeTemplateId: 'experiment-review',
+      targetDurationSec: 60,
+      mustKeepFacts: ['fact_01'],
+      mustUseAssets: [],
+      forbiddenClaims: [],
+      cta: '评论区聊聊你的实测体验',
+    },
+    facts: [
+      {
+        id: 'fact_01',
+        claim: '本次实测总参数 2.74T，激活参数 66B',
+        scopeCondition: '作者本次实测规格',
+        sourceBlockId: 'b_01',
+        sourceQuote: '总参数 2.74T，激活参数 66B',
+        assetIds: [],
+        locked: true,
+      },
+    ],
+    scenes: [
+      {
+        id: 's01',
+        templateId: 'broll-sizzle',
+        role: 'sizzle',
+        factIds: [],
+        headline: '实测快切',
+        props: { oldLabel: '只看榜单', newBig: '2.74T', newSub: '实测核验' },
+        lines: [],
+        visualDurationSec: 3.6,
+      },
+      {
+        id: 's02',
+        templateId: 'code2video-3d',
+        role: 'context',
+        factIds: ['fact_01'],
+        headline: '2.74T 总参数与 66B 激活',
+        props: { variant: 'hardware', title: 'MoE 稀疏激活' },
+        lines: [
+          { id: 's02_l1', text: '本次实测总参数 2.74T，激活参数 66B。', pauseBeforeSec: 0.1 },
+        ],
+      },
+      {
+        id: 's03',
+        templateId: 'terminal-broll',
+        role: 'evidence',
+        factIds: [],
+        headline: '终端实测输出',
+        props: {
+          commands: [{ prompt: '$', text: 'eval --model m4', tone: 'cmd' }],
+          chips: [
+            { label: '总参数', value: '2.74T', tone: 'mist' },
+            { label: '激活', value: '66B', tone: 'sand' },
+          ],
+        },
+        lines: [
+          { id: 's03_l1', text: '实测终端输出稳定顺滑。', pauseBeforeSec: 0.1 },
+        ],
+      },
+      {
+        id: 's04',
+        templateId: 'divider-beat',
+        role: 'divider',
+        factIds: [],
+        headline: '进入对比环节',
+        props: { kicker: 'CHAPTER 02', accentWord: '对比' },
+        lines: [],
+        visualDurationSec: 2.0,
+      },
+    ],
+  })
+
+  const parsed = parseAndValidateDirectorOutput(rawOutput, {
+    blocks,
+    images: [],
+    narrativeTemplateId: 'experiment-review',
+    targetDurationSec: 60,
+  })
+
+  assert.deepEqual(parsed.warnings, [])
+  assert.deepEqual(
+    parsed.scenes.map(s => s.templateId),
+    ['broll-sizzle', 'code2video-3d', 'terminal-broll', 'divider-beat'],
+  )
+  assert.deepEqual(parsed.scenes[0].lines, [])
+  assert.equal(parsed.scenes[0].visualDurationSec, 3.6)
+  assert.equal(parsed.scenes[0].tailPadSec, 0)
+  assert.equal(parsed.scenes[1].props.variant, 'hardware')
+  assert.equal(parsed.scenes[3].visualDurationSec, 2.0)
+
+  const integrityIssues = checkLockedFactIntegrity(parsed.facts, parsed.scenes)
+  assert.deepEqual(integrityIssues, [])
 })

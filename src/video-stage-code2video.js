@@ -1,0 +1,2540 @@
+// Phase 1A 纯 Canvas 2D Code2Video & DemoLab B-Roll 视觉引擎
+// 严格约束：零外部运行时依赖、零动态代码求值、零非确定性随机/时钟/定时器，
+// 全量自研圆角路径，兼容 Chrome MV3、OffscreenCanvas 与极简 Node Mock Context。
+
+export function clamp(value, min = 0, max = 1) {
+  const v = Number(value)
+  if (!Number.isFinite(v)) return min
+  if (v < min) return min
+  if (v > max) return max
+  return v
+}
+
+export function lerp(a, b, t) {
+  return a + (b - a) * t
+}
+
+export function easeOutCubic(x) {
+  const t = clamp(x, 0, 1)
+  return 1 - Math.pow(1 - t, 3)
+}
+
+export function easeOutQuart(x) {
+  const t = clamp(x, 0, 1)
+  return 1 - Math.pow(1 - t, 4)
+}
+
+export function easeInOutCubic(x) {
+  const t = clamp(x, 0, 1)
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+export function easeOutBack(x) {
+  const t = clamp(x, 0, 1)
+  const c1 = 1.45
+  const c3 = c1 + 1
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2)
+}
+
+/**
+ * 纯 Canvas 2D 圆角矩形路径（支持统一半径或 [tl, tr, br, bl] 四角数组），全量使用基础 arcTo 路径。
+ */
+export function traceRoundedRect(ctx, x, y, w, h, radii = 0) {
+  const safeW = Math.max(0, Number(w) || 0)
+  const safeH = Math.max(0, Number(h) || 0)
+  let tl = 0
+  let tr = 0
+  let br = 0
+  let bl = 0
+  if (Array.isArray(radii)) {
+    tl = Number(radii[0]) || 0
+    tr = Number(radii[1] ?? tl) || 0
+    br = Number(radii[2] ?? tl) || 0
+    bl = Number(radii[3] ?? tr) || 0
+  } else {
+    const r = Number(radii) || 0
+    tl = r
+    tr = r
+    br = r
+    bl = r
+  }
+  const maxR = Math.min(safeW / 2, safeH / 2)
+  tl = clamp(tl, 0, maxR)
+  tr = clamp(tr, 0, maxR)
+  br = clamp(br, 0, maxR)
+  bl = clamp(bl, 0, maxR)
+
+  ctx.beginPath()
+  ctx.moveTo(x + tl, y)
+  ctx.lineTo(x + safeW - tr, y)
+  if (tr > 0) ctx.arcTo(x + safeW, y, x + safeW, y + tr, tr)
+  ctx.lineTo(x + safeW, y + safeH - br)
+  if (br > 0) ctx.arcTo(x + safeW, y + safeH, x + safeW - br, y + safeH, br)
+  ctx.lineTo(x + bl, y + safeH)
+  if (bl > 0) ctx.arcTo(x, y + safeH, x, y + safeH - bl, bl)
+  ctx.lineTo(x, y + tl)
+  if (tl > 0) ctx.arcTo(x, y, x + tl, y, tl)
+  ctx.closePath()
+}
+
+export function safeTranslate(ctx, x, y) {
+  if (typeof ctx.translate === 'function') ctx.translate(x, y)
+}
+
+export function safeScale(ctx, sx, sy) {
+  if (typeof ctx.scale === 'function') ctx.scale(sx, sy)
+}
+
+export function safeRotate(ctx, rad) {
+  if (typeof ctx.rotate === 'function') ctx.rotate(rad)
+}
+
+export function safeTransform(ctx, a, b, c, d, e, f) {
+  if (typeof ctx.transform === 'function') ctx.transform(a, b, c, d, e, f)
+}
+
+export function safeSetLineDash(ctx, segments) {
+  if (typeof ctx.setLineDash === 'function') ctx.setLineDash(segments)
+}
+
+export function safeShadow(ctx, color, blur, offX = 0, offY = 0) {
+  if ('shadowColor' in ctx) ctx.shadowColor = color
+  if ('shadowBlur' in ctx) ctx.shadowBlur = blur
+  if ('shadowOffsetX' in ctx) ctx.shadowOffsetX = offX
+  if ('shadowOffsetY' in ctx) ctx.shadowOffsetY = offY
+}
+
+export function clearShadow(ctx) {
+  safeShadow(ctx, 'transparent', 0, 0, 0)
+}
+
+export function safeLinearGrad(ctx, x0, y0, x1, y1, stops, fallback) {
+  if (typeof ctx.createLinearGradient !== 'function') return fallback
+  const g = ctx.createLinearGradient(x0, y0, x1, y1)
+  if (!g || typeof g.addColorStop !== 'function') return fallback
+  for (const [offset, color] of stops) {
+    g.addColorStop(offset, color)
+  }
+  return g
+}
+
+export function safeRadialGrad(ctx, x0, y0, r0, x1, y1, r1, stops, fallback) {
+  if (typeof ctx.createRadialGradient !== 'function') return fallback
+  const g = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1)
+  if (!g || typeof g.addColorStop !== 'function') return fallback
+  for (const [offset, color] of stops) {
+    g.addColorStop(offset, color)
+  }
+  return g
+}
+
+export function traceEllipse(ctx, cx, cy, rx, ry, rot = 0) {
+  ctx.beginPath()
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), rot, 0, Math.PI * 2)
+    return
+  }
+  const steps = 28
+  const cosR = Math.cos(rot)
+  const sinR = Math.sin(rot)
+  for (let i = 0; i <= steps; i += 1) {
+    const a = (i / steps) * Math.PI * 2
+    const lx = Math.cos(a) * rx
+    const ly = Math.sin(a) * ry
+    const px = cx + lx * cosR - ly * sinR
+    const py = cy + lx * sinR + ly * cosR
+    if (i === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  }
+  ctx.closePath()
+}
+
+function safeQuadTo(ctx, cpx, cpy, x, y) {
+  if (typeof ctx.quadraticCurveTo === 'function') {
+    ctx.quadraticCurveTo(cpx, cpy, x, y)
+  } else {
+    ctx.lineTo(x, y)
+  }
+}
+
+export function fillWarmPaper(ctx, W, H) {
+  const g = safeRadialGrad(
+    ctx,
+    W / 2,
+    H * 0.42,
+    Math.min(W, H) * 0.05,
+    W / 2,
+    H * 0.45,
+    Math.max(W, H) * 0.68,
+    [
+      [0, '#F3EFE6'],
+      [0.62, '#E7DFD2'],
+      [1, '#DDD3C3'],
+    ],
+    '#F1ECE2',
+  )
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, W, H)
+}
+
+export function fillWarmCharcoal(ctx, W, H, pure = false) {
+  const stops = pure
+    ? [
+        [0, '#1D1815'],
+        [0.6, '#0D0C0B'],
+        [1, '#050505'],
+      ]
+    : [
+        [0, '#23201C'],
+        [0.65, '#141210'],
+        [1, '#0A0A09'],
+      ]
+  const g = safeRadialGrad(
+    ctx,
+    W / 2,
+    H * (pure ? 0.48 : 0.4),
+    Math.min(W, H) * 0.04,
+    W / 2,
+    H * 0.46,
+    Math.max(W, H) * 0.64,
+    stops,
+    '#1D1B18',
+  )
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, W, H)
+}
+
+export function drawBlueprintDots(ctx, W, H, color = 'rgba(29, 27, 24, 0.06)', spacing = 42) {
+  const step = Math.max(24, Math.round(spacing))
+  ctx.save()
+  ctx.fillStyle = color
+  const r = Math.max(1, step * 0.032)
+  for (let y = step; y < H; y += step) {
+    for (let x = step; x < W; x += step) {
+      // 避开右上 44×44 同步测试块区域
+      if (x >= W - 46 && y <= 46) continue
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  ctx.restore()
+}
+
+// 确定性粒子缓存（零 Math.random）
+const _particleCache = new Map()
+function getDeterministicParticles(seed, count, W, H, palette) {
+  const key = `${seed}:${count}:${Math.round(W)}:${Math.round(H)}`
+  const cached = _particleCache.get(key)
+  if (cached) return cached
+  if (_particleCache.size > 24) _particleCache.clear()
+
+  let s = (seed >>> 0) || 20261218
+  const rnd = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    return s / 4294967296
+  }
+
+  const pts = []
+  for (let i = 0; i < count; i += 1) {
+    const pick = rnd()
+    const color = pick < 0.46 ? palette[0] : (pick < 0.76 ? palette[1] : palette[2])
+    pts.push({
+      x: rnd() * W,
+      y: rnd() * H,
+      r: 0.8 + rnd() * 2.1,
+      a: 0.18 + rnd() * 0.68,
+      sp: 4 + rnd() * 16,
+      color,
+    })
+  }
+  _particleCache.set(key, pts)
+  return pts
+}
+
+function wrapTextLocal(ctx, text, maxWidth, maxLines = 3) {
+  const str = String(text ?? '').trim()
+  if (!str) return []
+  const safeMaxW = Math.max(40, Number(maxWidth) || 200)
+  const lines = []
+  let current = ''
+
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i]
+    if (ch === '\n') {
+      lines.push(current)
+      current = ''
+      continue
+    }
+    const candidate = current + ch
+    if (current.length > 0 && ctx.measureText(candidate).width > safeMaxW) {
+      lines.push(current)
+      current = ch === ' ' ? '' : ch
+    } else {
+      current = candidate
+    }
+  }
+  if (current.length > 0 || lines.length === 0) lines.push(current)
+  if (lines.length <= maxLines) return lines
+  const clamped = lines.slice(0, maxLines)
+  let tail = clamped[maxLines - 1]
+  while (tail.length > 0 && ctx.measureText(`${tail}…`).width > safeMaxW) {
+    tail = tail.slice(0, -1)
+  }
+  clamped[maxLines - 1] = `${tail}…`
+  return clamped
+}
+
+/* ============================================================================
+ * 1. Ambient & Tactile Motion Primitives
+ * ============================================================================ */
+
+export function drawEmberStarfield(ctx, W, H, lt, seed = 20261218) {
+  const count = W * H > 1_200_000 ? 180 : 140
+  const stars = getDeterministicParticles(seed, count, W, H, ['#E8A06E', '#F5EFE6', '#8FA9BC'])
+  const t = Number.isFinite(Number(lt)) ? Number(lt) : 0
+
+  ctx.save()
+  for (let i = 0; i < stars.length; i += 1) {
+    const st = stars[i]
+    const y = (((st.y - t * st.sp) % H) + H) % H
+    if (st.x >= W - 46 && y <= 46) continue
+    const tw = 0.65 + 0.35 * Math.sin(t * 2.8 + st.x * 0.03 + i)
+    ctx.globalAlpha = st.a * tw
+    ctx.fillStyle = st.color
+    ctx.beginPath()
+    ctx.arc(st.x, y, st.r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+export function drawPlaqueOrbit(ctx, cx, cy, rx, ry, lt) {
+  const t = Number.isFinite(Number(lt)) ? Number(lt) : 0
+  ctx.save()
+  safeTranslate(ctx, cx, cy)
+  for (let k = 0; k < 2; k += 1) {
+    ctx.save()
+    safeRotate(ctx, (k === 0 ? -0.28 : 0.28) + t * (k === 0 ? 0.12 : -0.09))
+    ctx.strokeStyle = k === 0 ? 'rgba(240, 146, 102, 0.32)' : 'rgba(130, 175, 206, 0.24)'
+    ctx.lineWidth = 2
+    traceEllipse(ctx, 0, 0, rx, ry, 0)
+    ctx.stroke()
+
+    const ang = t * (k === 0 ? 1.8 : -1.4) + k * 2.1
+    const bx = Math.cos(ang) * rx
+    const by = Math.sin(ang) * ry
+    ctx.fillStyle = k === 0 ? '#F6A279' : '#8CC2E2'
+    safeShadow(ctx, k === 0 ? 'rgba(246,162,121,0.55)' : 'rgba(140,194,226,0.55)', 10)
+    ctx.beginPath()
+    ctx.arc(bx, by, 5.5, 0, Math.PI * 2)
+    ctx.fill()
+    clearShadow(ctx)
+    ctx.restore()
+  }
+  ctx.restore()
+}
+
+export function drawRibbonWave(ctx, x, y, w, h, lt) {
+  const t = Number.isFinite(Number(lt)) ? Number(lt) : 0
+  const curves = [
+    { color: '#769FB8', amp: h * 0.28, freq: 0.018, speed: 3.4, width: 3.2, alpha: 0.88 },
+    { color: '#E0724A', amp: h * 0.2, freq: 0.026, speed: 4.5, width: 2.6, alpha: 0.82 },
+    { color: '#7FA688', amp: h * 0.14, freq: 0.012, speed: 2.3, width: 2.2, alpha: 0.72 },
+  ]
+  const pad = Math.min(20, w * 0.05)
+  const span = Math.max(20, w - pad * 2)
+  const step = Math.max(4, Math.floor(span / 80))
+
+  for (const cv of curves) {
+    ctx.save()
+    ctx.strokeStyle = cv.color
+    ctx.globalAlpha = cv.alpha
+    ctx.lineWidth = cv.width
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    for (let dx = 0; dx <= span; dx += step) {
+      const env = Math.sin((dx / span) * Math.PI)
+      const px = x + pad + dx
+      const py = y + h * 0.5 + Math.sin(px * cv.freq - t * cv.speed) * Math.cos(px * 0.007 + t * 1.4) * cv.amp * env
+      if (dx === 0) ctx.moveTo(px, py)
+      else ctx.lineTo(px, py)
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+}
+
+export function drawMiniEq(ctx, x, y, w, h, lt, dur, isLight = false) {
+  const t = Number.isFinite(Number(lt)) ? Number(lt) : 0
+  const safeDur = Math.max(0.1, Number(dur) || 1)
+  const nBars = 24
+  const step = w / nBars
+  const barW = Math.max(2, step - Math.max(2, step * 0.34))
+  const activeRatio = clamp(t / safeDur, 0, 1)
+
+  ctx.save()
+  for (let i = 0; i < nBars; i += 1) {
+    const wave = Math.abs(Math.sin(t * 16 + i * 0.72) * Math.cos(t * 9 - i * 0.35))
+    const barH = Math.max(3, 3 + wave * Math.max(4, h - 4))
+    const bx = x + i * step + (step - barW) / 2
+    const by = y + h - barH
+    ctx.fillStyle = i < activeRatio * nBars
+      ? '#C44D34'
+      : (isLight ? 'rgba(31, 30, 28, 0.24)' : 'rgba(244, 239, 230, 0.28)')
+    traceRoundedRect(ctx, bx, by, barW, barH, Math.min(3, barW / 2))
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+export function drawArchivalStamp(ctx, cx, cy, text, progress, accentColor = '#9E332B') {
+  const p = clamp(progress, 0, 1)
+  if (p <= 0.01) return
+  const label = String(text || '实测核验').trim()
+  if (!label) return
+
+  const slam = easeOutBack(p)
+  const sc = lerp(1.75, 1.0, slam)
+  const alpha = clamp(p * 2.4, 0, 0.92)
+  const outerR = 54
+  const innerR = 44
+
+  ctx.save()
+  ctx.globalAlpha = alpha
+  safeTranslate(ctx, cx, cy)
+  safeRotate(ctx, -0.16)
+  safeScale(ctx, sc, sc)
+
+  // 外圈实线印章框
+  ctx.fillStyle = 'rgba(158, 51, 43, 0.10)'
+  ctx.strokeStyle = accentColor
+  ctx.lineWidth = 3.2
+  ctx.beginPath()
+  ctx.arc(0, 0, outerR, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  // 内圈虚线印章环
+  safeSetLineDash(ctx, [5, 4])
+  ctx.lineWidth = 1.8
+  ctx.beginPath()
+  ctx.arc(0, 0, innerR, 0, Math.PI * 2)
+  ctx.stroke()
+  safeSetLineDash(ctx, [])
+
+  // 中央印章字
+  ctx.fillStyle = accentColor
+  ctx.font = '900 20px "PingFang SC", "Noto Sans SC", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(label.slice(0, 6), 0, 1)
+  ctx.restore()
+}
+
+export function drawHighlighterSweep(ctx, x, y, w, h, progress, color = 'rgba(212, 160, 106, 0.34)') {
+  const p = easeOutCubic(clamp(progress, 0, 1))
+  if (p <= 0.01 || w <= 1 || h <= 1) return
+  const sweepW = Math.max(4, w * p)
+  ctx.save()
+  ctx.fillStyle = color
+  traceRoundedRect(ctx, x, y, sweepW, h, Math.min(8, h / 2))
+  ctx.fill()
+  ctx.restore()
+}
+
+/* ============================================================================
+ * 2. Template 5: DemoLab 8-Beat Pure Tactile Sizzle Reel (`broll-sizzle`)
+ * ============================================================================ */
+
+const SIZZLE_BEAT_NAMES = Object.freeze([
+  'starCollision',
+  'seesaw',
+  'tornCard',
+  'morandiPillars',
+  'paperStack',
+  'roadblock',
+  'jigsawSnap',
+  'metallicLockup',
+])
+
+function drawFourPointStar(ctx, x, y, rOuter, rInner, color, glowCol) {
+  ctx.save()
+  safeTranslate(ctx, x, y)
+  if (glowCol) {
+    const g = safeRadialGrad(
+      ctx,
+      0,
+      0,
+      rInner * 0.5,
+      0,
+      0,
+      rOuter * 2.4,
+      [
+        [0, glowCol],
+        [1, 'rgba(0,0,0,0)'],
+      ],
+      glowCol,
+    )
+    ctx.fillStyle = g
+    ctx.beginPath()
+    ctx.arc(0, 0, rOuter * 2.4, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.fillStyle = color
+  ctx.beginPath()
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i * Math.PI) / 4
+    const r = i % 2 === 0 ? rOuter : rInner
+    const px = Math.cos(a) * r
+    const py = Math.sin(a) * r
+    if (i === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  }
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+function resolveSizzleBeatList(beatsProp) {
+  if (!Array.isArray(beatsProp) || beatsProp.length === 0) {
+    return [...SIZZLE_BEAT_NAMES]
+  }
+  const resolved = []
+  for (const item of beatsProp) {
+    if (typeof item === 'number' && Number.isInteger(item) && item >= 0 && item < SIZZLE_BEAT_NAMES.length) {
+      resolved.push(SIZZLE_BEAT_NAMES[item])
+    } else if (typeof item === 'string' && SIZZLE_BEAT_NAMES.includes(item.trim())) {
+      resolved.push(item.trim())
+    }
+  }
+  return resolved.length > 0 ? resolved : [...SIZZLE_BEAT_NAMES]
+}
+
+function drawSizzleDust(ctx, W, H, alphaScale, seed = 20261224) {
+  const dust = getDeterministicParticles(seed, 220, W, H, ['#F5B37E', '#F6F1E8', '#9CC7E3'])
+  ctx.save()
+  for (let i = 0; i < dust.length; i += 1) {
+    const d = dust[i]
+    ctx.globalAlpha = d.a * alphaScale
+    ctx.fillStyle = d.color
+    ctx.beginPath()
+    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+export function drawBrollSizzleBlock(ctx, scene, localT, duration, layout, _surface, stylePack) {
+  const props = scene?.props || {}
+  const W = layout.width
+  const H = layout.height
+  const beatList = resolveSizzleBeatList(props.beats)
+  const safeDur = Math.max(0.2, Number(duration) || 4.0)
+  const beatDur = safeDur / beatList.length
+  const beatIdx = Math.min(beatList.length - 1, Math.max(0, Math.floor(localT / beatDur)))
+  const bp = clamp((localT - beatIdx * beatDur) / beatDur, 0, 1)
+  const beatName = beatList[beatIdx]
+  const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
+  const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
+
+  // 全画幅底色（避免 16:9 / 9:16 / 1:1 留黑边）
+  const isPaperBeat = (
+    beatName === 'seesaw'
+    || beatName === 'morandiPillars'
+    || beatName === 'roadblock'
+    || beatName === 'jigsawSnap'
+  )
+  const isPureDarkBeat = beatName === 'starCollision' || beatName === 'metallicLockup'
+  if (isPaperBeat) {
+    fillWarmPaper(ctx, W, H)
+  } else {
+    fillWarmCharcoal(ctx, W, H, isPureDarkBeat)
+  }
+
+  // 等比居中映射到 1080×1440 虚拟舞台
+  const VW = 1080
+  const VH = 1440
+  const scale = Math.min(W / VW, H / VH)
+  const ox = (W - VW * scale) / 2
+  const oy = (H - VH * scale) / 2
+
+  ctx.save()
+  safeTranslate(ctx, ox, oy)
+  safeScale(ctx, scale, scale)
+  ctx.textBaseline = 'alphabetic'
+
+  if (beatName === 'starCollision') {
+    drawSizzleDust(ctx, VW, VH, 0.5 + 0.5 * bp)
+    const dist = lerp(290, 0, easeInOutCubic(clamp(bp / 0.62)))
+    const ang = bp * 2.4
+    if (bp < 0.68) {
+      drawFourPointStar(ctx, VW / 2 - Math.cos(ang) * dist, VH / 2 - Math.sin(ang) * dist * 0.45, 118, 28, '#FFFFFF', 'rgba(224,114,74,0.52)')
+      drawFourPointStar(ctx, VW / 2 + Math.cos(ang) * dist, VH / 2 + Math.sin(ang) * dist * 0.45, 118, 28, '#FFFFFF', 'rgba(118,159,184,0.52)')
+    } else {
+      const rp = easeOutQuart(clamp((bp - 0.62) / 0.38))
+      ctx.strokeStyle = `rgba(246, 214, 174, ${1 - rp * 0.25})`
+      ctx.lineWidth = 7 * (1 - rp * 0.4)
+      ctx.beginPath()
+      ctx.arc(VW / 2, VH / 2, 70 + rp * 290, 0, Math.PI * 2)
+      ctx.stroke()
+      const cg = safeRadialGrad(ctx, VW / 2, VH / 2, 10, VW / 2, VH / 2, 260, [
+        [0, 'rgba(240,146,102,0.55)'],
+        [1, 'rgba(0,0,0,0)'],
+      ], 'rgba(240,146,102,0.22)')
+      ctx.fillStyle = cg
+      ctx.beginPath()
+      ctx.arc(VW / 2, VH / 2, 260, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  } else if (beatName === 'seesaw') {
+    const oldLabel = String(props.oldLabel || '旧玩法')
+    const newBig = String(props.newBig || '2.74T')
+    const newSub = String(props.newSub || '新范式')
+    const e = easeOutBack(clamp(bp / 0.72))
+    const tilt = lerp(-0.22, 0.22, e)
+
+    ctx.strokeStyle = 'rgba(31,30,28,0.35)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(96, 1040)
+    ctx.lineTo(VW - 96, 1040)
+    ctx.stroke()
+
+    ctx.fillStyle = '#1F323E'
+    ctx.beginPath()
+    ctx.moveTo(VW / 2, 780)
+    ctx.lineTo(VW / 2 - 110, 1040)
+    ctx.lineTo(VW / 2 + 110, 1040)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.save()
+    safeTranslate(ctx, VW / 2, 790)
+    safeRotate(ctx, tilt)
+    ctx.fillStyle = '#D8CFC0'
+    safeShadow(ctx, 'rgba(24,20,15,0.16)', 24, 0, 12)
+    traceRoundedRect(ctx, -430, -18, 860, 36, 18)
+    ctx.fill()
+    clearShadow(ctx)
+
+    // 左侧尖刺旧方式星爆块（弹飞）
+    ctx.save()
+    safeTranslate(ctx, -290, -135 - Math.max(0, e - 0.5) * 90)
+    safeRotate(ctx, -0.18 + bp * 0.25)
+    ctx.fillStyle = '#9E332B'
+    ctx.beginPath()
+    for (let i = 0; i < 28; i += 1) {
+      const a = (i * Math.PI * 2) / 28
+      const r = i % 2 === 0 ? 156 : 122
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r)
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+    }
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `900 44px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText(oldLabel, 0, 14)
+    ctx.restore()
+
+    // 右侧重型新范式建筑块
+    ctx.save()
+    safeTranslate(ctx, 250, -145)
+    ctx.fillStyle = '#D49B63'
+    traceRoundedRect(ctx, -150, -125, 300, 250, 26)
+    ctx.fill()
+    ctx.fillStyle = '#9E332B'
+    ctx.fillRect(62, -125, 34, 250)
+    ctx.fillStyle = '#1F1E1C'
+    ctx.font = `900 66px ${mono}`
+    ctx.textAlign = 'left'
+    ctx.fillText(newBig, -122, -2)
+    ctx.font = `900 40px ${sans}`
+    ctx.fillText(newSub, -122, 62)
+    ctx.restore()
+    ctx.restore()
+  } else if (beatName === 'tornCard') {
+    const tearTitle = String(props.tearTitle || '先删掉冗余规则')
+    const tearLeft = String(props.tearLeft || 'RULES')
+    const tearRight = String(props.tearRight || '.md')
+    const tearSub = String(props.tearSub || '冗余脚手架')
+    const tearP = easeOutBack(clamp((bp - 0.12) / 0.72))
+    const split = tearP * 48
+    const rot = tearP * 0.085
+
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `900 62px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText(tearTitle, VW / 2, 290)
+
+    // 左撕裂半张
+    ctx.save()
+    safeTranslate(ctx, VW / 2 - 210 - split, 700)
+    safeRotate(ctx, -rot)
+    ctx.fillStyle = '#F3EFE6'
+    safeShadow(ctx, 'rgba(0,0,0,0.45)', 36)
+    ctx.beginPath()
+    ctx.moveTo(-200, -190)
+    ctx.lineTo(190, -190)
+    ctx.lineTo(165, -95)
+    ctx.lineTo(205, 0)
+    ctx.lineTo(160, 95)
+    ctx.lineTo(195, 190)
+    ctx.lineTo(-200, 190)
+    ctx.closePath()
+    ctx.fill()
+    clearShadow(ctx)
+    ctx.fillStyle = '#1F323E'
+    traceRoundedRect(ctx, -155, -125, 220, 28, 10)
+    ctx.fill()
+    ctx.fillStyle = '#9E332B'
+    traceRoundedRect(ctx, -155, -72, 160, 24, 10)
+    ctx.fill()
+    ctx.fillStyle = '#1F1E1C'
+    ctx.font = `900 44px ${mono}`
+    ctx.textAlign = 'left'
+    ctx.fillText(tearLeft, -155, 68)
+    ctx.restore()
+
+    // 右撕裂半张
+    ctx.save()
+    safeTranslate(ctx, VW / 2 + 210 + split, 700)
+    safeRotate(ctx, rot)
+    ctx.fillStyle = '#F3EFE6'
+    safeShadow(ctx, 'rgba(0,0,0,0.45)', 36)
+    ctx.beginPath()
+    ctx.moveTo(-190, -190)
+    ctx.lineTo(200, -190)
+    ctx.lineTo(200, 190)
+    ctx.lineTo(-185, 190)
+    ctx.lineTo(-220, 95)
+    ctx.lineTo(-175, 0)
+    ctx.lineTo(-215, -95)
+    ctx.closePath()
+    ctx.fill()
+    clearShadow(ctx)
+    ctx.fillStyle = '#D4A06A'
+    traceRoundedRect(ctx, -110, -125, 250, 120, 18)
+    ctx.fill()
+    ctx.fillStyle = '#9E332B'
+    ctx.font = `900 54px ${mono}`
+    ctx.textAlign = 'left'
+    ctx.fillText(tearRight, -110, 74)
+    ctx.fillStyle = '#6B655D'
+    ctx.font = `800 30px ${sans}`
+    ctx.fillText(tearSub, -110, 126)
+    ctx.restore()
+
+    // 中央锯齿猩红闪电裂口
+    ctx.strokeStyle = '#E05A40'
+    ctx.lineWidth = 10
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.moveTo(VW / 2 + 10, 445)
+    ctx.lineTo(VW / 2 - 22, 585)
+    ctx.lineTo(VW / 2 + 24, 700)
+    ctx.lineTo(VW / 2 - 26, 825)
+    ctx.lineTo(VW / 2 + 12, 965)
+    ctx.stroke()
+  } else if (beatName === 'morandiPillars') {
+    const pillarsTitle = String(props.pillarsTitle || '五维实测拆解')
+    const pillarsCount = String(props.pillarsCount || '5')
+    const tags = Array.isArray(props.pillarsTags) && props.pillarsTags.length >= 5
+      ? props.pillarsTags.slice(0, 5).map(t => String(t))
+      : ['核', '效', '稳', '省', '闭']
+    const cols = ['#1F323E', '#4E7B62', '#9E332B', '#CBC2B3', '#D49B63']
+
+    ctx.fillStyle = '#1F1E1C'
+    ctx.font = `900 72px ${sans}`
+    ctx.textAlign = 'left'
+    ctx.fillText(pillarsTitle, 86, 260)
+    ctx.fillStyle = '#9E332B'
+    ctx.font = `900 132px ${mono}`
+    ctx.textAlign = 'right'
+    ctx.fillText(pillarsCount, VW - 86, 286)
+
+    const bw = 158
+    const gap = 28
+    const startX = (VW - (bw * 5 + gap * 4)) / 2
+    for (let i = 0; i < 5; i += 1) {
+      const sp = easeOutBack(clamp((bp - i * 0.08) / 0.55))
+      const bh = Math.max(24, 640 * sp)
+      const bx = startX + i * (bw + gap)
+      const by = 1090 - bh
+      ctx.fillStyle = cols[i]
+      safeShadow(ctx, 'rgba(24,20,15,0.14)', 22, 0, 12)
+      traceRoundedRect(ctx, bx, by, bw, bh, 26)
+      ctx.fill()
+      clearShadow(ctx)
+      if (sp > 0.45) {
+        ctx.fillStyle = i === 3 ? '#1F1E1C' : '#FAF6F0'
+        ctx.font = `900 54px ${sans}`
+        ctx.textAlign = 'center'
+        ctx.fillText(tags[i], bx + bw / 2, by + 110)
+      }
+    }
+  } else if (beatName === 'paperStack') {
+    const stackPrefix = String(props.stackPrefix || 'pipeline/checks/')
+    const stackFile = String(props.stackFile || 'verify.md')
+    const stackSeal = String(props.stackSeal || '端到端自检')
+
+    ctx.fillStyle = '#9BA6B2'
+    ctx.font = `800 32px ${mono}`
+    ctx.textAlign = 'left'
+    ctx.fillText(stackPrefix, 96, 220)
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `900 84px ${mono}`
+    ctx.fillText(stackFile, 96, 316)
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(86, 1140)
+    ctx.lineTo(VW - 86, 1140)
+    ctx.stroke()
+
+    for (let i = 0; i < 8; i += 1) {
+      const sy = 1126 - i * 16
+      ctx.fillStyle = i % 2 === 0 ? '#F3EFE6' : '#CFC7B8'
+      traceRoundedRect(ctx, 110, sy, 390, 10, 4)
+      ctx.fill()
+    }
+    for (let k = 0; k < 4; k += 1) {
+      const dp = easeOutCubic(clamp((bp - k * 0.12) / 0.55))
+      const y = lerp(420 + k * 55, 995 - k * 18, dp)
+      const ang = (1 - dp) * (k % 2 === 0 ? -0.11 : 0.09)
+      ctx.save()
+      safeTranslate(ctx, 305, y)
+      safeRotate(ctx, ang)
+      ctx.fillStyle = '#FAF6F0'
+      traceRoundedRect(ctx, -195, -6, 390, 12, 4)
+      ctx.fill()
+      ctx.restore()
+    }
+
+    const sealP = easeOutBack(clamp(bp / 0.6))
+    ctx.save()
+    safeTranslate(ctx, 770, 790)
+    safeScale(ctx, 0.8 + 0.2 * sealP, 0.8 + 0.2 * sealP)
+    ctx.fillStyle = 'rgba(127,166,136,0.18)'
+    ctx.strokeStyle = '#7FA688'
+    ctx.lineWidth = 6
+    ctx.beginPath()
+    ctx.arc(0, 0, 175, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#8EC49B'
+    ctx.font = `900 132px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText('✓', 0, 32)
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `800 32px ${sans}`
+    ctx.fillText(stackSeal, 0, 108)
+    ctx.restore()
+  } else if (beatName === 'roadblock') {
+    const gateTop = String(props.gateTop || 'Auto Gate')
+    const gateBlocked = String(props.gateBlocked || '手动确认')
+    const gatePass = String(props.gatePass || '自动放行 ✓')
+
+    ctx.fillStyle = '#D49B63'
+    safeShadow(ctx, 'rgba(24,20,15,0.14)', 24)
+    traceRoundedRect(ctx, VW / 2 - 190, 210, 380, 170, 28)
+    ctx.fill()
+    clearShadow(ctx)
+    ctx.fillStyle = '#1F323E'
+    traceRoundedRect(ctx, VW / 2 - 190, 210, 380, 34, [28, 28, 0, 0])
+    ctx.fill()
+    ctx.fillStyle = '#1F1E1C'
+    ctx.font = `900 50px ${mono}`
+    ctx.textAlign = 'center'
+    ctx.fillText(gateTop, VW / 2, 326)
+
+    // 左拦截管道 vs 右畅通绿道
+    ctx.strokeStyle = '#C7BFB2'
+    ctx.lineWidth = 22
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(VW / 2, 380)
+    safeQuadTo(ctx, VW / 2, 620, 290, 770)
+    ctx.stroke()
+
+    ctx.strokeStyle = '#4E7B62'
+    ctx.lineWidth = 22
+    ctx.beginPath()
+    ctx.moveTo(VW / 2, 380)
+    safeQuadTo(ctx, VW / 2, 620, 790, 770)
+    ctx.stroke()
+
+    // 红白斜纹机械拦杆落下
+    const barP = easeOutBack(clamp(bp / 0.55))
+    ctx.save()
+    safeTranslate(ctx, 310, 650)
+    safeRotate(ctx, lerp(-0.55, -0.14, barP))
+    traceRoundedRect(ctx, -185, -24, 370, 48, 14)
+    ctx.save()
+    ctx.clip()
+    ctx.fillStyle = '#FAF6F0'
+    ctx.fillRect(-190, -30, 380, 60)
+    ctx.fillStyle = '#9E332B'
+    for (let sx = -220; sx < 240; sx += 56) {
+      ctx.beginPath()
+      ctx.moveTo(sx, -30)
+      ctx.lineTo(sx + 28, -30)
+      ctx.lineTo(sx + 8, 30)
+      ctx.lineTo(sx - 20, 30)
+      ctx.closePath()
+      ctx.fill()
+    }
+    ctx.restore()
+    ctx.strokeStyle = 'rgba(31,30,28,0.18)'
+    ctx.lineWidth = 2
+    traceRoundedRect(ctx, -185, -24, 370, 48, 14)
+    ctx.stroke()
+    ctx.restore()
+
+    ctx.fillStyle = '#D4CCC0'
+    traceRoundedRect(ctx, 110, 790, 360, 210, 24)
+    ctx.fill()
+    ctx.fillStyle = '#6B655D'
+    ctx.font = `900 40px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText(gateBlocked, 290, 910)
+
+    ctx.fillStyle = '#1F323E'
+    traceRoundedRect(ctx, 610, 790, 360, 210, 24)
+    ctx.fill()
+    ctx.fillStyle = '#8EC49B'
+    ctx.font = `900 42px ${sans}`
+    ctx.fillText(gatePass, 790, 910)
+  } else if (beatName === 'jigsawSnap') {
+    const leftTop = String(props.jigsawLeftTop || 'Core')
+    const leftBot = String(props.jigsawLeftBot || 'Engine')
+    const rightTop = String(props.jigsawRightTop || 'Cloud')
+    const rightBot = String(props.jigsawRightBot || 'Runtime')
+    const sep = (1 - easeOutBack(clamp(bp / 0.65))) * 140
+    const py = 720
+    const pw = 420
+    const ph = 330
+    const tabR = 54
+
+    // 左暖赭拼图块
+    ctx.save()
+    safeTranslate(ctx, VW / 2 - sep, py)
+    ctx.fillStyle = '#DF9F64'
+    safeShadow(ctx, 'rgba(24,20,15,0.16)', 28, 0, 14)
+    ctx.beginPath()
+    ctx.moveTo(-pw + 34, -ph / 2)
+    ctx.lineTo(0, -ph / 2)
+    ctx.lineTo(0, -tabR)
+    ctx.arc(tabR * 0.72, 0, tabR, -Math.PI * 0.65, Math.PI * 0.65, false)
+    ctx.lineTo(0, ph / 2)
+    ctx.lineTo(-pw + 34, ph / 2)
+    safeQuadTo(ctx, -pw, ph / 2, -pw, ph / 2 - 34)
+    ctx.lineTo(-pw, -ph / 2 + 34)
+    safeQuadTo(ctx, -pw, -ph / 2, -pw + 34, -ph / 2)
+    ctx.closePath()
+    ctx.fill()
+    clearShadow(ctx)
+    ctx.fillStyle = '#1F1E1C'
+    ctx.font = `900 58px ${mono}`
+    ctx.textAlign = 'left'
+    ctx.fillText(leftTop, -pw + 46, -12)
+    ctx.fillText(leftBot, -pw + 46, 66)
+    ctx.restore()
+
+    // 右深石板拼图块
+    ctx.save()
+    safeTranslate(ctx, VW / 2 + sep, py)
+    ctx.fillStyle = '#161B22'
+    safeShadow(ctx, 'rgba(24,20,15,0.20)', 28, 0, 14)
+    ctx.beginPath()
+    ctx.moveTo(0, -ph / 2)
+    ctx.lineTo(pw - 34, -ph / 2)
+    safeQuadTo(ctx, pw, -ph / 2, pw, -ph / 2 + 34)
+    ctx.lineTo(pw, ph / 2 - 34)
+    safeQuadTo(ctx, pw, ph / 2, pw - 34, ph / 2)
+    ctx.lineTo(0, ph / 2)
+    ctx.lineTo(0, tabR)
+    ctx.arc(tabR * 0.72, 0, tabR, Math.PI * 0.65, -Math.PI * 0.65, true)
+    ctx.closePath()
+    ctx.fill()
+    clearShadow(ctx)
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `900 52px ${mono}`
+    ctx.textAlign = 'left'
+    ctx.fillText(rightTop, 124, -12)
+    ctx.fillStyle = '#9CC7E3'
+    ctx.fillText(rightBot, 124, 58)
+    ctx.restore()
+  } else {
+    // metallicLockup
+    const lockupTop = String(props.lockupTop || scene?.headline || '核心变化一图看懂')
+    const lockupMain = String(props.lockupMain || props.subline || '效率跃迁 · 实战拆解')
+    drawSizzleDust(ctx, VW, VH, 0.75)
+
+    const sc = 0.92 + 0.08 * easeOutBack(clamp(bp / 0.55))
+    ctx.save()
+    safeTranslate(ctx, VW / 2, VH / 2)
+    safeScale(ctx, sc, sc)
+
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `800 62px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText(lockupTop, 0, -56)
+
+    const tg = safeLinearGrad(ctx, -380, 0, 380, 0, [
+      [0, '#9CC7E3'],
+      [0.48, '#F5EFE6'],
+      [1, '#E5784C'],
+    ], '#F5EFE6')
+    ctx.fillStyle = tg
+    safeShadow(ctx, 'rgba(224,114,74,0.45)', 32)
+    ctx.font = `900 84px ${sans}`
+    ctx.fillText(lockupMain, 0, 72)
+    clearShadow(ctx)
+
+    const rp = easeOutQuart(bp)
+    ctx.strokeStyle = `rgba(246, 210, 168, ${0.65 * (1 - rp * 0.5)})`
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(0, 0, 180 + rp * 260, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  ctx.restore()
+  return {
+    sizzleBeatIndex: beatIdx,
+    sizzleBeatId: beatName,
+    totalBeats: beatList.length,
+  }
+}
+
+/* ============================================================================
+ * 3. Template 6: 6 Sculpted 3D Code2Video Engines (`code2video-3d`)
+ * ============================================================================ */
+
+function draw3DDualFanHardware(ctx, W, _H, lt, p, opts, sans, mono) {
+  const title = String(opts.title || '算力托管 · 持续运行')
+  const subtitle = String(opts.subtitle || '零本地卡顿 · 24h 后台任务')
+  const ticketKicker = String(opts.ticketKicker || '托管通行证')
+  const ticketLine1 = String(opts.ticketLine1 || '核心工作流')
+  const ticketLine2 = String(opts.ticketLine2 || '24h 无人值守')
+  const coinLabel = String(opts.coinLabel || '远程遥控')
+  const coinCaption = String(opts.coinCaption || 'Mobile · 随时合盖')
+
+  const enter = easeOutBack(clamp(p / 0.28))
+  const floatY = Math.sin(lt * 2.4) * 5
+
+  ctx.save()
+  safeTranslate(ctx, W / 2, 232 + floatY + (1 - enter) * 32)
+  safeScale(ctx, 0.88 + 0.12 * enter, 0.88 + 0.12 * enter)
+
+  const shGrad = safeRadialGrad(ctx, 0, 128, 20, 0, 128, 320, [
+    [0, 'rgba(0,0,0,0.62)'],
+    [1, 'rgba(0,0,0,0)'],
+  ], 'rgba(0,0,0,0.28)')
+  ctx.fillStyle = shGrad
+  traceEllipse(ctx, 0, 128, 310, 26)
+  ctx.fill()
+
+  // PCI 挡板
+  ctx.fillStyle = '#5B6168'
+  traceRoundedRect(ctx, -314, -124, 24, 246, 5)
+  ctx.fill()
+  ctx.fillStyle = '#7D858E'
+  traceRoundedRect(ctx, -314, -124, 52, 16, 4)
+  ctx.fill()
+
+  // PCIe 金手指
+  ctx.fillStyle = '#2A241A'
+  traceRoundedRect(ctx, -184, 96, 294, 30, 4)
+  ctx.fill()
+  for (let i = 0; i < 19; i += 1) {
+    const fx = -174 + i * 14.5
+    ctx.fillStyle = safeLinearGrad(ctx, fx, 98, fx, 124, [
+      [0, '#D9AA4C'],
+      [0.5, '#B6842D'],
+      [1, '#7F5818'],
+    ], '#C69850')
+    ctx.fillRect(fx, 98, 8.5, 25)
+  }
+
+  // 3D 铝制机壳
+  ctx.fillStyle = '#E6E9EC'
+  traceRoundedRect(ctx, -292, -106, 594, 200, 24)
+  ctx.fill()
+  ctx.fillStyle = safeLinearGrad(ctx, -290, -98, 290, 98, [
+    [0, '#CFD3D7'],
+    [0.55, '#B9BEC3'],
+    [1, '#9DA3AA'],
+  ], '#B9BEC3')
+  traceRoundedRect(ctx, -290, -98, 590, 196, 22)
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)'
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+
+  // 中央暗桥 + 状态 LED
+  ctx.fillStyle = safeLinearGrad(ctx, 0, -98, 0, 98, [
+    [0, '#1E2125'],
+    [1, '#111316'],
+  ], '#181A1E')
+  traceRoundedRect(ctx, -28, -98, 56, 196, 6)
+  ctx.fill()
+
+  const ledCol = clamp((p - 0.18) / 0.30) < 0.5 ? '#E06C5A' : '#7FA688'
+  ctx.fillStyle = ledCol
+  safeShadow(ctx, ledCol, 12)
+  ctx.beginPath()
+  ctx.arc(0, -68, 5.5, 0, Math.PI * 2)
+  ctx.fill()
+  clearShadow(ctx)
+
+  // 双 9 叶反向旋转风扇
+  ;[-156, 156].forEach((cx, fIdx) => {
+    const r = 74
+    ctx.fillStyle = '#14171A'
+    ctx.beginPath()
+    ctx.arc(cx, 0, r + 5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'
+    ctx.lineWidth = 2
+    ctx.stroke()
+
+    ctx.fillStyle = safeRadialGrad(ctx, cx, 0, 12, cx, 0, r, [
+      [0, '#242A30'],
+      [1, '#0B0D0F'],
+    ], '#121519')
+    ctx.beginPath()
+    ctx.arc(cx, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+
+    ctx.save()
+    safeTranslate(ctx, cx, 0)
+    safeRotate(ctx, lt * (fIdx === 0 ? 5.6 : -5.6) + fIdx * 0.4)
+    for (let b = 0; b < 9; b += 1) {
+      ctx.save()
+      safeRotate(ctx, (b * Math.PI * 2) / 9)
+      ctx.fillStyle = safeLinearGrad(ctx, 0, -10, 62, 18, [
+        [0, '#50565E'],
+        [0.5, '#8E969F'],
+        [1, '#3A3F46'],
+      ], '#6C737C')
+      ctx.beginPath()
+      ctx.moveTo(14, -4)
+      safeQuadTo(ctx, 44, -22, 68, -6)
+      safeQuadTo(ctx, 64, 14, 16, 10)
+      ctx.closePath()
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)'
+      ctx.lineWidth = 1.1
+      ctx.stroke()
+      ctx.restore()
+    }
+    ctx.fillStyle = safeRadialGrad(ctx, -4, -4, 2, 0, 0, 19, [
+      [0, '#8B939C'],
+      [1, '#1D2126'],
+    ], '#4E555E')
+    ctx.beginPath()
+    ctx.arc(0, 0, 18, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  })
+  ctx.restore()
+
+  ctx.fillStyle = '#F4EFE6'
+  ctx.font = `900 30px ${sans}`
+  ctx.textAlign = 'center'
+  ctx.fillText(title, W / 2, 392)
+  ctx.fillStyle = '#8FA6B8'
+  ctx.font = `700 20px ${mono}`
+  ctx.fillText(subtitle, W / 2, 424)
+
+  // 左下：锯齿打孔档案凭证票券
+  const tP = easeOutBack(clamp((p - 0.16) / 0.30))
+  if (tP > 0.01) {
+    ctx.save()
+    ctx.globalAlpha = clamp(tP * 2)
+    safeTranslate(ctx, 274, 574 + (1 - tP) * 34)
+    safeScale(ctx, 0.92 + 0.08 * tP, 0.92 + 0.08 * tP)
+    const tw = 416
+    const th = 204
+    const nr = 16
+    ctx.fillStyle = '#F1ECE2'
+    safeShadow(ctx, 'rgba(0,0,0,0.45)', 28, 0, 14)
+    ctx.beginPath()
+    ctx.moveTo(-tw / 2 + 20, -th / 2)
+    ctx.lineTo(tw / 2 - 20, -th / 2)
+    safeQuadTo(ctx, tw / 2, -th / 2, tw / 2, -th / 2 + 20)
+    ctx.lineTo(tw / 2, -nr)
+    ctx.arc(tw / 2, 0, nr, -Math.PI / 2, Math.PI / 2, true)
+    ctx.lineTo(tw / 2, th / 2 - 20)
+    safeQuadTo(ctx, tw / 2, th / 2, tw / 2 - 20, th / 2)
+    ctx.lineTo(-tw / 2 + 20, th / 2)
+    safeQuadTo(ctx, -tw / 2, th / 2, -tw / 2, th / 2 - 20)
+    ctx.lineTo(-tw / 2, nr)
+    ctx.arc(-tw / 2, 0, nr, Math.PI / 2, -Math.PI / 2, true)
+    ctx.lineTo(-tw / 2, -th / 2 + 20)
+    safeQuadTo(ctx, -tw / 2, -th / 2, -tw / 2 + 20, -th / 2)
+    ctx.closePath()
+    ctx.fill()
+    clearShadow(ctx)
+
+    ctx.strokeStyle = 'rgba(31,30,28,0.22)'
+    ctx.lineWidth = 2.5
+    safeSetLineDash(ctx, [6, 7])
+    ctx.beginPath()
+    ctx.moveTo(86, -th / 2 + 16)
+    ctx.lineTo(86, th / 2 - 16)
+    ctx.stroke()
+    safeSetLineDash(ctx, [])
+
+    ctx.textAlign = 'left'
+    ctx.fillStyle = '#7C746A'
+    ctx.font = `700 21px ${sans}`
+    ctx.fillText(ticketKicker, -tw / 2 + 34, -42)
+    ctx.fillStyle = '#1F1E1C'
+    ctx.font = `900 32px ${sans}`
+    ctx.fillText(ticketLine1, -tw / 2 + 34, 8)
+    ctx.fillText(ticketLine2, -tw / 2 + 34, 52)
+
+    ctx.strokeStyle = '#9E332B'
+    ctx.lineWidth = 2.5
+    safeSetLineDash(ctx, [4, 4])
+    ctx.beginPath()
+    ctx.arc(146, 0, 32, 0, Math.PI * 2)
+    ctx.stroke()
+    safeSetLineDash(ctx, [])
+    ctx.fillStyle = '#9E332B'
+    ctx.font = `900 30px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText('✓', 146, 11)
+    ctx.restore()
+  }
+
+  // 右下：拉丝香槟金金属徽章 + 律动均衡器
+  const cP = easeOutBack(clamp((p - 0.34) / 0.30))
+  if (cP > 0.01) {
+    ctx.save()
+    ctx.globalAlpha = clamp(cP * 2)
+    safeTranslate(ctx, 684, 566 + (1 - cP) * 32)
+    safeScale(ctx, 0.88 + 0.12 * cP, 0.88 + 0.12 * cP)
+
+    const pulse = 1 + 0.05 * Math.sin(lt * 5)
+    ctx.strokeStyle = 'rgba(244,224,196,0.20)'
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    ctx.arc(0, 0, 128 * pulse, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(244,224,196,0.10)'
+    ctx.beginPath()
+    ctx.arc(0, 0, 152, 0, Math.PI * 2)
+    ctx.stroke()
+
+    const sx = Math.cos(lt * 1.4) * 36
+    const sy = Math.sin(lt * 1.4) * 24
+    ctx.fillStyle = safeRadialGrad(ctx, -30 + sx * 0.4, -36 + sy * 0.4, 14, 0, 0, 108, [
+      [0, '#FCEAD2'],
+      [0.55, '#DFB282'],
+      [1, '#A8794B'],
+    ], '#DFB282')
+    safeShadow(ctx, 'rgba(223,178,130,0.32)', 32)
+    ctx.beginPath()
+    ctx.arc(0, 0, 104, 0, Math.PI * 2)
+    ctx.fill()
+    clearShadow(ctx)
+
+    const heights = [14, 28, 20, 38, 22, 32, 16]
+    for (let i = 0; i < heights.length; i += 1) {
+      const dyn = heights[i] * (0.7 + 0.35 * Math.abs(Math.sin(lt * 6 + i * 0.9)))
+      ctx.fillStyle = '#1F1A15'
+      traceRoundedRect(ctx, -45 + i * 14, -22 - dyn / 2, 6, dyn, 3)
+      ctx.fill()
+    }
+    ctx.fillStyle = '#1F1A15'
+    ctx.font = `900 25px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText(coinLabel, 0, 34)
+    ctx.fillStyle = '#C9C1B6'
+    ctx.font = `700 21px ${mono}`
+    ctx.fillText(coinCaption, 0, 144)
+    ctx.restore()
+  }
+}
+
+function draw3DScannerGate(ctx, W, _H, lt, p, opts, sans, mono) {
+  const archLabel = String(opts.archLabel || 'AUTO GATE')
+  const statusPill = String(opts.statusPill || '默认开启 ✓')
+  const cmds = Array.isArray(opts.cmds) && opts.cmds.length > 0
+    ? opts.cmds.map(s => String(s))
+    : ['npm test', 'git push', 'build run']
+  const passLabel = String(opts.passLabel || 'ALLOW ✓')
+  const switchCmd = String(opts.switchCmd || '/permissions')
+  const switchTitle = String(opts.switchTitle || '偶发误拦？拨一次开关永久记住')
+  const switchSub = String(opts.switchSub || '自动放行安全工具 · 越用越懂边界')
+
+  const enter = easeOutBack(clamp(p / 0.28))
+  ctx.save()
+  ctx.globalAlpha = clamp(enter * 1.5)
+  const beltY = 342
+
+  ctx.fillStyle = safeRadialGrad(ctx, W / 2, beltY + 95, 40, W / 2, beltY + 95, 420, [
+    [0, 'rgba(0,0,0,0.62)'],
+    [1, 'rgba(0,0,0,0)'],
+  ], 'rgba(0,0,0,0.3)')
+  traceEllipse(ctx, W / 2, beltY + 95, 410, 32)
+  ctx.fill()
+
+  // 传送带
+  ctx.fillStyle = safeLinearGrad(ctx, 60, beltY - 36, 60, beltY + 30, [
+    [0, '#2A3038'],
+    [1, '#1C2127'],
+  ], '#242930')
+  ctx.beginPath()
+  ctx.moveTo(86, beltY - 34)
+  ctx.lineTo(W - 86, beltY - 34)
+  ctx.lineTo(W - 56, beltY + 26)
+  ctx.lineTo(56, beltY + 26)
+  ctx.closePath()
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)'
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+
+  ctx.fillStyle = safeLinearGrad(ctx, 0, beltY + 26, 0, beltY + 56, [
+    [0, '#464D56'],
+    [1, '#1E2228'],
+  ], '#323840')
+  traceRoundedRect(ctx, 56, beltY + 24, W - 112, 30, [0, 0, 14, 14])
+  ctx.fill()
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(92, beltY - 30)
+  ctx.lineTo(W - 92, beltY - 30)
+  ctx.lineTo(W - 64, beltY + 22)
+  ctx.lineTo(64, beltY + 22)
+  ctx.closePath()
+  ctx.clip()
+  const offset = (lt * 115) % 64
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'
+  ctx.lineWidth = 3
+  for (let x = 20 + offset; x < W; x += 64) {
+    ctx.beginPath()
+    ctx.moveTo(x - 14, beltY - 26)
+    ctx.lineTo(x + 8, beltY - 4)
+    ctx.lineTo(x - 14, beltY + 18)
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  // 铜色扫描拱门底影
+  const archX = W / 2
+  ctx.fillStyle = '#201915'
+  traceRoundedRect(ctx, archX - 112, 134, 224, 200, [34, 34, 0, 0])
+  ctx.fill()
+
+  // 3D 挤压命令方块流
+  cmds.forEach((cmd, idx) => {
+    const cycle = (lt * 0.42 + idx / cmds.length) % 1
+    const cx = lerp(130, W - 130, cycle)
+    const passed = cx > archX + 16
+    const scanning = Math.abs(cx - archX) <= 46
+    const cy = beltY - 28
+    const bw = 128
+    const bh = 56
+    const depth = 18
+
+    ctx.fillStyle = 'rgba(0,0,0,0.38)'
+    traceRoundedRect(ctx, cx - bw / 2 + 6, cy + 20, bw, 16, 8)
+    ctx.fill()
+    ctx.fillStyle = passed ? '#4B7A5D' : (scanning ? '#D98A4E' : '#385266')
+    ctx.beginPath()
+    ctx.moveTo(cx - bw / 2, cy - bh / 2)
+    ctx.lineTo(cx - bw / 2 + depth, cy - bh / 2 - depth)
+    ctx.lineTo(cx + bw / 2 + depth, cy - bh / 2 - depth)
+    ctx.lineTo(cx + bw / 2, cy - bh / 2)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.fillStyle = passed ? '#223D2D' : (scanning ? '#7C4520' : '#182835')
+    ctx.beginPath()
+    ctx.moveTo(cx + bw / 2, cy - bh / 2)
+    ctx.lineTo(cx + bw / 2 + depth, cy - bh / 2 - depth)
+    ctx.lineTo(cx + bw / 2 + depth, cy + bh / 2 - depth)
+    ctx.lineTo(cx + bw / 2, cy + bh / 2)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.fillStyle = passed ? '#2F543E' : (scanning ? '#B5622D' : '#24394A')
+    ctx.strokeStyle = passed ? '#8EC49B' : (scanning ? '#F6B292' : '#769FB8')
+    ctx.lineWidth = 2
+    traceRoundedRect(ctx, cx - bw / 2, cy - bh / 2, bw, bh, 8)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `800 19px ${mono}`
+    ctx.textAlign = 'center'
+    ctx.fillText(passed ? passLabel : cmd, cx, cy + 7)
+  })
+
+  // 扫描激光幕
+  const laserX = archX - 58 + (Math.sin(lt * 7.5) * 0.5 + 0.5) * 116
+  ctx.fillStyle = safeLinearGrad(ctx, laserX - 24, 0, laserX + 24, 0, [
+    [0, 'rgba(224,114,74,0)'],
+    [0.5, 'rgba(246,162,121,0.52)'],
+    [1, 'rgba(224,114,74,0)'],
+  ], 'rgba(246,162,121,0.28)')
+  ctx.fillRect(laserX - 24, 194, 48, 178)
+
+  // 拉丝古铜扫描门框
+  ctx.fillStyle = safeLinearGrad(ctx, archX - 122, 118, archX + 122, 360, [
+    [0, '#E4B286'],
+    [0.5, '#B87A4B'],
+    [1, '#6E4427'],
+  ], '#B87A4B')
+  traceRoundedRect(ctx, archX - 124, 118, 248, 80, [26, 26, 8, 8])
+  ctx.fill()
+  traceRoundedRect(ctx, archX - 124, 188, 38, 198, [0, 0, 10, 10])
+  ctx.fill()
+  traceRoundedRect(ctx, archX + 86, 188, 38, 198, [0, 0, 10, 10])
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)'
+  ctx.lineWidth = 1.5
+  traceRoundedRect(ctx, archX - 124, 118, 248, 80, [26, 26, 8, 8])
+  ctx.stroke()
+
+  ctx.fillStyle = '#121519'
+  traceRoundedRect(ctx, archX - 102, 134, 204, 48, 12)
+  ctx.fill()
+  ctx.fillStyle = '#8EC49B'
+  ctx.beginPath()
+  ctx.arc(archX - 78, 158, 6, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#FAF6F0'
+  ctx.font = `900 20px ${mono}`
+  ctx.textAlign = 'center'
+  ctx.fillText(archLabel, archX + 12, 165)
+
+  ctx.fillStyle = 'rgba(127,166,136,0.16)'
+  ctx.strokeStyle = '#7FA688'
+  ctx.lineWidth = 2
+  traceRoundedRect(ctx, 646, 128, 224, 54, 14)
+  ctx.fill()
+  ctx.stroke()
+  ctx.fillStyle = '#8EC49B'
+  ctx.font = `800 22px ${sans}`
+  ctx.fillText(statusPill, 758, 163)
+
+  // 底部博朗风格 3D 陶瓷拨动开关
+  const swP = easeOutCubic(clamp((p - 0.36) / 0.28))
+  const flipP = easeOutBack(clamp((p - 0.52) / 0.28))
+  ctx.save()
+  ctx.globalAlpha = Math.max(0.25, swP)
+  const cy = 566 + (1 - swP) * 26
+  ctx.fillStyle = safeLinearGrad(ctx, 58, cy - 84, 58, cy + 84, [
+    [0, '#F3EFE6'],
+    [1, '#D6CEC0'],
+  ], '#EAE3D6')
+  safeShadow(ctx, 'rgba(0,0,0,0.48)', 32, 0, 14)
+  traceRoundedRect(ctx, 58, cy - 82, 816, 164, 26)
+  ctx.fill()
+  clearShadow(ctx)
+
+  ctx.fillStyle = '#181C21'
+  traceRoundedRect(ctx, 90, cy - 44, 212, 88, 44)
+  ctx.fill()
+  ctx.fillStyle = `rgba(127,166,136,${0.22 + 0.55 * clamp(flipP)})`
+  traceRoundedRect(ctx, 96, cy - 38, 200, 76, 38)
+  ctx.fill()
+
+  const knobX = lerp(136, 256, clamp(flipP))
+  ctx.fillStyle = safeRadialGrad(ctx, knobX - 10, cy - 10, 6, knobX, cy, 34, [
+    [0, '#FFFFFF'],
+    [0.65, '#DCD6CA'],
+    [1, '#A69E90'],
+  ], '#EAE3D6')
+  safeShadow(ctx, 'rgba(0,0,0,0.45)', 12)
+  ctx.beginPath()
+  ctx.arc(knobX, cy, 32, 0, Math.PI * 2)
+  ctx.fill()
+  clearShadow(ctx)
+
+  ctx.textAlign = 'left'
+  ctx.fillStyle = '#9E332B'
+  ctx.font = `900 28px ${mono}`
+  ctx.fillText(switchCmd, 336, cy - 22)
+  ctx.fillStyle = '#1F1E1C'
+  ctx.font = `900 30px ${sans}`
+  ctx.fillText(switchTitle, 336, cy + 20)
+  ctx.fillStyle = '#6B655D'
+  ctx.font = `700 21px ${sans}`
+  ctx.fillText(switchSub, 336, cy + 54)
+  ctx.restore()
+  ctx.restore()
+}
+
+function draw3DCartridgeDock(ctx, W, _H, lt, _p, opts, sans, mono) {
+  const defaultCartridges = [
+    { prefix: 'docs/', file: 'PRODUCT.md', sub: '产品原则', bg1: '#F4EFE6', bg2: '#DFD7C8', ink: '#1F1E1C', stripe: '#1F323E', hero: false },
+    { prefix: 'docs/', file: 'DESIGN.md', sub: '设计规范', bg1: '#8BB1C9', bg2: '#5F88A3', ink: '#FAF6F0', stripe: '#1F323E', hero: false },
+    { prefix: 'docs/', file: 'SECURITY.md', sub: '边界校验 ★', bg1: '#C44D34', bg2: '#8E2B20', ink: '#FAF6F0', stripe: '#F5B37E', hero: true },
+  ]
+  const rawCarts = Array.isArray(opts.cartridges) && opts.cartridges.length > 0 ? opts.cartridges : defaultCartridges
+  const cartridges = rawCarts.slice(0, 3).map((item, idx) => ({
+    ...defaultCartridges[idx % defaultCartridges.length],
+    ...(typeof item === 'string' ? { file: item } : item),
+  }))
+  const ports = Array.isArray(opts.ports) && opts.ports.length > 0
+    ? opts.ports.slice(0, 5).map(p => String(p))
+    : ['Git', 'Logs', 'Chat', 'Data', 'Docs']
+  const dockHeader = String(opts.dockHeader || 'CONTEXT DOCK · 5 PORTS ACTIVE')
+  const dockRight = String(opts.dockRight || '同频上下文 ✓')
+  const footer = String(opts.footer || '把团队准则写进仓库 · 日常工具直连零盲区')
+
+  ctx.fillStyle = safeRadialGrad(ctx, W / 2, 620, 60, W / 2, 620, 440, [
+    [0, 'rgba(24,20,15,0.28)'],
+    [1, 'rgba(24,20,15,0)'],
+  ], 'rgba(24,20,15,0.16)')
+  traceEllipse(ctx, W / 2, 620, 430, 44)
+  ctx.fill()
+
+  const dockX = 72
+  const dockW = W - 144
+  const deckTopY = 316
+  const deckBotY = 414
+  ctx.fillStyle = safeLinearGrad(ctx, 0, deckTopY, 0, deckBotY, [
+    [0, '#374654'],
+    [1, '#222E38'],
+  ], '#2D3A46')
+  ctx.beginPath()
+  ctx.moveTo(dockX + 38, deckTopY)
+  ctx.lineTo(dockX + dockW - 38, deckTopY)
+  ctx.lineTo(dockX + dockW, deckBotY)
+  ctx.lineTo(dockX, deckBotY)
+  ctx.closePath()
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(255,255,255,0.26)'
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+
+  const slotCenters = [234, 466, 698]
+  cartridges.forEach((sl, idx) => {
+    const cx = slotCenters[idx]
+    const delay = 0.06 + idx * 0.18
+    ctx.fillStyle = '#0D1116'
+    traceRoundedRect(ctx, cx - 102, 354, 204, 26, 8)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)'
+    ctx.lineWidth = 1.5
+    ctx.stroke()
+
+    const dropP = easeOutBack(clamp((lt - delay) / 0.52))
+    const yBase = lerp(42, 132, dropP)
+    const cw = 192
+    const ch = 236
+    ctx.save()
+    ctx.globalAlpha = clamp((lt - delay + 0.08) * 5)
+    ctx.beginPath()
+    ctx.rect(cx - 120, 0, 240, 368)
+    ctx.clip()
+
+    ctx.fillStyle = sl.hero ? '#F6B292' : 'rgba(255,255,255,0.85)'
+    traceRoundedRect(ctx, cx - cw / 2, yBase - 8, cw, ch, 18)
+    ctx.fill()
+    ctx.fillStyle = safeLinearGrad(ctx, cx - cw / 2, yBase, cx + cw / 2, yBase + ch, [
+      [0, sl.bg1],
+      [1, sl.bg2],
+    ], sl.bg1)
+    traceRoundedRect(ctx, cx - cw / 2, yBase, cw, ch, 16)
+    ctx.fill()
+
+    ctx.fillStyle = 'rgba(0,0,0,0.14)'
+    for (let r = 0; r < 3; r += 1) {
+      traceRoundedRect(ctx, cx - 46, yBase + 16 + r * 10, 92, 4, 2)
+      ctx.fill()
+    }
+    ctx.fillStyle = sl.stripe
+    ctx.fillRect(cx - cw / 2, yBase + 56, cw, 10)
+
+    ctx.fillStyle = sl.hero ? '#FFE4C8' : (sl.ink === '#1F1E1C' ? '#6B655D' : 'rgba(255,255,255,0.78)')
+    ctx.font = `800 17px ${mono}`
+    ctx.textAlign = 'center'
+    ctx.fillText(String(sl.prefix || ''), cx, yBase + 98)
+    ctx.fillStyle = sl.ink
+    ctx.font = `900 23px ${mono}`
+    ctx.fillText(String(sl.file || ''), cx, yBase + 132)
+    ctx.fillStyle = sl.hero ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.12)'
+    traceRoundedRect(ctx, cx - 72, yBase + 154, 144, 38, 10)
+    ctx.fill()
+    ctx.fillStyle = sl.ink
+    ctx.font = `800 20px ${sans}`
+    ctx.fillText(String(sl.sub || ''), cx, yBase + 180)
+    ctx.restore()
+  })
+
+  ctx.fillStyle = safeLinearGrad(ctx, dockX, deckBotY, dockX, 616, [
+    [0, '#1E2832'],
+    [1, '#12171D'],
+  ], '#182028')
+  traceRoundedRect(ctx, dockX, deckBotY - 2, dockW, 206, [6, 6, 26, 26])
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)'
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+
+  ctx.fillStyle = '#9CC7E3'
+  ctx.font = `800 19px ${mono}`
+  ctx.textAlign = 'left'
+  ctx.fillText(dockHeader, dockX + 34, deckBotY + 42)
+  ctx.fillStyle = '#8EC49B'
+  ctx.textAlign = 'right'
+  ctx.fillText(dockRight, dockX + dockW - 34, deckBotY + 42)
+
+  const pw = 136
+  const pgap = 14
+  const pStart = dockX + (dockW - (pw * ports.length + pgap * (ports.length - 1))) / 2
+  ports.forEach((nm, i) => {
+    const on = lt >= 0.45 + i * 0.22
+    const px = pStart + i * (pw + pgap)
+    const py = deckBotY + 66
+    ctx.fillStyle = on ? 'rgba(127,166,136,0.14)' : 'rgba(255,255,255,0.04)'
+    ctx.strokeStyle = on ? '#7FA688' : 'rgba(255,255,255,0.10)'
+    ctx.lineWidth = 1.8
+    traceRoundedRect(ctx, px, py, pw, 110, 16)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle = on ? '#7FA688' : '#444B54'
+    if (on) safeShadow(ctx, '#7FA688', 12)
+    ctx.beginPath()
+    ctx.arc(px + pw / 2, py + 24, 6, 0, Math.PI * 2)
+    ctx.fill()
+    clearShadow(ctx)
+
+    ctx.fillStyle = '#090B0E'
+    ctx.strokeStyle = on ? '#B8C6D4' : '#565E68'
+    ctx.lineWidth = 2.5
+    traceRoundedRect(ctx, px + 34, py + 44, pw - 68, 22, 11)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = on ? '#D9AA4C' : '#3A4048'
+    traceRoundedRect(ctx, px + 46, py + 53, pw - 92, 4, 2)
+    ctx.fill()
+    ctx.fillStyle = on ? '#FAF6F0' : '#8A95A5'
+    ctx.font = `800 20px ${mono}`
+    ctx.textAlign = 'center'
+    ctx.fillText(nm, px + pw / 2, py + 94)
+  })
+
+  ctx.fillStyle = '#C9C1B6'
+  ctx.font = `800 24px ${sans}`
+  ctx.textAlign = 'center'
+  ctx.fillText(footer, W / 2, 686)
+}
+
+function draw3DShredder(ctx, _W, _H, lt, p, opts, sans, mono) {
+  const kicker = String(opts.kicker || 'CONTEXT HYGIENE SHREDDER')
+  const defaultBricks = [
+    { x: 146, w: 184, t: '冗长规则', s: '500行', delay: 0.0 },
+    { x: 356, w: 162, t: '多余钩子', s: '噪声', delay: 0.14 },
+    { x: 544, w: 172, t: '重复插件', s: '冗余', delay: 0.28 },
+  ]
+  const bricks = Array.isArray(opts.bricks) && opts.bricks.length > 0
+    ? opts.bricks.slice(0, 3).map((b, i) => ({ ...defaultBricks[i], ...b }))
+    : defaultBricks
+  const headline = String(opts.headline || '先删掉脚手架 · 裸跑最新模型')
+  const cmds = String(opts.cmds || '/context   ·   /check   ·   反复出错再加回来')
+  const outTitle = String(opts.outTitle || '✓ 极简纯净上下文 · 零污染')
+  const outSub = String(opts.outSub || '“现代模型对规则脚手架的需求少得多”')
+
+  const feedP = easeInOutCubic(clamp((p - 0.08) / 0.68))
+  const cleanP = easeOutBack(clamp((p - 0.54) / 0.30))
+
+  ctx.fillStyle = '#F5B37E'
+  ctx.font = `800 22px ${mono}`
+  ctx.textAlign = 'left'
+  ctx.fillText(kicker, 52, 58)
+
+  bricks.forEach((bk) => {
+    const bp = clamp((feedP - bk.delay) / 0.65)
+    const by = lerp(96, 326, bp)
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(80, 70, 680, 260)
+    ctx.clip()
+    ctx.fillStyle = '#E06C5A'
+    traceRoundedRect(ctx, bk.x, by - 10, bk.w, 84, 14)
+    ctx.fill()
+    ctx.fillStyle = safeLinearGrad(ctx, bk.x, by, bk.x, by + 82, [
+      [0, '#B33B2E'],
+      [1, '#7E231A'],
+    ], '#9E332B')
+    traceRoundedRect(ctx, bk.x, by, bk.w, 82, 14)
+    ctx.fill()
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `900 23px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText(String(bk.t || ''), bk.x + bk.w / 2, by + 38)
+    ctx.fillStyle = '#F6C2B5'
+    ctx.font = `700 18px ${sans}`
+    ctx.fillText(String(bk.s || ''), bk.x + bk.w / 2, by + 64)
+    ctx.restore()
+  })
+
+  const shX = 96
+  const shY = 326
+  const shW = 640
+  const shH = 148
+  ctx.fillStyle = '#EFEAE0'
+  traceRoundedRect(ctx, shX, shY - 12, shW, 44, [20, 20, 4, 4])
+  ctx.fill()
+  ctx.fillStyle = '#0B0D10'
+  traceRoundedRect(ctx, shX + 28, shY - 4, shW - 56, 26, 8)
+  ctx.fill()
+  for (let t = 0; t < 24; t += 1) {
+    const tx = shX + 38 + ((t * 24 + lt * 80) % (shW - 76))
+    ctx.fillStyle = '#6F7883'
+    ctx.fillRect(tx, shY, 8, 18)
+  }
+
+  ctx.fillStyle = safeLinearGrad(ctx, shX, shY + 24, shX, shY + shH, [
+    [0, '#2A3540'],
+    [1, '#182028'],
+  ], '#222B34')
+  safeShadow(ctx, 'rgba(0,0,0,0.52)', 32, 0, 14)
+  traceRoundedRect(ctx, shX, shY + 24, shW, shH - 24, [6, 6, 24, 24])
+  ctx.fill()
+  clearShadow(ctx)
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)'
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+
+  ctx.fillStyle = '#FAF6F0'
+  ctx.font = `900 30px ${sans}`
+  ctx.textAlign = 'center'
+  ctx.fillText(headline, shX + shW / 2, shY + 78)
+  ctx.fillStyle = '#9CC7E3'
+  ctx.font = `700 21px ${mono}`
+  ctx.fillText(cmds, shX + shW / 2, shY + 116)
+
+  if (cleanP > 0.01) {
+    ctx.save()
+    ctx.globalAlpha = clamp(cleanP * 2)
+    const oy = 532 + (1 - cleanP) * -40
+    for (let i = 0; i < 14; i += 1) {
+      ctx.fillStyle = 'rgba(196,77,52,0.35)'
+      ctx.fillRect(shX + 80 + i * 36, 478 + ((lt * 70 + i * 23) % 44), 6, 18)
+    }
+    ctx.fillStyle = '#182A20'
+    ctx.strokeStyle = '#7FA688'
+    ctx.lineWidth = 2.5
+    safeShadow(ctx, 'rgba(127,166,136,0.35)', 24)
+    traceRoundedRect(ctx, 166, oy, 500, 128, 22)
+    ctx.fill()
+    ctx.stroke()
+    clearShadow(ctx)
+    ctx.fillStyle = '#8EC49B'
+    ctx.font = `900 30px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.fillText(outTitle, 416, oy + 54)
+    ctx.fillStyle = '#CFE3D5'
+    ctx.font = `700 22px ${sans}`
+    ctx.fillText(outSub, 416, oy + 96)
+    ctx.restore()
+  }
+
+  // 右侧玻璃柱状噪声计量表
+  const gx = 782
+  const gy = 112
+  const gw = 98
+  const gh = 544
+  const fromPct = Number.isFinite(Number(opts.fromPct)) ? Number(opts.fromPct) : 92
+  const toPct = Number.isFinite(Number(opts.toPct)) ? Number(opts.toPct) : 18
+  const pct = Math.round(lerp(fromPct, toPct, easeOutCubic(clamp((p - 0.12) / 0.65))))
+  ctx.fillStyle = 'rgba(255,255,255,0.06)'
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)'
+  ctx.lineWidth = 2
+  traceRoundedRect(ctx, gx, gy, gw, gh, 49)
+  ctx.fill()
+  ctx.stroke()
+
+  const fillH = Math.max(24, (gh - 24) * (clamp(pct, 0, 100) / 100))
+  const col = pct > 45 ? '#C44D34' : '#6FA07B'
+  ctx.fillStyle = safeLinearGrad(ctx, gx, 0, gx + gw, 0, [
+    [0, col],
+    [0.45, pct > 45 ? '#EB8068' : '#9ED4AA'],
+    [1, col],
+  ], col)
+  traceRoundedRect(ctx, gx + 12, gy + gh - 12 - fillH, gw - 24, fillH, 37)
+  ctx.fill()
+
+  ctx.fillStyle = '#FAF6F0'
+  ctx.font = `900 30px ${mono}`
+  ctx.textAlign = 'center'
+  ctx.fillText(`${pct}%`, gx + gw / 2, gy - 18)
+  ctx.fillStyle = pct > 45 ? '#F5A190' : '#8EC49B'
+  ctx.font = `800 20px ${sans}`
+  ctx.fillText(pct > 45 ? '噪声污染' : '纯净 ✓', gx + gw / 2, gy + gh + 34)
+}
+
+function draw3DMagneticMerge(ctx, W, _H, lt, p, opts, sans, mono) {
+  const leftK = String(opts.leftK || 'AGENT A')
+  const leftM = String(opts.leftM || 'Builder')
+  const rightK = String(opts.rightK || 'AGENT B')
+  const rightM = String(opts.rightM || 'Verifier')
+  const coreTitle = String(opts.coreTitle || 'Core Engine')
+  const coreSub = String(opts.coreSub || '单核自主闭环 ✓')
+
+  const snap = easeInOutCubic(clamp((p - 0.14) / 0.42))
+  const fused = p >= 0.54
+  const fuseP = easeOutBack(clamp((p - 0.52) / 0.30))
+  const cx = W / 2
+  const cy = Number.isFinite(Number(opts.cy)) ? Number(opts.cy) : 340
+
+  ctx.fillStyle = safeRadialGrad(ctx, cx, cy + 168, 30, cx, cy + 168, 330, [
+    [0, 'rgba(0,0,0,0.65)'],
+    [1, 'rgba(0,0,0,0)'],
+  ], 'rgba(0,0,0,0.3)')
+  traceEllipse(ctx, cx, cy + 168, 320, 32)
+  ctx.fill()
+
+  const drawCube = (x, y, w, h, d, topC, sideC, frontC, borderC, kTxt, mTxt) => {
+    ctx.save()
+    safeTranslate(ctx, x, y)
+    ctx.fillStyle = topC
+    ctx.beginPath()
+    ctx.moveTo(-w / 2, -h / 2)
+    ctx.lineTo(-w / 2 + d, -h / 2 - d)
+    ctx.lineTo(w / 2 + d, -h / 2 - d)
+    ctx.lineTo(w / 2, -h / 2)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.fillStyle = sideC
+    ctx.beginPath()
+    ctx.moveTo(w / 2, -h / 2)
+    ctx.lineTo(w / 2 + d, -h / 2 - d)
+    ctx.lineTo(w / 2 + d, h / 2 - d)
+    ctx.lineTo(w / 2, h / 2)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.fillStyle = frontC
+    ctx.strokeStyle = borderC
+    ctx.lineWidth = 2.5
+    traceRoundedRect(ctx, -w / 2, -h / 2, w, h, 18)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `800 21px ${mono}`
+    ctx.textAlign = 'center'
+    ctx.fillText(kTxt, 0, -18)
+    ctx.font = `900 34px ${sans}`
+    ctx.fillText(mTxt, 0, 28)
+    ctx.restore()
+  }
+
+  if (!fused) {
+    const sep = lerp(225, 118, snap)
+    for (let k = -1; k <= 1; k += 1) {
+      ctx.strokeStyle = `rgba(246,162,121,${0.35 + 0.45 * snap})`
+      ctx.lineWidth = 2.5
+      safeSetLineDash(ctx, [7, 7])
+      ctx.beginPath()
+      ctx.moveTo(cx - sep + 100, cy + k * 34)
+      safeQuadTo(ctx, cx, cy + k * 64 + Math.sin(lt * 16 + k) * 10, cx + sep - 100, cy + k * 34)
+      ctx.stroke()
+    }
+    safeSetLineDash(ctx, [])
+    drawCube(cx - sep, cy, 224, 210, 26, '#4A6980', '#1A2A36', '#263B4D', '#8FB6CF', leftK, leftM)
+    drawCube(cx + sep, cy, 224, 210, 26, '#E3A772', '#7C4C25', '#B5723D', '#F6C89F', rightK, rightM)
+  } else {
+    const rp = easeOutQuart(clamp((p - 0.52) / 0.38))
+    ctx.strokeStyle = `rgba(246,162,121,${0.85 * (1 - rp)})`
+    ctx.lineWidth = 6 * (1 - rp * 0.6)
+    ctx.beginPath()
+    ctx.arc(cx, cy, 90 + rp * 260, 0, Math.PI * 2)
+    ctx.stroke()
+
+    ctx.save()
+    safeTranslate(ctx, cx, cy)
+    safeScale(ctx, 0.90 + 0.10 * fuseP, 0.90 + 0.10 * fuseP)
+    const w = 440
+    const h = 250
+    const d = 30
+    ctx.fillStyle = '#FAF6EE'
+    ctx.beginPath()
+    ctx.moveTo(-w / 2, -h / 2)
+    ctx.lineTo(-w / 2 + d, -h / 2 - d)
+    ctx.lineTo(w / 2 + d, -h / 2 - d)
+    ctx.lineTo(w / 2, -h / 2)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.fillStyle = '#BFB7A8'
+    ctx.beginPath()
+    ctx.moveTo(w / 2, -h / 2)
+    ctx.lineTo(w / 2 + d, -h / 2 - d)
+    ctx.lineTo(w / 2 + d, h / 2 - d)
+    ctx.lineTo(w / 2, h / 2)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.fillStyle = safeLinearGrad(ctx, -w / 2, -h / 2, w / 2, h / 2, [
+      [0, '#F4EFE6'],
+      [1, '#DED6C7'],
+    ], '#EAE3D6')
+    traceRoundedRect(ctx, -w / 2, -h / 2, w, h, 28)
+    ctx.fill()
+    ctx.fillStyle = '#14181E'
+    traceRoundedRect(ctx, -w / 2 + 26, -h / 2 + 26, w - 52, h - 52, 18)
+    ctx.fill()
+    ctx.fillStyle = '#F6A279'
+    safeShadow(ctx, 'rgba(246,162,121,0.65)', 24)
+    ctx.font = `900 46px ${mono}`
+    ctx.textAlign = 'center'
+    ctx.fillText(coreTitle, 0, -4)
+    clearShadow(ctx)
+    ctx.fillStyle = '#8EC49B'
+    ctx.font = `800 26px ${sans}`
+    ctx.fillText(coreSub, 0, 48)
+    ctx.restore()
+  }
+}
+
+function draw3DOrchestratorMatrix(ctx, W, _H, lt, p, opts, sans, mono) {
+  const cx = W / 2
+  const originY = Number.isFinite(Number(opts.originY)) ? Number(opts.originY) : 474
+  const tile = Number.isFinite(Number(opts.tile)) ? Number(opts.tile) : 94
+  const orchLabel = String(opts.orchLabel || 'YOU · Orchestrator')
+  const orchY = Number.isFinite(Number(opts.orchY)) ? Number(opts.orchY) : 114
+  const cos30 = 0.8660254
+  const sin30 = 0.5
+  const iso = (gx, gy, gz) => ({
+    x: cx + (gx - gy) * cos30 * tile,
+    y: originY + (gx + gy) * sin30 * tile - gz,
+  })
+
+  const defaultHeroes = {
+    '0,2': { num: '01', sym: 'Ar', lbl: '架构设计', targetH: 72, delay: 0.08, top: '#334C5E', left: '#213340', right: '#182630', ink: '#E6F0F7', rim: '#8FB6CF' },
+    '1,1': { num: '02', sym: 'Dv', lbl: '云端开发', targetH: 88, delay: 0.16, top: '#453A33', left: '#2D2520', right: '#211B18', ink: '#F5ECE2', rim: '#D4A06A' },
+    '2,2': { num: '03', sym: 'Pr', lbl: '自动审 PR', targetH: 64, delay: 0.24, top: '#2E4639', left: '#1F3127', right: '#16241C', ink: '#E3F2E8', rim: '#7FA688' },
+    '3,0': { num: '04', sym: 'Vf', lbl: '自动自检', targetH: 132, delay: 0.32, top: '#F3EDE2', left: '#DDD4C5', right: '#C6BCAE', ink: '#1F1E1C', rim: '#C44D34' },
+  }
+  const heroes = (opts.heroes && typeof opts.heroes === 'object' && !Array.isArray(opts.heroes))
+    ? opts.heroes
+    : defaultHeroes
+
+  const orchPop = easeOutBack(clamp(p / 0.25))
+  ctx.save()
+  safeTranslate(ctx, cx, orchY)
+  safeScale(ctx, 0.86 + 0.14 * orchPop, 0.86 + 0.14 * orchPop)
+  ctx.fillStyle = '#181C21'
+  ctx.strokeStyle = 'rgba(244,239,230,0.78)'
+  ctx.lineWidth = 2.5
+  traceRoundedRect(ctx, -174, -30, 348, 60, 30)
+  ctx.fill()
+  ctx.stroke()
+  ctx.fillStyle = '#F6A279'
+  ctx.beginPath()
+  ctx.arc(-140, 0, 7, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#FAF6F0'
+  ctx.font = `800 26px ${mono}`
+  ctx.textAlign = 'center'
+  ctx.fillText(orchLabel, 12, 9)
+  ctx.restore()
+
+  const cols = 4
+  const rows = 4
+  const cells = []
+  const arcTargets = []
+  for (let gx = 0; gx < cols; gx += 1) {
+    for (let gy = 0; gy < rows; gy += 1) {
+      cells.push({ gx, gy, depth: gx + gy })
+    }
+  }
+  cells.sort((a, b) => a.depth - b.depth)
+
+  const drawFace = (pts, fill, stroke) => {
+    ctx.beginPath()
+    ctx.moveTo(pts[0].x, pts[0].y)
+    for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y)
+    ctx.closePath()
+    ctx.fillStyle = fill
+    ctx.fill()
+    if (stroke) {
+      ctx.strokeStyle = stroke
+      ctx.lineWidth = 1.2
+      ctx.stroke()
+    }
+  }
+
+  for (const cell of cells) {
+    const hero = heroes[`${cell.gx},${cell.gy}`]
+    const baseH = 26
+    const g0 = cell.gx - cols / 2
+    const g1 = cell.gy - rows / 2
+    const s = 0.88
+    let h = baseH
+    let rise = 0
+    if (hero) {
+      rise = easeOutBack(clamp((p - (hero.delay ?? 0.1)) / 0.38))
+      h = baseH + (hero.targetH ?? 80) * rise
+    }
+    const xA = g0 + (1 - s) / 2
+    const xB = g0 + 1 - (1 - s) / 2
+    const yA = g1 + (1 - s) / 2
+    const yB = g1 + 1 - (1 - s) / 2
+
+    if (hero && rise > 0.08) {
+      const pxA = g0 + 0.02
+      const pxB = g0 + 0.98
+      const pyA = g1 + 0.02
+      const pyB = g1 + 0.98
+      drawFace([iso(pxA, pyB, 0), iso(pxB, pyB, 0), iso(pxB, pyB, 9), iso(pxA, pyB, 9)], 'rgba(235,238,242,0.82)')
+      drawFace([iso(pxB, pyA, 0), iso(pxB, pyB, 0), iso(pxB, pyB, 9), iso(pxB, pyA, 9)], 'rgba(200,206,214,0.65)')
+    }
+    const b00 = iso(xA, yA, 0)
+    const b10 = iso(xB, yA, 0)
+    const b11 = iso(xB, yB, 0)
+    const b01 = iso(xA, yB, 0)
+    const t00 = iso(xA, yA, h)
+    const t10 = iso(xB, yA, h)
+    const t11 = iso(xB, yB, h)
+    const t01 = iso(xA, yB, h)
+    drawFace([b01, b11, t11, t01], hero ? hero.left : '#262729', 'rgba(0,0,0,0.28)')
+    drawFace([b10, b11, t11, t10], hero ? hero.right : '#1D1E20', 'rgba(0,0,0,0.34)')
+    drawFace([t00, t10, t11, t01], hero ? hero.top : '#3B3C3E', hero ? hero.rim : 'rgba(255,255,255,0.06)')
+
+    if (hero && rise > 0.15) {
+      const tc = iso((xA + xB) / 2, (yA + yB) / 2, h)
+      arcTargets.push({ x: tc.x, y: tc.y, col: hero.rim || '#F6A279', delay: hero.delay ?? 0.1 })
+      ctx.save()
+      const vx = (t10.x - t00.x) / 2
+      const vy = (t10.y - t00.y) / 2
+      const ux = (t01.x - t00.x) / 2
+      const uy = (t01.y - t00.y) / 2
+      safeTransform(ctx, vx / 46, vy / 46, ux / 46, uy / 46, tc.x, tc.y)
+      ctx.fillStyle = hero.ink === '#1F1E1C' ? '#9E332B' : 'rgba(255,255,255,0.58)'
+      ctx.font = `800 13px ${mono}`
+      ctx.textAlign = 'left'
+      ctx.fillText(String(hero.num || ''), -34, -22)
+      ctx.fillStyle = hero.ink || '#FAF6F0'
+      ctx.font = `900 34px ${mono}`
+      ctx.textAlign = 'center'
+      ctx.fillText(String(hero.sym || ''), 0, 8)
+      ctx.fillStyle = hero.ink === '#1F1E1C' ? '#5C564E' : 'rgba(255,255,255,0.82)'
+      ctx.font = `800 15px ${sans}`
+      ctx.fillText(String(hero.lbl || ''), 0, 30)
+      ctx.restore()
+    }
+  }
+
+  arcTargets.forEach((tg, i) => {
+    const ap = easeOutQuart(clamp((p - tg.delay - 0.08) / 0.34))
+    if (ap <= 0.01) return
+    const sx = cx
+    const sy = orchY + 30
+    const mx = lerp(sx, tg.x, 0.5) + (tg.x < sx ? -36 : 36)
+    const my = Math.min(sy, tg.y) - 24
+    ctx.save()
+    ctx.strokeStyle = 'rgba(216,232,240,0.80)'
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.moveTo(sx, sy)
+    const steps = 28
+    const maxS = Math.max(1, Math.floor(steps * ap))
+    for (let k = 1; k <= maxS; k += 1) {
+      const u = k / steps
+      const bx = (1 - u) * (1 - u) * sx + 2 * (1 - u) * u * mx + u * u * tg.x
+      const by = (1 - u) * (1 - u) * sy + 2 * (1 - u) * u * my + u * u * tg.y
+      ctx.lineTo(bx, by)
+    }
+    ctx.stroke()
+    if (ap > 0.65) {
+      const bt = (lt * 0.95 + i * 0.24) % 1
+      const bx = (1 - bt) * (1 - bt) * sx + 2 * (1 - bt) * bt * mx + bt * bt * tg.x
+      const by = (1 - bt) * (1 - bt) * sy + 2 * (1 - bt) * bt * my + bt * bt * tg.y
+      ctx.fillStyle = '#FFFFFF'
+      safeShadow(ctx, tg.col, 12)
+      ctx.beginPath()
+      ctx.arc(bx, by, 6, 0, Math.PI * 2)
+      ctx.fill()
+      clearShadow(ctx)
+    }
+    ctx.restore()
+  })
+}
+
+const VALID_3D_VARIANTS = new Set(['hardware', 'scanner', 'dock', 'shredder', 'merge', 'matrix'])
+
+export function drawCode2Video3DBlock(ctx, scene, localT, duration, layout, surface, stylePack) {
+  const props = scene?.props || {}
+  const rawVariant = typeof props.variant === 'string' ? props.variant.trim().toLowerCase() : 'hardware'
+  const variant = VALID_3D_VARIANTS.has(rawVariant) ? rawVariant : 'hardware'
+  const { unit, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
+  const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
+  const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
+  const terracotta = stylePack?.palette?.terracotta || '#C26D53'
+
+  if (surface?.id === 'charcoal') {
+    drawEmberStarfield(ctx, width, height, localT, 20261221)
+  }
+
+  // 紧凑顶部标题区（位于安全区内，为 3D 视窗留出充裕空间）
+  let bodyTop = safeTop
+  const kicker = String(props.kicker || '').trim()
+  const headline = String(scene?.headline || props.headline || '').trim()
+  if (kicker) {
+    const kFont = Math.round(20 * unit)
+    const pillH = Math.round(36 * unit)
+    ctx.save()
+    ctx.font = `700 ${kFont}px ${mono}`
+    const kw = Math.min(contentW, Math.ceil(ctx.measureText(kicker.toUpperCase()).width + 32 * unit))
+    traceRoundedRect(ctx, safeLeft, bodyTop, kw, pillH, Math.round(9 * unit))
+    ctx.fillStyle = terracotta
+    ctx.fill()
+    ctx.fillStyle = '#F8F4EC'
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(kicker.toUpperCase(), safeLeft + Math.round(16 * unit), bodyTop + pillH / 2)
+    ctx.restore()
+    bodyTop += pillH + Math.round(16 * unit)
+  }
+
+  if (headline) {
+    const headFont = Math.round((layout.isLandscape ? 42 : 46) * unit)
+    const headLineH = Math.round(headFont * 1.22)
+    ctx.save()
+    ctx.font = `800 ${headFont}px ${sans}`
+    ctx.fillStyle = surface.textPrimary
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    const lines = wrapTextLocal(ctx, headline, contentW, layout.isLandscape ? 1 : 2)
+    for (let i = 0; i < lines.length; i += 1) {
+      ctx.fillText(lines[i], safeLeft, bodyTop + i * headLineH)
+    }
+    ctx.restore()
+    bodyTop += lines.length * headLineH + Math.round(16 * unit)
+  }
+
+  const bodyH = Math.max(Math.round(180 * unit), contentBottom - bodyTop - Math.round(10 * unit))
+  const VW = 932
+  const VH = 740
+  const scale = Math.min(contentW / VW, bodyH / VH)
+  const drawW = VW * scale
+  const drawH = VH * scale
+  const vx = safeLeft + (contentW - drawW) / 2
+  const vy = bodyTop + (bodyH - drawH) / 2
+  const progress = clamp(duration > 0 ? localT / duration : 0, 0, 1)
+
+  ctx.save()
+  // 严格裁剪在正文安全区内，绝不溢出到字幕区
+  ctx.beginPath()
+  ctx.rect(safeLeft, bodyTop, contentW, bodyH)
+  ctx.clip()
+
+  safeTranslate(ctx, vx, vy)
+  safeScale(ctx, scale, scale)
+  ctx.textBaseline = 'alphabetic'
+
+  switch (variant) {
+    case 'scanner':
+      draw3DScannerGate(ctx, VW, VH, localT, progress, props, sans, mono)
+      break
+    case 'dock':
+      draw3DCartridgeDock(ctx, VW, VH, localT, progress, props, sans, mono)
+      break
+    case 'shredder':
+      draw3DShredder(ctx, VW, VH, localT, progress, props, sans, mono)
+      break
+    case 'merge':
+      draw3DMagneticMerge(ctx, VW, VH, localT, progress, props, sans, mono)
+      break
+    case 'matrix':
+      draw3DOrchestratorMatrix(ctx, VW, VH, localT, progress, props, sans, mono)
+      break
+    case 'hardware':
+    default:
+      draw3DDualFanHardware(ctx, VW, VH, localT, progress, props, sans, mono)
+      break
+  }
+  ctx.restore()
+
+  return {
+    variant,
+    viewportBounds: {
+      x: vx,
+      y: vy,
+      w: drawW,
+      h: drawH,
+      bottomY: vy + drawH,
+    },
+  }
+}
+
+/* ============================================================================
+ * 4. Template 7: Floating Dark Glass Terminal + Progressive Chips (`terminal-broll`)
+ * ============================================================================ */
+
+function normalizeTerminalCommands(props) {
+  const raw = Array.isArray(props.commands) && props.commands.length > 0
+    ? props.commands
+    : (Array.isArray(props.terminalLines) && props.terminalLines.length > 0 ? props.terminalLines : null)
+  if (!raw) {
+    return [
+      { prompt: '$', text: 'run benchmark --samples 10 --deterministic', tone: 'cmd' },
+      { prompt: '>', text: 'checking latency & cache hits across pipeline...', tone: 'muted' },
+      { prompt: '✓', text: '7/10 passed on first run · zero regressions', tone: 'pass' },
+    ]
+  }
+  return raw.slice(0, 6).map((item) => {
+    if (typeof item === 'string') return { prompt: '$', text: item, tone: 'cmd' }
+    return {
+      prompt: String(item?.prompt ?? '$'),
+      text: String(item?.text ?? ''),
+      tone: String(item?.tone ?? 'cmd'),
+    }
+  })
+}
+
+function normalizeTerminalChips(props) {
+  const raw = Array.isArray(props.chips) && props.chips.length > 0 ? props.chips : null
+  if (!raw) {
+    return [
+      { label: '执行状态', value: '实时监控中', tone: 'mist' },
+      { label: '关键指标', value: '零报错通过', tone: 'sage' },
+      { label: '复现环境', value: '确定性回放', tone: 'sand' },
+    ]
+  }
+  return raw.slice(0, 3).map((chip) => ({
+    label: String(chip?.label ?? '状态'),
+    value: String(chip?.value ?? ''),
+    tone: String(chip?.tone ?? 'mist'),
+  }))
+}
+
+const CHIP_TONE_COLORS = Object.freeze({
+  red: '#C44D34',
+  terracotta: '#C26D53',
+  sage: '#7FA688',
+  pass: '#7FA688',
+  mist: '#769FB8',
+  sand: '#D4A06A',
+  ochre: '#C69850',
+})
+
+export function drawTerminalBrollBlock(ctx, scene, localT, duration, layout, surface, stylePack) {
+  const props = scene?.props || {}
+  const { unit, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
+  const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
+  const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
+  const safeDur = Math.max(0.5, Number(duration) || 3.5)
+
+  if (surface?.id === 'charcoal') {
+    drawEmberStarfield(ctx, width, height, localT, 20261229)
+  }
+
+  let cursorY = safeTop
+  const headline = String(scene?.headline || props.headline || '').trim()
+  if (headline) {
+    const headFont = Math.round((layout.isLandscape ? 42 : 48) * unit)
+    const headLineH = Math.round(headFont * 1.22)
+    ctx.save()
+    ctx.font = `800 ${headFont}px ${sans}`
+    ctx.fillStyle = surface.textPrimary
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    const lines = wrapTextLocal(ctx, headline, contentW, layout.isLandscape ? 1 : 2)
+    for (let i = 0; i < lines.length; i += 1) {
+      ctx.fillText(lines[i], safeLeft, cursorY + i * headLineH)
+    }
+    ctx.restore()
+    cursorY += lines.length * headLineH + Math.round(20 * unit)
+  }
+
+  const chips = normalizeTerminalChips(props)
+  const chipH = Math.round((layout.isLandscape ? 92 : 108) * unit)
+  const chipGap = Math.round(18 * unit)
+  const totalAvailH = Math.max(Math.round(220 * unit), contentBottom - cursorY - Math.round(8 * unit))
+  const termH = Math.max(Math.round(140 * unit), totalAvailH - chipH - chipGap)
+  const termX = safeLeft
+  const termY = cursorY
+  const termW = contentW
+  const termR = Math.round(22 * unit)
+
+  // .floating-viewport 无框暗玻璃终端窗口
+  const winEnter = easeOutCubic(clamp(localT / 0.35))
+  const winOffsetY = Math.round((1 - winEnter) * 18 * unit)
+
+  ctx.save()
+  ctx.globalAlpha = 0.8 + 0.2 * winEnter
+  safeShadow(ctx, 'rgba(0, 0, 0, 0.54)', Math.round(32 * unit), 0, Math.round(16 * unit))
+  traceRoundedRect(ctx, termX, termY + winOffsetY, termW, termH, termR)
+  ctx.fillStyle = 'rgba(18, 20, 24, 0.96)'
+  ctx.fill()
+  clearShadow(ctx)
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+  ctx.lineWidth = Math.max(1, 1.5 * unit)
+  ctx.stroke()
+
+  // 顶部标题栏 + macOS 三色圆点 + 实时 Mini EQ
+  const barH = Math.round(52 * unit)
+  traceRoundedRect(ctx, termX, termY + winOffsetY, termW, barH, [termR, termR, 0, 0])
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.04)'
+  ctx.fill()
+
+  const dotColors = ['#E06C5A', '#D4A06A', '#7FA688']
+  const dotY = termY + winOffsetY + barH / 2
+  for (let i = 0; i < 3; i += 1) {
+    ctx.fillStyle = dotColors[i]
+    ctx.beginPath()
+    ctx.arc(termX + Math.round((28 + i * 22) * unit), dotY, Math.round(6.5 * unit), 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  const termTitle = String(props.windowTitle || 'terminal · live session')
+  ctx.fillStyle = 'rgba(244, 239, 230, 0.68)'
+  ctx.font = `700 ${Math.round(20 * unit)}px ${mono}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(termTitle, termX + termW / 2, dotY)
+
+  const eqW = Math.round(112 * unit)
+  const eqH = Math.round(22 * unit)
+  drawMiniEq(ctx, termX + termW - eqW - Math.round(22 * unit), dotY - eqH / 2, eqW, eqH, localT, safeDur, false)
+
+  // 逐字符确定性打字动画
+  const commands = normalizeTerminalCommands(props)
+  const totalCharsAll = commands.reduce((sum, item) => sum + item.text.length, 0)
+  const typingWindow = Math.max(0.4, safeDur * 0.78)
+  const typedBudget = Math.floor(clamp(localT / typingWindow, 0, 1) * totalCharsAll)
+  let remaining = typedBudget
+  let typedTotal = 0
+
+  const codeFont = Math.round((layout.isLandscape ? 25 : 27) * unit)
+  const codeLineH = Math.round(codeFont * 1.62)
+  let lineY = termY + winOffsetY + barH + Math.round(28 * unit)
+  const maxCodeY = termY + winOffsetY + termH - Math.round(24 * unit)
+
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.font = `600 ${codeFont}px ${mono}`
+
+  let cursorDrawn = false
+  const blinkOn = Math.floor(localT * 3) % 2 === 0
+
+  for (let i = 0; i < commands.length; i += 1) {
+    if (lineY + codeLineH > maxCodeY) break
+    const cmd = commands[i]
+    const visibleLen = Math.min(cmd.text.length, Math.max(0, remaining))
+    const showLine = i === 0 || remaining > 0 || typedBudget >= totalCharsAll
+    if (!showLine) break
+
+    const visibleText = cmd.text.slice(0, visibleLen)
+    remaining -= cmd.text.length
+    typedTotal += visibleLen
+
+    const promptColor = cmd.tone === 'pass' ? '#7FA688' : (cmd.tone === 'warn' ? '#E06C5A' : '#D4A06A')
+    const textColor = cmd.tone === 'pass'
+      ? '#9ED4AA'
+      : (cmd.tone === 'muted' ? '#9BA6B2' : (cmd.tone === 'warn' ? '#F5A190' : '#F4EFE6'))
+
+    const px = termX + Math.round(28 * unit)
+    ctx.fillStyle = promptColor
+    ctx.fillText(cmd.prompt, px, lineY)
+
+    const textX = px + Math.round(34 * unit)
+    const maxLineW = termW - Math.round(92 * unit)
+    const displayLine = wrapTextLocal(ctx, visibleText, maxLineW, 1)[0] || ''
+    ctx.fillStyle = textColor
+    ctx.fillText(displayLine, textX, lineY)
+
+    const isActiveLine = !cursorDrawn && (visibleLen < cmd.text.length || i === commands.length - 1)
+    if (isActiveLine) {
+      cursorDrawn = true
+      if (blinkOn) {
+        const curX = textX + ctx.measureText(displayLine).width + Math.round(4 * unit)
+        ctx.fillStyle = '#F6A279'
+        ctx.fillRect(curX, lineY + Math.round(2 * unit), Math.round(13 * unit), Math.round(codeFont * 0.96))
+      }
+    }
+
+    lineY += codeLineH
+  }
+  ctx.restore()
+
+  // 底部 2–3 张状态芯片：0.2s 柔和入场（杜绝 300px 空白空洞！），并按 cue / 节拍依次点亮
+  const chipsY = termY + termH + chipGap
+  const chipEnter = easeOutCubic(clamp((localT - 0.08) / 0.22))
+  const cueTimes = Array.isArray(scene?.localCuePoints) && scene.localCuePoints.length >= chips.length
+    ? scene.localCuePoints.slice(0, chips.length).map(c => Number(c?.atSec) || 0)
+    : chips.map((_, i) => 0.25 + (i * (safeDur * 0.65)) / Math.max(1, chips.length))
+
+  let activeChipIndex = 0
+  for (let i = 0; i < cueTimes.length; i += 1) {
+    if (localT >= cueTimes[i] - 1e-6) activeChipIndex = i
+  }
+
+  const gapX = Math.round(16 * unit)
+  const chipW = Math.floor((contentW - gapX * (chips.length - 1)) / chips.length)
+
+  for (let i = 0; i < chips.length; i += 1) {
+    const ch = chips[i]
+    const cx = safeLeft + i * (chipW + gapX)
+    const lit = localT >= cueTimes[i] - 1e-6
+    const accent = CHIP_TONE_COLORS[ch.tone] || '#769FB8'
+    const lift = Math.round((1 - chipEnter) * 14 * unit)
+
+    ctx.save()
+    ctx.globalAlpha = 0.25 + 0.75 * chipEnter
+    traceRoundedRect(ctx, cx, chipsY + lift, chipW, chipH, Math.round(16 * unit))
+    ctx.fillStyle = lit ? 'rgba(30, 34, 40, 0.96)' : 'rgba(24, 26, 30, 0.82)'
+    ctx.fill()
+    ctx.lineWidth = lit ? Math.max(2, 2.2 * unit) : Math.max(1, 1.2 * unit)
+    ctx.strokeStyle = lit ? accent : 'rgba(255, 255, 255, 0.12)'
+    ctx.stroke()
+
+    // 状态灯
+    ctx.fillStyle = lit ? accent : '#565E68'
+    if (lit) safeShadow(ctx, accent, 10)
+    ctx.beginPath()
+    ctx.arc(cx + Math.round(22 * unit), chipsY + lift + Math.round(28 * unit), Math.round(5.5 * unit), 0, Math.PI * 2)
+    ctx.fill()
+    clearShadow(ctx)
+
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillStyle = lit ? '#CBC2B3' : '#8E867A'
+    ctx.font = `700 ${Math.round(19 * unit)}px ${sans}`
+    ctx.fillText(wrapTextLocal(ctx, ch.label, chipW - Math.round(54 * unit), 1)[0] || '', cx + Math.round(38 * unit), chipsY + lift + Math.round(18 * unit))
+
+    ctx.fillStyle = lit ? '#F8F4EC' : '#A39D94'
+    ctx.font = `800 ${Math.round(24 * unit)}px ${mono}`
+    ctx.fillText(wrapTextLocal(ctx, ch.value, chipW - Math.round(36 * unit), 1)[0] || '', cx + Math.round(20 * unit), chipsY + lift + Math.round(54 * unit))
+    ctx.restore()
+  }
+
+  return {
+    terminalBounds: { x: termX, y: termY, w: termW, h: termH, bottomY: termY + termH },
+    chipsBounds: { x: safeLeft, y: chipsY, w: contentW, h: chipH, bottomY: chipsY + chipH },
+    chipsCount: chips.length,
+    typedChars: typedTotal,
+    activeChipIndex,
+  }
+}
+
+/* ============================================================================
+ * 5. Template 8: Full-Screen Typographic Divider (`divider-beat`)
+ * ============================================================================ */
+
+export function drawDividerBeatBlock(ctx, scene, localT, duration, layout, surface, stylePack) {
+  const props = scene?.props || {}
+  const { unit, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
+  const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
+  const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
+  const terracotta = stylePack?.palette?.terracotta || '#C26D53'
+  const ochre = stylePack?.palette?.ochre || '#C69850'
+
+  if (surface?.id === 'charcoal') {
+    drawEmberStarfield(ctx, width, height, localT, 20261231)
+  }
+
+  const enter = easeOutCubic(clamp(localT / 0.42))
+  const sweep = easeOutCubic(clamp((localT - 0.12) / 0.48))
+  const kicker = String(props.kicker || scene?.role || 'CHAPTER').trim().toUpperCase()
+  const headline = String(scene?.headline || props.headline || '核心转折').trim()
+  const accentWord = String(props.accentWord || '').trim()
+  const subline = String(props.subline || '').trim()
+
+  const centerX = safeLeft + contentW / 2
+  const centerY = safeTop + (contentBottom - safeTop) * 0.46
+  const dy = Math.round((1 - enter) * 20 * unit)
+
+  ctx.save()
+  ctx.globalAlpha = 0.72 + 0.28 * enter
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  // 顶部小号 Mono Kicker
+  ctx.fillStyle = surface?.id === 'charcoal' ? ochre : terracotta
+  ctx.font = `700 ${Math.round(22 * unit)}px ${mono}`
+  ctx.fillText(kicker, centerX, centerY - Math.round(112 * unit) + dy)
+
+  // 主标题（支持双色高亮 accentWord）
+  const mainFontSize = Math.round((layout.isLandscape ? 68 : 66) * unit)
+  const mainLineH = Math.round(mainFontSize * 1.32)
+  ctx.font = `900 ${mainFontSize}px ${sans}`
+  const mainLines = wrapTextLocal(ctx, headline, contentW * 0.92, 2)
+  const blockStartY = centerY - ((mainLines.length - 1) * mainLineH) / 2 + dy
+
+  for (let i = 0; i < mainLines.length; i += 1) {
+    const line = mainLines[i]
+    const ly = blockStartY + i * mainLineH
+    if (accentWord && line.includes(accentWord)) {
+      const idx = line.indexOf(accentWord)
+      const before = line.slice(0, idx)
+      const after = line.slice(idx + accentWord.length)
+      const totalW = ctx.measureText(line).width
+      let cx = centerX - totalW / 2
+      ctx.textAlign = 'left'
+      if (before) {
+        ctx.fillStyle = surface.textPrimary
+        ctx.fillText(before, cx, ly)
+        cx += ctx.measureText(before).width
+      }
+      ctx.fillStyle = surface?.id === 'charcoal' ? '#F6A279' : '#9E332B'
+      ctx.fillText(accentWord, cx, ly)
+      cx += ctx.measureText(accentWord).width
+      if (after) {
+        ctx.fillStyle = surface.textPrimary
+        ctx.fillText(after, cx, ly)
+      }
+      ctx.textAlign = 'center'
+    } else {
+      ctx.fillStyle = surface.textPrimary
+      ctx.fillText(line, centerX, ly)
+    }
+  }
+
+  // 横扫莫兰迪细下划线
+  const underlineW = Math.round(Math.min(contentW * 0.56, 460 * unit) * sweep)
+  const underlineY = blockStartY + mainLines.length * mainLineH * 0.5 + Math.round(44 * unit)
+  if (underlineW > 4) {
+    traceRoundedRect(ctx, centerX - underlineW / 2, underlineY, underlineW, Math.round(5 * unit), Math.round(3 * unit))
+    ctx.fillStyle = surface?.id === 'charcoal' ? ochre : terracotta
+    ctx.fill()
+  }
+
+  // 可选副标题
+  if (subline) {
+    ctx.fillStyle = surface.textSecondary
+    ctx.font = `600 ${Math.round(30 * unit)}px ${sans}`
+    const subLines = wrapTextLocal(ctx, subline, contentW * 0.84, 2)
+    for (let i = 0; i < subLines.length; i += 1) {
+      ctx.fillText(subLines[i], centerX, underlineY + Math.round(44 * unit) + i * Math.round(42 * unit))
+    }
+  }
+  ctx.restore()
+
+  // 底部克制莫兰迪丝带波（保持留白与呼吸感，严格在 contentBottom 之上）
+  const waveH = Math.round(56 * unit)
+  const waveY = Math.min(contentBottom - waveH - Math.round(12 * unit), underlineY + Math.round(124 * unit))
+  if (waveY + waveH <= contentBottom) {
+    drawRibbonWave(ctx, safeLeft + contentW * 0.16, waveY, contentW * 0.68, waveH, localT)
+  }
+
+  return {
+    dividerSurface: surface?.id || 'paper',
+    accentWord: accentWord || null,
+    durationSec: duration,
+  }
+}

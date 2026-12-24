@@ -8,6 +8,7 @@ import {
   buildStageWorkPayload,
   buildSubtitleConcatManifest,
   planAudioPlacements,
+  planSubtitleOverlays,
   waitForChildClose,
 } from '../src/video-desktop-render.js'
 import { VideoWorkStore } from '../src/video-work-store.js'
@@ -186,4 +187,41 @@ test('4. waitForChildClose resolves and rejects promptly when child emits async 
   // Listeners must be cleaned up cleanly
   assert.equal(fakeChild.listenerCount('close'), 0)
   assert.equal(fakeChild.listenerCount('error'), 0)
+})
+
+test('5. planSubtitleOverlays skips broll-sizzle scenes even if subtitle/lines are present', () => {
+  const overlays = planSubtitleOverlays([
+    {
+      scene: {
+        id: 's01',
+        templateId: 'hook-hero',
+        lines: [{ id: 'l1', text: '开场口播', startLocalSec: 0.1, endLocalSec: 1.8 }],
+      },
+      globalStartSec: 0,
+      videoDurationSec: 2.0,
+    },
+    {
+      scene: {
+        id: 's02',
+        templateId: 'broll-sizzle',
+        subtitle: '绝不应该上屏',
+        lines: [],
+        visualDurationSec: 3.6,
+      },
+      globalStartSec: 2.0,
+      videoDurationSec: 3.6,
+    },
+    {
+      scene: {
+        id: 's03',
+        templateId: 'terminal-broll',
+        lines: [{ id: 'l2', text: '终端实测输出', startLocalSec: 0.1, endLocalSec: 2.2 }],
+      },
+      globalStartSec: 5.6,
+      videoDurationSec: 2.5,
+    },
+  ])
+
+  assert.equal(overlays.length, 2)
+  assert.deepEqual(overlays.map(o => o.sceneId), ['s01', 's03'])
 })

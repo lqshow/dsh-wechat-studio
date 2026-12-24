@@ -38,14 +38,29 @@ description: 把公众号母稿编排为可追溯事实、带叙事骨架与分�
    - 若某句包含容易读错的英文缩写、型号或多音字，在 `lines[].ttsText` 填入供配音引擎朗读的文本（无需纠音时填 `null`）；
    - `lines[].highlight` 可选填 1 个该句核心关键词（必须是 `lines[].text` 的子串），用于字幕胶囊高亮。
 
-## 5. Phase 1A 镜头积木与真实素材绑定
+## 5. Phase 1A 镜头积木、视觉律动法则与真实素材绑定
 
-1. **只允许以下 4 类 Phase 1A 镜头积木（`templateId`）**：
-   - `hook-hero`：开场 3 秒强钩子卡。推荐 `props`：`{ "kicker": "短眉标", "subtitle": "副标题", "accentFigure": "可选核心数字", "accentLabel": "数字说明" }`
-   - `media-focus`：原文截图/暗房标注聚光推镜卡。推荐 `props`：`{ "mediaRef": "真实图片ID", "caption": "短图注", "callout": "画内批注" }`
-   - `compare-split`：前后/双栏对比卡。推荐 `props`：`{ "leftTitle": "左栏标题", "leftPoints": ["要点1"], "rightTitle": "右栏标题", "rightPoints": ["要点1"], "verdict": "对比结论" }`
-   - `quote-outro`：核心判断金句与互动收尾卡。推荐 `props`：`{ "quote": "一句作者核心判断", "cta": "轻量互动引导", "badges": ["关键词1", "关键词2", "关键词3"] }`
-2. **严禁编造素材 ID**：`brief.mustUseAssets`、`facts[].assetIds` 与 `scenes[].props.mediaRef` **只能填写输入 `availableImages` 中真实存在的 `id`（如 `img_01`）**；若没有合适配图，请留空数组 `[]` 或省略 `mediaRef`，绝不凭空编造 ID 或 URL。
+1. **允许以下 8 类 Phase 1A 镜头积木（`templateId`）**：
+   - `hook-hero`：开场 3 秒强钩子卡（暗面炭黑 + 余烬星尘 + 小数里程表 + 档案红印）。推荐 `props`：`{ "surface": "charcoal", "kicker": "短眉标", "subline": "副标题", "metric": { "label": "指标名", "from": 0, "to": 2.74, "unit": "T" }, "stampText": "实测核验" }`
+   - `broll-sizzle`：DemoLab 8 拍触感快切纯视觉 B-Roll 过场（**无口播 `lines: []`、`visualDurationSec: 3.6`、`factIds: []`**，自动匹配 124 BPM Funk 律动与 `intro_ding`，无字幕叠加）。推荐用本篇主题参数化 `props`：`{ "oldLabel": "旧方式", "newBig": "核心数", "newSub": "新范式", "tearTitle": "撕掉滤镜", "tearLeft": "左签", "tearRight": "右签", "tearSub": "副标", "pillarsTitle": "实测维度", "pillarsCount": "5", "pillarsTags": ["维1","维2","维3","维4","维5"], "stackPrefix": "eval/", "stackFile": "test.md", "stackSeal": "核验印", "gateTop": "闸门名", "gateBlocked": "拦截项", "gatePass": "放行项", "jigsawLeftTop": "左拼上", "jigsawLeftBot": "左拼下", "jigsawRightTop": "右拼上", "jigsawRightBot": "右拼下", "lockupTop": "收束眉标", "lockupMain": "收束主标" }`
+   - `media-focus`：原文截图/暗房标注聚光推镜卡（`.floating-viewport` 无框暗玻璃视窗 + 开场 whip-zoom-out + 荧光笔横扫批注 + 实时 Mini EQ）。推荐 `props`：`{ "surface": "paper", "mediaRef": "真实图片ID", "caption": "短图注", "callout": "画内批注", "highlightBox": { "x": 0.1, "y": 0.28, "w": 0.8, "h": 0.44, "label": "关注区" } }`
+   - `code2video-3d`：3D 雕塑级 Code2Video 原理/架构可视化积木（6 种 `variant`）：
+     - `hardware`：双 9 叶风道算力硬件 + 打孔档案通行证 + 香槟金律动徽章（`title`、`subtitle`、`ticketKicker`、`ticketLine1`、`ticketLine2`、`coinLabel`、`coinCaption`）
+     - `scanner`：古铜激光传送带扫描拱门 + 3D 挤压命令块 + 博朗陶瓷拨动开关（`archLabel`、`statusPill`、`cmds`、`passLabel`、`switchCmd`、`switchTitle`、`switchSub`）
+     - `dock`：3 槽卡带上下文底座 + 5 接口 LED 状态灯（`cartridges`、`ports`、`dockHeader`、`dockRight`、`footer`）
+     - `shredder`：3D 脚手架碎纸机 + 右侧玻璃柱噪声计量表（`kicker`、`bricks`、`headline`、`cmds`、`outTitle`、`outSub`、`fromPct`、`toPct`）
+     - `merge`：双 3D 立方体磁吸融合核心引擎（`leftK`、`leftM`、`rightK`、`rightM`、`coreTitle`、`coreSub`）
+     - `matrix`：4×4 等轴测 3D 编排矩阵 + 贝塞尔光弧（`orchLabel`、`heroes`）
+   - `terminal-broll`：无框暗玻璃实时打字终端 + 底部 2–3 张渐进点亮状态芯片（`0.2s` 柔和入场杜绝画面空洞）。推荐 `props`：`{ "surface": "charcoal", "windowTitle": "session · live", "commands": [{ "prompt": "$", "text": "命令或实测输出", "tone": "cmd|muted|pass|warn" }], "chips": [{ "label": "指标", "value": "数值", "tone": "mist|sand|sage|red" }] }`
+   - `compare-split`：前后/双栏对比卡（支持左栏旧方案动画猩红斜杠）。推荐 `props`：`{ "surface": "charcoal", "slashLeft": true, "leftTitle": "左栏标题", "leftPoints": ["要点1"], "rightTitle": "右栏标题", "rightPoints": ["要点1"], "verdict": "对比结论" }`
+   - `divider-beat`：全屏排版章节转场卡（Mono 眉标 + 双色高亮词 + 横扫细下划线 + 底部莫兰迪丝带波）。推荐 `props`：`{ "surface": "paper", "kicker": "CHAPTER 02", "accentWord": "高亮词", "subline": "副说明" }`
+   - `quote-outro`：核心判断金句与纯讨论收尾卡（编辑部衬线大字 + 三曲线莫兰迪丝带波 + 纯讨论问题）。推荐 `props`：`{ "surface": "charcoal", "quote": "一句作者核心判断", "authorNote": "个人实测复盘", "discussionPrompt": "一句自然讨论问题", "badges": ["主题1", "主题2", "主题3"] }`
+2. **`lin-video-studio` 视觉律动硬法则**：
+   - **纸墨与炭黑明暗交替**：相邻镜头优先在温润米纸（`paper`）与暖炭黑（`charcoal`）间切换呼吸，避免连续纯白或全片沉闷单调。
+   - **零 >3 秒静态定格**：每个镜头都应利用里程表递增、3D 机械/光弧、实时终端打字、芯片渐进点亮、荧光笔横扫或 Ken Burns 推镜保持画面活力。
+   - **DemoLab 8 拍无口播 Sizzle 节奏**：推荐在第 1 镜 `hook-hero` 后紧接 1 个 3.6 秒纯视觉无口播 `broll-sizzle` 过场拉满开场张力，随后切入 `code2video-3d` / `media-focus` / `compare-split` / `terminal-broll` 形成丰富的 Code2Video 视觉节奏。
+   - **零诱导三连**：严禁在 `quote-outro`、`cta`、`badges` 或任何口播句中出现「点赞、收藏、关注、一键三连」等诱导话术，只留一句真诚的观点讨论问题。
+3. **严禁编造素材 ID**：`brief.mustUseAssets`、`facts[].assetIds` 与 `scenes[].props.mediaRef` **只能填写输入 `availableImages` 中真实存在的 `id`（如 `img_01`）**；若没有合适配图，请留空数组 `[]` 或省略 `mediaRef`，绝不凭空编造 ID 或 URL。
 
 ## 6. 严格 JSON 输出协议
 

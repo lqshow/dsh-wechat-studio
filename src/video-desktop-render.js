@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { computeSceneCleanKey } from './video-cache-key.js'
 import { assertDesktopRenderRuntime, createRssMonitor, killProcessTree } from './video-process.js'
+import { renderFoleyBedWav } from './video-sfx.js'
 import { VIDEO_STAGE_RENDERER_VERSION } from './video-stage-canvas.js'
 import {
   DEFAULT_VIDEO_ASPECT_RATIO,
@@ -40,6 +41,7 @@ const STAGE_FILES = Object.freeze({
   'video-stage-shell.html': join(SRC_DIR, 'video-stage-shell.html'),
   'video-stage-boot.mjs': join(SRC_DIR, 'video-stage-boot.mjs'),
   'video-stage-canvas.js': join(SRC_DIR, 'video-stage-canvas.js'),
+  'video-stage-code2video.js': join(SRC_DIR, 'video-stage-code2video.js'),
   'video-style-packs.js': join(SRC_DIR, 'video-style-packs.js'),
 })
 
@@ -324,6 +326,7 @@ export function planSubtitleOverlays(plannedScenes) {
   const overlays = []
   for (const item of plannedScenes) {
     const { scene, globalStartSec, videoDurationSec } = item
+    if (scene?.templateId === 'broll-sizzle') continue
     const sceneEndGlobal = roundTo(globalStartSec + videoDurationSec, 6)
 
     if (Array.isArray(scene?.lines) && scene.lines.length > 0) {
@@ -878,6 +881,7 @@ async function buildGlobalAudioWav({
   outWavPath,
   tempDir,
   ffCtx,
+  applyLimiter = false,
 }) {
   const safeDuration = Math.max(0.05, roundTo(totalDurationSec, 6))
   const validPlacements = placements.filter(p => p.globalStartSec < safeDuration - 1e-4)
@@ -930,8 +934,11 @@ async function buildGlobalAudioWav({
     mixInputs.push(`[a${inputIdx}]`)
   }
 
+  const limiterClause = applyLimiter && validPlacements.length > 1
+    ? ',alimiter=limit=0.89:attack=5:release=60:level=false'
+    : ''
   filterLines.push(
-    `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0,atrim=0:${safeDuration},asetpts=PTS-STARTPTS[aout]`,
+    `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0,atrim=0:${safeDuration},asetpts=PTS-STARTPTS${limiterClause}[aout]`,
   )
 
   const filterScriptPath = join(tempDir, 'audio-filter.txt')
@@ -1040,6 +1047,7 @@ export async function renderVideoWorkDesktop({
   onlySceneId = null,
   showSubtitles = true,
   showSyncMarker = false,
+  enableFoley = true,
   signal = null,
   browserPath = null,
   ffmpegPath = null,
@@ -1540,14 +1548,40 @@ export async function renderVideoWorkDesktop({
       signal,
     }
 
+    const effectiveEnableFoley = enableFoley !== false && !showSyncMarker
+    const globalAudioPlacements = [...audioPlacements]
+    if (effectiveEnableFoley) {
+      const foleyBed = renderFoleyBedWav({
+        totalDurationSec,
+        scenes: plannedScenes.map(p => ({
+          ...p.scene,
+          computedStartSec: p.globalStartSec,
+          computedEndSec: roundTo(p.globalStartSec + p.videoDurationSec, 6),
+          localDuration: p.videoDurationSec,
+        })),
+        explicitCues: Array.isArray(timedWork?.sfxCues) ? timedWork.sfxCues : [],
+      })
+      if (foleyBed.sizzleWindowCount > 0 || foleyBed.sfxEventCount > 0) {
+        const foleyWavPath = join(tempDir, 'foley-bed.wav')
+        await writeFile(foleyWavPath, foleyBed.wavBytes)
+        globalAudioPlacements.push({
+          sceneId: '__foley_bed__',
+          lineId: null,
+          audioPath: foleyWavPath,
+          globalStartSec: 0,
+        })
+      }
+    }
+
     const globalAudioWavPath = join(tempDir, 'global-audio.wav')
     await buildGlobalAudioWav({
       ffmpegPath: resolvedFfmpeg,
-      placements: audioPlacements,
+      placements: globalAudioPlacements,
       totalDurationSec,
       outWavPath: globalAudioWavPath,
       tempDir,
       ffCtx,
+      applyLimiter: effectiveEnableFoley,
     })
 
     if (signal?.aborted) throw createAbortError()

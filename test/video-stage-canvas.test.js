@@ -433,7 +433,7 @@ test('2. CSP shell & boot: video-stage-shell.html enforces exact MV3 CSP with ze
 })
 
 test('3. Style packs & safe zones expose exact Phase 1A tokens and dimensions', () => {
-  assert.equal(VIDEO_STAGE_RENDERER_VERSION, 'canvas-1a-0.1')
+  assert.equal(VIDEO_STAGE_RENDERER_VERSION, 'canvas-1a-0.2')
   assert.deepEqual(VIDEO_ASPECT_DIMENSIONS, {
     '3:4': { width: 1080, height: 1440 },
     '9:16': { width: 1080, height: 1920 },
@@ -1016,5 +1016,473 @@ test('11. formatMetricDisplay preserves decimal precision (2.74T) and integer me
   assert.ok(cmpTexts.some(t => t.includes('每百万 Token 输入 5 元')), 'must fall back to leftDetail')
   assert.ok(cmpTexts.some(t => t.includes('0.3 元')), 'must fall back to rightMetric')
   assert.ok(cmpTexts.some(t => t.includes('缓存命中')), 'must fall back to rightDetail')
+})
+
+test('12. Static purity: video-stage-code2video.js has zero node:*, eval, new Function, Math.random, Date.now, timers, or ctx.roundRect', () => {
+  const src = readFileSync(new URL('../src/video-stage-code2video.js', import.meta.url), 'utf8')
+  assert.equal(/\bfrom\s+['"]node:/.test(src), false, 'must not import node:*')
+  assert.equal(/\bimport\s*\(\s*['"]node:/.test(src), false, 'must not dynamically import node:*')
+  assert.equal(/\beval\s*\(/.test(src), false, 'must not call eval()')
+  assert.equal(/\bnew\s+Function\b/.test(src), false, 'must not call new Function')
+  assert.equal(/\bMath\.random\s*\(/.test(src), false, 'must not call Math.random()')
+  assert.equal(/\bDate\.now\s*\(/.test(src), false, 'must not call Date.now()')
+  assert.equal(/\bsetTimeout\s*\(/.test(src), false, 'must not call setTimeout()')
+  assert.equal(/\bsetInterval\s*\(/.test(src), false, 'must not call setInterval()')
+  assert.equal(/\brequestAnimationFrame\s*\(/.test(src), false, 'must not call requestAnimationFrame()')
+  assert.equal(/\bBuffer\b/.test(src), false, 'must not reference Buffer')
+  assert.equal(/\.roundRect\s*\(/.test(src), false, 'must never call ctx.roundRect(); use traceRoundedRect')
+})
+
+test('13. broll-sizzle renders all 8 beats deterministically across all 4 aspect ratios with custom props and suppressed subtitles', async () => {
+  const expectedBeats = [
+    'starCollision',
+    'seesaw',
+    'tornCard',
+    'morandiPillars',
+    'paperStack',
+    'roadblock',
+    'jigsawSnap',
+    'metallicLockup',
+  ]
+
+  for (const aspectRatio of ALL_ASPECT_RATIOS) {
+    const canvas = createMockCanvas()
+    const stage = createVideoCanvasStage(canvas)
+    const work = {
+      schemaVersion: 1,
+      workId: `vid_sizzle_${aspectRatio.replace(':', 'x')}`,
+      rev: 1,
+      title: 'Sizzle Reel Test',
+      aspectRatio,
+      stylePackId: 'storm-retro',
+      scenes: [
+        {
+          id: 's_sizzle',
+          templateId: 'broll-sizzle',
+          role: 'sizzle',
+          headline: '全链路实测快剪',
+          props: {
+            oldLabel: '手写流程',
+            newBig: '2.74T',
+            newSub: '新架构',
+            tearTitle: '清理冗余配置',
+            tearLeft: 'CONFIG',
+            tearRight: '.yml',
+            tearSub: '历史包袱',
+            pillarsTitle: '核心指标拆解',
+            pillarsCount: '5',
+            pillarsTags: ['快', '稳', '准', '省', '全'],
+            stackPrefix: 'checks/',
+            stackFile: 'gate.md',
+            stackSeal: '自动核验',
+            gateTop: 'Policy Gate',
+            gateBlocked: '人工审批',
+            gatePass: '自动放行 ✓',
+            jigsawLeftTop: 'Model',
+            jigsawLeftBot: 'Core',
+            jigsawRightTop: 'Edge',
+            jigsawRightBot: 'Cache',
+            lockupTop: '新版本关键跃迁',
+            lockupMain: '全栈加速 · 实测拆解',
+          },
+          lines: [],
+          localDuration: 4.0,
+        },
+      ],
+    }
+
+    await stage.init(work, {})
+    const ctx = canvas.getContext('2d')
+    const seenBeatIds = []
+
+    for (let i = 0; i < 8; i += 1) {
+      const t = i * 0.5 + 0.25
+      ctx.ops.length = 0
+      const res = stage.renderSceneAt('s_sizzle', t, { showSubtitles: true })
+      assert.equal(res.sizzleBeatIndex, i)
+      assert.equal(res.sizzleBeatId, expectedBeats[i])
+      assert.equal(res.subtitleBounds, null, `${aspectRatio} beat ${i} must suppress subtitles`)
+      assert.ok(ctx.ops.length > 5, `${aspectRatio} beat ${i} must emit draw ops`)
+      seenBeatIds.push(res.sizzleBeatId)
+
+      const textJoined = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text).join(' ')
+      assert.equal(/boris|claude/i.test(textJoined), false, `${aspectRatio} beat ${i} must not hardcode Boris/Claude`)
+
+      // Determinism check on same beat
+      const firstLog = JSON.stringify(ctx.ops)
+      ctx.ops.length = 0
+      stage.renderSceneAt('s_sizzle', t, { showSubtitles: true })
+      assert.equal(JSON.stringify(ctx.ops), firstLog, `${aspectRatio} beat ${i} must be deterministic`)
+    }
+
+    assert.deepEqual(seenBeatIds, expectedBeats)
+  }
+})
+
+test('14. code2video-3d renders all 6 sculpted variants deterministically with custom props and safe-zone compliance', async () => {
+  const variants = [
+    {
+      variant: 'hardware',
+      props: {
+        variant: 'hardware',
+        kicker: 'COMPUTE',
+        title: '双风扇算力节点',
+        subtitle: '全天候异步执行',
+        ticketKicker: '算力凭证',
+        ticketLine1: '核心引擎',
+        ticketLine2: '零阻塞队列',
+        coinLabel: '远程看板',
+        coinCaption: '随时巡检',
+      },
+      expectText: '双风扇算力节点',
+    },
+    {
+      variant: 'scanner',
+      props: {
+        variant: 'scanner',
+        kicker: 'SECURITY',
+        archLabel: 'RULE GATE',
+        statusPill: '实时放行 ✓',
+        cmds: ['lint', 'test', 'build'],
+        passLabel: 'PASS ✓',
+        switchCmd: '/policy',
+        switchTitle: '一次授权持续生效',
+        switchSub: '安全边界自动记忆',
+      },
+      expectText: 'RULE GATE',
+    },
+    {
+      variant: 'dock',
+      props: {
+        variant: 'dock',
+        kicker: 'CONTEXT',
+        cartridges: [
+          { prefix: 'spec/', file: 'ARCH.md', sub: '架构约定' },
+          { prefix: 'spec/', file: 'UI.md', sub: '视觉标准' },
+          { prefix: 'spec/', file: 'SEC.md', sub: '风控基线 ★', hero: true },
+        ],
+        ports: ['Repo', 'Trace', 'Alert', 'SQL', 'Wiki'],
+        dockHeader: 'TOOL DOCK · 5 PORTS',
+        dockRight: '已同步 ✓',
+        footer: '规则直连工具链',
+      },
+      expectText: 'ARCH.md',
+    },
+    {
+      variant: 'shredder',
+      props: {
+        variant: 'shredder',
+        kicker: 'PRUNE',
+        bricks: [
+          { t: '过期提示词', s: '400行' },
+          { t: '冗余脚本', s: '噪声' },
+          { t: '无效插件', s: '慢' },
+        ],
+        headline: '精简上下文噪声',
+        cmds: '/prune · /verify',
+        outTitle: '✓ 轻装核心态',
+        outSub: '高信噪比执行',
+        fromPct: 88,
+        toPct: 16,
+      },
+      expectText: '精简上下文噪声',
+    },
+    {
+      variant: 'merge',
+      props: {
+        variant: 'merge',
+        kicker: 'FUSION',
+        leftK: 'PLAN',
+        leftM: '规划器',
+        rightK: 'CHECK',
+        rightM: '校验器',
+        coreTitle: 'Unified V2',
+        coreSub: '单核闭环 ✓',
+      },
+      expectText: 'Unified V2',
+    },
+    {
+      variant: 'matrix',
+      props: {
+        variant: 'matrix',
+        kicker: 'MATRIX',
+        orchLabel: 'CORE · 调度中枢',
+        heroes: {
+          '0,2': { num: '01', sym: 'Pl', lbl: '任务拆解', targetH: 70, delay: 0.05, top: '#334C5E', left: '#213340', right: '#182630', ink: '#E6F0F7', rim: '#8FB6CF' },
+          '3,0': { num: '02', sym: 'Ck', lbl: '自动验收', targetH: 120, delay: 0.2, top: '#F3EDE2', left: '#DDD4C5', right: '#C6BCAE', ink: '#1F1E1C', rim: '#C44D34' },
+        },
+      },
+      expectText: 'CORE · 调度中枢',
+    },
+  ]
+
+  for (const aspectRatio of ['3:4', '16:9']) {
+    const canvas = createMockCanvas()
+    const stage = createVideoCanvasStage(canvas)
+    const work = {
+      schemaVersion: 1,
+      workId: `vid_3d_${aspectRatio.replace(':', 'x')}`,
+      rev: 1,
+      title: 'Code2Video 3D Suite',
+      aspectRatio,
+      stylePackId: 'storm-retro',
+      scenes: variants.map((v, idx) => ({
+        id: `s3d_${idx}`,
+        templateId: 'code2video-3d',
+        role: 'explainer',
+        headline: `三维视觉引擎 · ${v.variant}`,
+        props: v.props,
+        lines: [
+          {
+            id: `l_${idx}`,
+            text: `这是第${idx + 1}个三维引擎测试字幕`,
+            highlight: '三维引擎',
+            startLocalSec: 0,
+            endLocalSec: 3.6,
+            durationSec: 3.6,
+          },
+        ],
+        localDuration: 4.0,
+      })),
+    }
+
+    await stage.init(work, {})
+    const ctx = canvas.getContext('2d')
+
+    for (let i = 0; i < variants.length; i += 1) {
+      const scene = work.scenes[i]
+      ctx.ops.length = 0
+      const res = stage.renderSceneAt(scene.id, 2.8, { showSubtitles: true })
+      assert.equal(res.variant, variants[i].variant)
+      assert.ok(res.viewportBounds, `${aspectRatio} ${variants[i].variant} must report viewportBounds`)
+      assert.ok(res.subtitleBounds, `${aspectRatio} ${variants[i].variant} must render subtitle`)
+      assert.ok(
+        res.viewportBounds.bottomY <= res.contentBottom,
+        `${aspectRatio} ${variants[i].variant}: viewport bottom (${res.viewportBounds.bottomY}) must be <= contentBottom (${res.contentBottom})`,
+      )
+      assert.ok(
+        res.viewportBounds.bottomY < res.subtitleBounds.y,
+        `${aspectRatio} ${variants[i].variant}: viewport bottom must stay above subtitle top`,
+      )
+
+      const allTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+      assert.ok(
+        allTexts.some(t => t.includes(variants[i].expectText)),
+        `${aspectRatio} ${variants[i].variant} must draw custom prop "${variants[i].expectText}"`,
+      )
+      assert.equal(
+        /boris|claude/i.test(allTexts.join(' ')),
+        false,
+        `${aspectRatio} ${variants[i].variant} must not emit hardcoded Boris/Claude strings`,
+      )
+
+      // Determinism verification
+      const firstRun = JSON.stringify(ctx.ops)
+      ctx.ops.length = 0
+      stage.renderSceneAt(scene.id, 2.8, { showSubtitles: true })
+      assert.equal(JSON.stringify(ctx.ops), firstRun)
+    }
+  }
+})
+
+test('15. terminal-broll types commands progressively over localT and renders status chips early without empty voids', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_term01',
+    rev: 1,
+    title: 'Terminal B-roll Test',
+    aspectRatio: '3:4',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's_term',
+        templateId: 'terminal-broll',
+        role: 'demo',
+        headline: '命令行实拍复现流程',
+        props: {
+          windowTitle: 'zsh · benchmark',
+          commands: [
+            { prompt: '$', text: 'node scripts/bench.mjs --runs 10', tone: 'cmd' },
+            { prompt: '>', text: 'warming deterministic cache...', tone: 'muted' },
+            { prompt: '✓', text: '10/10 verified in 1.42s', tone: 'pass' },
+          ],
+          chips: [
+            { label: '样本数', value: '10 次', tone: 'mist' },
+            { label: '通过率', value: '100%', tone: 'sage' },
+            { label: '耗时', value: '1.42s', tone: 'sand' },
+          ],
+        },
+        localCuePoints: [{ atSec: 0.2 }, { atSec: 1.2 }, { atSec: 2.2 }],
+        lines: [
+          {
+            id: 'lt1',
+            text: '命令行里可以直接看到每一步真实耗时',
+            highlight: '真实耗时',
+            startLocalSec: 0,
+            endLocalSec: 3.2,
+            durationSec: 3.2,
+          },
+        ],
+        localDuration: 3.6,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+
+  ctx.ops.length = 0
+  const early = stage.renderSceneAt('s_term', 0.3, { showSubtitles: true })
+  const earlyTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.equal(early.chipsCount, 3)
+  assert.ok(early.chipsBounds.bottomY <= early.contentBottom)
+  assert.ok(early.chipsBounds.bottomY < early.subtitleBounds.y)
+  assert.ok(earlyTexts.some(t => t.includes('样本数')), 'status chips must be visible at localT=0.3s')
+  assert.ok(earlyTexts.some(t => t.includes('100%')), 'all chips must appear softly early to prevent empty void')
+
+  const mid = stage.renderSceneAt('s_term', 1.4, { showSubtitles: true })
+  const late = stage.renderSceneAt('s_term', 3.0, { showSubtitles: true })
+  assert.ok(early.typedChars < mid.typedChars, `typedChars must grow from 0.3s (${early.typedChars}) to 1.4s (${mid.typedChars})`)
+  assert.ok(mid.typedChars < late.typedChars, `typedChars must grow from 1.4s (${mid.typedChars}) to 3.0s (${late.typedChars})`)
+  assert.equal(late.activeChipIndex, 2)
+})
+
+test('16. divider-beat renders cleanly on both paper and charcoal surfaces with accent highlight above subtitles', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_div01',
+    rev: 1,
+    title: 'Divider Beat Test',
+    aspectRatio: '9:16',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's_div_paper',
+        templateId: 'divider-beat',
+        role: 'divider',
+        headline: '真正的变化发生在架构层',
+        props: {
+          surface: 'paper',
+          kicker: 'PART 01',
+          accentWord: '架构层',
+          subline: '不是换个提示词那么简单',
+        },
+        lines: [
+          { id: 'ld1', text: '真正的变化在底层架构', highlight: '底层架构', startLocalSec: 0, endLocalSec: 2.0, durationSec: 2.0 },
+        ],
+        localDuration: 2.2,
+      },
+      {
+        id: 's_div_dark',
+        templateId: 'divider-beat',
+        role: 'divider',
+        headline: '第二阶段进入并行校验',
+        props: {
+          surface: 'charcoal',
+          kicker: 'PART 02',
+          accentWord: '并行校验',
+        },
+        lines: [
+          { id: 'ld2', text: '并行校验把返工压到最低', highlight: '并行校验', startLocalSec: 0, endLocalSec: 2.0, durationSec: 2.0 },
+        ],
+        localDuration: 2.2,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+
+  for (const scene of work.scenes) {
+    ctx.ops.length = 0
+    const res = stage.renderSceneAt(scene.id, 1.0, { showSubtitles: true })
+    assert.equal(res.dividerSurface, scene.props.surface)
+    assert.ok(res.subtitleBounds)
+    assert.ok(res.contentBottom < res.subtitleBounds.y)
+    const texts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(texts.includes(scene.props.accentWord), `${scene.id} must highlight accentWord "${scene.props.accentWord}"`)
+  }
+})
+
+test('17. Upgraded hook-hero archival stamp, compare-split slash, quote-outro bait guard, and subtitle trailing-punctuation strip work cleanly', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_upgrades01',
+    rev: 1,
+    title: 'Upgraded Visual Craft Test',
+    aspectRatio: '3:4',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's_hook_stamp',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '新版本吞吐实测核验',
+        props: {
+          kicker: '实测快报',
+          stampText: '一手实测',
+          metric: { value: '2.74T', label: '总参数规模' },
+        },
+        lines: [
+          {
+            id: 'lh1',
+            text: '实测结果比官方跑分更有参考价值。',
+            highlight: '实测结果',
+            startLocalSec: 0,
+            endLocalSec: 3.0,
+            durationSec: 3.0,
+          },
+        ],
+        localDuration: 3.4,
+      },
+      {
+        id: 's_outro_guard',
+        templateId: 'quote-outro',
+        role: 'conclusion',
+        headline: '好工具经得起反复改稿',
+        props: {
+          quote: '工具值不值得用，看的是连续迭代十轮后稳不稳。',
+          discussionPrompt: '你最想先用哪一个模板？评论区说说',
+          badges: ['点赞关注', '实测样本', '收藏备用', '方法复盘'],
+        },
+        lines: [
+          {
+            id: 'lo1',
+            text: '欢迎在评论区聊聊你的真实体验！',
+            highlight: '真实体验',
+            startLocalSec: 0,
+            endLocalSec: 3.0,
+            durationSec: 3.0,
+          },
+        ],
+        localDuration: 3.4,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+
+  // Hook-hero archival stamp + trailing Chinese period stripped in subtitle
+  ctx.ops.length = 0
+  const hookRes = stage.renderSceneAt('s_hook_stamp', 1.2, { showSubtitles: true })
+  assert.equal(hookRes.stampText, '一手实测')
+  const hookTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(hookTexts.includes('一手实测'), 'hook-hero must render slamming archival stamp text')
+  assert.equal(hookTexts.some(t => /[，。：、！？]$/.test(t) && t.includes('更有参考价值')), false, 'subtitle must strip trailing Chinese punctuation')
+
+  // Quote-outro must strip engagement-bait badges (点赞/收藏/关注) and strip trailing '！' in subtitle
+  ctx.ops.length = 0
+  stage.renderSceneAt('s_outro_guard', 1.2, { showSubtitles: true })
+  const outroTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.equal(outroTexts.some(t => /(点赞|收藏|关注)/.test(t)), false, 'quote-outro must NEVER render 点赞/收藏/关注 engagement-bait buttons')
+  assert.ok(outroTexts.some(t => t.includes('实测样本')), 'quote-outro must preserve valid topic badges')
+  assert.equal(outroTexts.some(t => t.endsWith('！')), false, 'subtitle must strip trailing Chinese exclamation mark')
 })
 

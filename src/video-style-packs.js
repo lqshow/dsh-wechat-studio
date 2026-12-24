@@ -63,6 +63,10 @@ export const VIDEO_STYLE_PACKS = Object.freeze({
       'media-focus': 'paper',
       'compare-split': 'charcoal',
       'quote-outro': 'paper',
+      'broll-sizzle': 'charcoal',
+      'code2video-3d': 'charcoal',
+      'terminal-broll': 'charcoal',
+      'divider-beat': 'paper',
     }),
     palette: STORM_RETRO_PALETTE,
     triad: Object.freeze([

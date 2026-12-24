@@ -2,8 +2,12 @@
 
 export const PHASE1A_BLOCK_TEMPLATES = Object.freeze([
   'hook-hero',
+  'broll-sizzle',
   'media-focus',
+  'code2video-3d',
+  'terminal-broll',
   'compare-split',
+  'divider-beat',
   'quote-outro',
 ])
 
@@ -15,10 +19,10 @@ export const NARRATIVE_TEMPLATES = Object.freeze({
     name: '实测评测型',
     description: '先给结果 → 说明环境 → 实测过程 → 数据对比 → 个人结论',
     beats: Object.freeze([
-      Object.freeze({ role: 'hook', label: '先给结果', durationRatio: 0.08, suggestedTemplates: Object.freeze(['hook-hero']) }),
-      Object.freeze({ role: 'context', label: '说明环境', durationRatio: 0.12, suggestedTemplates: Object.freeze(['media-focus']) }),
-      Object.freeze({ role: 'evidence', label: '实测过程', durationRatio: 0.45, suggestedTemplates: Object.freeze(['media-focus', 'compare-split']) }),
-      Object.freeze({ role: 'comparison', label: '数据对比', durationRatio: 0.20, suggestedTemplates: Object.freeze(['compare-split']) }),
+      Object.freeze({ role: 'hook', label: '先给结果', durationRatio: 0.08, suggestedTemplates: Object.freeze(['hook-hero', 'broll-sizzle']) }),
+      Object.freeze({ role: 'context', label: '说明环境', durationRatio: 0.12, suggestedTemplates: Object.freeze(['media-focus', 'code2video-3d', 'divider-beat']) }),
+      Object.freeze({ role: 'evidence', label: '实测过程', durationRatio: 0.45, suggestedTemplates: Object.freeze(['media-focus', 'code2video-3d', 'terminal-broll', 'compare-split']) }),
+      Object.freeze({ role: 'comparison', label: '数据对比', durationRatio: 0.20, suggestedTemplates: Object.freeze(['compare-split', 'code2video-3d']) }),
       Object.freeze({ role: 'conclusion', label: '个人结论', durationRatio: 0.15, suggestedTemplates: Object.freeze(['quote-outro']) }),
     ]),
   }),
@@ -27,9 +31,9 @@ export const NARRATIVE_TEMPLATES = Object.freeze({
     name: '观点表达型',
     description: '反常识观点 → 常见误区 → 核心论据 → 作者判断',
     beats: Object.freeze([
-      Object.freeze({ role: 'hook', label: '反常识观点', durationRatio: 0.12, suggestedTemplates: Object.freeze(['hook-hero']) }),
-      Object.freeze({ role: 'myth', label: '常见误区', durationRatio: 0.20, suggestedTemplates: Object.freeze(['compare-split']) }),
-      Object.freeze({ role: 'argument', label: '核心论据', durationRatio: 0.48, suggestedTemplates: Object.freeze(['media-focus', 'compare-split']) }),
+      Object.freeze({ role: 'hook', label: '反常识观点', durationRatio: 0.12, suggestedTemplates: Object.freeze(['hook-hero', 'broll-sizzle']) }),
+      Object.freeze({ role: 'myth', label: '常见误区', durationRatio: 0.20, suggestedTemplates: Object.freeze(['compare-split', 'divider-beat']) }),
+      Object.freeze({ role: 'argument', label: '核心论据', durationRatio: 0.48, suggestedTemplates: Object.freeze(['media-focus', 'code2video-3d', 'terminal-broll', 'compare-split']) }),
       Object.freeze({ role: 'verdict', label: '作者判断', durationRatio: 0.20, suggestedTemplates: Object.freeze(['quote-outro']) }),
     ]),
   }),
@@ -38,10 +42,10 @@ export const NARRATIVE_TEMPLATES = Object.freeze({
     name: '教程教学型',
     description: '展示成果 → 准备条件 → 操作步骤 → 注意事项 → 总结',
     beats: Object.freeze([
-      Object.freeze({ role: 'hook', label: '展示成果', durationRatio: 0.10, suggestedTemplates: Object.freeze(['hook-hero']) }),
-      Object.freeze({ role: 'setup', label: '准备条件', durationRatio: 0.15, suggestedTemplates: Object.freeze(['media-focus']) }),
-      Object.freeze({ role: 'steps', label: '操作步骤', durationRatio: 0.45, suggestedTemplates: Object.freeze(['media-focus', 'compare-split']) }),
-      Object.freeze({ role: 'caveats', label: '注意事项', durationRatio: 0.15, suggestedTemplates: Object.freeze(['compare-split', 'media-focus']) }),
+      Object.freeze({ role: 'hook', label: '展示成果', durationRatio: 0.10, suggestedTemplates: Object.freeze(['hook-hero', 'broll-sizzle']) }),
+      Object.freeze({ role: 'setup', label: '准备条件', durationRatio: 0.15, suggestedTemplates: Object.freeze(['media-focus', 'terminal-broll', 'code2video-3d']) }),
+      Object.freeze({ role: 'steps', label: '操作步骤', durationRatio: 0.45, suggestedTemplates: Object.freeze(['terminal-broll', 'media-focus', 'code2video-3d', 'compare-split']) }),
+      Object.freeze({ role: 'caveats', label: '注意事项', durationRatio: 0.15, suggestedTemplates: Object.freeze(['compare-split', 'divider-beat', 'media-focus']) }),
       Object.freeze({ role: 'summary', label: '总结', durationRatio: 0.15, suggestedTemplates: Object.freeze(['quote-outro']) }),
     ]),
   }),
