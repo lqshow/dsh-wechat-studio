@@ -1486,3 +1486,339 @@ test('17. Upgraded hook-hero archival stamp, compare-split slash, quote-outro ba
   assert.equal(outroTexts.some(t => t.endsWith('！')), false, 'subtitle must strip trailing Chinese exclamation mark')
 })
 
+test('18. hookStyle proof-whip defaults to paper, choreographs all 4 beats (0.15s/1.4s/3.2s/6.0s), preserves 2.74T decimal, stamp, and thread rail', async () => {
+  for (const aspectRatio of ALL_ASPECT_RATIOS) {
+    const canvas = createMockCanvas()
+    const stage = createVideoCanvasStage(canvas)
+    const work = {
+      schemaVersion: 1,
+      workId: `vid_proofwhip_${aspectRatio.replace(':', 'x')}`,
+      rev: 1,
+      title: '实测 MiniMax M4',
+      aspectRatio,
+      stylePackId: 'storm-retro',
+      scenes: [
+        {
+          id: 's01_proof',
+          templateId: 'hook-hero',
+          role: 'hook',
+          headline: '2.74T 参数：MiniMax M4 实测',
+          props: {
+            hookStyle: 'proof-whip',
+            proofAuthor: '林月半子 · 实测手记',
+            proofTitle: '实测 MiniMax 2.74 万亿大模型 M4',
+            proofQuote: '总参数 2.74T、每次仅激活 66B；我实测完只想说，它的长板够长。',
+            headlineTop: '2.74T 参数实测',
+            headlineAccent: 'MiniMax M4 至暗后见曙光',
+            metric: { label: '总参数规模', from: 0, to: 2.74, unit: 'T' },
+            secondaryFigure: '66B',
+            secondaryLabel: '单次稀疏激活',
+            stampText: '实测核验',
+            threadCards: [
+              '30 项基准 27 项开源第一',
+              'Coding 11 项实测 10 项登顶',
+              '缓存命中每百万 Token 仅 0.3 元',
+            ],
+          },
+          lines: [
+            { id: 'l1', text: '沉寂太久的 MiniMax 拿出旗舰 M4', highlight: 'M4', startLocalSec: 0, endLocalSec: 2.2, durationSec: 2.2 },
+            { id: 'l2', text: '总参数 2.74T 也就是 2.74 万亿', highlight: '2.74T', startLocalSec: 2.2, endLocalSec: 4.8, durationSec: 2.6 },
+            { id: 'l3', text: '实测完只想说它的长板够长', highlight: '长板够长', startLocalSec: 4.8, endLocalSec: 7.4, durationSec: 2.6 },
+          ],
+          localDuration: 7.6,
+        },
+        {
+          id: 's02_proof_dark_override',
+          templateId: 'hook-hero',
+          role: 'hook',
+          headline: '显式炭黑覆盖测试',
+          props: {
+            hookStyle: 'proof-whip',
+            surface: 'charcoal',
+            proofQuote: '显式指定 surface 必须保留炭黑底色',
+          },
+          lines: [{ id: 'l4', text: '保留炭黑覆盖', startLocalSec: 0, endLocalSec: 3.0, durationSec: 3.0 }],
+          localDuration: 3.2,
+        },
+      ],
+    }
+
+    await stage.init(work, {})
+    const ctx = canvas.getContext('2d')
+
+    // Beat A (0.15s): whip-zoom on default warm paper surface
+    ctx.ops.length = 0
+    const bA = stage.renderSceneAt('s01_proof', 0.15, { showSubtitles: true })
+    assert.equal(bA.hookStyle, 'proof-whip')
+    assert.equal(bA.surfaceId, 'paper')
+    assert.equal(bA.hookBeat, 'whip-zoom')
+    assert.ok(bA.subtitleBounds && bA.contentBottom < bA.subtitleBounds.y)
+    const textsA = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(textsA.some(t => t.includes('林月半子')), `${aspectRatio} Beat A must render proofAuthor`)
+
+    // Beat B (1.4s): fluorescent highlighter sweep + dual headline slam
+    ctx.ops.length = 0
+    const bB = stage.renderSceneAt('s01_proof', 1.4, { showSubtitles: true })
+    assert.equal(bB.hookBeat, 'highlighter')
+    const textsB = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(textsB.some(t => t.includes('2.74T 参数实测')), `${aspectRatio} Beat B must render headlineTop`)
+    assert.ok(textsB.some(t => t.includes('MiniMax M4')), `${aspectRatio} Beat B must render headlineAccent`)
+
+    // Beat C (3.2s): decimal-preserving 2.74T odometer + 66B anchor + slamming archival stamp
+    ctx.ops.length = 0
+    const bC = stage.renderSceneAt('s01_proof', 3.2, { showSubtitles: true })
+    assert.equal(bC.hookBeat, 'odometer-stamp')
+    assert.equal(bC.odometerValue, '2.74T')
+    assert.equal(bC.stampText, '实测核验')
+    const textsC = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(textsC.includes('2.74T'), `${aspectRatio} Beat C must preserve decimal 2.74T`)
+    assert.equal(textsC.includes('3T'), false, `${aspectRatio} Beat C must never round 2.74T to 3T`)
+    assert.ok(textsC.includes('66B'), `${aspectRatio} Beat C must render secondaryFigure 66B`)
+    assert.ok(textsC.includes('实测核验'), `${aspectRatio} Beat C must render slamming archival stamp`)
+
+    // Beat D (6.0s): docked header + 3-card Editorial Thread Rail
+    ctx.ops.length = 0
+    const bD = stage.renderSceneAt('s01_proof', 6.0, { showSubtitles: true })
+    assert.equal(bD.hookBeat, 'thread-rail')
+    assert.equal(bD.threadCardCount, 3)
+    const textsD = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(textsD.some(t => t.includes('30 项基准')), `${aspectRatio} Beat D must render threadCard 1`)
+    assert.ok(textsD.some(t => t.includes('Coding 11 项')), `${aspectRatio} Beat D must render threadCard 2`)
+    assert.ok(textsD.some(t => t.includes('0.3 元')), `${aspectRatio} Beat D must render threadCard 3`)
+
+    // Determinism check on Beat C
+    const firstLog = JSON.stringify(ctx.ops)
+    ctx.ops.length = 0
+    stage.renderSceneAt('s01_proof', 6.0, { showSubtitles: true })
+    assert.equal(JSON.stringify(ctx.ops), firstLog)
+
+    // Explicit surface override must be preserved
+    const darkOverride = stage.renderSceneAt('s02_proof_dark_override', 1.2, { showSubtitles: false })
+    assert.equal(darkOverride.surfaceId, 'charcoal')
+  }
+})
+
+test('19. hookStyle 3d-object renders sculpted Dieter-Rams ceramic plaque, lens flare, dark-surface vermilion stamp, and Beat C preview strip', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_3dobj01',
+    rev: 1,
+    title: 'Dieter Rams 3D Ceramic Hook',
+    aspectRatio: '3:4',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's_3d_hook',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '国产算力下的 2.74T 原生多模态架构',
+        props: {
+          hookStyle: '3d-object',
+          kicker: 'ARCHITECTURE · M4',
+          elementNumber: '04',
+          elementSymbol: 'M4',
+          glyph: '核',
+          subline: '66B 稀疏激活 · 100 万 Token 上下文',
+          metric: { label: '总参数规模', from: 0, to: 2.74, unit: 'T' },
+          stampText: '实测核验',
+          previewMetrics: [
+            { label: '开源基准', value: '27 / 30 第一', ratio: 0.90 },
+            { label: '缓存命中', value: '¥0.3 / M', ratio: 0.82 },
+          ],
+        },
+        lines: [
+          { id: 'l1', text: '先看核心陶瓷铭牌参数规格', startLocalSec: 0, endLocalSec: 2.5, durationSec: 2.5 },
+          { id: 'l2', text: '下方紧跟两条实时实测指标', startLocalSec: 2.5, endLocalSec: 5.2, durationSec: 2.7 },
+        ],
+        localDuration: 5.4,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+
+  // Early beat (0.45s): lens flare + ceramic plaque + orbital rings + bright vermilion stamp on charcoal
+  ctx.ops.length = 0
+  const early = stage.renderSceneAt('s_3d_hook', 0.45, { showSubtitles: true })
+  assert.equal(early.hookStyle, '3d-object')
+  assert.equal(early.surfaceId, 'charcoal')
+  assert.ok(early.plaqueBounds && early.plaqueBounds.bottomY <= early.contentBottom)
+  assert.ok(early.figureBounds.bottomY < early.labelBounds.y)
+  const earlyTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(earlyTexts.includes('04'), 'must render periodic-table elementNumber')
+  assert.ok(earlyTexts.includes('M4'), 'must render elementSymbol')
+  assert.ok(earlyTexts.includes('核'), 'must render ceramic emblem glyph')
+  assert.ok(
+    ctx.ops.some(o => o.op === 'fillText' && o.text === '实测核验' && o.fillStyle === '#E06C5A'),
+    'dark charcoal surface archival stamp must use high-contrast bright vermilion #E06C5A',
+  )
+
+  // Late beat (4.2s): exact 2.74T odometer + morphed Beat C live previewMetrics strip
+  ctx.ops.length = 0
+  const late = stage.renderSceneAt('s_3d_hook', 4.2, { showSubtitles: true })
+  assert.equal(late.hasPreviewStrip, true)
+  const lateTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(lateTexts.includes('2.74T'), 'must preserve exact 2.74T decimal in 3d-object odometer')
+  assert.ok(lateTexts.includes('27 / 30 第一'), 'must render previewMetrics strip in Beat C')
+  assert.ok(lateTexts.includes('¥0.3 / M'), 'must render second previewMetric in Beat C')
+})
+
+test('20. hookStyle kinetic-starburst progresses obsidian particle hero -> star split -> metallic punchline -> cream paper hard-cut', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_starburst01',
+    rev: 1,
+    title: 'Kinetic Starburst Hook',
+    aspectRatio: '3:4',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's_star',
+        templateId: 'hook-hero',
+        role: 'hook',
+        headline: '两个 Skill：彻底重构你的工作流',
+        props: {
+          hookStyle: 'kinetic-starburst',
+          kicker: '深度实测',
+          heroWord: '2.74T',
+          elementSymbol: 'M4',
+          subline: '全链路零模板感开场',
+        },
+        lines: [
+          { id: 'l1', text: '三秒钟直接切入核心观点', startLocalSec: 0, endLocalSec: 4.5, durationSec: 4.5 },
+        ],
+        localDuration: 4.8,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+
+  // Beat A (0.35s): particle hero word on obsidian
+  ctx.ops.length = 0
+  const bA = stage.renderSceneAt('s_star', 0.35, { showSubtitles: true })
+  assert.equal(bA.hookStyle, 'kinetic-starburst')
+  assert.equal(bA.hookBeat, 'particle-hero')
+  assert.equal(bA.hardCutPaper, false)
+  assert.ok(ctx.ops.some(o => o.op === 'fillText' && o.text === '2.74T'))
+
+  // Beat B (1.5s): glowing 4-point star split
+  ctx.ops.length = 0
+  const bB = stage.renderSceneAt('s_star', 1.5, { showSubtitles: true })
+  assert.equal(bB.hookBeat, 'star-split')
+  assert.equal(bB.hardCutPaper, false)
+
+  // Beat C (2.8s): metallic 2-line punchline
+  ctx.ops.length = 0
+  const bC = stage.renderSceneAt('s_star', 2.8, { showSubtitles: true })
+  assert.equal(bC.hookBeat, 'metallic-punchline')
+  assert.ok(ctx.ops.some(o => o.op === 'fillText' && o.text.includes('两个 Skill')))
+
+  // Beat D (4.15s): instant cream paper hard-cut + dark icon tile + orbiting mist-blue dot
+  ctx.ops.length = 0
+  const bD = stage.renderSceneAt('s_star', 4.15, { showSubtitles: true })
+  assert.equal(bD.hookBeat, 'paper-snap')
+  assert.equal(bD.hardCutPaper, true)
+  const textsD = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(textsD.includes('M4'), 'paper hard-cut icon tile must render elementSymbol')
+  assert.ok(ctx.ops.some(o => o.op === 'fill' && o.fillStyle === '#769FB8'), 'paper hard-cut must render orbiting mist-blue dot #769FB8')
+})
+
+test('21. compare-split renders bold leftHero/rightHero anchors without tag overlap, and terminal-broll renders all 6+ lines cleanly', async () => {
+  const canvas = createMockCanvas()
+  const stage = createVideoCanvasStage(canvas)
+  const work = {
+    schemaVersion: 1,
+    workId: 'vid_polish01',
+    rev: 1,
+    title: 'Compare Hero & 6-Line Terminal Polish',
+    aspectRatio: '3:4',
+    stylePackId: 'storm-retro',
+    scenes: [
+      {
+        id: 's_cmp_hero',
+        templateId: 'compare-split',
+        role: 'comparison',
+        headline: '2.74T 模型定价打到新低',
+        props: {
+          surface: 'charcoal',
+          slashLeft: true,
+          leftTag: 'STANDARD API',
+          rightTag: 'CACHE HIT',
+          leftTitle: '输入与输出定价',
+          leftHero: '¥5 / ¥20',
+          leftPoints: ['每百万 Token 输入 5 元', '每百万 Token 输出 20 元'],
+          rightTitle: '缓存命中定价',
+          rightHero: '¥0.3',
+          rightPoints: ['每百万 Token 缓存命中 0.3 元', '高频写代码成本明显更低'],
+          verdict: '高频缓存命中 0.3 元，个人日常编码调用更可控',
+          focusCueSec: 1.5,
+        },
+        lines: [
+          { id: 'c1', text: '输入 5 元输出 20 元', startLocalSec: 0, endLocalSec: 1.5, durationSec: 1.5 },
+          { id: 'c2', text: '缓存命中只要 0.3 元', startLocalSec: 1.5, endLocalSec: 3.4, durationSec: 1.9 },
+        ],
+        localDuration: 3.6,
+      },
+      {
+        id: 's_term_6',
+        templateId: 'terminal-broll',
+        role: 'evidence',
+        headline: '国产卡实测稳过 100Token/s',
+        props: {
+          surface: 'charcoal',
+          windowTitle: 'minimax-m4 · hands-on eval',
+          commands: [
+            { prompt: '$', text: 'eval --model minimax-m4 --params 2.74T --active 66B', tone: 'cmd' },
+            { prompt: '>', text: 'context: 1M tokens · MSA2 sparse attn + MFlashKV SSD', tone: 'muted' },
+            { prompt: '>', text: 'ascend-950dt throughput: 1589 tok/s per chip', tone: 'muted' },
+            { prompt: '>', text: 'hands-on coding output: > 100 Token/s steady', tone: 'cmd' },
+            { prompt: '✓', text: 'benchmarks: 27/30 open-source #1 · coding 10/11', tone: 'pass' },
+            { prompt: '✓', text: '10 agent tasks avg 17 min · cache hit 0.3 RMB/M', tone: 'pass' },
+          ],
+          chips: [
+            { label: '总参数', value: '2.74T', tone: 'mist' },
+            { label: '激活参数', value: '66B', tone: 'sand' },
+            { label: '缓存命中', value: '0.3元', tone: 'sage' },
+          ],
+        },
+        lines: [
+          { id: 't1', text: '速度稳在 100Token/s 以上', startLocalSec: 0, endLocalSec: 3.6, durationSec: 3.6 },
+        ],
+        localDuration: 3.8,
+      },
+    ],
+  }
+
+  await stage.init(work, {})
+  const ctx = canvas.getContext('2d')
+
+  // Compare-split with hero metrics + custom tags + slash
+  ctx.ops.length = 0
+  const cmpRes = stage.renderSceneAt('s_cmp_hero', 2.4, { showSubtitles: true })
+  assert.equal(cmpRes.leftHero, '¥5 / ¥20')
+  assert.equal(cmpRes.rightHero, '¥0.3')
+  assert.equal(cmpRes.slashedLeft, true)
+  const cmpTexts = ctx.ops.filter(o => o.op === 'fillText')
+  assert.ok(cmpTexts.some(o => o.text === '¥5 / ¥20'), 'compare-split must render leftHero')
+  assert.ok(cmpTexts.some(o => o.text === '¥0.3'), 'compare-split must render rightHero')
+  assert.ok(cmpTexts.some(o => o.text === 'STANDARD API'), 'compare-split must render custom leftTag')
+  assert.ok(cmpTexts.some(o => o.text === 'CACHE HIT'), 'compare-split must render custom rightTag')
+
+  // 6-line terminal-broll at end of typing window must display all 6 lines including line 6
+  ctx.ops.length = 0
+  const termRes = stage.renderSceneAt('s_term_6', 3.4, { showSubtitles: true })
+  assert.ok(termRes.chipsBounds.bottomY <= termRes.contentBottom)
+  const termTexts = ctx.ops.filter(o => o.op === 'fillText').map(o => o.text)
+  assert.ok(termTexts.some(t => t.includes('MSA2 sparse attn')), 'terminal-broll must render line 2')
+  assert.ok(termTexts.some(t => t.includes('27/30 open-source')), 'terminal-broll must render line 5')
+  assert.ok(termTexts.some(t => t.includes('10 agent tasks avg 17 min')), 'terminal-broll must render line 6')
+})
+
+

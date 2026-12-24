@@ -314,11 +314,21 @@ export function buildGroundedSixtySecondDirectorScript({
           factIds: ['fact_param'],
           headline: '2.74T 参数：MiniMax M4 实测',
           props: {
-            surface: 'charcoal',
-            kicker: '实测评测 · MINIMAX M4',
-            subline: '从 M3 至暗时刻到 2.74 万亿原生多模态 MoE',
+            hookStyle: 'proof-whip',
+            proofAuthor: '林月半子 · 实测手记',
+            proofTitle: '实测 MiniMax 2.74 万亿大模型 M4',
+            proofQuote: '总参数 2.74T、每次仅激活 66B；我实测完只想说，它的长板够长。',
+            headlineTop: '2.74T 参数实测',
+            headlineAccent: 'MiniMax M4 至暗后见曙光',
             metric: { label: '总参数规模', from: 0, to: 2.74, unit: 'T' },
+            secondaryFigure: '66B',
+            secondaryLabel: '单次稀疏激活',
             stampText: '实测核验',
+            threadCards: [
+              '30 项基准 27 项开源第一',
+              'Coding 11 项实测 10 项登顶',
+              '缓存命中每百万 Token 仅 0.3 元',
+            ],
           },
           lines: [
             {
@@ -375,6 +385,7 @@ export function buildGroundedSixtySecondDirectorScript({
           lines: [],
           visualDurationSec: 3.6,
           tailPadSec: 0,
+          locks: { timing: true },
         },
         {
           id: 's03',
@@ -461,8 +472,10 @@ export function buildGroundedSixtySecondDirectorScript({
             surface: 'charcoal',
             slashLeft: true,
             leftTitle: '输入与输出定价',
+            leftHero: '¥5 / ¥20',
             leftPoints: ['每百万 Token 输入 5 元', '每百万 Token 输出 20 元'],
             rightTitle: '缓存命中定价',
+            rightHero: '¥0.3',
             rightPoints: ['每百万 Token 缓存命中 0.3 元', '高频写代码成本明显更低'],
             verdict: '高频缓存命中 0.3 元，个人日常编码调用更可控',
           },
@@ -499,8 +512,10 @@ export function buildGroundedSixtySecondDirectorScript({
             windowTitle: 'minimax-m4 · hands-on eval',
             commands: [
               { prompt: '$', text: 'eval --model minimax-m4 --params 2.74T --active 66B', tone: 'cmd' },
-              { prompt: '>', text: 'ascend-950dt throughput: 1589 tok/s per chip', tone: 'muted' },
-              { prompt: '>', text: 'hands-on coding output: > 100 Token/s steady', tone: 'cmd' },
+              { prompt: '>', text: 'context: 1M tokens · MSA2 sparse attn + MFlashKV SSD', tone: 'muted' },
+              { prompt: '>', text: 'ascend-950dt throughput: 1589 tok/s per chip @ 100 tok/s', tone: 'muted' },
+              { prompt: '>', text: 'hands-on coding output: > 100 Token/s steady overnight', tone: 'cmd' },
+              { prompt: '✓', text: 'tech report benchmarks: 27/30 open-source #1 · coding 10/11', tone: 'pass' },
               { prompt: '✓', text: '10 agent tasks avg 17 min · cache hit 0.3 RMB/M', tone: 'pass' },
             ],
             chips: [

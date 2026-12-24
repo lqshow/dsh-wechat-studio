@@ -68,6 +68,11 @@ export const VIDEO_STYLE_PACKS = Object.freeze({
       'terminal-broll': 'charcoal',
       'divider-beat': 'paper',
     }),
+    defaultHookSurfaceByStyle: Object.freeze({
+      'proof-whip': 'paper',
+      '3d-object': 'charcoal',
+      'kinetic-starburst': 'charcoal',
+    }),
     palette: STORM_RETRO_PALETTE,
     triad: Object.freeze([
       STORM_RETRO_PALETTE.terracotta,

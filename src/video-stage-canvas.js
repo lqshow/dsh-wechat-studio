@@ -10,16 +10,16 @@ import {
 import {
   easeOutBack,
   drawEmberStarfield,
-  drawPlaqueOrbit,
   drawRibbonWave,
   drawMiniEq,
-  drawArchivalStamp,
   drawHighlighterSweep,
   drawBlueprintDots,
   drawBrollSizzleBlock,
   drawCode2Video3DBlock,
   drawTerminalBrollBlock,
   drawDividerBeatBlock,
+  resolveHookHeroStyle,
+  drawHookHeroArchetype,
   safeShadow,
   clearShadow,
   safeLinearGrad,
@@ -524,6 +524,13 @@ function resolveSceneSurface(pack, scene) {
   if (explicit && Object.hasOwn(pack.surfaces, explicit)) {
     return pack.surfaces[explicit]
   }
+  if (scene?.templateId === 'hook-hero') {
+    const hookStyle = resolveHookHeroStyle(scene)
+    const byHookStyle = pack.defaultHookSurfaceByStyle?.[hookStyle]
+    if (byHookStyle && Object.hasOwn(pack.surfaces, byHookStyle)) {
+      return pack.surfaces[byHookStyle]
+    }
+  }
   const byTemplate = pack.defaultSurfaceByTemplate?.[scene?.templateId]
   if (byTemplate && Object.hasOwn(pack.surfaces, byTemplate)) {
     return pack.surfaces[byTemplate]
@@ -804,291 +811,12 @@ export function createVideoCanvasStage(canvas) {
   }
 
   function drawHookHeroBlock(targetCtx, scene, localT, duration, layout, surface) {
-    const props = scene.props || {}
-    const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
-    const enter = easeOutCubic(localT / stylePack.motion.enterSec)
-    const offsetY = Math.round((1 - enter) * 22 * unit)
-    const { terracotta, ochre, sage } = stylePack.palette
-
-    // 暗面余烬星尘氛围（零 Math.random，严格确定性）
-    if (surface.id === 'charcoal') {
-      drawEmberStarfield(targetCtx, width, height, localT, 20261218)
-    }
-
-    // 盖章瞬间的克制微震动（0.28s..0.46s，幅度 <= 3px，绝不越界）
-    const showStamp = props.showStamp !== false
-    const stampText = String(props.stampText || '实测核验').trim()
-    const stampDelay = 0.28
-    const stampP = showStamp ? clamp01((localT - stampDelay) / 0.22) : 0
-    const shakeWin = showStamp && localT >= stampDelay && localT <= stampDelay + 0.18
-    const shakeDecay = shakeWin ? 1 - (localT - stampDelay) / 0.18 : 0
-    const shakeX = shakeWin ? Math.sin(localT * 64) * 3 * unit * shakeDecay : 0
-    const shakeY = shakeWin ? Math.cos(localT * 52) * 2 * unit * shakeDecay : 0
-
-    // 多阶段呼吸与高亮推进（避免长镜静态凝固）
-    const cuePhase = Array.isArray(scene.localCuePoints) && scene.localCuePoints.length > 0
-      ? scene.localCuePoints.filter(c => Number(c?.atSec) <= localT).length
-      : (localT > duration * 0.5 ? 1 : 0)
-    const breatheBarW = Math.round((88 + Math.sin(localT * 2.4) * 14 + cuePhase * 12) * unit)
-
-    const headlineText = String(scene.headline || props.headline || workState?.title || '').trim()
-    const kicker = props.kicker || scene.role || '实测观察'
-
-    targetCtx.save()
-    if (shakeX !== 0 || shakeY !== 0) {
-      safeTranslate(targetCtx, shakeX, shakeY)
-    }
-
-    const badgeH = drawTopBadge(targetCtx, layout, surface, kicker, terracotta)
-
-    const metricInfo = formatMetricDisplay(
-      props.metric !== undefined ? props.metric : props.accentFigure,
-      props.accentLabel,
-      localT,
-      duration,
-    )
-    const subline = String(props.subline ?? props.subtitle ?? '').trim()
-
-    if (isLandscape) {
-      const leftW = metricInfo ? Math.round(contentW * 0.60) : Math.round(contentW * 0.86)
-      const headlineY = safeTop + badgeH + Math.round(34 * unit) + offsetY
-
-      targetCtx.save()
-      targetCtx.globalAlpha = 0.8 + 0.2 * enter
-      const titleFontSize = Math.round(72 * unit)
-      targetCtx.font = `800 ${titleFontSize}px ${stylePack.typography.sans}`
-      targetCtx.fillStyle = surface.textPrimary
-      const lines = wrapText(targetCtx, headlineText, leftW, 3)
-      const lineH = Math.round(titleFontSize * 1.24)
-      for (let i = 0; i < lines.length; i += 1) {
-        targetCtx.fillText(lines[i], safeLeft, headlineY + i * lineH)
-      }
-
-      const afterTitleY = headlineY + lines.length * lineH + Math.round(24 * unit)
-      targetCtx.fillStyle = ochre
-      targetCtx.fillRect(safeLeft, afterTitleY, breatheBarW, Math.round(5 * unit))
-
-      if (subline) {
-        targetCtx.font = `500 ${Math.round(32 * unit)}px ${stylePack.typography.sans}`
-        targetCtx.fillStyle = surface.textSecondary
-        const subLines = wrapText(targetCtx, subline, leftW, 2)
-        for (let i = 0; i < subLines.length; i += 1) {
-          targetCtx.fillText(subLines[i], safeLeft, afterTitleY + Math.round(24 * unit) + i * Math.round(44 * unit))
-        }
-      }
-      targetCtx.restore()
-
-      let meta = { plaqueBounds: null, stampText: showStamp ? stampText : null }
-      if (metricInfo) {
-        const cardX = safeLeft + leftW + Math.round(40 * unit)
-        const cardW = contentW - leftW - Math.round(40 * unit)
-        const cardH = Math.min(Math.round(420 * unit), Math.max(0, contentBottom - safeTop - Math.round(24 * unit)))
-        const cardY = safeTop + Math.round((contentBottom - safeTop - cardH) / 2)
-        if (cardH >= Math.round(96 * unit)) {
-          drawPlaqueOrbit(targetCtx, cardX + cardW / 2, cardY + cardH / 2, cardW * 0.54, cardH * 0.24, localT)
-          const plaqueMeta = drawCeramicMetricPlaque(targetCtx, cardX, cardY, cardW, cardH, metricInfo, unit, surface, terracotta, ochre)
-          if (showStamp && stampP > 0.01) {
-            drawArchivalStamp(
-              targetCtx,
-              cardX + cardW - Math.round(68 * unit),
-              cardY + Math.round(64 * unit),
-              stampText,
-              stampP,
-              '#9E332B',
-            )
-          }
-          meta = { ...plaqueMeta, stampText: showStamp ? stampText : null }
-        }
-      } else if (showStamp && stampP > 0.01) {
-        drawArchivalStamp(
-          targetCtx,
-          safeLeft + contentW - Math.round(74 * unit),
-          safeTop + Math.round(78 * unit),
-          stampText,
-          stampP,
-          '#9E332B',
-        )
-      }
-      targetCtx.restore()
-      return meta
-    }
-
-    // 竖屏 / 方形布局：自上而下均衡填充，且严格钳制在 contentBottom 之上，绝不侵入字幕安全区
-    const headlineY = safeTop + badgeH + Math.round(38 * unit) + offsetY
-    const titleFontSize = Math.round((layout.isTall ? 74 : 68) * unit)
-    targetCtx.save()
-    targetCtx.globalAlpha = 0.8 + 0.2 * enter
-    targetCtx.font = `800 ${titleFontSize}px ${stylePack.typography.sans}`
-    targetCtx.fillStyle = surface.textPrimary
-    const lines = wrapText(targetCtx, headlineText, contentW, 3)
-    const lineH = Math.round(titleFontSize * 1.24)
-    for (let i = 0; i < lines.length; i += 1) {
-      targetCtx.fillText(lines[i], safeLeft, headlineY + i * lineH)
-    }
-
-    let cursorY = headlineY + lines.length * lineH + Math.round(28 * unit)
-    targetCtx.fillStyle = ochre
-    targetCtx.fillRect(safeLeft, cursorY, breatheBarW, Math.round(5 * unit))
-    cursorY += Math.round(28 * unit)
-
-    if (subline) {
-      const subFontSize = Math.round(32 * unit)
-      targetCtx.font = `500 ${subFontSize}px ${stylePack.typography.sans}`
-      targetCtx.fillStyle = surface.textSecondary
-      const subLines = wrapText(targetCtx, subline, contentW, 2)
-      const subLineH = Math.round(subFontSize * 1.42)
-      for (let i = 0; i < subLines.length; i += 1) {
-        targetCtx.fillText(subLines[i], safeLeft, cursorY + i * subLineH)
-      }
-      cursorY += subLines.length * subLineH + Math.round(24 * unit)
-    }
-    targetCtx.restore()
-
-    const availableH = Math.max(0, contentBottom - cursorY - Math.round(12 * unit))
-    if (availableH < Math.round(96 * unit)) {
-      if (showStamp && stampP > 0.01) {
-        drawArchivalStamp(
-          targetCtx,
-          safeLeft + contentW - Math.round(68 * unit),
-          safeTop + Math.round(66 * unit),
-          stampText,
-          stampP,
-          '#9E332B',
-        )
-      }
-      targetCtx.restore()
-      return { plaqueBounds: null, stampText: showStamp ? stampText : null }
-    }
-
-    const plaqueH = Math.min(Math.round(340 * unit), availableH)
-    const plaqueY = cursorY + Math.round((availableH - plaqueH) / 2)
-
-    if (metricInfo) {
-      // 双倾斜发光轨道环衬托核心陶瓷铭牌
-      drawPlaqueOrbit(
-        targetCtx,
-        safeLeft + contentW / 2,
-        plaqueY + plaqueH / 2,
-        contentW * 0.48,
-        Math.min(plaqueH * 0.42, 110 * unit),
-        localT,
-      )
-      const plaqueMeta = drawCeramicMetricPlaque(targetCtx, safeLeft, plaqueY, contentW, plaqueH, metricInfo, unit, surface, terracotta, ochre)
-      if (showStamp && stampP > 0.01) {
-        const stampR = Math.round(54 * unit)
-        const stampCy = plaqueH < Math.round(170 * unit)
-          ? safeTop + Math.round(64 * unit)
-          : plaqueY + Math.max(stampR + 6, Math.round(plaqueH * 0.36))
-        drawArchivalStamp(
-          targetCtx,
-          safeLeft + contentW - Math.round(76 * unit),
-          stampCy,
-          stampText,
-          stampP,
-          '#9E332B',
-        )
-      }
-      targetCtx.restore()
-      return { ...plaqueMeta, stampText: showStamp ? stampText : null }
-    }
-
-    // 无数字指标时以编辑部观点卡片填实视觉重心，且自适应紧凑高度
-    const angleText = String(workState?.brief?.angle || workState?.title || scene.headline || '').trim()
-    const padV = Math.round(Math.min(34 * unit, plaqueH * 0.2))
-    const cardFontSize = Math.round(Math.min(34 * unit, Math.max(22 * unit, plaqueH * 0.22)))
-    const cardLineH = Math.round(cardFontSize * 1.42)
-    const maxBodyLines = Math.max(1, Math.min(3, Math.floor((plaqueH - padV * 2) / cardLineH)))
-
-    targetCtx.save()
-    traceRoundedRect(targetCtx, safeLeft, plaqueY, contentW, plaqueH, Math.round(24 * unit))
-    targetCtx.fillStyle = surface.surface
-    targetCtx.fill()
-    targetCtx.lineWidth = Math.max(1.5, Math.round(2 * unit))
-    targetCtx.strokeStyle = surface.borderStrong
-    targetCtx.stroke()
-
-    targetCtx.fillStyle = sage
-    targetCtx.fillRect(safeLeft + Math.round(32 * unit), plaqueY + padV, Math.round(8 * unit), Math.max(12 * unit, plaqueH - padV * 2))
-
-    targetCtx.font = `600 ${cardFontSize}px ${stylePack.typography.serif}`
-    targetCtx.fillStyle = surface.textPrimary
-    const bodyLines = wrapText(targetCtx, angleText, contentW - Math.round(100 * unit), maxBodyLines)
-    const textBlockH = bodyLines.length * cardLineH
-    const textStartY = plaqueY + Math.round((plaqueH - textBlockH) / 2)
-    for (let i = 0; i < bodyLines.length; i += 1) {
-      targetCtx.fillText(bodyLines[i], safeLeft + Math.round(64 * unit), textStartY + i * cardLineH)
-    }
-    targetCtx.restore()
-
-    if (showStamp && stampP > 0.01) {
-      drawArchivalStamp(
-        targetCtx,
-        safeLeft + contentW - Math.round(76 * unit),
-        plaqueY + Math.round(64 * unit),
-        stampText,
-        stampP,
-        '#9E332B',
-      )
-    }
-    targetCtx.restore()
-    return {
-      plaqueBounds: { x: safeLeft, y: plaqueY, w: contentW, h: plaqueH, bottomY: plaqueY + plaqueH },
-      stampText: showStamp ? stampText : null,
-    }
-  }
-
-  function drawCeramicMetricPlaque(targetCtx, x, y, w, h, metricInfo, unit, surface, accentColor, secondaryColor) {
-    targetCtx.save()
-    traceRoundedRect(targetCtx, x, y, w, h, Math.round(24 * unit))
-    targetCtx.fillStyle = surface.surface
-    targetCtx.fill()
-    targetCtx.lineWidth = Math.max(1.5, Math.round(2 * unit))
-    targetCtx.strokeStyle = surface.borderStrong
-    targetCtx.stroke()
-
-    // 顶部陶土陶瓷色条（随高度自适应压缩，避免紧凑画幅溢出）
-    const barY = y + Math.round(Math.min(24 * unit, Math.max(12 * unit, h * 0.11)))
-    const barH = Math.round(Math.min(8 * unit, Math.max(4 * unit, h * 0.04)))
-    traceRoundedRect(targetCtx, x + Math.round(28 * unit), barY, Math.round(72 * unit), barH, Math.round(barH / 2))
-    targetCtx.fillStyle = accentColor
-    targetCtx.fill()
-
-    // 先测算底部说明文字所需高度，再反推核心数字可用高度，确保两者绝不碰撞
-    const bottomPad = Math.round(Math.min(32 * unit, Math.max(12 * unit, h * 0.11)))
-    const labelSize = Math.round(Math.min(28 * unit, Math.max(18 * unit, h * 0.14)))
-    const labelLineH = Math.round(labelSize * 1.28)
-    const maxLabelLines = h < Math.round(180 * unit) ? 1 : 2
-
-    targetCtx.font = `600 ${labelSize}px ${stylePack.typography.sans}`
-    const labelLines = wrapText(targetCtx, metricInfo.label, w - Math.round(64 * unit), maxLabelLines)
-    const labelBlockH = labelLines.length * labelLineH
-    const labelBaseY = y + h - bottomPad - labelBlockH
-
-    const figureGap = Math.round(12 * unit)
-    const figureY = barY + barH + Math.round(Math.min(24 * unit, Math.max(10 * unit, h * 0.08)))
-    const availableFigureH = Math.max(Math.round(20 * unit), labelBaseY - figureGap - figureY)
-    const figureSize = Math.floor(Math.min(112 * unit, h * 0.42, availableFigureH))
-
-    // 核心数字
-    targetCtx.font = `800 ${figureSize}px ${stylePack.typography.mono}`
-    targetCtx.fillStyle = secondaryColor
-    targetCtx.textAlign = 'left'
-    targetCtx.textBaseline = 'top'
-    targetCtx.fillText(metricInfo.value, x + Math.round(32 * unit), figureY)
-
-    // 说明文字
-    targetCtx.font = `600 ${labelSize}px ${stylePack.typography.sans}`
-    targetCtx.fillStyle = surface.textSecondary
-    for (let i = 0; i < labelLines.length; i += 1) {
-      targetCtx.fillText(labelLines[i], x + Math.round(32 * unit), labelBaseY + i * labelLineH)
-    }
-    targetCtx.restore()
-
-    return {
-      plaqueBounds: { x, y, w, h, bottomY: y + h },
-      figureBounds: { y: figureY, height: figureSize, bottomY: figureY + figureSize },
-      labelBounds: { y: labelBaseY, height: labelBlockH, bottomY: labelBaseY + labelBlockH },
-    }
+    return drawHookHeroArchetype(targetCtx, scene, localT, duration, layout, surface, stylePack, {
+      decodedAssets,
+      workTitle: workState?.title || '',
+      workAngle: workState?.brief?.angle || '',
+      computeKenBurnsCrop,
+    })
   }
 
   function drawMediaFocusBlock(targetCtx, scene, localT, duration, layout, surface) {
@@ -1382,8 +1110,17 @@ export function createVideoCanvasStage(canvas) {
     }
   }
 
-  function drawCompareCard(targetCtx, rect, { title, points, accentColor, isFocused, focusWeight, tagLabel, surface, unit }) {
+  function drawCompareCard(targetCtx, rect, { title, heroMetric, points, accentColor, heroColor, isFocused, focusWeight, tagLabel, surface, unit }) {
     const { x, y, w, h } = rect
+    const isDark = surface.id === 'charcoal'
+    const padX = Math.round(28 * unit)
+    const innerW = w - padX * 2
+    const barY = y + Math.round(20 * unit)
+    const barH = Math.round(8 * unit)
+    const topSafeY = barY + barH + Math.round(26 * unit)
+    const botLimitY = y + h - Math.round(22 * unit)
+    const availInnerH = Math.max(Math.round(140 * unit), botLimitY - topSafeY)
+
     targetCtx.save()
     targetCtx.globalAlpha = 0.72 + 0.28 * focusWeight
 
@@ -1395,13 +1132,13 @@ export function createVideoCanvasStage(canvas) {
     targetCtx.stroke()
 
     // 顶部莫兰迪渐变强调色带
-    traceRoundedRect(targetCtx, x + Math.round(24 * unit), y + Math.round(22 * unit), w - Math.round(48 * unit), Math.round(8 * unit), Math.round(4 * unit))
+    traceRoundedRect(targetCtx, x + padX, barY, innerW, barH, Math.round(4 * unit))
     targetCtx.fillStyle = safeLinearGrad(
       targetCtx,
-      x + Math.round(24 * unit),
-      y + Math.round(22 * unit),
-      x + w - Math.round(24 * unit),
-      y + Math.round(22 * unit),
+      x + padX,
+      barY,
+      x + w - padX,
+      barY,
       [
         [0, accentColor],
         [1, stylePack.palette.ochre],
@@ -1410,51 +1147,102 @@ export function createVideoCanvasStage(canvas) {
     )
     targetCtx.fill()
 
-    // 状态标签
-    const tagSize = Math.round(18 * unit)
-    targetCtx.font = `700 ${tagSize}px ${stylePack.typography.mono}`
-    targetCtx.fillStyle = isFocused ? accentColor : surface.textMuted
+    // 先测算卡片内容总高度，实现纵向视觉均衡居中，杜绝底部大片空洞
+    const compactCard = h < Math.round(420 * unit)
+    const tagSize = Math.round(19 * unit)
+    const tagBlockH = Math.round(tagSize + 18 * unit)
+
+    const titleSize = Math.round((compactCard ? 32 : 36) * unit)
+    const titleLineH = Math.round(titleSize * 1.24)
+    targetCtx.font = `800 ${titleSize}px ${stylePack.typography.sans}`
+    const titleLines = wrapText(targetCtx, title, innerW, 2)
+    const titleBlockH = titleLines.length * titleLineH
+
+    const cleanHero = typeof heroMetric === 'string' || typeof heroMetric === 'number'
+      ? String(heroMetric).trim()
+      : ''
+    let heroSize = Math.round((compactCard ? 46 : 60) * unit)
+    if (cleanHero) {
+      while (heroSize > Math.round(32 * unit)) {
+        targetCtx.font = `900 ${heroSize}px ${stylePack.typography.mono}`
+        if (targetCtx.measureText(cleanHero).width <= innerW - Math.round(20 * unit)) break
+        heroSize = Math.max(Math.round(32 * unit), Math.floor(heroSize * 0.9))
+      }
+    }
+    const heroBoxH = cleanHero ? Math.round(heroSize * 1.34 + 14 * unit) : 0
+    const heroGap = cleanHero ? Math.round(18 * unit) : 0
+
+    const dividerBlockH = Math.round(26 * unit)
+    const safePoints = Array.isArray(points) ? points.filter(p => String(p ?? '').trim().length > 0).slice(0, 4) : []
+    const itemFontSize = Math.round((compactCard ? 26 : 30) * unit)
+    const itemLineH = Math.round(itemFontSize * 1.40)
+    const itemGap = Math.round(14 * unit)
+    targetCtx.font = `500 ${itemFontSize}px ${stylePack.typography.sans}`
+    const wrappedPoints = safePoints.map(pt => wrapText(targetCtx, String(pt), innerW - Math.round(30 * unit), 2))
+    const pointsBlockH = wrappedPoints.reduce((sum, lines, idx) => sum + lines.length * itemLineH + (idx > 0 ? itemGap : 0), 0)
+
+    const totalContentH = tagBlockH + titleBlockH + Math.round(14 * unit) + heroBoxH + heroGap + dividerBlockH + pointsBlockH
+    const verticalOffset = availInnerH > totalContentH
+      ? Math.round((availInnerH - totalContentH) * 0.42)
+      : 0
+    let curY = topSafeY + verticalOffset
+
+    // 1. 状态标签（位于顶部强调条下方充裕间距处，绝不重叠）
     targetCtx.textAlign = 'left'
     targetCtx.textBaseline = 'top'
-    targetCtx.fillText(tagLabel, x + Math.round(26 * unit), y + Math.round(44 * unit))
+    targetCtx.font = `800 ${tagSize}px ${stylePack.typography.mono}`
+    targetCtx.fillStyle = isFocused ? accentColor : surface.textMuted
+    targetCtx.fillText(tagLabel, x + padX, curY)
+    curY += tagBlockH
 
-    // 栏标题
-    const titleSize = Math.round(36 * unit)
+    // 2. 栏标题
     targetCtx.font = `800 ${titleSize}px ${stylePack.typography.sans}`
     targetCtx.fillStyle = surface.textPrimary
-    const titleLines = wrapText(targetCtx, title, w - Math.round(52 * unit), 2)
-    let curY = y + Math.round(74 * unit)
     for (let i = 0; i < titleLines.length; i += 1) {
-      targetCtx.fillText(titleLines[i], x + Math.round(26 * unit), curY + i * Math.round(titleSize * 1.26))
+      targetCtx.fillText(titleLines[i], x + padX, curY + i * titleLineH)
     }
-    curY += titleLines.length * Math.round(titleSize * 1.26) + Math.round(18 * unit)
+    curY += titleBlockH + Math.round(14 * unit)
 
-    // 分隔线
+    // 3. 可选巨幅大号指标/价格锚点（如 ¥5 / ¥20 vs ¥0.3）
+    if (cleanHero) {
+      traceRoundedRect(targetCtx, x + padX, curY, innerW, heroBoxH, Math.round(14 * unit))
+      targetCtx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(31, 30, 28, 0.045)'
+      targetCtx.fill()
+      targetCtx.lineWidth = Math.max(1, 1.2 * unit)
+      targetCtx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(31, 30, 28, 0.08)'
+      targetCtx.stroke()
+
+      targetCtx.font = `900 ${heroSize}px ${stylePack.typography.mono}`
+      targetCtx.fillStyle = heroColor || accentColor
+      targetCtx.textAlign = 'left'
+      targetCtx.textBaseline = 'middle'
+      targetCtx.fillText(cleanHero, x + padX + Math.round(16 * unit), curY + heroBoxH / 2 + Math.round(1 * unit))
+      targetCtx.textBaseline = 'top'
+      curY += heroBoxH + heroGap
+    }
+
+    // 4. 分隔线
     targetCtx.fillStyle = surface.border
-    targetCtx.fillRect(x + Math.round(26 * unit), curY, w - Math.round(52 * unit), Math.max(1, Math.round(1.5 * unit)))
-    curY += Math.round(22 * unit)
+    targetCtx.fillRect(x + padX, curY, innerW, Math.max(1, Math.round(1.5 * unit)))
+    curY += dividerBlockH
 
-    // 要点列表
-    const safePoints = Array.isArray(points) ? points.filter(p => String(p ?? '').trim().length > 0) : []
-    const itemFontSize = Math.round(26 * unit)
-    const itemLineH = Math.round(itemFontSize * 1.38)
+    // 5. 大号高可读性要点列表（28–32px）
     targetCtx.font = `500 ${itemFontSize}px ${stylePack.typography.sans}`
-
-    for (const point of safePoints.slice(0, 4)) {
-      if (curY + itemLineH > y + h - Math.round(18 * unit)) break
+    for (let pi = 0; pi < wrappedPoints.length; pi += 1) {
+      const pLines = wrappedPoints[pi]
+      if (curY + itemLineH > botLimitY) break
       targetCtx.fillStyle = accentColor
       targetCtx.beginPath()
-      targetCtx.arc(x + Math.round(34 * unit), curY + Math.round(itemFontSize * 0.56), Math.round(5 * unit), 0, Math.PI * 2)
+      targetCtx.arc(x + padX + Math.round(8 * unit), curY + Math.round(itemFontSize * 0.54), Math.round(5.5 * unit), 0, Math.PI * 2)
       targetCtx.fill()
 
       targetCtx.fillStyle = surface.textSecondary
-      const pLines = wrapText(targetCtx, String(point), w - Math.round(78 * unit), 2)
       for (let i = 0; i < pLines.length; i += 1) {
-        if (curY + itemLineH > y + h - Math.round(16 * unit)) break
-        targetCtx.fillText(pLines[i], x + Math.round(52 * unit), curY)
+        if (curY + itemLineH > botLimitY + Math.round(4 * unit)) break
+        targetCtx.fillText(pLines[i], x + padX + Math.round(28 * unit), curY)
         curY += itemLineH
       }
-      curY += Math.round(10 * unit)
+      curY += itemGap
     }
 
     targetCtx.restore()
@@ -1464,6 +1252,7 @@ export function createVideoCanvasStage(canvas) {
     const props = scene.props || {}
     const { unit, isTall, safeLeft, safeTop, contentW, contentBottom } = layout
     const { terracotta, sage, ochre } = stylePack.palette
+    const isDark = surface.id === 'charcoal'
 
     const focusCueSec = resolveCompareFocusSec(scene, duration)
     const activeSide = localT >= focusCueSec - 1e-6 ? 'right' : 'left'
@@ -1491,6 +1280,13 @@ export function createVideoCanvasStage(canvas) {
 
     const leftTitle = String(props.leftTitle || '改造前')
     const rightTitle = String(props.rightTitle || '改造后')
+    const leftTag = String(props.leftTag || (isTall ? 'OPTION A · BEFORE' : 'BEFORE')).trim()
+    const rightTag = String(props.rightTag || (isTall ? 'OPTION B · AFTER' : 'AFTER')).trim()
+    const leftHero = props.leftHero !== undefined && props.leftHero !== null ? String(props.leftHero).trim() : ''
+    const rightHero = props.rightHero !== undefined && props.rightHero !== null ? String(props.rightHero).trim() : ''
+    const leftHeroColor = isDark ? '#E07A62' : '#9E332B'
+    const rightHeroColor = isDark ? '#E8B968' : '#4E7B62'
+
     const resolveSidePoints = (pointsProp, metricProp, detailProp) => {
       if (Array.isArray(pointsProp) && pointsProp.length > 0) return pointsProp
       return [metricProp, detailProp].filter(v => v !== null && v !== undefined && String(v).trim().length > 0)
@@ -1512,11 +1308,13 @@ export function createVideoCanvasStage(canvas) {
         leftCardRect,
         {
           title: leftTitle,
+          heroMetric: leftHero,
           points: leftPoints,
           accentColor: terracotta,
+          heroColor: leftHeroColor,
           isFocused: activeSide === 'left',
           focusWeight: leftFocusWeight,
-          tagLabel: 'OPTION A · BEFORE',
+          tagLabel: leftTag,
           surface,
           unit,
         },
@@ -1526,17 +1324,19 @@ export function createVideoCanvasStage(canvas) {
         { x: safeLeft, y: cardsTop + cardH + gap, w: contentW, h: cardH },
         {
           title: rightTitle,
+          heroMetric: rightHero,
           points: rightPoints,
           accentColor: sage,
+          heroColor: rightHeroColor,
           isFocused: activeSide === 'right',
           focusWeight: rightFocusWeight,
-          tagLabel: 'OPTION B · AFTER',
+          tagLabel: rightTag,
           surface,
           unit,
         },
       )
     } else {
-      // 3:4 / 1:1 / 16:9：左右并排双栏 + 中央 VS 徽章
+      // 3:4 / 1:1 / 16:9：左右并排双栏 + 纵向居中 VS 徽章（绝不挤压顶部标签）
       const gap = Math.round(28 * unit)
       const cardW = Math.floor((contentW - gap) / 2)
       leftCardRect = { x: safeLeft, y: cardsTop, w: cardW, h: cardsAreaH }
@@ -1545,11 +1345,13 @@ export function createVideoCanvasStage(canvas) {
         leftCardRect,
         {
           title: leftTitle,
+          heroMetric: leftHero,
           points: leftPoints,
           accentColor: terracotta,
+          heroColor: leftHeroColor,
           isFocused: activeSide === 'left',
           focusWeight: leftFocusWeight,
-          tagLabel: 'BEFORE',
+          tagLabel: leftTag,
           surface,
           unit,
         },
@@ -1559,20 +1361,22 @@ export function createVideoCanvasStage(canvas) {
         { x: safeLeft + cardW + gap, y: cardsTop, w: cardW, h: cardsAreaH },
         {
           title: rightTitle,
+          heroMetric: rightHero,
           points: rightPoints,
           accentColor: sage,
+          heroColor: rightHeroColor,
           isFocused: activeSide === 'right',
           focusWeight: rightFocusWeight,
-          tagLabel: 'AFTER',
+          tagLabel: rightTag,
           surface,
           unit,
         },
       )
 
-      // 中央 VS 徽章
+      // 中央纵向居中 VS 徽章
       const vsR = Math.round(24 * unit)
       const vsX = safeLeft + cardW + gap / 2
-      const vsY = cardsTop + Math.round(62 * unit)
+      const vsY = cardsTop + Math.round(cardsAreaH * 0.48)
       targetCtx.save()
       targetCtx.beginPath()
       targetCtx.arc(vsX, vsY, vsR, 0, Math.PI * 2)
@@ -1599,7 +1403,7 @@ export function createVideoCanvasStage(canvas) {
       const curX = sx0 + (sx1 - sx0) * slashProgress
       const curY = sy0 + (sy1 - sy0) * slashProgress
       targetCtx.save()
-      targetCtx.strokeStyle = 'rgba(158, 51, 43, 0.82)'
+      targetCtx.strokeStyle = isDark ? 'rgba(224, 108, 90, 0.86)' : 'rgba(158, 51, 43, 0.82)'
       targetCtx.lineWidth = Math.max(4, Math.round(6 * unit))
       targetCtx.lineCap = 'round'
       targetCtx.beginPath()
@@ -1633,6 +1437,8 @@ export function createVideoCanvasStage(canvas) {
       activeSide,
       focusCueSec,
       slashedLeft: slashProgress > 0.02,
+      leftHero: leftHero || null,
+      rightHero: rightHero || null,
     }
   }
 

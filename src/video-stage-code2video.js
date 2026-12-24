@@ -388,28 +388,33 @@ export function drawMiniEq(ctx, x, y, w, h, lt, dur, isLight = false) {
   ctx.restore()
 }
 
-export function drawArchivalStamp(ctx, cx, cy, text, progress, accentColor = '#9E332B') {
+export function drawArchivalStamp(ctx, cx, cy, text, progress, accentColor = null, isDarkSurface = false, scaleFactor = 1) {
   const p = clamp(progress, 0, 1)
   if (p <= 0.01) return
   const label = String(text || '实测核验').trim()
   if (!label) return
 
+  const resolvedColor = (typeof accentColor === 'string' && accentColor.trim())
+    ? accentColor.trim()
+    : (isDarkSurface ? '#E06C5A' : '#A82E24')
+  const tintBg = isDarkSurface ? 'rgba(224, 108, 90, 0.16)' : 'rgba(168, 46, 36, 0.10)'
+
   const slam = easeOutBack(p)
-  const sc = lerp(1.75, 1.0, slam)
-  const alpha = clamp(p * 2.4, 0, 0.92)
+  const sc = lerp(1.85, 1.0, slam) * Math.max(0.55, Number(scaleFactor) || 1)
+  const alpha = clamp(p * 2.4, 0, 0.94)
   const outerR = 54
   const innerR = 44
 
   ctx.save()
   ctx.globalAlpha = alpha
   safeTranslate(ctx, cx, cy)
-  safeRotate(ctx, -0.16)
+  safeRotate(ctx, -0.17)
   safeScale(ctx, sc, sc)
 
   // 外圈实线印章框
-  ctx.fillStyle = 'rgba(158, 51, 43, 0.10)'
-  ctx.strokeStyle = accentColor
-  ctx.lineWidth = 3.2
+  ctx.fillStyle = tintBg
+  ctx.strokeStyle = resolvedColor
+  ctx.lineWidth = 3.4
   ctx.beginPath()
   ctx.arc(0, 0, outerR, 0, Math.PI * 2)
   ctx.fill()
@@ -417,14 +422,14 @@ export function drawArchivalStamp(ctx, cx, cy, text, progress, accentColor = '#9
 
   // 内圈虚线印章环
   safeSetLineDash(ctx, [5, 4])
-  ctx.lineWidth = 1.8
+  ctx.lineWidth = 1.9
   ctx.beginPath()
   ctx.arc(0, 0, innerR, 0, Math.PI * 2)
   ctx.stroke()
   safeSetLineDash(ctx, [])
 
   // 中央印章字
-  ctx.fillStyle = accentColor
+  ctx.fillStyle = resolvedColor
   ctx.font = '900 20px "PingFang SC", "Noto Sans SC", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -2195,7 +2200,7 @@ function normalizeTerminalCommands(props) {
       { prompt: '✓', text: '7/10 passed on first run · zero regressions', tone: 'pass' },
     ]
   }
-  return raw.slice(0, 6).map((item) => {
+  return raw.slice(0, 8).map((item) => {
     if (typeof item === 'string') return { prompt: '$', text: item, tone: 'cmd' }
     return {
       prompt: String(item?.prompt ?? '$'),
@@ -2312,7 +2317,7 @@ export function drawTerminalBrollBlock(ctx, scene, localT, duration, layout, sur
   const eqH = Math.round(22 * unit)
   drawMiniEq(ctx, termX + termW - eqW - Math.round(22 * unit), dotY - eqH / 2, eqW, eqH, localT, safeDur, false)
 
-  // 逐字符确定性打字动画
+  // 逐字符确定性打字动画（针对 5–8 行实测日志自适应字号与行距，让暗玻璃终端饱满真实）
   const commands = normalizeTerminalCommands(props)
   const totalCharsAll = commands.reduce((sum, item) => sum + item.text.length, 0)
   const typingWindow = Math.max(0.4, safeDur * 0.78)
@@ -2320,10 +2325,21 @@ export function drawTerminalBrollBlock(ctx, scene, localT, duration, layout, sur
   let remaining = typedBudget
   let typedTotal = 0
 
-  const codeFont = Math.round((layout.isLandscape ? 25 : 27) * unit)
-  const codeLineH = Math.round(codeFont * 1.62)
-  let lineY = termY + winOffsetY + barH + Math.round(28 * unit)
-  const maxCodeY = termY + winOffsetY + termH - Math.round(24 * unit)
+  const lineCount = Math.max(1, commands.length)
+  const innerPadTop = Math.round(28 * unit)
+  const innerPadBot = Math.round(24 * unit)
+  const availCodeH = Math.max(Math.round(100 * unit), termH - barH - innerPadTop - innerPadBot)
+  const targetFontBase = lineCount >= 5 ? (layout.isLandscape ? 23 : 24) : (layout.isLandscape ? 25 : 26)
+  const codeFont = Math.round(targetFontBase * unit)
+  const idealLineH = Math.round((lineCount >= 5 ? 46 : 48) * unit)
+  const fittedLineH = Math.floor(availCodeH / lineCount)
+  const codeLineH = Math.max(Math.round(codeFont * 1.48), Math.min(Math.round(52 * unit), Math.max(idealLineH, Math.min(Math.round(54 * unit), fittedLineH))))
+  const totalCodeH = lineCount * codeLineH
+  const extraCenterOffset = availCodeH > totalCodeH + Math.round(28 * unit)
+    ? Math.round((availCodeH - totalCodeH) * 0.28)
+    : 0
+  let lineY = termY + winOffsetY + barH + innerPadTop + extraCenterOffset
+  const maxCodeY = termY + winOffsetY + termH - innerPadBot
 
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
@@ -2333,7 +2349,7 @@ export function drawTerminalBrollBlock(ctx, scene, localT, duration, layout, sur
   const blinkOn = Math.floor(localT * 3) % 2 === 0
 
   for (let i = 0; i < commands.length; i += 1) {
-    if (lineY + codeLineH > maxCodeY) break
+    if (lineY + codeFont > maxCodeY) break
     const cmd = commands[i]
     const visibleLen = Math.min(cmd.text.length, Math.max(0, remaining))
     const showLine = i === 0 || remaining > 0 || typedBudget >= totalCharsAll
@@ -2343,17 +2359,20 @@ export function drawTerminalBrollBlock(ctx, scene, localT, duration, layout, sur
     remaining -= cmd.text.length
     typedTotal += visibleLen
 
-    const promptColor = cmd.tone === 'pass' ? '#7FA688' : (cmd.tone === 'warn' ? '#E06C5A' : '#D4A06A')
+    const isInfoPrompt = cmd.prompt === '>' && cmd.tone === 'muted'
+    const promptColor = cmd.tone === 'pass' || cmd.prompt === '✓'
+      ? '#7FA688'
+      : (cmd.tone === 'warn' ? '#E06C5A' : (isInfoPrompt ? '#769FB8' : '#E8B968'))
     const textColor = cmd.tone === 'pass'
       ? '#9ED4AA'
-      : (cmd.tone === 'muted' ? '#9BA6B2' : (cmd.tone === 'warn' ? '#F5A190' : '#F4EFE6'))
+      : (cmd.tone === 'muted' ? '#A6B4C2' : (cmd.tone === 'warn' ? '#F5A190' : '#F4EFE6'))
 
     const px = termX + Math.round(28 * unit)
     ctx.fillStyle = promptColor
     ctx.fillText(cmd.prompt, px, lineY)
 
-    const textX = px + Math.round(34 * unit)
-    const maxLineW = termW - Math.round(92 * unit)
+    const textX = px + Math.round(32 * unit)
+    const maxLineW = termW - Math.round(88 * unit)
     const displayLine = wrapTextLocal(ctx, visibleText, maxLineW, 1)[0] || ''
     ctx.fillStyle = textColor
     ctx.fillText(displayLine, textX, lineY)
@@ -2364,7 +2383,7 @@ export function drawTerminalBrollBlock(ctx, scene, localT, duration, layout, sur
       if (blinkOn) {
         const curX = textX + ctx.measureText(displayLine).width + Math.round(4 * unit)
         ctx.fillStyle = '#F6A279'
-        ctx.fillRect(curX, lineY + Math.round(2 * unit), Math.round(13 * unit), Math.round(codeFont * 0.96))
+        ctx.fillRect(curX, lineY + Math.round(2 * unit), Math.round(12 * unit), Math.round(codeFont * 0.96))
       }
     }
 
@@ -2537,4 +2556,1459 @@ export function drawDividerBeatBlock(ctx, scene, localT, duration, layout, surfa
     accentWord: accentWord || null,
     durationSec: duration,
   }
+}
+
+/* ============================================================================
+ * 6. Anti-Template 0–3s Golden Hook Archetypes (`hook-hero`)
+ *    - 'proof-whip': Editorial Proof Card Whip-Zoom-Out + Highlighters + Odometer + Stamp + Thread Rail
+ *    - '3d-object': Sculpted 3D Dieter-Rams Ceramic Element Plaque + Lens Flare + Orbital Rings
+ *    - 'kinetic-starburst': Obsidian Particle Typography + 4-Point Star Split → Cream Paper Hard-Cut
+ * ============================================================================ */
+
+const VALID_HOOK_STYLES = new Set(['proof-whip', '3d-object', 'kinetic-starburst'])
+
+export function resolveHookHeroStyle(scene) {
+  const props = scene?.props || {}
+  const raw = typeof props.hookStyle === 'string' ? props.hookStyle.trim().toLowerCase() : ''
+  if (VALID_HOOK_STYLES.has(raw)) return raw
+  if (
+    props.proofQuote
+    || props.proofTitle
+    || (Array.isArray(props.threadCards) && props.threadCards.length > 0)
+    || props.mediaRef
+  ) {
+    return 'proof-whip'
+  }
+  return '3d-object'
+}
+
+function countDecimalsLocal(num) {
+  if (!Number.isFinite(num)) return 0
+  const str = String(num)
+  if (str.includes('e') || str.includes('E')) {
+    const fixed = num.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+    const dot = fixed.indexOf('.')
+    return dot >= 0 ? fixed.length - dot - 1 : 0
+  }
+  const dot = str.indexOf('.')
+  return dot >= 0 ? Math.min(6, str.length - dot - 1) : 0
+}
+
+function formatHookOdometer(metricProp, accentLabelProp, localT, startSec = 0, animDur = 0.85) {
+  if (metricProp === null || metricProp === undefined || metricProp === '') return null
+  if (typeof metricProp === 'string' || typeof metricProp === 'number') {
+    const value = String(metricProp).trim()
+    if (!value) return null
+    return {
+      value,
+      label: typeof accentLabelProp === 'string' && accentLabelProp.trim() ? accentLabelProp.trim() : '核心数据样本',
+    }
+  }
+  if (typeof metricProp === 'object') {
+    const label = typeof metricProp.label === 'string' && metricProp.label.trim()
+      ? metricProp.label.trim()
+      : (typeof accentLabelProp === 'string' && accentLabelProp.trim() ? accentLabelProp.trim() : '核心数据样本')
+    if (metricProp.value !== undefined && metricProp.value !== null && String(metricProp.value).trim()) {
+      return {
+        value: `${String(metricProp.value).trim()}${metricProp.unit || ''}`,
+        label,
+      }
+    }
+    const fromVal = Number(metricProp.from)
+    const toVal = Number(metricProp.to)
+    if (Number.isFinite(fromVal) && Number.isFinite(toVal)) {
+      const safeDur = Math.max(0.35, Number(animDur) || 0.85)
+      const p = easeOutCubic(clamp((localT - startSec) / safeDur, 0, 1))
+      const decimals = Math.min(6, Math.max(countDecimalsLocal(fromVal), countDecimalsLocal(toVal)))
+      const raw = fromVal + (toVal - fromVal) * p
+      const safeRaw = Math.abs(raw) < 1e-12 ? 0 : raw
+      const current = decimals > 0 ? safeRaw.toFixed(decimals) : String(Math.round(safeRaw))
+      return {
+        value: `${current}${metricProp.unit || ''}`,
+        label,
+      }
+    }
+  }
+  return null
+}
+
+function splitDualHeadline(headline, topProp, accentProp) {
+  const topExplicit = typeof topProp === 'string' ? topProp.trim() : ''
+  const accentExplicit = typeof accentProp === 'string' ? accentProp.trim() : ''
+  if (topExplicit || accentExplicit) {
+    return {
+      top: topExplicit || String(headline || '').trim(),
+      accent: accentExplicit,
+    }
+  }
+  const clean = String(headline || '').trim()
+  if (!clean) return { top: '', accent: '' }
+  for (const sep of ['：', ':', '，', ',', '—', '·']) {
+    const idx = clean.indexOf(sep)
+    if (idx >= 2 && idx <= clean.length - 3) {
+      return {
+        top: clean.slice(0, idx).trim(),
+        accent: clean.slice(idx + 1).trim(),
+      }
+    }
+  }
+  if (clean.length >= 9) {
+    const mid = Math.ceil(clean.length * 0.46)
+    return {
+      top: clean.slice(0, mid).trim(),
+      accent: clean.slice(mid).trim(),
+    }
+  }
+  return { top: clean, accent: '' }
+}
+
+function resolveHookCueSec(scene, cueIndex, fallbackSec) {
+  if (Array.isArray(scene?.localCuePoints) && scene.localCuePoints.length > cueIndex) {
+    const val = Number(scene.localCuePoints[cueIndex]?.atSec)
+    if (Number.isFinite(val) && val > 0.3) return val
+  }
+  if (Array.isArray(scene?.lines) && scene.lines.length > cueIndex) {
+    const val = Number(scene.lines[cueIndex]?.startLocalSec)
+    if (Number.isFinite(val) && val > 0.3) return val
+  }
+  return fallbackSec
+}
+
+function normalizeThreadCards(props, scene) {
+  if (Array.isArray(props.threadCards) && props.threadCards.length > 0) {
+    return props.threadCards.slice(0, 3).map((item, idx) => {
+      if (typeof item === 'string') {
+        return {
+          index: `0${idx + 1}`,
+          tag: `核心实测 ${idx + 1}`,
+          text: item.trim(),
+        }
+      }
+      return {
+        index: String(item?.index || `0${idx + 1}`),
+        tag: String(item?.tag || `核心实测 ${idx + 1}`),
+        text: String(item?.text || item?.title || '').trim(),
+      }
+    }).filter(c => c.text.length > 0)
+  }
+  if (Array.isArray(scene?.lines) && scene.lines.length >= 3) {
+    return scene.lines.slice(0, 3).map((line, idx) => ({
+      index: `0${idx + 1}`,
+      tag: `要点 0${idx + 1}`,
+      text: String(line?.text || '').trim().replace(/[，。：、！？]+$/, ''),
+    })).filter(c => c.text.length > 0)
+  }
+  return []
+}
+
+function fitMonoFontSize(ctx, text, maxWidth, startSize, minSize, mono) {
+  let size = startSize
+  while (size > minSize) {
+    ctx.font = `900 ${size}px ${mono}`
+    if (ctx.measureText(text).width <= maxWidth) return size
+    size = Math.max(minSize, Math.floor(size * 0.9))
+  }
+  return minSize
+}
+
+function drawProofWhipHook(ctx, scene, localT, duration, layout, surface, stylePack, opts = {}) {
+  const props = scene?.props || {}
+  const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom } = layout
+  const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
+  const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
+  const isDark = surface?.id === 'charcoal'
+  const crimson = isDark ? '#F07A4B' : '#9E332B'
+  const inkPrimary = isDark ? '#F5EFE6' : '#1F1E1C'
+  const slateInk = isDark ? '#9CC7E3' : '#1F323E'
+
+  const safeDur = Math.max(1.2, Number(duration) || 4.0)
+  const cue1Raw = resolveHookCueSec(scene, 1, 2.15)
+  const cue1 = clamp(cue1Raw, 1.4, Math.max(1.6, Math.min(3.4, safeDur * 0.45)))
+  const cue2Default = Math.min(5.0, Math.max(cue1 + 2.1, safeDur * 0.56))
+  const cue2Raw = resolveHookCueSec(scene, 2, cue2Default)
+  const cue2 = clamp(cue2Raw, cue1 + 1.3, Math.max(cue1 + 1.4, safeDur - 1.0))
+
+  const threadCards = normalizeThreadCards(props, scene)
+  const hasThreadBeat = safeDur > 5.4 && threadCards.length > 0
+  const panP = hasThreadBeat ? easeInOutCubic(clamp((localT - cue2) / 0.45, 0, 1)) : 0
+
+  // 盖章时间点与 160ms 阻尼微震
+  const showStamp = props.showStamp !== false
+  const stampText = String(props.stampText || '实测核验').trim()
+  const stampT = safeDur > 3.6
+    ? Math.min(3.15, Math.max(cue1 + 0.65, Math.min(cue1 + 0.95, safeDur * 0.45)))
+    : Math.min(1.1, safeDur * 0.36)
+  const stampP = showStamp ? clamp((localT - stampT) / 0.24, 0, 1) : 0
+  const shakeDt = localT - stampT
+  const inShake = showStamp && shakeDt >= 0 && shakeDt <= 0.16
+  const shakeDecay = inShake ? 1 - shakeDt / 0.16 : 0
+  const shakeX = inShake ? Math.sin(shakeDt * 95) * 7 * unit * shakeDecay : 0
+  const shakeY = inShake ? Math.cos(shakeDt * 76) * 4.5 * unit * shakeDecay : 0
+
+  // 里程表动态数据（严格保留小数如 2.74T）
+  const odoStart = safeDur >= 3.5 ? Math.min(2.15, cue1) : Math.min(0.6, safeDur * 0.22)
+  const rawMetric = props.metric !== undefined ? props.metric : props.accentFigure
+  const metricInfo = formatHookOdometer(rawMetric, props.accentLabel, localT, odoStart, 0.82)
+  const secondaryFigure = String(props.secondaryFigure || '').trim()
+  const secondaryLabel = String(props.secondaryLabel || '核心锚点').trim()
+
+  const headlineText = String(scene?.headline || props.headline || opts.workTitle || '').trim()
+  const dualHead = splitDualHeadline(headlineText, props.headlineTop, props.headlineAccent)
+
+  const proofAuthor = String(props.proofAuthor || '实测手记').trim()
+  const proofInitial = String(props.proofAuthorInitial || proofAuthor.slice(0, 1) || '林').trim()
+  const proofMeta = String(props.proofMeta || '公众号实测长文').trim()
+  const proofTag = String(props.kicker || '原文摘录').trim()
+  const proofTitle = String(props.proofTitle || headlineText).trim()
+  const proofQuote = String(props.proofQuote || props.subtitle || props.subline || '').trim()
+  const proofFooter = String(props.proofFooter || '真实环境实测 · 原文溯源核验').trim()
+  const proofStatBadge = String(props.proofStatBadge || '').trim()
+
+  const refId = props.mediaRef || props.assetId || null
+  const drawable = refId && opts.decodedAssets ? opts.decodedAssets.get(refId) : null
+
+  // 判定当前所处节拍（供测试与调试观测）
+  let hookBeat = 'whip-zoom'
+  if (panP > 0.15) hookBeat = 'thread-rail'
+  else if (localT >= odoStart - 0.05) hookBeat = 'odometer-stamp'
+  else if (localT >= 0.82) hookBeat = 'highlighter'
+
+  ctx.save()
+  if (shakeX !== 0 || shakeY !== 0) {
+    safeTranslate(ctx, shakeX, shakeY)
+  }
+
+  // Beat A (0.00s -> 0.78s): Extreme Close-Up Whip-Zoom-Out 变换参数
+  const whipP = easeOutQuart(clamp(localT / 0.78, 0, 1))
+  const cardScale = lerp(1.88, 1.0, whipP)
+  const cardRot = lerp(-0.072, 0, whipP)
+  const cardWhipY = lerp(130 * unit, 0, whipP)
+
+  // Beat A2 (0.30s -> 0.72s): Giant Dual-Color Headline Slam（无橙色顶部胶囊！）
+  const headP = easeOutBack(clamp((localT - 0.30) / 0.42, 0, 1))
+  const headAlpha = clamp((localT - 0.24) / 0.22, 0, 1) * clamp(1 - panP * 1.45, 0, 1)
+
+  const availH = Math.max(Math.round(300 * unit), contentBottom - safeTop)
+  const headTopSize = Math.round((isLandscape ? 52 : (availH < 720 * unit ? 48 : 58)) * unit)
+  const headAccSize = Math.round((isLandscape ? 56 : (availH < 720 * unit ? 52 : 62)) * unit)
+  const headBlockH = dualHead.accent
+    ? Math.round(headTopSize * 1.18 + headAccSize * 1.24 + 14 * unit)
+    : Math.round(headTopSize * 1.28 + 10 * unit)
+
+  const drawEditorialProofCard = (rect, dockedFactor) => {
+    const { x, y, w, h } = rect
+    const cx = x + w / 2
+    const cy = y + h / 2
+    const radius = Math.round(22 * unit)
+
+    ctx.save()
+    // 仅在开场 0..0.78s 应用极近景拉远矩阵
+    if (whipP < 0.999) {
+      safeTranslate(ctx, cx, cy + cardWhipY)
+      safeRotate(ctx, cardRot)
+      safeScale(ctx, cardScale, cardScale)
+      safeTranslate(ctx, -cx, -cy)
+    }
+
+    // 柔影哑白编辑部证明卡
+    safeShadow(ctx, 'rgba(24, 20, 15, 0.14)', Math.round(34 * unit), 0, Math.round(16 * unit))
+    traceRoundedRect(ctx, x, y, w, h, radius)
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fill()
+    clearShadow(ctx)
+
+    ctx.lineWidth = Math.max(1, Math.round(1.5 * unit))
+    ctx.strokeStyle = 'rgba(31, 30, 28, 0.08)'
+    ctx.stroke()
+
+    const padX = Math.round(30 * unit)
+    const padTop = Math.round((dockedFactor > 0.5 ? 20 : 26) * unit)
+    const innerW = w - padX * 2
+
+    // 1) Header Row: Avatar + Author + Meta + Subtle Stone Tag
+    const avatarR = Math.round((dockedFactor > 0.5 ? 22 : 25) * unit)
+    const headerCy = y + padTop + avatarR
+    ctx.fillStyle = '#1F323E'
+    ctx.beginPath()
+    ctx.arc(x + padX + avatarR, headerCy, avatarR, 0, Math.PI * 2)
+    ctx.fill()
+
+    ctx.fillStyle = '#F8F4EC'
+    ctx.font = `800 ${Math.round(avatarR * 0.92)}px ${sans}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(proofInitial, x + padX + avatarR, headerCy + 1)
+
+    const authorX = x + padX + avatarR * 2 + Math.round(16 * unit)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillStyle = '#1F1E1C'
+    ctx.font = `800 ${Math.round(24 * unit)}px ${sans}`
+    ctx.fillText(wrapTextLocal(ctx, proofAuthor, innerW * 0.58, 1)[0] || proofAuthor, authorX, headerCy - Math.round(22 * unit))
+
+    ctx.fillStyle = '#7C746A'
+    ctx.font = `600 ${Math.round(18 * unit)}px ${sans}`
+    ctx.fillText(wrapTextLocal(ctx, proofMeta, innerW * 0.58, 1)[0] || proofMeta, authorX, headerCy + Math.round(5 * unit))
+
+    // 右上极淡石色摘录标签（绝非橙色胶囊）
+    if (proofTag) {
+      ctx.font = `700 ${Math.round(17 * unit)}px ${mono}`
+      const tagW = Math.min(Math.round(innerW * 0.34), Math.ceil(ctx.measureText(proofTag).width + 24 * unit))
+      const tagH = Math.round(32 * unit)
+      const tagX = x + w - padX - tagW
+      const tagY = headerCy - tagH / 2
+      traceRoundedRect(ctx, tagX, tagY, tagW, tagH, Math.round(8 * unit))
+      ctx.fillStyle = 'rgba(31, 30, 28, 0.06)'
+      ctx.fill()
+      ctx.fillStyle = '#6B655D'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(wrapTextLocal(ctx, proofTag, tagW - 10, 1)[0] || proofTag, tagX + tagW / 2, tagY + tagH / 2)
+    }
+
+    // 停靠为顶部 Header Strip 时的紧凑摘要行
+    if (dockedFactor > 0.55) {
+      const dockLineY = headerCy + avatarR + Math.round(14 * unit)
+      if (dockLineY + Math.round(28 * unit) < y + h) {
+        ctx.save()
+        ctx.globalAlpha = clamp((dockedFactor - 0.55) / 0.45, 0, 1)
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'top'
+        ctx.font = `800 ${Math.round(25 * unit)}px ${sans}`
+        ctx.fillStyle = '#1F1E1C'
+        const compactTitle = wrapTextLocal(ctx, proofTitle, innerW - Math.round(140 * unit), 1)[0] || proofTitle
+        ctx.fillText(compactTitle, x + padX, dockLineY)
+        if (metricInfo) {
+          ctx.textAlign = 'right'
+          ctx.font = `900 ${Math.round(28 * unit)}px ${mono}`
+          ctx.fillStyle = '#9E332B'
+          ctx.fillText(metricInfo.value, x + w - padX, dockLineY - Math.round(2 * unit))
+        }
+        ctx.restore()
+      }
+    }
+
+    // 2) Card Body（在未完全停靠时展示文章配图或标题 + 荧光笔横扫原句 + 底部元数据）
+    const bodyAlpha = clamp(1 - dockedFactor * 1.9, 0, 1)
+    if (bodyAlpha > 0.02) {
+      ctx.save()
+      ctx.globalAlpha = bodyAlpha
+      let curY = headerCy + avatarR + Math.round(20 * unit)
+      const footerH = Math.round(48 * unit)
+      const bodyLimitY = y + h - footerH - Math.round(14 * unit)
+
+      // 可选 mediaRef 横幅
+      if (drawable && bodyLimitY - curY > Math.round(190 * unit)) {
+        const imgH = Math.min(Math.round(150 * unit), Math.round((bodyLimitY - curY) * 0.44))
+        const imgW = innerW
+        const imgX = x + padX
+        ctx.save()
+        traceRoundedRect(ctx, imgX, curY, imgW, imgH, Math.round(14 * unit))
+        ctx.clip()
+        const imgNaturalW = drawable.naturalWidth || drawable.width || 1600
+        const imgNaturalH = drawable.naturalHeight || drawable.height || 900
+        if (typeof opts.computeKenBurnsCrop === 'function') {
+          const crop = opts.computeKenBurnsCrop({
+            imageWidth: imgNaturalW,
+            imageHeight: imgNaturalH,
+            frameX: imgX,
+            frameY: curY,
+            frameW: imgW,
+            frameH: imgH,
+            progress: clamp(localT / safeDur, 0, 1),
+            panDirection: 1,
+          })
+          ctx.drawImage(drawable, crop.drawX, crop.drawY, crop.drawW, crop.drawH)
+        } else {
+          ctx.drawImage(drawable, imgX, curY, imgW, imgH)
+        }
+        ctx.restore()
+        curY += imgH + Math.round(16 * unit)
+      }
+
+      // 原文大标题（1–2 行）
+      const pTitleSize = Math.round((h < 320 * unit ? 26 : 32) * unit)
+      const pTitleLineH = Math.round(pTitleSize * 1.32)
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `800 ${pTitleSize}px ${sans}`
+      ctx.fillStyle = '#1F1E1C'
+      const ptLines = wrapTextLocal(ctx, proofTitle, innerW, drawable ? 1 : 2)
+      for (let i = 0; i < ptLines.length; i += 1) {
+        if (curY + pTitleLineH > bodyLimitY) break
+        ctx.fillText(ptLines[i], x + padX, curY)
+        curY += pTitleLineH
+      }
+      curY += Math.round(14 * unit)
+
+      // 原文摘录段落 + Beat B (0.82s -> 2.15s) 荧光笔双行横扫 + 猩红下划线
+      if (proofQuote && curY < bodyLimitY - Math.round(24 * unit)) {
+        const qSize = Math.round((h < 320 * unit ? 23 : 27) * unit)
+        const qLineH = Math.round(qSize * 1.54)
+        ctx.font = `600 ${qSize}px ${sans}`
+        const qLines = wrapTextLocal(ctx, proofQuote, innerW, 3)
+
+        const hi1P = clamp((localT - 0.82) / 0.68, 0, 1)
+        const hi2P = clamp((localT - 1.32) / 0.68, 0, 1)
+        const underP = easeOutCubic(clamp((localT - 1.68) / 0.46, 0, 1))
+
+        for (let i = 0; i < qLines.length; i += 1) {
+          if (curY + qSize > bodyLimitY) break
+          const lineTxt = qLines[i]
+          const lineW = Math.min(innerW, Math.ceil(ctx.measureText(lineTxt).width + 12 * unit))
+          if (i === 0 && hi1P > 0.01) {
+            drawHighlighterSweep(
+              ctx,
+              x + padX - Math.round(4 * unit),
+              curY + Math.round(2 * unit),
+              lineW,
+              Math.round(qSize * 1.12),
+              hi1P,
+              'rgba(242, 198, 92, 0.44)',
+            )
+          } else if (i === 1 && hi2P > 0.01) {
+            drawHighlighterSweep(
+              ctx,
+              x + padX - Math.round(4 * unit),
+              curY + Math.round(2 * unit),
+              lineW,
+              Math.round(qSize * 1.12),
+              hi2P,
+              'rgba(224, 114, 74, 0.30)',
+            )
+          }
+
+          ctx.fillStyle = '#2B2825'
+          ctx.fillText(lineTxt, x + padX, curY)
+
+          // 末行下方猩红下划线扫出
+          if (i === Math.min(qLines.length - 1, 1) && underP > 0.02) {
+            const uW = Math.max(8, Math.round(lineW * 0.86 * underP))
+            ctx.fillStyle = '#9E332B'
+            traceRoundedRect(ctx, x + padX, curY + Math.round(qSize * 1.16), uW, Math.round(3.5 * unit), Math.round(2 * unit))
+            ctx.fill()
+          }
+          curY += qLineH
+        }
+      }
+
+      // 底部编辑部溯源条 + 可选脉冲红环统计胶囊
+      const footerY = y + h - footerH
+      ctx.fillStyle = 'rgba(31, 30, 28, 0.08)'
+      ctx.fillRect(x + padX, footerY, innerW, Math.max(1, Math.round(1.2 * unit)))
+
+      ctx.fillStyle = '#7C746A'
+      ctx.font = `600 ${Math.round(18 * unit)}px ${sans}`
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(wrapTextLocal(ctx, proofFooter, innerW * 0.65, 1)[0] || proofFooter, x + padX, footerY + footerH / 2)
+
+      if (proofStatBadge) {
+        ctx.font = `800 ${Math.round(18 * unit)}px ${mono}`
+        const bW = Math.min(Math.round(innerW * 0.32), Math.ceil(ctx.measureText(proofStatBadge).width + 24 * unit))
+        const bH = Math.round(30 * unit)
+        const bX = x + w - padX - bW
+        const bY = footerY + (footerH - bH) / 2
+        const pulse = 0.55 + 0.45 * Math.sin(localT * 6.5)
+        traceRoundedRect(ctx, bX - 3, bY - 3, bW + 6, bH + 6, Math.round(11 * unit))
+        ctx.strokeStyle = `rgba(158, 51, 43, ${(0.35 + 0.35 * pulse).toFixed(2)})`
+        ctx.lineWidth = Math.max(1.5, 2 * unit)
+        ctx.stroke()
+
+        traceRoundedRect(ctx, bX, bY, bW, bH, Math.round(8 * unit))
+        ctx.fillStyle = 'rgba(158, 51, 43, 0.10)'
+        ctx.fill()
+        ctx.fillStyle = '#9E332B'
+        ctx.textAlign = 'center'
+        ctx.fillText(proofStatBadge, bX + bW / 2, bY + bH / 2)
+      }
+      ctx.restore()
+    }
+
+    ctx.restore()
+  }
+
+  const drawOdometerBand = (rect, alpha) => {
+    if (alpha <= 0.01 || (!metricInfo && !secondaryFigure)) return
+    const odoEnter = easeOutBack(clamp((localT - (odoStart - 0.18)) / 0.44, 0, 1))
+    const liftY = Math.round((1 - odoEnter) * 26 * unit)
+    const { x, y, w, h } = rect
+
+    ctx.save()
+    ctx.globalAlpha = alpha * clamp((localT - (odoStart - 0.24)) / 0.24, 0, 1)
+
+    const hasBoth = Boolean(metricInfo && secondaryFigure)
+    const leftW = hasBoth ? Math.round(w * 0.62) : w
+
+    if (metricInfo) {
+      const figMaxSize = Math.round((isLandscape ? 104 : (h < 165 * unit ? 86 : 118)) * unit)
+      const figSize = fitMonoFontSize(ctx, metricInfo.value, leftW - Math.round(14 * unit), figMaxSize, Math.round(44 * unit), mono)
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `900 ${figSize}px ${mono}`
+      ctx.fillStyle = crimson
+      ctx.fillText(metricInfo.value, x, y + liftY)
+
+      ctx.font = `800 ${Math.round(25 * unit)}px ${sans}`
+      ctx.fillStyle = inkPrimary
+      ctx.fillText(
+        wrapTextLocal(ctx, metricInfo.label, leftW - Math.round(10 * unit), 1)[0] || metricInfo.label,
+        x + Math.round(4 * unit),
+        y + liftY + Math.round(figSize * 1.06),
+      )
+    }
+
+    if (hasBoth) {
+      const divX = x + leftW + Math.round(14 * unit)
+      ctx.fillStyle = isDark ? 'rgba(241, 236, 226, 0.16)' : 'rgba(31, 30, 28, 0.14)'
+      ctx.fillRect(divX, y + liftY + Math.round(12 * unit), Math.max(1.5, Math.round(2 * unit)), Math.min(h - Math.round(24 * unit), Math.round(124 * unit)))
+
+      const rightX = divX + Math.round(24 * unit)
+      const rightW = Math.max(80, x + w - rightX)
+      const secSize = fitMonoFontSize(ctx, secondaryFigure, rightW, Math.round(54 * unit), Math.round(32 * unit), mono)
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `900 ${secSize}px ${mono}`
+      ctx.fillStyle = slateInk
+      ctx.fillText(secondaryFigure, rightX, y + liftY + Math.round(22 * unit))
+
+      ctx.font = `700 ${Math.round(22 * unit)}px ${sans}`
+      ctx.fillStyle = surface?.textSecondary || '#6B655D'
+      ctx.fillText(
+        wrapTextLocal(ctx, secondaryLabel, rightW, 1)[0] || secondaryLabel,
+        rightX,
+        y + liftY + Math.round(22 * unit + secSize * 1.18),
+      )
+    }
+
+    ctx.restore()
+  }
+
+  const drawEditorialThreadRail = (rect, enterP) => {
+    if (enterP <= 0.02 || threadCards.length === 0) return
+    const { x, y, w, h } = rect
+    const railX = x + Math.round(26 * unit)
+    const cardX = x + Math.round(68 * unit)
+    const cardW = Math.max(120, w - Math.round(68 * unit))
+    const gap = Math.round(18 * unit)
+    const count = threadCards.length
+    const cardH = Math.min(Math.round(144 * unit), Math.floor((h - gap * (count - 1)) / count))
+    const totalCardsH = cardH * count + gap * (count - 1)
+    const startY = y + Math.max(0, Math.round((h - totalCardsH) * 0.25))
+
+    const railDrawP = easeOutQuart(clamp((localT - (cue2 + 0.08)) / 0.65, 0, 1))
+    const railEndY = startY + totalCardsH - cardH / 2
+    const railCurY = lerp(startY + Math.round(12 * unit), railEndY, railDrawP)
+
+    ctx.save()
+    ctx.globalAlpha = clamp(enterP * 1.35, 0, 1)
+
+    // 纵向猩红实测要点主轨
+    ctx.fillStyle = crimson
+    traceRoundedRect(ctx, railX - Math.round(2 * unit), startY + Math.round(12 * unit), Math.round(4 * unit), Math.max(8, railCurY - (startY + Math.round(12 * unit))), Math.round(2 * unit))
+    ctx.fill()
+
+    const triad = stylePack?.triad || ['#C26D53', '#6F8672', '#5D748A']
+    for (let i = 0; i < count; i += 1) {
+      const card = threadCards[i]
+      const itemDelay = cue2 + 0.14 + i * 0.22
+      const itemP = easeOutBack(clamp((localT - itemDelay) / 0.42, 0, 1))
+      const itemAlpha = clamp((localT - (itemDelay - 0.06)) / 0.22, 0, 1)
+      if (itemAlpha <= 0.01) continue
+
+      const cy = startY + i * (cardH + gap) + Math.round((1 - itemP) * 28 * unit)
+      const nodeY = cy + cardH / 2
+      const accent = triad[i % triad.length]
+
+      ctx.save()
+      ctx.globalAlpha = clamp(enterP * 1.35, 0, 1) * itemAlpha
+
+      // 轨道圆形编号节点
+      ctx.fillStyle = i === 0 ? crimson : '#1F323E'
+      ctx.beginPath()
+      ctx.arc(railX, nodeY, Math.round(18 * unit), 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#F8F4EC'
+      ctx.font = `800 ${Math.round(15 * unit)}px ${mono}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(card.index, railX, nodeY + 1)
+
+      // 哑白圆角要点卡
+      safeShadow(ctx, 'rgba(24, 20, 15, 0.11)', Math.round(22 * unit), 0, Math.round(10 * unit))
+      traceRoundedRect(ctx, cardX, cy, cardW, cardH, Math.round(18 * unit))
+      ctx.fillStyle = '#FFFFFF'
+      ctx.fill()
+      clearShadow(ctx)
+      ctx.lineWidth = Math.max(1, Math.round(1.2 * unit))
+      ctx.strokeStyle = 'rgba(31, 30, 28, 0.08)'
+      ctx.stroke()
+
+      // 左侧彩色细竖标
+      traceRoundedRect(ctx, cardX + Math.round(14 * unit), cy + Math.round(18 * unit), Math.round(5 * unit), cardH - Math.round(36 * unit), Math.round(3 * unit))
+      ctx.fillStyle = accent
+      ctx.fill()
+
+      const innerX = cardX + Math.round(34 * unit)
+      const innerMaxW = cardW - Math.round(60 * unit)
+      const textSize = Math.round((cardH < 108 * unit ? 24 : 29) * unit)
+      const textLineH = Math.round(textSize * 1.32)
+      ctx.font = `800 ${textSize}px ${sans}`
+      const cardLines = wrapTextLocal(ctx, card.text, innerMaxW, 2)
+      const textTotalH = cardLines.length * textLineH
+      const textY = cy + Math.round((cardH - textTotalH) / 2)
+
+      // 每卡滑过琥珀荧光笔
+      const hiP = clamp((localT - (itemDelay + 0.24)) / 0.45, 0, 1)
+      if (hiP > 0.01 && cardLines.length > 0) {
+        const firstW = Math.min(innerMaxW, Math.ceil(ctx.measureText(cardLines[0]).width + 10 * unit))
+        drawHighlighterSweep(
+          ctx,
+          innerX - Math.round(4 * unit),
+          textY + Math.round(2 * unit),
+          firstW,
+          Math.round(textSize * 1.08),
+          hiP,
+          'rgba(242, 198, 92, 0.36)',
+        )
+      }
+
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.fillStyle = '#1F1E1C'
+      for (let li = 0; li < cardLines.length; li += 1) {
+        ctx.fillText(cardLines[li], innerX, textY + li * textLineH)
+      }
+      ctx.restore()
+    }
+    ctx.restore()
+  }
+
+  let proofCardRect
+  if (isLandscape) {
+    // 16:9 横屏：左侧双色大标题 + 巨幅里程表，右侧证明卡（Beat D 右侧上推展开要点轨）
+    const leftW = Math.round(contentW * 0.46)
+    const rightX = safeLeft + leftW + Math.round(32 * unit)
+    const rightW = contentW - leftW - Math.round(32 * unit)
+
+    if (headAlpha > 0.01) {
+      const hy = safeTop + Math.round(14 * unit) + Math.round((1 - headP) * -22 * unit)
+      ctx.save()
+      ctx.globalAlpha = clamp((localT - 0.24) / 0.22, 0, 1)
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `900 ${headTopSize}px ${sans}`
+      ctx.fillStyle = inkPrimary
+      const l1 = wrapTextLocal(ctx, dualHead.top, leftW, 2)
+      let cy = hy
+      for (const ln of l1) {
+        ctx.fillText(ln, safeLeft, cy)
+        cy += Math.round(headTopSize * 1.18)
+      }
+      if (dualHead.accent) {
+        ctx.font = `900 ${headAccSize}px ${sans}`
+        ctx.fillStyle = crimson
+        const l2 = wrapTextLocal(ctx, dualHead.accent, leftW, 2)
+        for (const ln of l2) {
+          ctx.fillText(ln, safeLeft, cy + Math.round(6 * unit))
+          cy += Math.round(headAccSize * 1.2)
+        }
+      }
+      ctx.restore()
+    }
+
+    const odoRect = {
+      x: safeLeft,
+      y: Math.max(safeTop + headBlockH + Math.round(44 * unit), contentBottom - Math.round(210 * unit)),
+      w: leftW,
+      h: Math.round(190 * unit),
+    }
+    drawOdometerBand(odoRect, 1)
+
+    const fullCardH = Math.min(Math.round(520 * unit), contentBottom - safeTop - Math.round(16 * unit))
+    const dockedCardH = Math.round(138 * unit)
+    const curCardH = Math.round(lerp(fullCardH, dockedCardH, panP))
+    proofCardRect = { x: rightX, y: safeTop, w: rightW, h: curCardH }
+    drawEditorialProofCard(proofCardRect, panP)
+
+    if (hasThreadBeat && panP > 0.02) {
+      drawEditorialThreadRail(
+        {
+          x: rightX,
+          y: safeTop + curCardH + Math.round(20 * unit),
+          w: rightW,
+          h: Math.max(Math.round(180 * unit), contentBottom - (safeTop + curCardH + Math.round(20 * unit))),
+        },
+        panP,
+      )
+    }
+  } else {
+    // 竖屏 3:4 / 9:16 / 1:1：Beat A2 顶部双色标题 + Beat A 中央证明卡 + Beat C 底部巨幅里程表；Beat D 卡片上推停靠展开 3 卡轨
+    if (headAlpha > 0.01) {
+      const hy = safeTop + Math.round((1 - headP) * -24 * unit) - Math.round(panP * 90 * unit)
+      ctx.save()
+      ctx.globalAlpha = headAlpha
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `900 ${headTopSize}px ${sans}`
+      ctx.fillStyle = inkPrimary
+      ctx.fillText(wrapTextLocal(ctx, dualHead.top, contentW, 1)[0] || dualHead.top, safeLeft, hy)
+      if (dualHead.accent) {
+        ctx.font = `900 ${headAccSize}px ${sans}`
+        ctx.fillStyle = crimson
+        ctx.fillText(
+          wrapTextLocal(ctx, dualHead.accent, contentW, 1)[0] || dualHead.accent,
+          safeLeft,
+          hy + Math.round(headTopSize * 1.18 + 6 * unit),
+        )
+      }
+      ctx.restore()
+    }
+
+    const hasOdo = Boolean(metricInfo || secondaryFigure)
+    const odoReserve = hasOdo ? Math.round((availH < 720 * unit ? 156 : 196) * unit) : 0
+    const cardGap = Math.round(22 * unit)
+    const baseCardY = safeTop + headBlockH + Math.round(16 * unit)
+    const maxFullCardH = Math.max(Math.round(220 * unit), contentBottom - baseCardY - odoReserve - (hasOdo ? cardGap : 0))
+    const fullCardH = Math.min(Math.round(460 * unit), maxFullCardH)
+    const dockedCardH = Math.round(142 * unit)
+
+    const curCardY = Math.round(lerp(baseCardY, safeTop, panP))
+    const curCardH = Math.round(lerp(fullCardH, dockedCardH, panP))
+    proofCardRect = { x: safeLeft, y: curCardY, w: contentW, h: curCardH }
+    drawEditorialProofCard(proofCardRect, panP)
+
+    // Beat C: Odometer Row（在 Beat D 展开前显示，展开时柔和淡出）
+    const odoAlpha = clamp(1 - panP * 1.65, 0, 1)
+    if (hasOdo && odoAlpha > 0.01) {
+      const odoY = Math.min(contentBottom - odoReserve, curCardY + fullCardH + cardGap)
+      drawOdometerBand({ x: safeLeft, y: odoY, w: contentW, h: odoReserve }, odoAlpha)
+    }
+
+    // Beat D: Editorial Thread Rail（紧随停靠后的证明卡展开，严格位于 contentBottom 之上）
+    if (hasThreadBeat && panP > 0.02) {
+      const railTop = curCardY + curCardH + Math.round(24 * unit)
+      const railH = Math.max(Math.round(200 * unit), contentBottom - railTop - Math.round(8 * unit))
+      drawEditorialThreadRail({ x: safeLeft, y: railTop, w: contentW, h: railH }, panP)
+    }
+  }
+
+  // Slamming Crimson Archival Stamp on top-right corner of the proof card
+  if (showStamp && stampP > 0.01 && proofCardRect) {
+    drawArchivalStamp(
+      ctx,
+      proofCardRect.x + proofCardRect.w - Math.round(74 * unit),
+      proofCardRect.y + Math.round(66 * unit),
+      stampText,
+      stampP,
+      isDark ? '#E06C5A' : '#A82E24',
+      isDark,
+      clamp(unit, 0.78, 1.05),
+    )
+  }
+
+  ctx.restore()
+
+  return {
+    hookStyle: 'proof-whip',
+    hookBeat,
+    proofCardBounds: proofCardRect ? { ...proofCardRect, bottomY: proofCardRect.y + proofCardRect.h } : null,
+    odometerValue: metricInfo?.value || null,
+    threadCardCount: hasThreadBeat ? threadCards.length : 0,
+    stampText: showStamp ? stampText : null,
+  }
+}
+
+function draw3DObjectHook(ctx, scene, localT, duration, layout, surface, stylePack, opts = {}) {
+  const props = scene?.props || {}
+  const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
+  const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
+  const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
+  const isDark = surface?.id === 'charcoal'
+
+  if (isDark) {
+    // 深暖黑曜石摄影棚背景层次 + 余烬微尘
+    const studio = safeRadialGrad(
+      ctx,
+      width * 0.5,
+      height * 0.44,
+      Math.min(width, height) * 0.04,
+      width * 0.5,
+      height * 0.48,
+      Math.max(width, height) * 0.68,
+      [
+        [0, '#1E1B18'],
+        [0.58, '#11100E'],
+        [1, '#080807'],
+      ],
+      '#12110F',
+    )
+    ctx.fillStyle = studio
+    ctx.fillRect(0, 0, width, height)
+    drawEmberStarfield(ctx, width, height, localT, 20261218)
+  }
+
+  const safeDur = Math.max(1.0, Number(duration) || 3.4)
+  const enter = easeOutCubic(clamp(localT / 0.45, 0, 1))
+  const kicker = String(props.kicker || scene?.role || '实测观察').trim().toUpperCase()
+  const headlineText = String(scene?.headline || props.headline || opts.workTitle || '').trim()
+  const subline = String(props.subline ?? props.subtitle ?? '').trim()
+
+  const rawMetric = props.metric !== undefined ? props.metric : props.accentFigure
+  const metricInfo = formatHookOdometer(
+    rawMetric,
+    props.accentLabel,
+    localT,
+    0,
+    Math.max(0.4, Math.min(1.2, safeDur * 0.55)),
+  )
+
+  const elementNumber = String(props.elementNumber || '04').trim()
+  const elementSymbol = String(props.elementSymbol || (metricInfo ? '' : 'M4')).trim()
+  const glyphChar = String(props.glyph || '核').trim().slice(0, 2)
+
+  // Beat C: 长镜 (>4.5s) 在 cue1 / 48% 时平滑上收 3D 陶瓷硬件并在下方滑出实测证据条
+  const previewMetrics = Array.isArray(props.previewMetrics) && props.previewMetrics.length > 0
+    ? props.previewMetrics.slice(0, 3)
+    : (safeDur > 4.5
+      ? [
+          { label: metricInfo?.label || '核心规格', value: metricInfo?.value || elementSymbol || 'LIVE', ratio: 0.90, color: '#E0724A' },
+          { label: '实测状态', value: subline ? subline.slice(0, 14) : '全链路验证', ratio: 0.78, color: '#7FA688' },
+        ]
+      : [])
+  const morphStart = resolveHookCueSec(scene, 1, safeDur * 0.48)
+  const hasPreviewBeat = safeDur > 4.5 && previewMetrics.length > 0
+  const morphP = hasPreviewBeat ? easeInOutCubic(clamp((localT - morphStart) / 0.50, 0, 1)) : 0
+
+  // 暗面朱红核验印（在暗面使用亮朱红 #E06C5A 保证高对比）
+  const showStamp = props.showStamp !== false
+  const stampText = String(props.stampText || '实测核验').trim()
+  const stampDelay = 0.28
+  const stampP = showStamp ? clamp((localT - stampDelay) / 0.24, 0, 1) : 0
+
+  // 1) 顶部极细 Mono 眉标（无厚重橙色胶囊！）+ 双色逐词动效标题
+  const drawHeaderArea = (x, y, maxW, maxTitleLines) => {
+    let curY = y
+    if (kicker) {
+      const kSize = Math.round(19 * unit)
+      ctx.save()
+      ctx.fillStyle = '#E8744A'
+      ctx.beginPath()
+      ctx.arc(x + Math.round(6 * unit), curY + Math.round(kSize * 0.52), Math.round(4.5 * unit), 0, Math.PI * 2)
+      ctx.fill()
+
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `700 ${kSize}px ${mono}`
+      ctx.fillStyle = isDark ? '#A39A8E' : '#6B655D'
+      ctx.fillText(wrapTextLocal(ctx, kicker, maxW - Math.round(24 * unit), 1)[0] || kicker, x + Math.round(20 * unit), curY)
+      ctx.restore()
+      curY += Math.round(kSize * 1.55)
+    }
+
+    // 逐词显现双色主标题（首行暖米白 #F5EFE6，次行发光珊瑚橙 #F07A4B）
+    const titleSize = Math.round((isLandscape ? 58 : (layout.isTall ? 64 : 58)) * unit)
+    const titleLineH = Math.round(titleSize * 1.22)
+    ctx.save()
+    ctx.font = `800 ${titleSize}px ${sans}`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    const rawLines = wrapTextLocal(ctx, headlineText, maxW, maxTitleLines)
+    // 0.08s..0.72s 快速逐字推进（保证 0.5s 已有清晰抓手，1.0s 完整显示）
+    const totalChars = rawLines.reduce((s, l) => s + l.length, 0)
+    const revealChars = localT <= 0.02
+      ? totalChars
+      : Math.max(Math.ceil(totalChars * 0.45), Math.ceil(clamp((localT + 0.15) / 0.72, 0, 1) * totalChars))
+    let budget = revealChars
+    for (let i = 0; i < rawLines.length; i += 1) {
+      const ln = rawLines[i]
+      const vis = ln.slice(0, Math.max(0, Math.min(ln.length, budget)))
+      budget -= ln.length
+      if (!vis) continue
+      const isAccentLine = rawLines.length >= 2 && i === rawLines.length - 1
+      ctx.fillStyle = isAccentLine ? (isDark ? '#F07A4B' : '#9E332B') : (isDark ? '#F5EFE6' : '#1F1E1C')
+      if (isAccentLine && isDark) {
+        safeShadow(ctx, 'rgba(240, 122, 75, 0.28)', Math.round(18 * unit))
+      }
+      ctx.fillText(vis, x, curY + i * titleLineH)
+      clearShadow(ctx)
+    }
+    ctx.restore()
+    curY += rawLines.length * titleLineH + Math.round(14 * unit)
+
+    if (subline) {
+      const subSize = Math.round(28 * unit)
+      const subLineH = Math.round(subSize * 1.38)
+      ctx.save()
+      ctx.font = `500 ${subSize}px ${sans}`
+      ctx.fillStyle = isDark ? '#C2B8A8' : '#544E46'
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      const subLines = wrapTextLocal(ctx, subline, maxW, 2)
+      for (let i = 0; i < subLines.length; i += 1) {
+        ctx.fillText(subLines[i], x, curY + i * subLineH)
+      }
+      ctx.restore()
+      curY += subLines.length * subLineH + Math.round(16 * unit)
+    }
+    return curY
+  }
+
+  // 2) 雕塑级博朗 3D 陶瓷元素铭牌（直接以舞台坐标绘制，保证精确几何边界与零重叠）
+  const drawDieterRamsCeramicUnit = (x, y, w, h) => {
+    const cx = x + w / 2
+    const cy = y + h / 2
+
+    // 双 3D 发光轨道环（暖珊瑚橙 #E8744A + 猩红雷达环 + 光珠）
+    ctx.save()
+    safeTranslate(ctx, cx, cy)
+    for (let k = 0; k < 2; k += 1) {
+      ctx.save()
+      safeRotate(ctx, (k === 0 ? -0.24 : 0.22) + localT * (k === 0 ? 0.14 : -0.10))
+      ctx.strokeStyle = k === 0 ? 'rgba(232, 116, 74, 0.44)' : 'rgba(196, 77, 52, 0.30)'
+      ctx.lineWidth = Math.max(1.5, (k === 0 ? 2.4 : 1.8) * unit)
+      traceEllipse(ctx, 0, 0, w * (k === 0 ? 0.56 : 0.60), Math.min(h * 0.42, 116 * unit), 0)
+      ctx.stroke()
+
+      const ang = localT * (k === 0 ? 1.85 : -1.45) + k * 2.4
+      const bx = Math.cos(ang) * w * (k === 0 ? 0.56 : 0.60)
+      const by = Math.sin(ang) * Math.min(h * 0.42, 116 * unit)
+      ctx.fillStyle = k === 0 ? '#F6A279' : '#E06C5A'
+      safeShadow(ctx, k === 0 ? 'rgba(246,162,121,0.68)' : 'rgba(224,108,90,0.62)', 12)
+      ctx.beginPath()
+      ctx.arc(bx, by, Math.max(3.5, 5.5 * unit), 0, Math.PI * 2)
+      ctx.fill()
+      clearShadow(ctx)
+      ctx.restore()
+    }
+    ctx.restore()
+
+    // 底部摄影棚柔影
+    const floorShadow = safeRadialGrad(ctx, cx, y + h + Math.round(8 * unit), Math.round(24 * unit), cx, y + h + Math.round(8 * unit), w * 0.52, [
+      [0, 'rgba(0,0,0,0.62)'],
+      [1, 'rgba(0,0,0,0)'],
+    ], 'rgba(0,0,0,0.22)')
+    ctx.fillStyle = floorShadow
+    traceEllipse(ctx, cx, y + h + Math.round(8 * unit), w * 0.48, Math.round(16 * unit))
+    ctx.fill()
+
+    const radius = Math.round(Math.min(28 * unit, h * 0.16))
+    const bevelD = Math.round(Math.min(12 * unit, h * 0.06))
+
+    // 3D 陶瓷底部厚度挤压层
+    ctx.save()
+    traceRoundedRect(ctx, x, y + bevelD, w, Math.max(20, h - bevelD), radius)
+    ctx.fillStyle = '#B8AEA0'
+    ctx.fill()
+
+    // 博朗哑光米白陶瓷主体（顶部高光倒角）
+    const bodyH = Math.max(20, h - bevelD)
+    const ceramicGrad = safeLinearGrad(ctx, x, y, x + w, y + bodyH, [
+      [0, '#F5F0E6'],
+      [0.52, '#E5DDD0'],
+      [1, '#D3C9B9'],
+    ], '#EAE3D6')
+    traceRoundedRect(ctx, x, y, w, bodyH, radius)
+    ctx.fillStyle = ceramicGrad
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)'
+    ctx.lineWidth = Math.max(1.2, 1.8 * unit)
+    ctx.stroke()
+
+    // 顶部两枚博朗微孔装饰点
+    const bezelPad = Math.round(Math.min(22 * unit, Math.max(10 * unit, bodyH * 0.085)))
+    const showTopBezel = bodyH >= Math.round(180 * unit)
+    if (showTopBezel) {
+      const dotY = y + Math.round(bezelPad * 0.62)
+      ctx.fillStyle = '#524B43'
+      ctx.beginPath()
+      ctx.arc(x + Math.round(30 * unit), dotY, Math.round(3.5 * unit), 0, Math.PI * 2)
+      ctx.arc(x + Math.round(44 * unit), dotY, Math.round(3.5 * unit), 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // 内嵌光泽深黑玻璃屏 (#101215)
+    const scrX = x + bezelPad
+    const scrY = y + (showTopBezel ? Math.round(bezelPad * 1.25) : Math.round(bezelPad * 0.72))
+    const scrW = Math.max(40, w - bezelPad * 2)
+    const bottomEmblemReserve = bodyH >= Math.round(220 * unit) ? Math.round(32 * unit) : Math.round(bezelPad * 0.72)
+    const scrH = Math.max(40, bodyH - (scrY - y) - bottomEmblemReserve)
+    const scrR = Math.round(Math.min(18 * unit, scrH * 0.14))
+
+    traceRoundedRect(ctx, scrX, scrY, scrW, scrH, scrR)
+    const glassGrad = safeLinearGrad(ctx, scrX, scrY, scrX + scrW, scrY + scrH, [
+      [0, '#181C21'],
+      [0.45, '#101215'],
+      [1, '#090A0C'],
+    ], '#101215')
+    ctx.fillStyle = glassGrad
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+    ctx.lineWidth = Math.max(1, 1.2 * unit)
+    ctx.stroke()
+
+    // 左上元素周期表序号 + 右上微标签
+    const showPeriodicHeader = scrH >= Math.round(132 * unit)
+    const headerInsetH = showPeriodicHeader ? Math.round(34 * unit) : Math.round(8 * unit)
+    if (showPeriodicHeader) {
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.font = `800 ${Math.round(18 * unit)}px ${mono}`
+      ctx.fillStyle = '#D4A06A'
+      ctx.fillText(elementNumber, scrX + Math.round(20 * unit), scrY + Math.round(14 * unit))
+
+      const rightTag = elementSymbol || (metricInfo ? 'SPEC' : 'CORE')
+      ctx.textAlign = 'right'
+      ctx.fillStyle = 'rgba(244, 239, 230, 0.56)'
+      ctx.fillText(rightTag, scrX + scrW - Math.round(20 * unit), scrY + Math.round(14 * unit))
+    }
+
+    // 计算核心数值与说明文字精确布局（保证 figureBounds.bottomY < labelBounds.y 且零碰撞！）
+    const displayValue = metricInfo ? metricInfo.value : (elementSymbol || 'M4')
+    const displayLabel = metricInfo ? metricInfo.label : (subline || headlineText)
+
+    const bottomPad = Math.round(Math.min(24 * unit, Math.max(8 * unit, scrH * 0.09)))
+    const labelSize = Math.round(Math.min(26 * unit, Math.max(16 * unit, scrH * 0.14)))
+    const labelLineH = Math.round(labelSize * 1.26)
+    const maxLabelLines = scrH < Math.round(148 * unit) ? 1 : 2
+
+    ctx.font = `600 ${labelSize}px ${sans}`
+    const labelLines = wrapTextLocal(ctx, displayLabel, scrW - Math.round(44 * unit), maxLabelLines)
+    const labelBlockH = labelLines.length * labelLineH
+    const labelBaseY = scrY + scrH - bottomPad - labelBlockH
+
+    const figureGap = Math.round(Math.max(8 * unit, scrH * 0.06))
+    const figureTopY = scrY + headerInsetH + Math.round(Math.max(6 * unit, scrH * 0.04))
+    const availFigureH = Math.max(Math.round(18 * unit), labelBaseY - figureGap - figureTopY)
+    const maxFigSize = Math.floor(Math.min(108 * unit, scrH * 0.44, availFigureH))
+    const figureSize = fitMonoFontSize(ctx, displayValue, scrW - Math.round(44 * unit), maxFigSize, Math.round(18 * unit), mono)
+    const figureY = figureTopY + Math.max(0, Math.floor((availFigureH - figureSize) * 0.45))
+
+    // 暖金金属质感核心数值 / 元素符号
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.font = `900 ${figureSize}px ${mono}`
+    ctx.fillStyle = safeLinearGrad(ctx, scrX, figureY, scrX + scrW * 0.7, figureY + figureSize, [
+      [0, '#FCE7C4'],
+      [0.52, '#E8B968'],
+      [1, '#D87A4E'],
+    ], '#E8B968')
+    safeShadow(ctx, 'rgba(232, 185, 104, 0.34)', Math.round(16 * unit))
+    ctx.fillText(displayValue, scrX + Math.round(22 * unit), figureY)
+    clearShadow(ctx)
+
+    // 清晰暖米色指标说明
+    ctx.font = `600 ${labelSize}px ${sans}`
+    ctx.fillStyle = '#DED6C8'
+    for (let i = 0; i < labelLines.length; i += 1) {
+      ctx.fillText(labelLines[i], scrX + Math.round(22 * unit), labelBaseY + i * labelLineH)
+    }
+
+    // 0.05s -> 0.85s 变宽镜横向白金眩光扫过玻璃面板
+    const flareP = clamp((localT - 0.05) / 0.80, 0, 1)
+    if (localT >= 0.05 && localT <= 0.90) {
+      const flareAlpha = Math.sin(flareP * Math.PI)
+      const flareX = lerp(scrX - scrW * 0.15, scrX + scrW * 1.15, easeOutQuart(flareP))
+      const flareY = scrY + scrH * 0.36
+      ctx.save()
+      traceRoundedRect(ctx, scrX, scrY, scrW, scrH, scrR)
+      ctx.clip()
+      ctx.globalAlpha = flareAlpha * 0.85
+      const beamW = scrW * 0.85
+      const beamH = Math.max(8, Math.round(18 * unit))
+      ctx.fillStyle = safeLinearGrad(ctx, flareX - beamW / 2, flareY, flareX + beamW / 2, flareY, [
+        [0, 'rgba(255, 244, 224, 0)'],
+        [0.42, 'rgba(246, 178, 124, 0.55)'],
+        [0.5, 'rgba(255, 250, 240, 0.96)'],
+        [0.58, 'rgba(246, 178, 124, 0.55)'],
+        [1, 'rgba(255, 244, 224, 0)'],
+      ], 'rgba(255, 248, 232, 0.55)')
+      ctx.fillRect(flareX - beamW / 2, flareY - beamH / 2, beamW, beamH)
+      ctx.restore()
+    }
+
+    // 底部陶瓷微雕中文徽标（如「核」）
+    if (bodyH >= Math.round(220 * unit) && glyphChar) {
+      ctx.fillStyle = '#6B645B'
+      ctx.font = `800 ${Math.round(17 * unit)}px ${sans}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(glyphChar, cx, scrY + scrH + Math.round(bottomEmblemReserve * 0.52))
+    }
+
+    ctx.restore()
+
+    return {
+      plaqueBounds: { x, y, w, h, bottomY: y + h },
+      figureBounds: { y: figureY, height: figureSize, bottomY: figureY + figureSize },
+      labelBounds: { y: labelBaseY, height: labelBlockH, bottomY: labelBaseY + labelBlockH },
+    }
+  }
+
+  const drawPreviewStrip = (x, y, w, h, p) => {
+    if (p <= 0.02 || previewMetrics.length === 0) return
+    const count = previewMetrics.length
+    const gap = Math.round(12 * unit)
+    const rowH = Math.min(Math.round(68 * unit), Math.floor((h - gap * (count - 1)) / count))
+    if (rowH < Math.round(38 * unit)) return
+
+    ctx.save()
+    ctx.globalAlpha = clamp(p * 1.4, 0, 1)
+    const paletteFallback = ['#E0724A', '#7FA688', '#769FB8']
+    for (let i = 0; i < count; i += 1) {
+      const item = previewMetrics[i]
+      const ry = y + i * (rowH + gap) + Math.round((1 - p) * 20 * unit)
+      const col = item.color || paletteFallback[i % paletteFallback.length]
+      const ratio = clamp(Number(item.ratio ?? 0.8), 0.15, 1) * easeOutQuart(p)
+
+      traceRoundedRect(ctx, x, ry, w, rowH, Math.round(14 * unit))
+      ctx.fillStyle = 'rgba(26, 28, 32, 0.90)'
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+      ctx.lineWidth = Math.max(1, 1.2 * unit)
+      ctx.stroke()
+
+      // 底部莫兰迪动态进度条
+      const barPad = Math.round(18 * unit)
+      const barW = Math.max(20, (w - barPad * 2) * ratio)
+      traceRoundedRect(ctx, x + barPad, ry + rowH - Math.round(11 * unit), barW, Math.round(4 * unit), Math.round(2 * unit))
+      ctx.fillStyle = col
+      ctx.fill()
+
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'middle'
+      ctx.font = `700 ${Math.round(20 * unit)}px ${sans}`
+      ctx.fillStyle = '#CBC2B3'
+      ctx.fillText(String(item.label || ''), x + barPad, ry + Math.round(rowH * 0.44))
+
+      ctx.textAlign = 'right'
+      ctx.font = `800 ${Math.round(22 * unit)}px ${mono}`
+      ctx.fillStyle = '#F8F4EC'
+      ctx.fillText(String(item.value || ''), x + w - barPad, ry + Math.round(rowH * 0.44))
+    }
+    ctx.restore()
+  }
+
+  let plaqueMeta = { plaqueBounds: null, figureBounds: null, labelBounds: null }
+
+  if (isLandscape) {
+    const leftW = Math.round(contentW * 0.54)
+    drawHeaderArea(safeLeft, safeTop + Math.round((1 - enter) * 16 * unit), leftW, 3)
+
+    const cardX = safeLeft + leftW + Math.round(36 * unit)
+    const cardW = contentW - leftW - Math.round(36 * unit)
+    const availH = Math.max(0, contentBottom - safeTop - Math.round(16 * unit))
+    const stripReserve = hasPreviewBeat ? Math.round(lerp(0, Math.min(160 * unit, availH * 0.36), morphP)) : 0
+    const cardH = Math.min(Math.round(420 * unit), Math.max(0, availH - stripReserve))
+    const cardY = safeTop + Math.round((availH - stripReserve - cardH) / 2)
+
+    if (cardH >= Math.round(96 * unit)) {
+      plaqueMeta = drawDieterRamsCeramicUnit(cardX, cardY, cardW, cardH)
+      if (hasPreviewBeat && morphP > 0.02) {
+        drawPreviewStrip(cardX, cardY + cardH + Math.round(14 * unit), cardW, Math.max(0, contentBottom - (cardY + cardH + Math.round(14 * unit))), morphP)
+      }
+      if (showStamp && stampP > 0.01) {
+        drawArchivalStamp(ctx, cardX + cardW - Math.round(64 * unit), cardY + Math.round(60 * unit), stampText, stampP, null, isDark, clamp(unit, 0.78, 1.0))
+      }
+    }
+  } else {
+    const cursorY = drawHeaderArea(safeLeft, safeTop + Math.round((1 - enter) * 18 * unit), contentW, 3)
+    const availableH = Math.max(0, contentBottom - cursorY - Math.round(10 * unit))
+    if (availableH >= Math.round(96 * unit)) {
+      const stripMaxH = hasPreviewBeat ? Math.min(Math.round(168 * unit), Math.round(availableH * 0.38)) : 0
+      const stripReserve = Math.round(lerp(0, stripMaxH, morphP))
+      const basePlaqueH = Math.min(Math.round(360 * unit), availableH)
+      const morphedPlaqueH = Math.max(Math.round(160 * unit), Math.min(Math.round(basePlaqueH * 0.78), availableH - stripReserve - Math.round(14 * unit)))
+      const plaqueH = hasPreviewBeat ? Math.round(lerp(basePlaqueH, morphedPlaqueH, morphP)) : basePlaqueH
+      const plaqueY = hasPreviewBeat
+        ? Math.round(lerp(cursorY + (availableH - basePlaqueH) / 2, cursorY, morphP))
+        : cursorY + Math.round((availableH - plaqueH) / 2)
+
+      plaqueMeta = drawDieterRamsCeramicUnit(safeLeft, plaqueY, contentW, plaqueH)
+
+      if (hasPreviewBeat && morphP > 0.02) {
+        const stripY = plaqueY + plaqueH + Math.round(16 * unit)
+        drawPreviewStrip(safeLeft, stripY, contentW, Math.max(0, contentBottom - stripY - Math.round(6 * unit)), morphP)
+      }
+
+      if (showStamp && stampP > 0.01) {
+        const stampCy = plaqueH < Math.round(170 * unit)
+          ? safeTop + Math.round(62 * unit)
+          : plaqueY + Math.max(Math.round(54 * unit), Math.round(plaqueH * 0.28))
+        drawArchivalStamp(
+          ctx,
+          safeLeft + contentW - Math.round(74 * unit),
+          stampCy,
+          stampText,
+          stampP,
+          null,
+          isDark,
+          clamp(unit, 0.78, 1.0),
+        )
+      }
+    } else if (showStamp && stampP > 0.01) {
+      drawArchivalStamp(ctx, safeLeft + contentW - Math.round(68 * unit), safeTop + Math.round(64 * unit), stampText, stampP, null, isDark, clamp(unit, 0.78, 1.0))
+    }
+  }
+
+  return {
+    hookStyle: '3d-object',
+    ...plaqueMeta,
+    hasPreviewStrip: hasPreviewBeat && morphP > 0.02,
+    stampText: showStamp ? stampText : null,
+  }
+}
+
+function drawKineticStarburstHook(ctx, scene, localT, duration, layout, _surface, stylePack, opts = {}) {
+  const props = scene?.props || {}
+  const { unit, isLandscape, safeLeft, safeTop, contentW, contentBottom, width, height } = layout
+  const sans = stylePack?.typography?.sans || '"PingFang SC", sans-serif'
+  const mono = stylePack?.typography?.mono || '"SF Mono", monospace'
+
+  const safeDur = Math.max(1.2, Number(duration) || 4.6)
+  const headlineText = String(scene?.headline || props.headline || opts.workTitle || '').trim()
+  const subline = String(props.subline ?? props.subtitle ?? '').trim()
+  const kicker = String(props.kicker || '深度实测').trim()
+  const rawMetric = props.metric !== undefined ? props.metric : props.accentFigure
+  const metricInfo = formatHookOdometer(rawMetric, props.accentLabel, localT, 0, Math.min(1.1, safeDur * 0.4))
+  const heroWord = String(props.heroWord || metricInfo?.value || headlineText.slice(0, 8) || 'LIVE').trim()
+  const elementSymbol = String(props.elementSymbol || '').trim()
+  const showStamp = props.showStamp === true
+  const stampText = String(props.stampText || '实测核验').trim()
+
+  const centerX = safeLeft + contentW / 2
+  const centerY = safeTop + (contentBottom - safeTop) * 0.46
+  const isPaperHardCut = safeDur > 4.2 && localT >= 3.80
+
+  let hookBeat = 'particle-hero'
+  if (isPaperHardCut) hookBeat = 'paper-snap'
+  else if (localT >= 2.10) hookBeat = 'metallic-punchline'
+  else if (localT >= 0.90) hookBeat = 'star-split'
+
+  if (isPaperHardCut) {
+    // Beat D (3.80s -> end, duration > 4.2s): Instant High-Contrast Hard-Cut to Warm Cream Paper (#F1ECE2)
+    fillWarmPaper(ctx, width, height)
+    drawBlueprintDots(ctx, width, height, 'rgba(29, 27, 24, 0.055)', Math.round(44 * unit))
+
+    const snapP = easeOutBack(clamp((localT - 3.80) / 0.36, 0, 1))
+    const tileSize = Math.round((isLandscape ? 164 : 196) * unit)
+    const tileY = Math.max(safeTop + Math.round(28 * unit), centerY - Math.round(tileSize * 0.92))
+    const tileCx = centerX
+    const tileCy = tileY + tileSize / 2
+
+    ctx.save()
+    safeShadow(ctx, 'rgba(24, 20, 15, 0.24)', Math.round(32 * unit), 0, Math.round(14 * unit))
+    const scaledSize = Math.round(tileSize * (0.86 + 0.14 * snapP))
+    traceRoundedRect(ctx, tileCx - scaledSize / 2, tileCy - scaledSize / 2, scaledSize, scaledSize, Math.round(scaledSize * 0.22))
+    ctx.fillStyle = '#161513'
+    ctx.fill()
+    clearShadow(ctx)
+
+    // 图标瓦片内部：发光四角星或元素符号
+    if (elementSymbol) {
+      ctx.fillStyle = '#E8B968'
+      ctx.font = `900 ${Math.round(scaledSize * 0.40)}px ${mono}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(elementSymbol, tileCx, tileCy + 2)
+    } else {
+      drawFourPointStar(ctx, tileCx, tileCy, Math.round(scaledSize * 0.32), Math.round(scaledSize * 0.09), '#FAF6F0', 'rgba(232, 185, 104, 0.55)')
+    }
+
+    // 绕瓦片公转的雾霾蓝光点 (#769FB8)
+    const orbitR = scaledSize * 0.68
+    const orbitA = (localT - 3.80) * 2.4 - 0.6
+    ctx.strokeStyle = 'rgba(118, 159, 184, 0.26)'
+    ctx.lineWidth = Math.max(1.2, 1.8 * unit)
+    ctx.beginPath()
+    ctx.arc(tileCx, tileCy, orbitR, 0, Math.PI * 2)
+    ctx.stroke()
+
+    const dotX = tileCx + Math.cos(orbitA) * orbitR
+    const dotY = tileCy + Math.sin(orbitA) * orbitR
+    ctx.fillStyle = '#769FB8'
+    safeShadow(ctx, 'rgba(118, 159, 184, 0.65)', 12)
+    ctx.beginPath()
+    ctx.arc(dotX, dotY, Math.round(8.5 * unit), 0, Math.PI * 2)
+    ctx.fill()
+    clearShadow(ctx)
+
+    // 下方利落深墨锁版
+    const lockY = tileCy + orbitR + Math.round(34 * unit)
+    const headSize = Math.round((isLandscape ? 50 : 54) * unit)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'top'
+    ctx.font = `900 ${headSize}px ${sans}`
+    ctx.fillStyle = '#1F1E1C'
+    const lockLines = wrapTextLocal(ctx, headlineText, contentW * 0.92, 2)
+    const lockLineH = Math.round(headSize * 1.24)
+    for (let i = 0; i < lockLines.length; i += 1) {
+      if (lockY + (i + 1) * lockLineH > contentBottom) break
+      ctx.fillText(lockLines[i], centerX, lockY + i * lockLineH)
+    }
+
+    const subText = subline || (metricInfo ? `${metricInfo.value} · ${metricInfo.label}` : '')
+    const subY = lockY + lockLines.length * lockLineH + Math.round(16 * unit)
+    if (subText && subY + Math.round(32 * unit) <= contentBottom) {
+      ctx.font = `700 ${Math.round(26 * unit)}px ${sans}`
+      ctx.fillStyle = '#9E332B'
+      ctx.fillText(wrapTextLocal(ctx, subText, contentW * 0.88, 1)[0] || subText, centerX, subY)
+    }
+    ctx.restore()
+
+    return {
+      hookStyle: 'kinetic-starburst',
+      hookBeat,
+      hardCutPaper: true,
+      stampText: showStamp ? stampText : null,
+    }
+  }
+
+  // Beats A / B / C: Pure Obsidian Starfield (#050505)
+  fillWarmCharcoal(ctx, width, height, true)
+  drawEmberStarfield(ctx, width, height, localT, 20261240)
+
+  if (localT < 0.90) {
+    // Beat A (0.00s -> 0.90s): White Pre-Title + Metallic Particle-Stippled Hero Word
+    const pA = easeOutBack(clamp(localT / 0.48, 0, 1))
+    ctx.save()
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+
+    ctx.fillStyle = '#FAF6F0'
+    ctx.font = `800 ${Math.round(36 * unit)}px ${sans}`
+    ctx.fillText(kicker, centerX, centerY - Math.round(112 * unit))
+
+    const heroSize = fitMonoFontSize(ctx, heroWord, contentW * 0.90, Math.round((isLandscape ? 124 : 132) * unit), Math.round(54 * unit), mono)
+    ctx.font = `900 ${heroSize}px ${mono}`
+    const metalGrad = safeLinearGrad(ctx, centerX - contentW * 0.35, centerY, centerX + contentW * 0.35, centerY, [
+      [0, '#9CC7E3'],
+      [0.48, '#FAF6F0'],
+      [1, '#E5784C'],
+    ], '#FAF6F0')
+    ctx.fillStyle = metalGrad
+    safeShadow(ctx, 'rgba(229, 120, 76, 0.42)', Math.round(28 * unit))
+    ctx.fillText(heroWord, centerX, centerY + Math.round((1 - pA) * 24 * unit))
+    clearShadow(ctx)
+
+    // 确定性金属粒子点画星尘环绕主词
+    const stipples = getDeterministicParticles(20261241, 64, Math.round(contentW * 0.72), Math.round(heroSize * 1.4), ['#FAF6F0', '#F5B37E', '#9CC7E3'])
+    const bx0 = centerX - contentW * 0.36
+    const by0 = centerY - heroSize * 0.7
+    for (let i = 0; i < stipples.length; i += 1) {
+      const sp = stipples[i]
+      ctx.globalAlpha = sp.a * (0.45 + 0.55 * Math.sin(localT * 8 + i))
+      ctx.fillStyle = sp.color
+      ctx.beginPath()
+      ctx.arc(bx0 + sp.x, by0 + sp.y, Math.max(1.2, sp.r * unit), 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.restore()
+  } else if (localT < 2.10) {
+    // Beat B (0.90s -> 2.10s): Center 4-Point Star Explosion → Splits into Coral & Mist-Blue Orbiting Stars
+    const bp = clamp((localT - 0.90) / 1.20, 0, 1)
+    const burstP = easeOutQuart(clamp(bp / 0.32, 0, 1))
+    const splitP = easeInOutCubic(clamp((bp - 0.24) / 0.76, 0, 1))
+
+    // 冲击波光环
+    ctx.save()
+    ctx.strokeStyle = `rgba(246, 214, 174, ${(0.82 * (1 - burstP * 0.7)).toFixed(2)})`
+    ctx.lineWidth = Math.max(2, (6 - burstP * 3.5) * unit)
+    ctx.beginPath()
+    ctx.arc(centerX, centerY, Math.round((46 + burstP * 240) * unit), 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+
+    const maxSep = Math.min(contentW * 0.30, 260 * unit)
+    const sep = lerp(0, maxSep, splitP)
+    const orbitAng = splitP * 0.65
+    const lx = centerX - Math.cos(orbitAng) * sep
+    const ly = centerY - Math.sin(orbitAng) * sep * 0.36
+    const rx = centerX + Math.cos(orbitAng) * sep
+    const ry = centerY + Math.sin(orbitAng) * sep * 0.36
+
+    // 连接双星的微光能量桥
+    if (splitP > 0.1) {
+      ctx.save()
+      ctx.strokeStyle = 'rgba(245, 239, 230, 0.24)'
+      ctx.lineWidth = Math.max(1.5, 2.2 * unit)
+      ctx.beginPath()
+      ctx.moveTo(lx, ly)
+      ctx.lineTo(rx, ry)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    const rOuter = Math.round((78 + 26 * (1 - splitP)) * unit)
+    const rInner = Math.round(rOuter * 0.25)
+    drawFourPointStar(ctx, lx, ly, rOuter, rInner, '#FFFFFF', 'rgba(224, 114, 74, 0.58)')
+    drawFourPointStar(ctx, rx, ry, rOuter, rInner, '#FFFFFF', 'rgba(118, 159, 184, 0.58)')
+  } else {
+    // Beat C (2.10s -> 3.80s): High-Impact Metallic Gradient 2-Line Punchline + Warm Golden Halo
+    const cp = easeOutBack(clamp((localT - 2.10) / 0.42, 0, 1))
+    const halo = safeRadialGrad(ctx, centerX, centerY, Math.round(20 * unit), centerX, centerY, Math.round(340 * unit), [
+      [0, 'rgba(232, 185, 104, 0.34)'],
+      [0.55, 'rgba(224, 114, 74, 0.14)'],
+      [1, 'rgba(0, 0, 0, 0)'],
+    ], 'rgba(232, 185, 104, 0.18)')
+    ctx.fillStyle = halo
+    ctx.beginPath()
+    ctx.arc(centerX, centerY, Math.round(340 * unit), 0, Math.PI * 2)
+    ctx.fill()
+
+    // 两侧微缩伴飞双星
+    const flankX = Math.min(contentW * 0.42, 370 * unit)
+    drawFourPointStar(ctx, centerX - flankX, centerY - Math.round(130 * unit), Math.round(36 * unit), Math.round(10 * unit), '#FAF6F0', 'rgba(224, 114, 74, 0.48)')
+    drawFourPointStar(ctx, centerX + flankX, centerY + Math.round(124 * unit), Math.round(36 * unit), Math.round(10 * unit), '#FAF6F0', 'rgba(118, 159, 184, 0.48)')
+
+    const dual = splitDualHeadline(headlineText, props.headlineTop, props.headlineAccent)
+    const punchSize = Math.round((isLandscape ? 64 : 68) * unit)
+    const punchLineH = Math.round(punchSize * 1.28)
+    const lines = dual.accent ? [dual.top, dual.accent] : wrapTextLocal(ctx, headlineText, contentW * 0.92, 2)
+    const startY = centerY - ((lines.length - 1) * punchLineH) / 2 + Math.round((1 - cp) * 26 * unit)
+
+    ctx.save()
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `900 ${punchSize}px ${sans}`
+    const metalTextGrad = safeLinearGrad(ctx, centerX - contentW * 0.4, startY, centerX + contentW * 0.4, startY + punchLineH, [
+      [0, '#9CC7E3'],
+      [0.45, '#FAF6F0'],
+      [1, '#F07A4B'],
+    ], '#FAF6F0')
+    for (let i = 0; i < lines.length; i += 1) {
+      ctx.fillStyle = i === 0 ? '#FAF6F0' : metalTextGrad
+      safeShadow(ctx, 'rgba(232, 185, 104, 0.32)', Math.round(22 * unit))
+      ctx.fillText(wrapTextLocal(ctx, lines[i], contentW * 0.92, 1)[0] || lines[i], centerX, startY + i * punchLineH)
+      clearShadow(ctx)
+    }
+
+    if (metricInfo) {
+      const mY = startY + lines.length * punchLineH + Math.round(28 * unit)
+      if (mY + Math.round(36 * unit) <= contentBottom) {
+        ctx.font = `800 ${Math.round(32 * unit)}px ${mono}`
+        ctx.fillStyle = '#E8B968'
+        ctx.fillText(`${metricInfo.value} · ${metricInfo.label}`, centerX, mY)
+      }
+    }
+    ctx.restore()
+  }
+
+  return {
+    hookStyle: 'kinetic-starburst',
+    hookBeat,
+    hardCutPaper: false,
+    stampText: showStamp ? stampText : null,
+  }
+}
+
+export function drawHookHeroArchetype(ctx, scene, localT, duration, layout, surface, stylePack, opts = {}) {
+  const hookStyle = resolveHookHeroStyle(scene)
+  if (hookStyle === 'proof-whip') {
+    return drawProofWhipHook(ctx, scene, localT, duration, layout, surface, stylePack, opts)
+  }
+  if (hookStyle === 'kinetic-starburst') {
+    return drawKineticStarburstHook(ctx, scene, localT, duration, layout, surface, stylePack, opts)
+  }
+  return draw3DObjectHook(ctx, scene, localT, duration, layout, surface, stylePack, opts)
 }

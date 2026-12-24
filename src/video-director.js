@@ -878,6 +878,10 @@ export function parseAndValidateDirectorOutput(
       }
     }
 
+    const rawLocks = src.locks && typeof src.locks === 'object' && !Array.isArray(src.locks)
+      ? src.locks
+      : {}
+
     return createVideoScene({
       id: sceneId,
       templateId,
@@ -888,7 +892,7 @@ export function parseAndValidateDirectorOutput(
       lines,
       tailPadSec: templateId === 'broll-sizzle' && lines.length === 0 ? 0 : src.tailPadSec,
       visualDurationSec: resolvedVisualDurationSec,
-      locks: { ...DEFAULT_SCENE_LOCKS },
+      locks: { ...DEFAULT_SCENE_LOCKS, ...rawLocks },
     })
   })
 
