@@ -619,7 +619,8 @@ export async function refresh() {
 /** 发一个修改请求，返回是否成功。失败时弹提示，不抛出。 */
 export async function act(path, body = {}, { quiet = false } = {}) {
   const isAntigravityZeroKey = getHostKind() === 'antigravity' && !snap.data?.model
-  if (isAntigravityZeroKey) {
+  const hasPrebuiltCoverPrompt = path === 'cover/generate' && typeof body?.prompt === 'string' && Boolean(body.prompt.trim())
+  if (isAntigravityZeroKey && !hasPrebuiltCoverPrompt) {
     const collabFactory = ANTIGRAVITY_ACT_TASKS[path]
     if (collabFactory) {
       if (quiet) return false
@@ -1779,6 +1780,15 @@ export async function pollCustomCoverStyleTest(jobId = '', consecutiveErrors = 0
     toast(failedJob?.error || err.message, true)
     return null
   }
+}
+
+export async function requestCoverPromptDraft({ id, style, signal } = {}) {
+  return request('cover/prompt-draft', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: id ?? snap.data?.current?.id, style }),
+    ...(signal ? { signal } : {}),
+  })
 }
 
 export async function loadCoverStyles() {

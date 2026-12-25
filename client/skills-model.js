@@ -34,8 +34,14 @@ export function skillsOverview({ style, coverStyles, inlineStyles }) {
   return { lead, rest }
 }
 
+export const HIDDEN_BUILTIN_SKILLS = new Set(['repurpose-video'])
+
+export function visibleBuiltinSkills(skills) {
+  return (Array.isArray(skills) ? skills : []).filter(item => item && !HIDDEN_BUILTIN_SKILLS.has(item.name))
+}
+
 export function builtinSummary(skills) {
-  const list = Array.isArray(skills) ? skills.filter(Boolean) : []
+  const list = visibleBuiltinSkills(skills)
   const user = list.filter(s => s.source === 'user').length
   const missing = list.filter(s => s.source === 'missing').length
   return {

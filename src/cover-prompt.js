@@ -73,27 +73,49 @@ export function finalizeCoverPrompt(values, { slots, template, terms, fragments,
   if (!customStyle && slots.some((name, i) => isPersonSegmentSlot(name) && !Object.hasOwn(PERSON_SEGMENTS, cleaned[i]))) {
     return { ok: false, fatal: false, issue: `人物段只能填${Object.keys(PERSON_SEGMENTS).map(key => `「${key}」`).join('或')}。` }
   }
-  let index = 0
-  const filled = template.replace(/\{\{([^{}]+)\}\}/g, (full, raw) => {
-    if (customStyle && !raw.trim()) return full
-    const i = index++
-    return (!customStyle && isPersonSegmentSlot(slots[i])) ? PERSON_SEGMENTS[cleaned[i]] : cleaned[i]
+  const resolvedValues = cleaned.map((value, i) => {
+    const raw = (!customStyle && isPersonSegmentSlot(slots[i])) ? PERSON_SEGMENTS[value] : value
+    return fillPersona(raw, fragments)
   })
+  const rawSegments = []
+  let lastIndex = 0
+  let index = 0
+  let filled = ''
+  for (const match of template.matchAll(/\{\{([^{}]+)\}\}/g)) {
+    const raw = match[1]
+    if (customStyle && !raw.trim()) continue
+    const start = match.index
+    const segment = template.slice(lastIndex, start)
+    rawSegments.push(segment)
+    const i = index++
+    const value = (!customStyle && isPersonSegmentSlot(slots[i])) ? PERSON_SEGMENTS[cleaned[i]] : cleaned[i]
+    filled += segment + value
+    lastIndex = start + match[0].length
+  }
+  const tail = template.slice(lastIndex)
+  rawSegments.push(tail)
+  filled += tail
   // 用户写的描述有问题时重试 LLM 没用，直接让用户去设置里改
   const personaBlocked = usedPersonaKeys(filled).map(key => findBlocked(terms, fragments[key])).find(Boolean)
   if (personaBlocked) {
     return { ok: false, fatal: true, issue: `设置里的人物描述含禁用词「${personaBlocked}」，请到「设置 · 封面生成」修改。` }
   }
+  const templateSegments = rawSegments.map(seg => fillPersona(seg, fragments))
+  if (referenceKind === 'style' && templateSegments.length) {
+    templateSegments[0] = `${STYLE_REFERENCE_DIRECTIVE}\n\n${templateSegments[0]}`
+  }
+  const baseTemplate = fillPersona(template, fragments)
+  const renderedTemplate = referenceKind === 'style' ? `${STYLE_REFERENCE_DIRECTIVE}\n\n${baseTemplate}` : baseTemplate
   const basePrompt = fillPersona(filled, fragments)
   const prompt = referenceKind === 'style' ? `${STYLE_REFERENCE_DIRECTIVE}\n\n${basePrompt}` : basePrompt
   const blocked = findBlocked(terms, prompt)
   if (blocked) {
     return { ok: false, fatal: false, issue: `成稿含禁用词：${blocked}。` }
   }
-  return { ok: true, prompt }
+  return { ok: true, prompt, renderedTemplate, templateSegments, resolvedValues, slots }
 }
 
-export async function coverPrompt(ctx, title, markdown, style = 'classic', persona = {}, { hasReference = false, referenceKind = null, customStyle = null } = {}) {
+export async function coverPromptDraft(ctx, title, markdown, style = 'classic', persona = {}, { hasReference = false, referenceKind = null, customStyle = null } = {}) {
   const personaHasReference = referenceKind === 'style' ? false : hasReference
   const { system, user, slots, template: body, terms, fragments } = await buildCoverPromptRequest(title, markdown, style, persona, { hasReference: personaHasReference, customStyle })
   let issue
@@ -103,9 +125,23 @@ export async function coverPrompt(ctx, title, markdown, style = 'classic', perso
       user: issue ? user + '\n请修正上次输出：' + issue : user,
     }))
     const finalized = finalizeCoverPrompt(output?.values, { slots, template: body, terms, fragments, referenceKind, customStyle })
-    if (finalized.ok) return finalized.prompt
+    if (finalized.ok) {
+      return {
+        prompt: finalized.prompt,
+        slots: finalized.slots,
+        values: finalized.resolvedValues,
+        renderedTemplate: finalized.renderedTemplate,
+        templateSegments: finalized.templateSegments,
+        customStyle: Boolean(customStyle),
+      }
+    }
     if (finalized.fatal) throw new Error(finalized.issue)
     issue = finalized.issue
   }
   throw new Error(`封面提示词校验失败：${issue}`)
+}
+
+export async function coverPrompt(ctx, title, markdown, style = 'classic', persona = {}, options = {}) {
+  const draft = await coverPromptDraft(ctx, title, markdown, style, persona, options)
+  return draft.prompt
 }

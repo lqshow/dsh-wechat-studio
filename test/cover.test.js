@@ -7,7 +7,8 @@ import { test } from 'node:test'
 import { deflateSync } from 'node:zlib'
 import { createArticle } from '../src/article.js'
 import { callModel, COVER_SKILL_DIR } from '../src/ai.js'
-import { buildCoverPromptRequest } from '../src/cover-prompt.js'
+import { buildCoverPromptRequest, finalizeCoverPrompt } from '../src/cover-prompt.js'
+import { applyPromptRetouchEdit, extractEditableTextSlots, extractPromptRetouchFields, groupCoverTextSlots, isTextCoverSlot, renderCoverPromptFromSlots, updateCoverSlotValues } from '../src/cover-prompt-slots.js'
 import { coverDownloadName, generateArkCover, generateBailianCover, generateCoverImage, generateGeminiCover, generateMinimaxCover, generateOpenAICover, normalizeGeminiBaseUrl, normalizeOpenAIBaseUrl, readCover, saveCover } from '../src/cover.js'
 import { BAILIAN_SIZES, COVER_PROVIDERS, GEMINI_DEFAULT_BASE_URL, INLINE_IMAGE_SIZES, MINIMAX_SIZES, OPENAI_DEFAULT_BASE_URL, OPENAI_LEGACY_LANDSCAPE_SIZE, OPENAI_SIZES, modelsFor, providerFormats, providerMeta } from '../src/cover-options.js'
 import { normalizeImageFormat } from '../src/image-crop.js'
@@ -1206,4 +1207,212 @@ test('ChatGPT 订阅：提供方元数据与设置结构隔离', async () => {
   const pubIn = publicSettings(updated, { loggedIn: true, email: 'user@example.com' })
   assert.equal(pubIn.chatgptSubLoggedIn, true)
   assert.equal(pubIn.chatgptSubEmail, 'user@example.com')
+})
+
+test('封面文字槽位分类与联动合成：覆盖 7 套内置模板与第二行完整文字同步', async () => {
+  for (const style of COVER_STYLES) {
+    const req = await buildCoverPromptRequest('测试标题', MD, style.id, {}, { hasReference: style.usePortrait })
+    const values = req.slots.map((name, idx) => (name.startsWith('人物段') ? '无人物' : `值${idx}`))
+    const editable = extractEditableTextSlots(req.slots, values)
+    assert.ok(editable.length >= 3, `${style.id} 至少应提取出 3 个文字槽位，实际 ${editable.length}`)
+    assert.equal(editable.some(f => /色名|HEX|表情|动作模式|人物段|毛毡场景/.test(f.label)), false, `${style.id} 不应把配色/表情/动作类槽位混入文字表单`)
+
+    const grouped = groupCoverTextSlots(req.slots, values)
+    assert.ok(grouped.headline.line1, `${style.id} 应识别出主标题第一行`)
+    assert.ok(grouped.headline.line2Prefix, `${style.id} 应识别出第二行非高亮部分`)
+    assert.ok(grouped.headline.line2Highlight, `${style.id} 应识别出高亮词`)
+  }
+
+  // campaign 模板包含「第二行完整文字」「第二行非高亮部分」「高亮词」联动
+  const campaignReq = await buildCoverPromptRequest('测试标题', MD, 'campaign', {}, { hasReference: true })
+  const values = campaignReq.slots.map(name => {
+    if (name.includes('主标题第一行')) return '旧第一行'
+    if (name.includes('第二行完整文字')) return '旧前半旧高亮'
+    if (name.includes('第二行非高亮')) return '旧前半'
+    if (name.includes('高亮词')) return '旧高亮'
+    return '示例'
+  })
+  const editable = extractEditableTextSlots(campaignReq.slots, values)
+  assert.equal(editable.some(f => f.label === '第二行完整文字'), false, '第二行完整文字应自动推导隐藏')
+  const highlightField = editable.find(f => f.label === '高亮词')
+  assert.ok(highlightField)
+
+  const updated = updateCoverSlotValues(campaignReq.slots, values, highlightField.indices, '新高亮')
+  const fullLine2Idx = campaignReq.slots.findIndex(n => n.includes('第二行完整文字'))
+  assert.equal(updated[fullLine2Idx], '旧前半新高亮', '修改高亮词时应自动同步第二行完整文字')
+
+  const rendered = renderCoverPromptFromSlots(campaignReq.template, updated)
+  assert.ok(rendered.includes('旧前半新高亮'))
+  assert.ok(rendered.includes('"新高亮"'))
+  assert.equal(isTextCoverSlot('主标题第一行,5-7 字'), true)
+  assert.equal(isTextCoverSlot('高亮色 HEX'), false)
+})
+
+test('cover/prompt-draft 与 cover/generate 自定义提示词：事前确认草稿 + 事后改词重绘跳过 LLM', async () => {
+  const png = makePng(94, 40)
+  let llmCalls = 0
+  let sentPrompts = []
+  const baseLlm = await coverLLM('classic')
+  const llm = {
+    prepareCall: async (...args) => {
+      llmCalls++
+      return baseLlm.prepareCall(...args)
+    },
+  }
+  const fetchImpl = async (url, init) => {
+    if (url === DASHSCOPE) {
+      const body = JSON.parse(init.body)
+      sentPrompts.push(body.input.messages[0].content.find(c => c.text)?.text ?? '')
+      return generationReply()
+    }
+    if (url === IMAGE_URL) return new Response(png)
+    throw new Error(`unexpected url ${url}`)
+  }
+
+  const host = await coverHost({ provider: 'bailian', key: 'sk-test', fetchImpl, llm })
+
+  // 1) 事前拉取提示词草稿
+  const draft = await host.request('cover/prompt-draft', { id: host.article.id, style: 'classic' })
+  assert.equal(draft.style, 'classic')
+  assert.equal(draft.styleName, '经典深绿')
+  assert.equal(typeof draft.prompt, 'string')
+  assert.ok(draft.prompt.length > 50)
+  assert.ok(Array.isArray(draft.slots) && draft.slots.length > 10)
+  assert.equal(draft.values.length, draft.slots.length)
+  assert.equal(renderCoverPromptFromSlots(draft.renderedTemplate, draft.values), draft.prompt, '前端即时合成必须与服务端成稿逐字一致')
+  assert.equal(llmCalls, 1)
+
+  // 2) 修改文字槽位后提交 cover/generate（非 antigravity 宿主也应直接使用传入的 prompt，不再调 LLM）
+  const editable = extractEditableTextSlots(draft.slots, draft.values)
+  const line1 = editable.find(f => f.label === '主标题第一行')
+  assert.ok(line1)
+  const editedValues = updateCoverSlotValues(draft.slots, draft.values, line1.indices, '粉丝点名改的字')
+  const editedPrompt = renderCoverPromptFromSlots(draft.renderedTemplate, editedValues)
+  assert.ok(editedPrompt.includes('粉丝点名改的字'))
+
+  const emptyErr = await host.request('cover/generate', { id: host.article.id, style: 'classic', prompt: '   ' })
+  assert.match(emptyErr.error, /提示词不能为空/)
+
+  const blockedErr = await host.request('cover/generate', { id: host.article.id, style: 'classic', prompt: `${editedPrompt}\nexcited` })
+  assert.match(blockedErr.error, /禁用词.*excited/)
+
+  await host.request('cover/generate', { id: host.article.id, style: 'classic', prompt: editedPrompt })
+  const finished = await waitCover(host.request)
+  assert.equal(llmCalls, 1, '带自定义 prompt 重绘时不应再次调用文案模型')
+  assert.equal(sentPrompts.length, 1)
+  assert.equal(sentPrompts[0], editedPrompt)
+  assert.equal(finished.cover?.prompt, editedPrompt)
+})
+
+test('cover/generate 并发保护：真正并发与运行中再次提交均返回 409，不静默忽略', async () => {
+  const png = makePng(94, 40)
+  let releaseFirst
+  const firstGate = new Promise(resolve => { releaseFirst = resolve })
+  const fetchImpl = async url => {
+    if (url === DASHSCOPE) {
+      await firstGate
+      return generationReply()
+    }
+    if (url === IMAGE_URL) return new Response(png)
+    throw new Error(`unexpected url ${url}`)
+  }
+  const host = await coverHost({ provider: 'bailian', key: 'sk-test', fetchImpl, llm: await coverLLM('classic') })
+
+  const [resA, resB] = await Promise.all([
+    host.request('cover/generate', { id: host.article.id, style: 'classic', prompt: '合法的封面提示词 A' }),
+    host.request('cover/generate', { id: host.article.id, style: 'classic', prompt: '合法的封面提示词 B' }),
+  ])
+  const results = [resA, resB]
+  const succeeded = results.filter(r => !r.error)
+  const rejected = results.filter(r => r.code === 'COVER_JOB_BUSY')
+  assert.equal(succeeded.length, 1, '两个同时到达的 cover/generate 只能有一个成功启动')
+  assert.equal(rejected.length, 1, '第二个并发请求必须返回 COVER_JOB_BUSY')
+  assert.match(rejected[0].error, /正在生成封面/)
+
+  const thirdRes = await host.request('cover/generate', { id: host.article.id, style: 'classic', prompt: '合法的封面提示词 C' })
+  assert.equal(thirdRes.code, 'COVER_JOB_BUSY')
+
+  releaseFirst()
+  const finished = await waitCover(host.request)
+  assert.equal(finished.coverRuns?.length, 1)
+})
+
+test('人物描述含 {{...}} 时通过 templateSegments 合成不破坏槽位索引', () => {
+  const finalized = finalizeCoverPrompt(['新标题'], {
+    slots: ['标题'],
+    template: '人物 [[SUBJECT]]；标题：{{标题}}',
+    terms: [],
+    fragments: { SUBJECT: '{{外貌备注}}', OUTFIT: '', 人物: '', 服装: '', 玩偶: '' },
+  })
+  assert.equal(finalized.ok, true)
+  assert.equal(finalized.prompt, '人物 {{外貌备注}}；标题：新标题')
+  assert.equal(
+    renderCoverPromptFromSlots(finalized.templateSegments, ['改后的标题']),
+    '人物 {{外貌备注}}；标题：改后的标题',
+  )
+})
+
+test('事后快捷改字（extractPromptRetouchFields / applyPromptRetouchEdit）：覆盖 7 套内置模板精准替换', async () => {
+  for (const style of COVER_STYLES) {
+    const req = await buildCoverPromptRequest('测试标题', MD, style.id, {}, { hasReference: style.usePortrait })
+    const values = req.slots.map(name => {
+      if (name.startsWith('人物段')) return '无人物'
+      if (name.includes('主标题第一行') || name.includes('中文第一行')) return '旧主标题第一行'
+      if (name.includes('第二行完整文字')) return '旧前半旧高亮'
+      if (name.includes('第二行') && name.includes('非高亮')) return '旧前半'
+      if (name.includes('高亮词')) return '旧高亮'
+      return '示例文本'
+    })
+    const rendered = renderCoverPromptFromSlots(req.template, values)
+    const parsed = extractPromptRetouchFields(rendered)
+    assert.ok(parsed?.line1, `${style.id} 应能从成稿提示词提取第一行大字`)
+    assert.equal(parsed.line1.value, '旧主标题第一行')
+    assert.ok(parsed?.line2Prefix, `${style.id} 应能提取第二行前半`)
+    assert.equal(parsed.line2Prefix.value, '旧前半')
+    assert.ok(parsed?.line2Highlight, `${style.id} 应能提取高亮词`)
+    assert.equal(parsed.line2Highlight.value, '旧高亮')
+
+    const step1 = applyPromptRetouchEdit(rendered, 'line1', '新第一行大字')
+    assert.ok(step1.includes('新第一行大字'))
+    assert.equal(step1.includes('旧主标题第一行'), false)
+
+    const step2 = applyPromptRetouchEdit(step1, 'line2Highlight', '新高亮词')
+    assert.ok(step2.includes('新高亮词'))
+    if (parsed.line2Full) {
+      assert.ok(step2.includes('旧前半新高亮词'), `${style.id} 修改高亮词时应同步更新第二行完整文字`)
+    }
+    if (style.id === 'campaign' || style.id === 'editorial') {
+      assert.ok(parsed.tags.length >= 5, `${style.id} 应提取出全部胶囊标签，实际 ${parsed.tags.length}`)
+      const step3 = applyPromptRetouchEdit(step2, 'tag:0', 'NEW CAPSULE TAG')
+      assert.ok(step3.includes('"NEW CAPSULE TAG"'))
+    }
+  }
+
+  // 自定义风格：槽位名为「主标题普通部分 / 高亮词 / 副标题 / 小标签行 / 底部胶囊 / 标题主色」
+  const customSlots = ['主标题普通部分', '高亮词', '副标题', '小标签行', '底部胶囊', '标题主色', '核心巨物画面描述']
+  const customVals = ['45秒大片', '一条没重抽', '商汤Seko 3D预演台', '3D预演 | 运镜 | 多模型', '全剧预演限免', '#2C2520 暖深炭棕', '暮色大漠石佛']
+  const groupedCustom = groupCoverTextSlots(customSlots, customVals)
+  assert.equal(groupedCustom.headline.line1?.value, '45秒大片')
+  assert.equal(groupedCustom.headline.line2Highlight?.value, '一条没重抽')
+  assert.deepEqual(groupedCustom.tags.map(t => t.value), ['商汤Seko 3D预演台', '3D预演 | 运镜 | 多模型', '全剧预演限免'])
+  assert.equal(groupedCustom.details.length, 0)
+  assert.equal(isTextCoverSlot('标题主色'), false)
+
+  const customSingleLinePrompt = 'TYPOGRAPHY: "45秒大片" plus "一条没重抽"; subtitle "商汤Seko 3D预演台"; tag "3D预演 | 运镜 | 多模型". TEXT IN THE IMAGE (render exactly these texts): 1) "45秒大片" in #F5F2EA; 2) "一条没重抽" in #FFC94D; 3) "商汤Seko 3D预演台" in white; 4) "3D预演 | 运镜 | 多模型" in small white. Do not render any hex codes.'
+  const parsedCustom = extractPromptRetouchFields(customSingleLinePrompt)
+  assert.equal(parsedCustom?.line1?.value, '45秒大片')
+  assert.equal(parsedCustom?.line2Highlight?.value, '一条没重抽')
+  assert.deepEqual(parsedCustom?.tags.map(t => t.value), ['商汤Seko 3D预演台', '3D预演 | 运镜 | 多模型'])
+  const updatedCustom = applyPromptRetouchEdit(customSingleLinePrompt, 'line1', '90秒成片')
+  assert.equal(updatedCustom.includes('45秒大片'), false, '同步替换正文与 TEXT IN THE IMAGE 中的两处主标题')
+  assert.equal(updatedCustom.split('"90秒成片"').length - 1, 2)
+
+  // 点号编号格式（1. "..." 2. "..." 3. "..."）
+  const dottedCustomPrompt = 'HEADLINE: "一条没重抽" and "3D预演". CHIP: "45秒一次跑通". TEXT IN THE IMAGE (render exactly these texts, each only once, and no other text): 1. "一条没重抽" in #2C2520. 2. "3D预演" in #FF5A1F. 3. "45秒一次跑通" on a rounded chip. Do not render any hex codes.'
+  const parsedDotted = extractPromptRetouchFields(dottedCustomPrompt)
+  assert.equal(parsedDotted?.line1?.value, '一条没重抽')
+  assert.equal(parsedDotted?.line2Highlight?.value, '3D预演')
+  assert.deepEqual(parsedDotted?.tags.map(t => t.value), ['45秒一次跑通'])
+  const updatedDotted = applyPromptRetouchEdit(dottedCustomPrompt, 'tag:0', '90秒一次跑通')
+  assert.equal(updatedDotted.split('"90秒一次跑通"').length - 1, 2)
 })

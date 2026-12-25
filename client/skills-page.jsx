@@ -3,7 +3,7 @@ import { CustomCoverStyleCard } from './custom-cover-style.jsx'
 import { CustomInlineStyleCard } from './custom-inline-style.jsx'
 import { EditorialColophon, EditorialMasthead } from './editorial-chrome.jsx'
 import { getHostKind } from './runtime.js'
-import { builtinSummary, SKILL_INFO } from './skills-model.js'
+import { builtinSummary, SKILL_INFO, visibleBuiltinSkills } from './skills-model.js'
 import { copyText, loadSkills, loadStyleProfile, useStudio } from './state.js'
 import { WritingStyleCard } from './writing-style.jsx'
 
@@ -51,7 +51,8 @@ function BuiltinSkills({ skills }) {
   const [open, setOpen] = React.useState(true)
   const listId = React.useId()
   const ready = !!(skills && !skills.error)
-  const summary = ready ? builtinSummary(skills.skills) : null
+  const visible = ready ? visibleBuiltinSkills(skills.skills) : []
+  const summary = ready ? builtinSummary(visible) : null
   const expanded = ready && open
   return (
     <section className="ws-sk-builtin" aria-label="内置技能">
@@ -72,7 +73,7 @@ function BuiltinSkills({ skills }) {
       {expanded ? (
         <div id={listId}>
           <ul className="ws-sk-list">
-            {skills.skills.filter(Boolean).map(item => {
+            {visible.map(item => {
               const info = SKILL_INFO[item.name]
               const displayName = info?.name ?? item.name
               const glyph = SKILL_GLYPHS[item.name] ?? Array.from(displayName)[0] ?? '技'

@@ -35,7 +35,7 @@ import { coverRuns, duplicateArticle } from './duplicate-article.js'
 import { analyzeInlineDiagrams, DIAGRAM_KINDS, inlineAnchorOccupied, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
 import { loadInlineStyle, readInlineStyleCatalog } from './inline-skill.js'
 import { coverDownloadName, coverPrompt, generateCoverImage, readCover, removeCoverFiles, saveCover } from './cover.js'
-import { findBlocked, loadCoverBlocklist } from './cover-prompt.js'
+import { coverPromptDraft, findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, isCustomStyleId } from './cover-styles.js'
 import {
   analyzeCustomInlineStyle,
@@ -1458,7 +1458,7 @@ function activeXhsJob(store, articleId, ownerId = null) {
 function startCover(deps, article, apiKey, options) {
   const { store, ctx, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
   const jobs = coverJobMap(store)
-  if (jobs.has(article.id)) return
+  if (jobs.has(article.id)) return null
   const title = article.title
   const markdown = toMarkdown(article)
   const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', compat = null, prebuiltPrompt = null, ...persisted } = options
@@ -3703,11 +3703,32 @@ export async function route(deps, req, res) {
       })
       return ok()
     }
+    case 'cover/prompt-draft': {
+      const resolved = await resolveCoverStyle(store.root, body.style)
+      if (!resolved) return json(res, 400, { error: '请先选择封面风格。' })
+      const article = mustFind(await store.read(), body.id, selection)
+      mustActive(article, '归档稿件不能生成封面，请先恢复。')
+      if (!article.title?.trim() || !article.blocks.length) return json(res, 400, { error: '请先选定标题并填写正文。' })
+      const settings = await readSettings(store.root)
+      const provider = settings.coverProvider
+      const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(store.root, resolved, settings, provider)
+      const draft = await coverPromptDraft(ctx, article.title, toMarkdown(article), resolved.id, settings.persona, {
+        hasReference: Boolean(referenceKind === 'portrait' && resolvedRef),
+        referenceKind: referenceKind ?? (resolvedRef ? 'portrait' : null),
+        customStyle: resolved.source === 'custom' ? resolved : null,
+      })
+      return json(res, 200, {
+        style: resolved.id,
+        styleName: resolved.name,
+        ...draft,
+      })
+    }
     case 'cover/generate': {
       const resolved = await resolveCoverStyle(store.root, body.style)
       if (!resolved) return json(res, 400, { error: '请先选择封面风格。' })
       const article = mustFind(await store.read(), body.id, selection)
       mustActive(article, '归档稿件不能生成封面，请先恢复。')
+      if (coverJobMap(store).has(article.id)) return json(res, 409, { error: '这篇稿件正在生成封面，请等当前批次完成后再试。', code: 'COVER_JOB_BUSY' })
       const remoteCover = readActiveJobLeaseSync(store.root, article.id, 'cover', ownerId)
       if (remoteCover) return json(res, 409, { error: busyLeaseMessage(remoteCover, '封面生成'), code: 'CROSS_HOST_JOB_BUSY' })
       if (!article.title?.trim() || !article.blocks.length) return json(res, 400, { error: '请先选定标题并填写正文。' })
@@ -3716,6 +3737,15 @@ export async function route(deps, req, res) {
           !Number.isInteger(count) || count < 1 || count > MAX_COVER_COUNT) {
         return json(res, 400, { error: '请选择有效的分辨率、格式和生成张数（1 至 4）。' })
       }
+      let prebuiltPrompt = null
+      if (body.prompt !== undefined && body.prompt !== null) {
+        const trimmed = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+        if (!trimmed) return json(res, 400, { error: '提示词不能为空。' })
+        if (trimmed.length > 16000) return json(res, 400, { error: '提示词过长，请精简到 16000 字以内。' })
+        const blocked = findBlocked(await loadCoverBlocklist(), trimmed)
+        if (blocked) return json(res, 400, { error: `提示词含禁用词「${blocked}」，请修改后再试。` })
+        prebuiltPrompt = trimmed
+      }
       const settings = await readSettings(store.root)
       const provider = settings.coverProvider
       if (!providerFormats(provider).includes(format)) return json(res, 400, { error: '当前封面提供方只支持 png 格式。' })
@@ -3723,9 +3753,6 @@ export async function route(deps, req, res) {
       const { apiKey, model, baseUrl, compat } = imageProviderConfig(settings, provider)
       if (!(await hasImageProviderAuth(store.root, settings, provider))) return json(res, 400, { error: meta.missingKeyError })
       const { referenceImage: resolvedRef, referenceKind } = await resolveCoverReferenceImage(store.root, resolved, settings, provider)
-      const prebuiltPrompt = hostLabel === 'antigravity' && typeof body.prompt === 'string' && body.prompt.trim()
-        ? body.prompt.trim()
-        : null
       const started = startCover(deps, article, apiKey, {
         style: resolved.id,
         styleName: resolved.name,
@@ -3743,6 +3770,7 @@ export async function route(deps, req, res) {
         customStyle: resolved.source === 'custom' ? resolved : null,
         prebuiltPrompt,
       })
+      if (!started) return json(res, 409, { error: '这篇稿件正在生成封面，请等当前批次完成后再试。', code: 'COVER_JOB_BUSY' })
       if (hostLabel === 'antigravity' && body.wait === true && started?.done) {
         await started.done
         return json(res, 200, {

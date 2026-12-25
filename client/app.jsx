@@ -10,11 +10,12 @@ import kineticPreview from './assets/cover-styles/kinetic.webp'
 import grungePreview from './assets/cover-styles/grunge.webp'
 import feltPreview from './assets/cover-styles/felt.webp'
 import { COVER_STYLES, CUSTOM_COVER_STYLE_LIMITS, resolveCoverStyleName } from '../src/cover-styles.js'
+import { applyPromptRetouchEdit, extractPromptRetouchFields, groupCoverTextSlots, renderCoverPromptFromSlots, updateCoverSlotValues } from '../src/cover-prompt-slots.js'
 // 稿面：左边对话改稿，中间是稿子和纸边批注，右边是标题、朱雀质检和导出。
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertCleanedPaste, insertFormats } from './editor-format.js'
 import { ColophonSlipModal } from './colophon-slip.jsx'
-import { act, checkCloudBannerOnStartup, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dismissCloudBanner, dispatchAntigravityCollab, getState, loadCoverStyles, loadInsights, loadLayout, loadRevisions, loadSettings, loadVersion, mutateGrowth, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, rememberLayoutPreview, replaceArticleText, retryAssetCleanup, runCloudBannerAction, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
+import { act, checkCloudBannerOnStartup, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dismissCloudBanner, dispatchAntigravityCollab, getState, loadCoverStyles, loadInsights, loadLayout, loadRevisions, loadSettings, loadVersion, mutateGrowth, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, rememberLayoutPreview, replaceArticleText, requestCoverPromptDraft, retryAssetCleanup, runCloudBannerAction, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
 import { describeCloudBanner } from './cloud-sync-model.js'
 import { DshModelDialog } from './model-dialog.jsx'
 import { SettingsDialog } from './settings-dialog.jsx'
@@ -3068,6 +3069,97 @@ function CoverOptionGroup({ label, name, options, value, onChange, disabled }) {
   )
 }
 
+const COVER_CONFIRM_PROMPT_KEY = 'ws_cover_confirm_prompt_v1'
+
+function readCoverConfirmPref() {
+  try {
+    return globalThis.localStorage?.getItem(COVER_CONFIRM_PROMPT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeCoverConfirmPref(enabled) {
+  try {
+    globalThis.localStorage?.setItem(COVER_CONFIRM_PROMPT_KEY, enabled ? '1' : '0')
+  } catch {
+    // 忽略无痕模式或受限存储写入失败
+  }
+}
+
+const COVER_PROOF_THEMES = {
+  classic: 'is-dark is-classic',
+  editorial: 'is-light is-editorial',
+  campaign: 'is-light is-campaign',
+  kinetic: 'is-light is-kinetic',
+  grunge: 'is-light is-grunge',
+  magenta: 'is-dark is-magenta',
+  felt: 'is-light is-felt',
+}
+
+function CoverTypographyProof({ styleId, styleName, previewSrc, grouped, loading, elapsedSec }) {
+  const themeClass = COVER_PROOF_THEMES[styleId] ?? 'is-dark is-custom'
+  const line1 = grouped?.headline?.line1?.value?.trim() || ''
+  const line2Prefix = grouped?.headline?.line2Prefix?.value?.trim() || ''
+  const line2Highlight = grouped?.headline?.line2Highlight?.value?.trim() || ''
+  const eyebrow = grouped?.eyebrow?.[0]?.value?.trim() || ''
+  const tagTexts = (grouped?.tags ?? []).map(item => item.value?.trim()).filter(Boolean).slice(0, 3)
+  const hasHeadline = Boolean(line1 || line2Prefix || line2Highlight)
+
+  return (
+    <div className={`ws-cp-proof ${themeClass}${loading ? ' is-loading' : ''}`} aria-live="polite">
+      {previewSrc ? (
+        <div className="ws-cp-proof-backdrop" aria-hidden="true">
+          <img src={previewSrc} alt="" />
+        </div>
+      ) : null}
+      <div className="ws-cp-proof-inner">
+        {loading ? (
+          <div className="ws-cp-proof-skeleton">
+            <div className="ws-cp-pulse-row">
+              <span className="ws-cp-pulse-dot" aria-hidden="true" />
+              <span className="ws-cp-pulse-label">正在按「{styleName || '所选风格'}」提炼封面文案与提示词…</span>
+              <span className="ws-cp-pulse-time">{elapsedSec.toFixed(1)}s</span>
+            </div>
+            <div className="ws-cp-skel-eyebrow" />
+            <div className="ws-cp-skel-line is-l1" />
+            <div className="ws-cp-skel-line is-l2" />
+            <div className="ws-cp-skel-tags">
+              <span /><span /><span />
+            </div>
+          </div>
+        ) : (
+          <div className="ws-cp-proof-type">
+            {eyebrow ? <div className="ws-cp-proof-eyebrow">{eyebrow}</div> : null}
+            {hasHeadline ? (
+              <div className="ws-cp-proof-headlines">
+                {line1 ? <div className="ws-cp-proof-l1">{line1}</div> : null}
+                {line2Prefix || line2Highlight ? (
+                  <div className="ws-cp-proof-l2">
+                    {line2Prefix ? <span>{line2Prefix}</span> : null}
+                    {line2Highlight ? <mark className="ws-cp-proof-hi">{line2Highlight}</mark> : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="ws-cp-proof-empty">自定义模板无固定主标题槽位，可在右侧直接精修完整提示词</div>
+            )}
+            {tagTexts.length > 0 ? (
+              <div className="ws-cp-proof-tags">
+                {tagTexts.map((tag, i) => <span key={i}>{tag}</span>)}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+      <div className="ws-cp-proof-colophon" aria-hidden="true">
+        <span>21:9 文字排样示意</span>
+        <span>实际画面由生图引擎绘制</span>
+      </div>
+    </div>
+  )
+}
+
 function CoverStyleDialog({ article }) {
   const settings = useStudio(s => s.settings)
   const coverStylesState = useStudio(s => s.coverStyles)
@@ -3090,9 +3182,43 @@ function CoverStyleDialog({ article }) {
   const [resolution, setResolution] = React.useState(article.cover?.resolution ?? '2K')
   const [count, setCount] = React.useState(article.cover?.count ?? 1)
   const [format, setFormat] = React.useState(article.cover?.format ?? 'png')
-  const [busy, setBusy] = React.useState(false)
+  const [confirmPromptBeforeGen, setConfirmPromptBeforeGen] = React.useState(readCoverConfirmPref)
+  const [step, setStep] = React.useState('style')
+  const [draftState, setDraftState] = React.useState('idle') // 'idle' | 'loading' | 'regenerating' | 'error'
+  const [promptDraft, setPromptDraft] = React.useState(null)
+  const [slotValues, setSlotValues] = React.useState([])
+  const [editedPrompt, setEditedPrompt] = React.useState('')
+  const [promptManuallyEdited, setPromptManuallyEdited] = React.useState(false)
+  const [detailsOpen, setDetailsOpen] = React.useState(false)
+  const [draftError, setDraftError] = React.useState('')
+  const [copiedDraft, setCopiedDraft] = React.useState(false)
+  const [elapsedSec, setElapsedSec] = React.useState(0)
+  const [submitting, setSubmitting] = React.useState(false)
   const [deletingId, setDeletingId] = React.useState(null)
+  const copyTimerRef = React.useRef(null)
+  const draftAbortRef = React.useRef(null)
+  const draftReqIdRef = React.useRef(0)
   const effectiveFormat = formats.includes(format) ? format : 'png'
+  const isDraftFetching = draftState === 'loading' || draftState === 'regenerating'
+  const busy = submitting
+
+  React.useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    draftAbortRef.current?.abort()
+  }, [])
+
+  React.useEffect(() => {
+    if (!isDraftFetching) {
+      setElapsedSec(0)
+      return
+    }
+    const startedAt = Date.now()
+    setElapsedSec(0)
+    const timer = setInterval(() => {
+      setElapsedSec((Date.now() - startedAt) / 1000)
+    }, 100)
+    return () => clearInterval(timer)
+  }, [isDraftFetching])
 
   React.useEffect(() => {
     if (selectedCoverStyleId && stylesList.some(item => item.id === selectedCoverStyleId)) {
@@ -3111,8 +3237,19 @@ function CoverStyleDialog({ article }) {
     if (styleFilter === 'custom' && customCount === 0) setStyleFilter('all')
   }, [styleFilter, customCount])
 
+  const cancelDraftFetch = React.useCallback(() => {
+    draftReqIdRef.current += 1
+    draftAbortRef.current?.abort()
+    draftAbortRef.current = null
+    setDraftState('idle')
+  }, [])
+
   const { closing, requestClose } = useDialogClose(() => setState({ dialog: null }))
-  const close = React.useCallback(() => { if (!busy) requestClose() }, [busy, requestClose])
+  const close = React.useCallback(() => {
+    if (submitting) return
+    cancelDraftFetch()
+    requestClose()
+  }, [submitting, cancelDraftFetch, requestClose])
 
   React.useEffect(() => {
     const onKeyDown = event => {
@@ -3125,13 +3262,100 @@ function CoverStyleDialog({ article }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [close])
 
+  const toggleConfirmPref = checked => {
+    setConfirmPromptBeforeGen(checked)
+    writeCoverConfirmPref(checked)
+  }
+
+  const backToStyle = () => {
+    if (submitting) return
+    cancelDraftFetch()
+    setDraftError('')
+    setStep('style')
+  }
+
+  const fetchPromptDraft = async ({ regenerate = false } = {}) => {
+    if (submitting) return
+    draftAbortRef.current?.abort()
+    const controller = new AbortController()
+    draftAbortRef.current = controller
+    const reqId = ++draftReqIdRef.current
+
+    setStep('confirm')
+    setDraftError('')
+    setDraftState(regenerate && promptDraft ? 'regenerating' : 'loading')
+    try {
+      const draft = await requestCoverPromptDraft({ id: article.id, style, signal: controller.signal })
+      if (reqId !== draftReqIdRef.current) return
+      const nextValues = Array.isArray(draft?.values) ? draft.values : []
+      setPromptDraft(draft)
+      setSlotValues(nextValues)
+      setEditedPrompt(String(draft?.prompt ?? ''))
+      setPromptManuallyEdited(false)
+      setDetailsOpen(false)
+      setDraftState('idle')
+    } catch (err) {
+      if (reqId !== draftReqIdRef.current || err?.name === 'AbortError') return
+      const msg = err?.code === 'NO_MODEL'
+        ? '生成提示词草稿需要已配置对话模型；当前未配置模型，可返回关闭「生成前校对文案」直接走默认流程。'
+        : (err?.message || '生成封面提示词失败，请重试。')
+      setDraftError(msg)
+      setDraftState(promptDraft ? 'idle' : 'error')
+      toast(msg, true)
+    }
+  }
+
   const submit = async event => {
     event.preventDefault()
-    if (busy || !provider) return
-    setBusy(true)
-    const ok = await act('cover/generate', { id: article.id, style, resolution, count, format: effectiveFormat })
-    setBusy(false)
+    if (submitting || isDraftFetching || !provider) return
+    if (step === 'style' && confirmPromptBeforeGen) {
+      void fetchPromptDraft({ regenerate: false })
+      return
+    }
+    const trimmedPrompt = step === 'confirm' ? editedPrompt.trim() : ''
+    if (step === 'confirm' && !trimmedPrompt) {
+      setDraftError('提示词不能为空。')
+      return
+    }
+    setSubmitting(true)
+    setDraftError('')
+    const payload = { id: article.id, style, resolution, count, format: effectiveFormat }
+    if (step === 'confirm') payload.prompt = trimmedPrompt
+    const ok = await act('cover/generate', payload)
+    setSubmitting(false)
     if (ok) setState({ dialog: null })
+  }
+
+  const groupedSlots = React.useMemo(
+    () => (promptDraft ? groupCoverTextSlots(promptDraft.slots, slotValues) : null),
+    [promptDraft, slotValues],
+  )
+
+  const onSlotChange = (indices, value) => {
+    if (!promptDraft) return
+    const nextValues = updateCoverSlotValues(promptDraft.slots, slotValues, indices, value)
+    setSlotValues(nextValues)
+    const templateSource = Array.isArray(promptDraft.templateSegments) ? promptDraft.templateSegments : promptDraft.renderedTemplate
+    setEditedPrompt(renderCoverPromptFromSlots(templateSource, nextValues, { customStyle: Boolean(promptDraft.customStyle) }))
+    setPromptManuallyEdited(false)
+    setDraftError('')
+  }
+
+  const resyncPromptFromSlots = () => {
+    if (!promptDraft) return
+    const templateSource = Array.isArray(promptDraft.templateSegments) ? promptDraft.templateSegments : promptDraft.renderedTemplate
+    setEditedPrompt(renderCoverPromptFromSlots(templateSource, slotValues, { customStyle: Boolean(promptDraft.customStyle) }))
+    setPromptManuallyEdited(false)
+    setDraftError('')
+  }
+
+  const copyDraftPrompt = async () => {
+    if (!editedPrompt.trim()) return
+    const ok = await copyText(editedPrompt, '已复制提示词')
+    if (!ok) return
+    setCopiedDraft(true)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedDraft(false), 1600)
   }
   const onDeleteCustom = async (event, item) => {
     event.preventDefault()
@@ -3165,45 +3389,320 @@ function CoverStyleDialog({ article }) {
 
   return (
     <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
-      <form className="ws-dialog ws-cover-dialog ws-cs" role="dialog" aria-modal="true" aria-label="选择封面风格" onSubmit={submit}>
+      <form className={`ws-dialog ws-cover-dialog ws-cs${step === 'confirm' ? ' is-confirm' : ''}`} role="dialog" aria-modal="true" aria-label={step === 'confirm' ? '校对封面文案与提示词' : '选择封面风格'} onSubmit={submit}>
         <header className="ws-cs-head">
           <div className="ws-cs-head-left">
-            <h2 className="ws-cs-title">选择封面风格</h2>
-            <span className="ws-cs-kicker" aria-hidden="true">STYLE ATELIER</span>
-            <div className="ws-cs-filters" role="tablist" aria-label="筛选封面风格">
-              <button type="button" role="tab" aria-selected={styleFilter === 'all'} className={styleFilter === 'all' ? 'is-on' : ''} onClick={() => setStyleFilter('all')}>
-                全部 <em>{stylesList.length}</em>
-              </button>
-              <button type="button" role="tab" aria-selected={styleFilter === 'builtin'} className={styleFilter === 'builtin' ? 'is-on' : ''} onClick={() => setStyleFilter('builtin')}>
-                内置 <em>{builtinCount}</em>
-              </button>
-              {customCount > 0 ? (
-                <button type="button" role="tab" aria-selected={styleFilter === 'custom'} className={styleFilter === 'custom' ? 'is-on' : ''} onClick={() => setStyleFilter('custom')}>
-                  自定义 <em>{customCount}</em>
-                </button>
-              ) : null}
-            </div>
+            {step === 'confirm' ? (
+              <>
+                <nav className="ws-cp-steps" aria-label="生成步骤">
+                  <button type="button" className="ws-cp-step is-done" disabled={submitting} onClick={backToStyle}>
+                    <em>01</em><span>选风格</span>
+                  </button>
+                  <span className="ws-cp-step-sep" aria-hidden="true">/</span>
+                  <span className="ws-cp-step is-now" aria-current="step">
+                    <em>02</em><span>校对封面文案</span>
+                  </span>
+                </nav>
+                <span className="ws-cs-kicker" aria-hidden="true">PROMPT ATELIER</span>
+              </>
+            ) : (
+              <>
+                <h2 className="ws-cs-title">选择封面风格</h2>
+                <span className="ws-cs-kicker" aria-hidden="true">STYLE ATELIER</span>
+                <div className="ws-cs-filters" role="tablist" aria-label="筛选封面风格">
+                  <button type="button" role="tab" aria-selected={styleFilter === 'all'} className={styleFilter === 'all' ? 'is-on' : ''} onClick={() => setStyleFilter('all')}>
+                    全部 <em>{stylesList.length}</em>
+                  </button>
+                  <button type="button" role="tab" aria-selected={styleFilter === 'builtin'} className={styleFilter === 'builtin' ? 'is-on' : ''} onClick={() => setStyleFilter('builtin')}>
+                    内置 <em>{builtinCount}</em>
+                  </button>
+                  {customCount > 0 ? (
+                    <button type="button" role="tab" aria-selected={styleFilter === 'custom'} className={styleFilter === 'custom' ? 'is-on' : ''} onClick={() => setStyleFilter('custom')}>
+                      自定义 <em>{customCount}</em>
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            )}
           </div>
           <div className="ws-cs-head-right">
-            <button
-              type="button"
-              className="ws-cs-new-btn"
-              disabled={busy || atLimit}
-              title={atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套自定义风格上限` : '上传参考图或写诉求，新建自定义封面风格'}
-              onClick={() => openCustomCoverStyleWizard({ mode: 'create', returnTo: 'cover' })}
-            >
-              <Icon name="plus" size={13} />
-              <span>{atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套上限` : '新建风格'}</span>
-            </button>
-            <button type="button" className="ws-icon-btn" disabled={busy} aria-label="关闭" onClick={close}>
+            {step === 'style' ? (
+              <button
+                type="button"
+                className="ws-cs-new-btn"
+                disabled={busy || atLimit}
+                title={atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套自定义风格上限` : '上传参考图或写诉求，新建自定义封面风格'}
+                onClick={() => openCustomCoverStyleWizard({ mode: 'create', returnTo: 'cover' })}
+              >
+                <Icon name="plus" size={13} />
+                <span>{atLimit ? `已达 ${CUSTOM_COVER_STYLE_LIMITS.maxStyles} 套上限` : '新建风格'}</span>
+              </button>
+            ) : selectedStyle ? (
+              <span className="ws-cs-style-pill">{selectedStyle.name}</span>
+            ) : null}
+            <button type="button" className="ws-icon-btn" disabled={submitting} aria-label="关闭" onClick={close}>
               <Icon name="close" />
             </button>
           </div>
         </header>
 
-        <CustomCoverTestBanner returnTo="cover" />
+        {step === 'style' ? <CustomCoverTestBanner returnTo="cover" /> : null}
 
-        <div className="ws-cs-body">
+        {step === 'confirm' ? (
+          <div className="ws-cp-body">
+            <div className={`ws-cp-stage${draftState === 'regenerating' ? ' is-regenerating' : ''}`}>
+              {draftState === 'regenerating' ? (
+                <div className="ws-cp-regen-bar" role="status">
+                  <span className="ws-cp-pulse-dot" aria-hidden="true" />
+                  <span>正在重新提炼一版封面文案…</span>
+                  <span className="ws-cp-pulse-time">{elapsedSec.toFixed(1)}s</span>
+                  <button type="button" className="ws-cp-stop-btn" onClick={cancelDraftFetch}>停止</button>
+                </div>
+              ) : null}
+
+              {draftError ? (
+                <div className="ws-cp-error-card" role="alert">
+                  <p>{draftError}</p>
+                  <button type="button" className="ws-cs-inline-btn" onClick={() => void fetchPromptDraft({ regenerate: Boolean(promptDraft) })}>
+                    重试
+                  </button>
+                </div>
+              ) : null}
+
+              <CoverTypographyProof
+                styleId={style}
+                styleName={selectedStyle?.name}
+                previewSrc={selectedSrc}
+                grouped={groupedSlots}
+                loading={draftState === 'loading'}
+                elapsedSec={elapsedSec}
+              />
+
+              {draftState === 'loading' ? (
+                <div className="ws-cp-form-skeleton" aria-hidden="true">
+                  <div className="ws-cp-skel-block is-hero" />
+                  <div className="ws-cp-skel-row">
+                    <div className="ws-cp-skel-block" />
+                    <div className="ws-cp-skel-block" />
+                  </div>
+                  <div className="ws-cp-skel-row is-3">
+                    <div className="ws-cp-skel-block is-sm" />
+                    <div className="ws-cp-skel-block is-sm" />
+                    <div className="ws-cp-skel-block is-sm" />
+                  </div>
+                </div>
+              ) : groupedSlots ? (
+                <div className="ws-cp-composer">
+                  {groupedSlots.headline.line1 || groupedSlots.headline.line2Prefix || groupedSlots.headline.line2Highlight ? (
+                    <section className="ws-cp-section" aria-label="主标题编排">
+                      <div className="ws-cp-sec-head">
+                        <h3>主标题</h3>
+                        <span>决定封面第一眼抓力，修改实时同步到右侧提示词</span>
+                      </div>
+
+                      {groupedSlots.headline.line1 ? (
+                        <label className="ws-cpr-field is-headline">
+                          <span className="ws-cpr-field-head">
+                            <strong>第一行大字</strong>
+                            <small>
+                              {groupedSlots.headline.line1.value.trim().length} 字
+                              {groupedSlots.headline.line1.hint ? ` · ${groupedSlots.headline.line1.hint}` : ''}
+                            </small>
+                          </span>
+                          <input
+                            type="text"
+                            disabled={submitting || isDraftFetching}
+                            value={groupedSlots.headline.line1.value}
+                            onChange={event => onSlotChange(groupedSlots.headline.line1.indices, event.target.value)}
+                          />
+                        </label>
+                      ) : null}
+
+                      {groupedSlots.headline.line2Prefix || groupedSlots.headline.line2Highlight ? (
+                        <div className="ws-cp-line2-group">
+                          {groupedSlots.headline.line2Prefix ? (
+                            <label className="ws-cpr-field is-headline">
+                              <span className="ws-cpr-field-head">
+                                <strong>第二行前半</strong>
+                                <small>{groupedSlots.headline.line2Prefix.value.trim().length} 字</small>
+                              </span>
+                              <input
+                                type="text"
+                                disabled={submitting || isDraftFetching}
+                                value={groupedSlots.headline.line2Prefix.value}
+                                onChange={event => onSlotChange(groupedSlots.headline.line2Prefix.indices, event.target.value)}
+                              />
+                            </label>
+                          ) : null}
+                          {groupedSlots.headline.line2Prefix && groupedSlots.headline.line2Highlight ? (
+                            <span className="ws-cp-plus" aria-hidden="true">+</span>
+                          ) : null}
+                          {groupedSlots.headline.line2Highlight ? (
+                            <label className="ws-cpr-field is-headline is-accent">
+                              <span className="ws-cpr-field-head">
+                                <strong>高亮词</strong>
+                                <small>视觉强调 · {groupedSlots.headline.line2Highlight.value.trim().length} 字</small>
+                              </span>
+                              <input
+                                type="text"
+                                disabled={submitting || isDraftFetching}
+                                value={groupedSlots.headline.line2Highlight.value}
+                                onChange={event => onSlotChange(groupedSlots.headline.line2Highlight.indices, event.target.value)}
+                              />
+                            </label>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  {groupedSlots.tags.length > 0 || groupedSlots.eyebrow.length > 0 ? (
+                    <section className="ws-cp-section" aria-label="副标题与标签">
+                      <div className="ws-cp-sec-head">
+                        <h3>副标题与标签</h3>
+                        <span>辅助信息条与英文点缀</span>
+                      </div>
+                      {groupedSlots.tags.length > 0 ? (
+                        <div className={`ws-cp-tags-grid${groupedSlots.tags.length <= 2 ? ' is-2' : ''}`}>
+                          {groupedSlots.tags.map(field => (
+                            <label key={field.key} className="ws-cpr-field">
+                              <span className="ws-cpr-field-head">
+                                <strong>{field.label}</strong>
+                                {field.hint ? <small title={field.hint}>{field.hint}</small> : null}
+                              </span>
+                              <input
+                                type="text"
+                                disabled={submitting || isDraftFetching}
+                                value={field.value}
+                                onChange={event => onSlotChange(field.indices, event.target.value)}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      ) : null}
+                      {groupedSlots.eyebrow.length > 0 ? (
+                        <div className="ws-cp-eyebrow-grid">
+                          {groupedSlots.eyebrow.map(field => (
+                            <label key={field.key} className="ws-cpr-field">
+                              <span className="ws-cpr-field-head">
+                                <strong>{field.label}</strong>
+                                {field.hint ? <small title={field.hint}>{field.hint}</small> : null}
+                              </span>
+                              <input
+                                type="text"
+                                disabled={submitting || isDraftFetching}
+                                value={field.value}
+                                onChange={event => onSlotChange(field.indices, event.target.value)}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  {groupedSlots.details.length > 0 ? (
+                    <section className={`ws-cp-details${detailsOpen ? ' is-open' : ''}`} aria-label="画面细节文字">
+                      <button
+                        type="button"
+                        className="ws-cp-details-toggle"
+                        aria-expanded={detailsOpen}
+                        onClick={() => setDetailsOpen(open => !open)}
+                      >
+                        <span className="ws-cp-details-title">
+                          <strong>画面细节文字</strong>
+                          <em>{groupedSlots.details.length} 项（背景终端、对象标签等，通常无需修改）</em>
+                        </span>
+                        <Icon name="down" size={14} />
+                      </button>
+                      {detailsOpen ? (
+                        <div className="ws-cp-details-grid">
+                          {groupedSlots.details.map(field => {
+                            const multiline = field.value.length > 42 || field.value.includes('\n')
+                            return (
+                              <label key={field.key} className={`ws-cpr-field${multiline ? ' is-wide' : ''}`}>
+                                <span className="ws-cpr-field-head">
+                                  <strong>{field.label}</strong>
+                                  {field.hint ? <small title={field.hint}>{field.hint}</small> : null}
+                                </span>
+                                {multiline ? (
+                                  <textarea
+                                    rows={2}
+                                    disabled={submitting || isDraftFetching}
+                                    value={field.value}
+                                    onChange={event => onSlotChange(field.indices, event.target.value)}
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    disabled={submitting || isDraftFetching}
+                                    value={field.value}
+                                    onChange={event => onSlotChange(field.indices, event.target.value)}
+                                  />
+                                )}
+                              </label>
+                            )
+                          })}
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            <aside className="ws-cp-inspector" aria-label="生成规格与完整提示词">
+              <div className="ws-cp-spec-card">
+                <div className="ws-cp-spec-meta">
+                  <strong>{selectedStyle?.name || '封面'}</strong>
+                  <span>{count} 张 · {effectiveFormat.toUpperCase()} · {resolutionSummary}</span>
+                </div>
+                <button type="button" className="ws-cs-inline-btn" disabled={submitting} onClick={backToStyle}>
+                  换风格/参数
+                </button>
+              </div>
+
+              <div className="ws-cp-prompt-pane">
+                <div className="ws-cp-prompt-head">
+                  <div className="ws-cs-fullprompt-meta">
+                    <h3>完整提示词</h3>
+                    {editedPrompt ? <span className="ws-cs-char-count">{editedPrompt.length} 字</span> : null}
+                    {promptManuallyEdited ? <span className="ws-cs-edited-pill">已手改</span> : null}
+                  </div>
+                  <div className="ws-cs-fullprompt-ops">
+                    {promptManuallyEdited ? (
+                      <button type="button" className="ws-cs-inline-btn" disabled={submitting || isDraftFetching} onClick={resyncPromptFromSlots}>
+                        按文案重合成
+                      </button>
+                    ) : null}
+                    <button type="button" className="ws-cs-inline-btn" disabled={!editedPrompt.trim()} onClick={copyDraftPrompt}>
+                      {copiedDraft ? '已复制 ✓' : '复制'}
+                    </button>
+                  </div>
+                </div>
+                {draftState === 'loading' ? (
+                  <div className="ws-cp-prompt-skel" aria-hidden="true">
+                    <span /><span /><span /><span /><span />
+                  </div>
+                ) : (
+                  <textarea
+                    className="ws-cp-prompt-textarea"
+                    aria-label="完整提示词正文"
+                    disabled={submitting || isDraftFetching}
+                    value={editedPrompt}
+                    placeholder="提示词生成后将展示在此处，可直接精修任意英文描述…"
+                    onChange={event => {
+                      setEditedPrompt(event.target.value)
+                      setPromptManuallyEdited(true)
+                      setDraftError('')
+                    }}
+                  />
+                )}
+              </div>
+            </aside>
+          </div>
+        ) : (
+          <div className="ws-cs-body">
           <fieldset className="ws-cs-gallery" disabled={busy}>
             <legend className="ws-sr">风格列表</legend>
             {coverStylesState?.error ? (
@@ -3380,10 +3879,26 @@ function CoverStyleDialog({ article }) {
             </div>
           </aside>
         </div>
+        )}
 
         <footer className="ws-cs-foot">
           <div className="ws-cs-summary">
-            {selectedStyle ? (
+            {step === 'confirm' ? (
+              <div className="ws-cs-confirm-left">
+                <button type="button" className="ws-btn" disabled={submitting} onClick={backToStyle}>
+                  ← 返回选风格
+                </button>
+                <button
+                  type="button"
+                  className={`ws-btn ws-cp-regen-btn${isDraftFetching ? ' is-spinning' : ''}`}
+                  disabled={submitting || isDraftFetching}
+                  onClick={() => void fetchPromptDraft({ regenerate: true })}
+                >
+                  <span className="ws-cp-spin-dot" aria-hidden="true" />
+                  <span>{isDraftFetching ? `提炼中 ${elapsedSec.toFixed(1)}s` : '换一版文案'}</span>
+                </button>
+              </div>
+            ) : selectedStyle ? (
               <span>
                 <strong>{selectedStyle.name}</strong>
                 {' · '}
@@ -3393,9 +3908,29 @@ function CoverStyleDialog({ article }) {
             ) : null}
           </div>
           <div className="ws-cs-foot-ops">
-            <button type="button" className="ws-btn" disabled={busy} onClick={close}>取消</button>
-            <button type="submit" className="ws-btn is-primary" disabled={busy || !provider}>
-              {busy ? '正在提交…' : '生成封面'}
+            {step === 'style' ? (
+              <label className={`ws-cs-switch${confirmPromptBeforeGen ? ' is-on' : ''}`}>
+                <input
+                  type="checkbox"
+                  disabled={submitting}
+                  checked={confirmPromptBeforeGen}
+                  onChange={event => toggleConfirmPref(event.target.checked)}
+                />
+                <span className="ws-cs-switch-track" aria-hidden="true"><span className="ws-cs-switch-thumb" /></span>
+                <span className="ws-cs-switch-label">生成前校对文案</span>
+              </label>
+            ) : null}
+            <button type="button" className="ws-btn" disabled={submitting} onClick={close}>取消</button>
+            <button
+              type="submit"
+              className="ws-btn is-primary"
+              disabled={submitting || isDraftFetching || !provider || (step === 'confirm' && !editedPrompt.trim())}
+            >
+              {step === 'confirm'
+                ? (submitting ? '正在提交生图…' : '开始生成封面')
+                : confirmPromptBeforeGen
+                  ? '下一步：校对文案 →'
+                  : (submitting ? '正在提交…' : '生成封面')}
             </button>
           </div>
         </footer>
@@ -3511,6 +4046,7 @@ function CoverHistoryDialog({ article }) {
     copyTimerRef.current = setTimeout(() => setCopiedPrompt(false), 1600)
   }
 
+  const coverRunning = Boolean(resolveCoverProgress(article.coverJob, { runs: article.coverRuns, coverStyles: coverStyles?.styles, pending }))
   const specs = run
     ? [
       run.model,
@@ -3788,6 +4324,27 @@ function CoverHistoryDialog({ article }) {
                       </button>
                       <button
                         type="button"
+                        className="ws-ch-tool"
+                        disabled={coverRunning || !article.title || !article.blocks.length}
+                        title={coverRunning ? '当前正在生成封面，请等本批次完成后再重绘' : undefined}
+                        onClick={() => setState({
+                          dialog: {
+                            type: 'cover-prompt',
+                            prompt: run.prompt,
+                            style: run.style || 'classic',
+                            styleName: styleName(run),
+                            resolution: run.resolution || '2K',
+                            count: run.count || 1,
+                            format: run.format || 'png',
+                            imageId: activeImage?.id ?? run.images?.[0]?.id ?? null,
+                            key: run.id,
+                          },
+                        })}
+                      >
+                        修改并重绘
+                      </button>
+                      <button
+                        type="button"
                         className={`ws-ch-tool${copiedPrompt ? ' is-copied' : ''}`}
                         onClick={copyPrompt}
                       >
@@ -3838,33 +4395,362 @@ function CoverHistoryDialog({ article }) {
   )
 }
 
-function CoverPromptDialog({ article }) {
-  const prompt = article?.cover?.prompt ?? ''
+function CoverPromptDialog({ article, source = null }) {
+  const settings = useStudio(s => s.settings)
+  const coverStyles = useStudio(s => s.coverStyles)
+  const initialPrompt = source?.prompt ?? article?.cover?.prompt ?? ''
+  const initialStyle = source?.style ?? article?.cover?.style ?? 'classic'
+  const initialStyleName = source?.styleName ?? resolveCoverStyleName(initialStyle, coverStyles?.styles, article?.cover?.styleName)
+  const imageId = source ? (source.imageId ?? null) : (article?.cover?.id ?? null)
+  const [settingsStatus, setSettingsStatus] = React.useState('loading')
+  React.useEffect(() => {
+    let active = true
+    Promise.all([loadSettings(), loadCoverStyles()]).then(([ok]) => {
+      if (active) setSettingsStatus(ok ? 'ready' : 'failed')
+    })
+    return () => { active = false }
+  }, [])
+
+  const provider = settingsStatus === 'ready' ? settings?.coverProvider : null
+  const providerName = COVER_PROVIDERS.find(item => item.id === provider)?.name ?? ''
+  const formats = providerFormats(provider)
+  const fixedResolution = Boolean(provider && providerMeta(provider).fixedResolution)
+  const [draftPrompt, setDraftPrompt] = React.useState(initialPrompt)
+  const [resolution, setResolution] = React.useState(source?.resolution ?? article?.cover?.resolution ?? '2K')
+  const [count, setCount] = React.useState(source?.count ?? article?.cover?.count ?? 1)
+  const [format, setFormat] = React.useState(source?.format ?? article?.cover?.format ?? 'png')
+  const [busy, setBusy] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const timerRef = React.useRef(null)
+  const effectiveFormat = formats.includes(format) ? format : 'png'
+  const modified = draftPrompt !== initialPrompt
+  const retouchFields = React.useMemo(() => extractPromptRetouchFields(draftPrompt), [draftPrompt])
+  const initialFields = React.useMemo(() => extractPromptRetouchFields(initialPrompt), [initialPrompt])
+  const previewSrc = imageId
+    ? apiUrl(`cover/image?${new URLSearchParams({ id: article.id, asset: imageId })}`)
+    : (coverStylePreviews[initialStyle] ?? null)
+
   React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
-  const { closing, requestClose: close } = useDialogClose(() => setState({ dialog: null }))
+  const { closing, requestClose } = useDialogClose(() => setState({ dialog: null }))
+  const close = React.useCallback(() => { if (!busy) requestClose() }, [busy, requestClose])
+
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [close])
+
   const copy = async () => {
-    if (!prompt) return
-    const ok = await copyText(prompt, '已复制提示词')
+    if (!draftPrompt.trim()) return
+    const ok = await copyText(draftPrompt, '已复制提示词')
     if (!ok) return
     setCopied(true)
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => setCopied(false), 1600)
   }
+
+  const onRetouchChange = (key, value) => {
+    setDraftPrompt(prev => applyPromptRetouchEdit(prev, key, value))
+  }
+
+  const regenerate = async event => {
+    event.preventDefault()
+    if (busy || !provider) return
+    const trimmed = draftPrompt.trim()
+    if (!trimmed) {
+      toast('提示词不能为空', true)
+      return
+    }
+    setBusy(true)
+    const ok = await act('cover/generate', {
+      id: article.id,
+      style: initialStyle,
+      resolution,
+      count,
+      format: effectiveFormat,
+      prompt: trimmed,
+    })
+    setBusy(false)
+    if (ok) setState({ dialog: null })
+  }
+
+  const resolutionSummary = provider === 'openai-compat'
+    ? (settings?.compatCoverSize || '接口默认尺寸')
+    : fixedResolution ? '服务端尺寸' : resolution
+
   return (
     <div className={`ws-scrim${closing ? ' is-closing' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-      <section className="ws-dialog ws-cover-prompt-dialog" role="dialog" aria-modal="true" aria-label="封面生成提示词">
-        <div className="ws-dialog-head">
-          <h2 className="ws-dialog-title">封面生成提示词</h2>
-          <button type="button" className="ws-icon-btn" aria-label="关闭" onClick={close}><Icon name="close" /></button>
+      <form className="ws-dialog ws-cover-dialog ws-cs ws-rp" role="dialog" aria-modal="true" aria-label="修改封面提示词并重新生成" onSubmit={regenerate}>
+        <header className="ws-cs-head">
+          <div className="ws-cs-head-left">
+            <h2 className="ws-cs-title">修改并重绘</h2>
+            <span className="ws-cs-kicker" aria-hidden="true">REPROOF ATELIER</span>
+            {initialStyleName ? <span className="ws-cs-style-pill">{initialStyleName}</span> : null}
+          </div>
+          <div className="ws-cs-head-right">
+            {modified ? (
+              <button type="button" className="ws-cs-new-btn" disabled={busy} onClick={() => setDraftPrompt(initialPrompt)}>
+                还原原提示词
+              </button>
+            ) : null}
+            <button type="button" className="ws-icon-btn" disabled={busy} aria-label="关闭" onClick={close}>
+              <Icon name="close" />
+            </button>
+          </div>
+        </header>
+
+        <div className="ws-rp-body">
+          <div className="ws-rp-stage">
+            <div className="ws-rp-proof-mat">
+              <div className="ws-rp-proof-frame">
+                {previewSrc ? (
+                  <img src={previewSrc} alt={initialStyleName || '当前封面印样'} />
+                ) : (
+                  <span className="ws-cs-card-placeholder"><span>{initialStyleName || '封面印样'}</span></span>
+                )}
+              </div>
+              <div className="ws-rp-proof-caption">
+                <span>{imageId ? '当前印样 · 同风格直出重绘' : `${initialStyleName || '封面'} · 风格参考`}</span>
+                {modified ? <span className="ws-rp-diff-pill">提示词已修改</span> : null}
+              </div>
+            </div>
+
+            {retouchFields ? (
+              <div className="ws-cp-composer">
+                <section className="ws-cp-section" aria-label="快捷改字">
+                  <div className="ws-cp-sec-head">
+                    <h3>快捷改字</h3>
+                    <span>直接改封面文字，自动精准替换右侧提示词对应位置</span>
+                  </div>
+
+                  {retouchFields.line1 ? (
+                    <label className={`ws-cpr-field is-headline${initialFields?.line1 && retouchFields.line1.value !== initialFields.line1.value ? ' is-dirty' : ''}`}>
+                      <span className="ws-cpr-field-head">
+                        <strong>第一行大字</strong>
+                        <small>{retouchFields.line1.value.trim().length} 字</small>
+                      </span>
+                      <input
+                        type="text"
+                        disabled={busy}
+                        value={retouchFields.line1.value}
+                        onChange={event => onRetouchChange('line1', event.target.value)}
+                      />
+                    </label>
+                  ) : null}
+
+                  {retouchFields.line2Prefix || retouchFields.line2Highlight ? (
+                    <div className="ws-cp-line2-group">
+                      {retouchFields.line2Prefix ? (
+                        <label className={`ws-cpr-field is-headline${initialFields?.line2Prefix && retouchFields.line2Prefix.value !== initialFields.line2Prefix.value ? ' is-dirty' : ''}`}>
+                          <span className="ws-cpr-field-head">
+                            <strong>第二行前半</strong>
+                            <small>{retouchFields.line2Prefix.value.trim().length} 字</small>
+                          </span>
+                          <input
+                            type="text"
+                            disabled={busy}
+                            value={retouchFields.line2Prefix.value}
+                            onChange={event => onRetouchChange('line2Prefix', event.target.value)}
+                          />
+                        </label>
+                      ) : null}
+                      {retouchFields.line2Prefix && retouchFields.line2Highlight ? (
+                        <span className="ws-cp-plus" aria-hidden="true">+</span>
+                      ) : null}
+                      {retouchFields.line2Highlight ? (
+                        <label className={`ws-cpr-field is-headline is-accent${initialFields?.line2Highlight && retouchFields.line2Highlight.value !== initialFields.line2Highlight.value ? ' is-dirty' : ''}`}>
+                          <span className="ws-cpr-field-head">
+                            <strong>高亮词</strong>
+                            <small>视觉强调 · {retouchFields.line2Highlight.value.trim().length} 字</small>
+                          </span>
+                          <input
+                            type="text"
+                            disabled={busy}
+                            value={retouchFields.line2Highlight.value}
+                            onChange={event => onRetouchChange('line2Highlight', event.target.value)}
+                          />
+                        </label>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </section>
+
+                {retouchFields.tags.length > 0 || retouchFields.subtitle || retouchFields.eyebrow ? (
+                  <section className="ws-cp-section" aria-label="副标题与标签">
+                    <div className="ws-cp-sec-head">
+                      <h3>副标题与标签</h3>
+                      <span>辅助信息条、胶囊标签与英文点缀</span>
+                    </div>
+                    {retouchFields.tags.length > 0 ? (
+                      <div className={`ws-cp-tags-grid${retouchFields.tags.length <= 2 ? ' is-2' : ''}`}>
+                        {retouchFields.tags.map((tag, idx) => {
+                          const orig = initialFields?.tags?.[idx]?.value
+                          const dirty = orig !== undefined && tag.value !== orig
+                          return (
+                            <label key={tag.key} className={`ws-cpr-field${dirty ? ' is-dirty' : ''}`}>
+                              <span className="ws-cpr-field-head">
+                                <strong>{tag.label}</strong>
+                              </span>
+                              <input
+                                type="text"
+                                disabled={busy}
+                                value={tag.value}
+                                onChange={event => onRetouchChange(tag.key, event.target.value)}
+                              />
+                            </label>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+                    {retouchFields.subtitle || retouchFields.eyebrow ? (
+                      <div className="ws-rp-sub-grid">
+                        {retouchFields.subtitle ? (
+                          <label className={`ws-cpr-field${initialFields?.subtitle && retouchFields.subtitle.value !== initialFields.subtitle.value ? ' is-dirty' : ''}`}>
+                            <span className="ws-cpr-field-head">
+                              <strong>{retouchFields.subtitle.label}</strong>
+                            </span>
+                            <input
+                              type="text"
+                              disabled={busy}
+                              value={retouchFields.subtitle.value}
+                              onChange={event => onRetouchChange('subtitle', event.target.value)}
+                            />
+                          </label>
+                        ) : null}
+                        {retouchFields.eyebrow ? (
+                          <label className={`ws-cpr-field${initialFields?.eyebrow && retouchFields.eyebrow.value !== initialFields.eyebrow.value ? ' is-dirty' : ''}`}>
+                            <span className="ws-cpr-field-head">
+                              <strong>{retouchFields.eyebrow.label}</strong>
+                            </span>
+                            <input
+                              type="text"
+                              disabled={busy}
+                              value={retouchFields.eyebrow.value}
+                              onChange={event => onRetouchChange('eyebrow', event.target.value)}
+                            />
+                          </label>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </section>
+                ) : null}
+              </div>
+            ) : (
+              <div className="ws-rp-custom-hint">
+                <strong>自由精修模式</strong>
+                <p>当前提示词为自定义结构，可直接在右侧编辑区修改文案或画面描述，改完点击右下角直出重绘。</p>
+              </div>
+            )}
+          </div>
+
+          <aside className="ws-rp-inspector" aria-label="完整提示词与输出参数">
+            <div className="ws-cp-prompt-pane">
+              <div className="ws-cp-prompt-head">
+                <div className="ws-cs-fullprompt-meta">
+                  <h3>完整提示词</h3>
+                  <span className="ws-cs-char-count">{draftPrompt.length} 字</span>
+                  {modified ? <span className="ws-cs-edited-pill">已修改</span> : null}
+                </div>
+                <div className="ws-cs-fullprompt-ops">
+                  <button type="button" className={`ws-cs-inline-btn${copied ? ' is-copied' : ''}`} disabled={!draftPrompt.trim()} onClick={copy}>
+                    {copied ? '已复制 ✓' : '复制'}
+                  </button>
+                </div>
+              </div>
+              <textarea
+                className="ws-cp-prompt-textarea"
+                aria-label="提示词正文"
+                disabled={busy}
+                value={draftPrompt}
+                onChange={event => setDraftPrompt(event.target.value)}
+              />
+            </div>
+
+            <div className="ws-rp-params">
+              {provider === 'openai-compat' ? (
+                <div className="ws-cs-spec-row">
+                  <span className="ws-cs-spec-label">输出尺寸</span>
+                  <span className="ws-cs-spec-val">{settings?.compatCoverSize || '接口默认'}</span>
+                </div>
+              ) : fixedResolution ? (
+                <div className="ws-cs-spec-row">
+                  <span className="ws-cs-spec-label">输出分辨率</span>
+                  <span className="ws-cs-spec-val">服务端自动决定</span>
+                </div>
+              ) : provider ? (
+                <CoverOptionGroup
+                  label="输出分辨率"
+                  name="prompt-cover-resolution"
+                  options={COVER_RESOLUTIONS}
+                  value={resolution}
+                  onChange={setResolution}
+                  disabled={busy}
+                />
+              ) : null}
+
+              <CoverOptionGroup
+                label="生成张数"
+                name="prompt-cover-count"
+                options={Array.from({ length: MAX_COVER_COUNT }, (_, i) => i + 1)}
+                value={count}
+                onChange={setCount}
+                disabled={busy}
+              />
+
+              {provider ? (
+                <CoverOptionGroup
+                  label="图片格式"
+                  name="prompt-cover-format"
+                  options={formats}
+                  value={effectiveFormat}
+                  onChange={setFormat}
+                  disabled={busy}
+                />
+              ) : null}
+
+              {provider ? (
+                <div className="ws-cs-provider-row ws-rp-provider-row">
+                  <span>生成引擎</span>
+                  <div className="ws-cs-provider-right">
+                    <strong>{providerName}</strong>
+                    <button
+                      type="button"
+                      className="ws-cs-inline-btn"
+                      disabled={busy}
+                      onClick={() => setState({ dialog: 'settings', settingsPage: 'cover' })}
+                    >
+                      切换
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </aside>
         </div>
-        <pre className="ws-cover-prompt-full" tabIndex={0} aria-label="提示词正文">{prompt}</pre>
-        <div className="ws-dialog-foot">
-          <button type="button" className="ws-btn" onClick={close}>关闭</button>
-          <button type="button" className="ws-btn is-primary" onClick={copy}>{copied ? '已复制 ✓' : '复制提示词'}</button>
-        </div>
-      </section>
+
+        <footer className="ws-cs-foot">
+          <div className="ws-cs-summary">
+            <span>
+              <strong>{initialStyleName || '封面'}</strong>
+              {' · '}
+              {count} 张
+              {provider ? ` · ${effectiveFormat.toUpperCase()} · ${resolutionSummary}` : ''}
+              {' · 直连生图引擎，跳过文案模型'}
+            </span>
+          </div>
+          <div className="ws-cs-foot-ops">
+            <button type="button" className="ws-btn" disabled={busy} onClick={close}>关闭</button>
+            <button type="submit" className="ws-btn is-primary" disabled={busy || !provider || !draftPrompt.trim()}>
+              {busy ? '正在提交生图…' : '按此提示词重新生成'}
+            </button>
+          </div>
+        </footer>
+      </form>
     </div>
   )
 }
@@ -3923,7 +4809,7 @@ function CoverPane({ article }) {
           <div className="ws-cover-prompt-head">
             <span className="ws-muted ws-small">生成提示词</span>
             <div className="ws-cover-prompt-tools">
-              <button type="button" className="ws-link" onClick={() => setState({ dialog: 'cover-prompt' })}>大窗查看</button>
+              <button type="button" className="ws-link" disabled={Boolean(coverProgress) || !article.title || !article.blocks.length} onClick={() => setState({ dialog: 'cover-prompt' })}>修改并重绘</button>
               <button type="button" className={`ws-link${copied ? ' is-copied' : ''}`} onClick={copyPrompt}>{copied ? '已复制 ✓' : '复制'}</button>
             </div>
           </div>
@@ -6147,6 +7033,7 @@ export function Studio({ onOpenPlugin }) {
       {dialog === 'block-revision' && data?.current ? <RevisionDialog key={revisionBlockId} article={data.current} blockId={revisionBlockId} /> : null}
       {dialog === 'cover-history' && data?.current ? <CoverHistoryDialog key={data.current.id} article={data.current} /> : null}
       {dialog === 'cover-prompt' && data?.current?.cover?.prompt ? <CoverPromptDialog key={data.current.cover.id} article={data.current} /> : null}
+      {dialog?.type === 'cover-prompt' && data?.current ? <CoverPromptDialog key={dialog.key || 'cover-prompt'} article={data.current} source={dialog} /> : null}
       {dialog === 'cover' && data?.current ? <CoverStyleDialog key={data.current.id} article={data.current} /> : null}
       {dialog?.type === 'inline-diagram' && data?.current ? <InlineDiagramDialog key={`${data.current.id}:${dialog.mode}:${dialog.diagramId ?? 'blocks'}`} article={data.current} cloudinaryReady={data.cloudinaryReady} /> : null}
       {dialog === 'reimport' && data?.current?.id === reimportArticleId ? <ReimportDialog key={reimportArticleId} article={data.current} /> : null}

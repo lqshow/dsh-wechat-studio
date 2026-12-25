@@ -11,7 +11,7 @@ import {
 } from './chatgpt-sub.js'
 import { BAILIAN_SIZES, GEMINI_DEFAULT_BASE_URL, MINIMAX_SIZES, OPENAI_DEFAULT_BASE_URL, OPENAI_LEGACY_LANDSCAPE_SIZE, OPENAI_SIZES } from './cover-options.js'
 import { resolveCoverStyleName } from './cover-styles.js'
-export { coverPrompt } from './cover-prompt.js'
+export { coverPrompt, coverPromptDraft } from './cover-prompt.js'
 
 const MAX_IMAGE = 24 * 1024 * 1024
 const MAX_B64_CHARS = Math.ceil(MAX_IMAGE * 4 / 3) + 16
