@@ -18,6 +18,41 @@ import { checkEndpoint, DEFAULT_ENDPOINT } from './zhuque.js'
 // 公众号 API 凭证：名称/草稿作者/AppID/AppSecret 与独立缓存头像，用来推送草稿箱与信息流预览。AppSecret 只留在本机。
 const R2_FIELDS = ['accountId', 'accessKeyId', 'secretAccessKey', 'bucket', 'publicBaseUrl']
 const DEFAULT_MP = { name: '', author: '', appId: '', appSecret: '', headImg: '' }
+export const DEFAULT_VIDEO_TTS = Object.freeze({
+  provider: 'minimax',
+  minimaxGroupId: '',
+  minimaxModel: 'speech-02-hd',
+  minimaxVoiceId: '',
+  minimaxSpeed: 1.1,
+  minimaxKey: '',
+})
+const VIDEO_TTS_PROVIDERS = new Set(['minimax'])
+
+function normalizeVideoTtsSpeed(value) {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n) || n < 0.5 || n > 2.0) return DEFAULT_VIDEO_TTS.minimaxSpeed
+  return Math.round(n * 100) / 100
+}
+
+function normalizeVideoTts(raw) {
+  const src = isRecord(raw) ? raw : {}
+  const provider = typeof src.provider === 'string' && VIDEO_TTS_PROVIDERS.has(src.provider.trim())
+    ? src.provider.trim()
+    : DEFAULT_VIDEO_TTS.provider
+  const minimaxModel = typeof src.minimaxModel === 'string' && src.minimaxModel.trim()
+    ? src.minimaxModel.trim().slice(0, 100)
+    : DEFAULT_VIDEO_TTS.minimaxModel
+  return {
+    provider,
+    minimaxGroupId: typeof src.minimaxGroupId === 'string' ? src.minimaxGroupId.trim().slice(0, 200) : '',
+    minimaxModel,
+    minimaxVoiceId: typeof src.minimaxVoiceId === 'string' ? src.minimaxVoiceId.trim().slice(0, 200) : '',
+    minimaxSpeed: src.minimaxSpeed !== undefined && src.minimaxSpeed !== null && src.minimaxSpeed !== ''
+      ? normalizeVideoTtsSpeed(src.minimaxSpeed)
+      : DEFAULT_VIDEO_TTS.minimaxSpeed,
+    minimaxKey: typeof src.minimaxKey === 'string' ? src.minimaxKey.trim().slice(0, 400) : '',
+  }
+}
 
 const SETTING_GROUPS = [
   { id: 'zhuque', fields: { key: 'zhuqueKey', endpoint: 'zhuqueEndpoint' } },
@@ -228,6 +263,7 @@ function normalizeSettings(raw) {
     },
     model: saved.model?.provider && saved.model?.model ? { provider: String(saved.model.provider), model: String(saved.model.model) } : { provider: '', model: '' },
     modelSlots: normalizeModelSlots(saved.modelSlots),
+    videoTts: normalizeVideoTts(saved.videoTts),
   }
 }
 
@@ -473,6 +509,38 @@ export async function updateSettings(root, body) {
       throw Object.assign(new Error('AppSecret 是 32 位十六进制字符串，请到微信开发者平台「我的业务 → 公众号/服务号 → 基础信息 → 开发密钥」复制完整的一串。'), { status: 400 })
     }
   }
+  if (body.videoTts && typeof body.videoTts === 'object' && !Array.isArray(body.videoTts)) {
+    next.videoTts = { ...normalizeVideoTts(next.videoTts) }
+    if (body.videoTts.provider !== undefined) {
+      const provider = typeof body.videoTts.provider === 'string' ? body.videoTts.provider.trim() : ''
+      if (!VIDEO_TTS_PROVIDERS.has(provider)) {
+        throw Object.assign(new Error('请选择支持的视频配音提供方。'), { status: 400 })
+      }
+      next.videoTts.provider = provider
+    }
+    if (typeof body.videoTts.minimaxGroupId === 'string') {
+      next.videoTts.minimaxGroupId = body.videoTts.minimaxGroupId.trim().slice(0, 200)
+    }
+    if (typeof body.videoTts.minimaxModel === 'string') {
+      const model = body.videoTts.minimaxModel.trim().slice(0, 100)
+      next.videoTts.minimaxModel = model || DEFAULT_VIDEO_TTS.minimaxModel
+    }
+    if (typeof body.videoTts.minimaxVoiceId === 'string') {
+      next.videoTts.minimaxVoiceId = body.videoTts.minimaxVoiceId.trim().slice(0, 200)
+    }
+    if (typeof body.videoTts.minimaxKey === 'string') {
+      next.videoTts.minimaxKey = body.videoTts.minimaxKey.trim().slice(0, 400)
+    }
+    if (body.videoTts.minimaxSpeed !== undefined && body.videoTts.minimaxSpeed !== null) {
+      const speed = typeof body.videoTts.minimaxSpeed === 'number'
+        ? body.videoTts.minimaxSpeed
+        : Number(body.videoTts.minimaxSpeed)
+      if (!Number.isFinite(speed) || speed < 0.5 || speed > 2.0) {
+        throw Object.assign(new Error('视频配音语速需在 0.5 到 2.0 之间。'), { status: 400 })
+      }
+      next.videoTts.minimaxSpeed = Math.round(speed * 100) / 100
+    }
+  }
     await mkdir(root, { recursive: true })
     await writeJsonAtomic(file, groupedSettings(next))
     return next
@@ -565,6 +633,39 @@ export function publicSettings(settings, chatgptSub = null) {
     zhuqueEndpointDefault: settings.zhuqueEndpoint === DEFAULT_ENDPOINT,
     model: settings.model,
     modelSlots: settings.modelSlots ?? {},
+    videoTts: {
+      provider: settings.videoTts?.provider ?? DEFAULT_VIDEO_TTS.provider,
+      minimaxModel: settings.videoTts?.minimaxModel ?? DEFAULT_VIDEO_TTS.minimaxModel,
+      minimaxVoiceId: settings.videoTts?.minimaxVoiceId ?? '',
+      minimaxSpeed: settings.videoTts?.minimaxSpeed ?? DEFAULT_VIDEO_TTS.minimaxSpeed,
+      minimaxGroupIdSet: Boolean(settings.videoTts?.minimaxGroupId),
+      minimaxKeySet: Boolean(settings.videoTts?.minimaxKey || settings.minimaxKey),
+      minimaxDedicatedKeySet: Boolean(settings.videoTts?.minimaxKey),
+    },
+  }
+}
+
+/**
+ * 取出视频配音调用配置；若未配置独立 videoTts.minimaxKey，则回退复用生图设置的 minimaxKey。
+ */
+export function resolveVideoTtsConfig(settings, env = null) {
+  const tts = normalizeVideoTts(settings?.videoTts)
+  const envKey = typeof env?.MINIMAX_TTS_API_KEY === 'string' && env.MINIMAX_TTS_API_KEY.trim()
+    ? env.MINIMAX_TTS_API_KEY.trim()
+    : (typeof env?.MINIMAX_API_KEY === 'string' && env.MINIMAX_API_KEY.trim() ? env.MINIMAX_API_KEY.trim() : '')
+  const envGroupId = typeof env?.MINIMAX_GROUP_ID === 'string' && env.MINIMAX_GROUP_ID.trim()
+    ? env.MINIMAX_GROUP_ID.trim()
+    : ''
+  const envVoiceId = typeof env?.MINIMAX_VOICE_ID === 'string' && env.MINIMAX_VOICE_ID.trim()
+    ? env.MINIMAX_VOICE_ID.trim()
+    : ''
+  return {
+    provider: tts.provider,
+    apiKey: envKey || tts.minimaxKey || (typeof settings?.minimaxKey === 'string' ? settings.minimaxKey : ''),
+    groupId: envGroupId || tts.minimaxGroupId,
+    model: tts.minimaxModel,
+    voiceId: envVoiceId || tts.minimaxVoiceId,
+    speed: tts.minimaxSpeed,
   }
 }
 

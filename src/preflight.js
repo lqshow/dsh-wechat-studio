@@ -1,24 +1,25 @@
 // 发布防踩坑体检：纯 JS、零模型成本、100% 确定性。
 // 作为 DSH 面板与独立 CLI 的唯一体检事实来源，不改动 vendor/layout/layout.js 的 renderPage。
 import { blockKind, plainOf, splitMarkdown } from './article.js'
+import {
+  DEFAULT_COMPLIANCE_WORDS,
+  findComplianceHits,
+  findMissingSponsoredMustInclude,
+  findSponsoredTabooHits,
+} from './content-rules.js'
 import { MAX_MP_TITLE, MAX_TITLE } from './wechat-meta.js'
 
 export const MAX_WECHAT_TITLE = MAX_TITLE
 export const MAX_WECHAT_MP_TITLE = MAX_MP_TITLE
 export const DEFAULT_MAX_PARAGRAPH_CHARS = 160
 export const DEFAULT_MAX_DENSE_CHARS = 600
-
-export const DEFAULT_COMPLIANCE_WORDS = {
-  share: ['转发抽奖', '转发到朋友圈', '分享到朋友圈', '集赞领', '点击在看领', '点在看领', '不转不是', '转给身边'],
-  extreme: ['全网第一', '全网最低', '绝对有效', '100%有效', '根治', '包治百病', '国家级', '最高级'],
-}
+export { DEFAULT_COMPLIANCE_WORDS }
 
 const TEMP_IMG_RE = /authcode|feishu\.cn|larksuite\.com|larkoffice\.com|feishucdn|\/space\/api\/box/i
 const IMG_RE = /!\[(?:\\.|[^\]\\])*\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g
 const MD_LINK_RE = /\[([^\]]+)\]\(<?(https?:\/\/[^)\s>]+)>?(?:\s+"[^"]*")?\)/gi
 const BARE_URL_RE = /https?:\/\/[^\s<>"'`）)】》」』，。！？；：、]+/gi
 const PLACEHOLDER_RE = /\[(?:可补|截图)[：:][^\]\n]*\]/g
-const URL_LIKE_ENTRY_RE = /(?:https?:\/\/|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}\/)/i
 
 function normalizeList(list) {
   return [...new Set(
@@ -112,13 +113,6 @@ export function extractLinks(text) {
     push(match[0])
   }
   return urls
-}
-
-function stripFixedLines(text, fixedLines) {
-  if (!fixedLines.length) return text
-  return String(text).split('\n')
-    .filter(line => !fixedLines.some(needle => line.includes(needle)))
-    .join('\n')
 }
 
 function normalizeBlocks(input) {
@@ -244,12 +238,7 @@ export function runPreflight(input = {}, options = {}) {
   const allLinks = [...titleLinks]
 
   if (sponsoredTaboo.length) {
-    const titleLower = visibleTitle.toLowerCase()
-    const titleLinksLower = titleLinks.map(u => u.toLowerCase())
-    const hitTitleTaboo = sponsoredTaboo.filter(word => {
-      const lower = word.toLowerCase()
-      return titleLower.includes(lower) || titleLinksLower.some(u => u.includes(lower))
-    })
+    const hitTitleTaboo = findSponsoredTabooHits(visibleTitle, titleLinks, sponsoredTaboo)
     if (hitTitleTaboo.length) {
       items.push({
         id: 'sponsored-taboo',
@@ -379,8 +368,11 @@ export function runPreflight(input = {}, options = {}) {
     }
 
     // 2e. 内置合规词 & 用户自定义提醒词（跳过 fixedLines，仅做 warn 提醒）
-    const checkText = stripFixedLines(noInlineCode, fixedLines)
-    const hitBuiltin = builtinWords.filter(word => checkText.includes(word))
+    const { builtinHits: hitBuiltin, customHits: hitCustom } = findComplianceHits(noInlineCode, {
+      builtinWords,
+      customWords,
+      fixedLines,
+    })
     if (hitBuiltin.length) {
       items.push({
         id: 'compliance-word',
@@ -393,20 +385,17 @@ export function runPreflight(input = {}, options = {}) {
         matches: hitBuiltin,
       })
     }
-    if (customWords.length) {
-      const hitCustom = customWords.filter(word => checkText.includes(word))
-      if (hitCustom.length) {
-        items.push({
-          id: 'custom-banned-word',
-          severity: 'warn',
-          category: 'compliance',
-          title: `第 ${number} 段命中自定义提醒词：${hitCustom.slice(0, 3).join('、')}`,
-          detail: '命中你在「发布体检」里配置的自定义词，请确认是否需要替换。',
-          blockId: block.id,
-          blockNumber: number,
-          matches: hitCustom,
-        })
-      }
+    if (hitCustom.length) {
+      items.push({
+        id: 'custom-banned-word',
+        severity: 'warn',
+        category: 'compliance',
+        title: `第 ${number} 段命中自定义提醒词：${hitCustom.slice(0, 3).join('、')}`,
+        detail: '命中你在「发布体检」里配置的自定义词，请确认是否需要替换。',
+        blockId: block.id,
+        blockNumber: number,
+        matches: hitCustom,
+      })
     }
 
     // 2f. 商单双语料收集与禁忌红线检查（跳过围栏代码、行内代码与图片语法，永远只报 warn）
@@ -416,12 +405,7 @@ export function runPreflight(input = {}, options = {}) {
       if (links.length) allLinks.push(...links)
 
       if (sponsoredTaboo.length) {
-        const visibleLower = visibleText.toLowerCase()
-        const blockLinksLower = links.map(u => u.toLowerCase())
-        const hitTaboo = sponsoredTaboo.filter(word => {
-          const lower = word.toLowerCase()
-          return visibleLower.includes(lower) || blockLinksLower.some(u => u.includes(lower))
-        })
+        const hitTaboo = findSponsoredTabooHits(visibleText, links, sponsoredTaboo)
         if (hitTaboo.length) {
           items.push({
             id: 'sponsored-taboo',
@@ -444,27 +428,24 @@ export function runPreflight(input = {}, options = {}) {
 
   // 2g. 商单必带信息核对（URL 片段查真实链接 + 可见正文，普通文本仅查可见正文，大小写不敏感，永远只报 warn）
   if (sponsoredMustInclude.length) {
-    const fullVisibleLower = visibleCorpusParts.join('\n').toLowerCase()
-    const allLinksLower = allLinks.map(u => u.toLowerCase())
-    for (const entry of sponsoredMustInclude) {
-      const needle = entry.toLowerCase()
-      const matched = URL_LIKE_ENTRY_RE.test(entry)
-        ? (fullVisibleLower.includes(needle) || allLinksLower.some(u => u.includes(needle)))
-        : fullVisibleLower.includes(needle)
-      if (!matched) {
-        items.push({
-          id: 'sponsored-must-include',
-          severity: 'warn',
-          category: 'sponsored',
-          title: `商单必带信息未出现：${entry}`,
-          detail: sponsoredPartner
-            ? `商单（${sponsoredPartner}）要求包含「${entry}」，当前正文与链接中未检测到（不阻止发布）。`
-            : `商单要求包含「${entry}」，当前正文与链接中未检测到（不阻止发布）。`,
-          blockId: null,
-          blockNumber: null,
-          matches: [entry],
-        })
-      }
+    const missingEntries = findMissingSponsoredMustInclude(
+      visibleCorpusParts.join('\n'),
+      allLinks,
+      sponsoredMustInclude,
+    )
+    for (const entry of missingEntries) {
+      items.push({
+        id: 'sponsored-must-include',
+        severity: 'warn',
+        category: 'sponsored',
+        title: `商单必带信息未出现：${entry}`,
+        detail: sponsoredPartner
+          ? `商单（${sponsoredPartner}）要求包含「${entry}」，当前正文与链接中未检测到（不阻止发布）。`
+          : `商单要求包含「${entry}」，当前正文与链接中未检测到（不阻止发布）。`,
+        blockId: null,
+        blockNumber: null,
+        matches: [entry],
+      })
     }
   }
 
