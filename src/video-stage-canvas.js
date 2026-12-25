@@ -28,7 +28,7 @@ import {
   safeTranslate,
 } from './video-stage-code2video.js'
 
-export const VIDEO_STAGE_RENDERER_VERSION = 'canvas-1a-0.2'
+export const VIDEO_STAGE_RENDERER_VERSION = 'canvas-1a-0.3'
 
 const NO_LINE_START_PUNCT = new Set([
   '，', '。', '、', '；', '：', '！', '？', '）', '》', '】', '」', '』', '”', '’',

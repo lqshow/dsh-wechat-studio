@@ -996,6 +996,11 @@ export async function runFinalAcceptance(argv = process.argv.slice(2)) {
       ...(failures.length > 0 ? { failures } : {}),
     }
 
+    // 显式指定 --out-dir 时成品已写入外部目录，或断言失败时，均自动回收临时工作区防止 os.tmpdir 堆积
+    if (Boolean(values['out-dir']) || failures.length > 0) {
+      shouldCleanupTemp = true
+    }
+
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     return { exitCode: failures.length === 0 ? 0 : 1, report }
   } catch (err) {

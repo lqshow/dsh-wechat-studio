@@ -181,6 +181,9 @@ export function computeSceneCleanKey(scene, context = {}) {
   const localCuePoints = Array.isArray(scene.localCuePoints)
     ? stripGlobalTiming(scene.localCuePoints)
     : []
+  const lineCueStarts = Array.isArray(scene.lines) && scene.lines.length > 0
+    ? scene.lines.map(l => (Number.isFinite(Number(l?.startLocalSec)) ? Number(l.startLocalSec) : null))
+    : null
 
   const payload = {
     rendererVersion: context.rendererVersion ?? scene.rendererVersion ?? 'unknown',
@@ -189,6 +192,7 @@ export function computeSceneCleanKey(scene, context = {}) {
     visualProps,
     localDuration: scene.localDuration,
     localCuePoints,
+    ...(lineCueStarts ? { lineCueStarts } : {}),
     width: context.width ?? project.width ?? scene.width ?? null,
     height: context.height ?? project.height ?? scene.height ?? null,
     fps: context.fps ?? project.fps ?? scene.fps ?? null,

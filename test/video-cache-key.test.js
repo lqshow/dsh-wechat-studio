@@ -492,3 +492,42 @@ test('killProcessTree cancels default exit timeout timer immediately when child 
 
   assert.ok(Date.now() - start < 1000, 'must resolve immediately without waiting for termTimeoutMs')
 })
+
+test('computeSceneCleanKey preserves cache hit on subtitle-only text edit while invalidating on lines[].startLocalSec beat shift', () => {
+  const baseScene = {
+    id: 's01_3d',
+    templateId: 'hook-hero',
+    templateVersion: '1.0',
+    headline: '2.74T 旗舰实测',
+    props: { hookStyle: '3d-object', elementSymbol: 'M4' },
+    localCuePoints: [],
+    lines: [
+      { id: 'l1', text: '第一句原始字幕', ttsText: '第一句', startLocalSec: 0, endLocalSec: 2.2, durationSec: 2.2 },
+      { id: 'l2', text: '第二句原始字幕', ttsText: '第二句', startLocalSec: 2.4, endLocalSec: 5.0, durationSec: 2.6 },
+    ],
+    localDuration: 5.4,
+  }
+
+  const typoFixedScene = {
+    ...baseScene,
+    lines: [
+      { ...baseScene.lines[0], text: '第一句修正错别字后的字幕' },
+      { ...baseScene.lines[1], text: '第二句修正错别字后的字幕' },
+    ],
+  }
+
+  const timingShiftedScene = {
+    ...baseScene,
+    lines: [
+      { ...baseScene.lines[0], endLocalSec: 3.1, durationSec: 3.1 },
+      { ...baseScene.lines[1], startLocalSec: 3.3, endLocalSec: 5.0, durationSec: 1.7 },
+    ],
+  }
+
+  const kBase = computeSceneCleanKey(baseScene, { rendererVersion: 'canvas-1a-0.3' })
+  const kTypo = computeSceneCleanKey(typoFixedScene, { rendererVersion: 'canvas-1a-0.3' })
+  const kShifted = computeSceneCleanKey(timingShiftedScene, { rendererVersion: 'canvas-1a-0.3' })
+
+  assert.equal(kTypo, kBase, 'subtitle-only text edit must preserve scene clean cache key')
+  assert.notEqual(kShifted, kBase, 'shifting lines[].startLocalSec must invalidate scene clean cache key')
+})

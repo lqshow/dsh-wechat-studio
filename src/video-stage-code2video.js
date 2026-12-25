@@ -2688,7 +2688,7 @@ function resolveHookCueSec(scene, cueIndex, fallbackSec) {
   return fallbackSec
 }
 
-function normalizeThreadCards(props, scene) {
+function normalizeThreadCards(props) {
   if (Array.isArray(props.threadCards) && props.threadCards.length > 0) {
     return props.threadCards.slice(0, 3).map((item, idx) => {
       if (typeof item === 'string') {
@@ -2705,13 +2705,7 @@ function normalizeThreadCards(props, scene) {
       }
     }).filter(c => c.text.length > 0)
   }
-  if (Array.isArray(scene?.lines) && scene.lines.length >= 3) {
-    return scene.lines.slice(0, 3).map((line, idx) => ({
-      index: `0${idx + 1}`,
-      tag: `要点 0${idx + 1}`,
-      text: String(line?.text || '').trim().replace(/[，。：、！？]+$/, ''),
-    })).filter(c => c.text.length > 0)
-  }
+  // 不回退读取 scene.lines[].text，避免将纯字幕文本烤入无字幕净版缓存视频
   return []
 }
 

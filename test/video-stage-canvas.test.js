@@ -433,7 +433,7 @@ test('2. CSP shell & boot: video-stage-shell.html enforces exact MV3 CSP with ze
 })
 
 test('3. Style packs & safe zones expose exact Phase 1A tokens and dimensions', () => {
-  assert.equal(VIDEO_STAGE_RENDERER_VERSION, 'canvas-1a-0.2')
+  assert.equal(VIDEO_STAGE_RENDERER_VERSION, 'canvas-1a-0.3')
   assert.deepEqual(VIDEO_ASPECT_DIMENSIONS, {
     '3:4': { width: 1080, height: 1440 },
     '9:16': { width: 1080, height: 1920 },
@@ -1592,9 +1592,10 @@ test('18. hookStyle proof-whip defaults to paper, choreographs all 4 beats (0.15
     stage.renderSceneAt('s01_proof', 6.0, { showSubtitles: true })
     assert.equal(JSON.stringify(ctx.ops), firstLog)
 
-    // Explicit surface override must be preserved
+    // Explicit surface override must be preserved, and omitting threadCards must NOT bake lines[].text into Beat D
     const darkOverride = stage.renderSceneAt('s02_proof_dark_override', 1.2, { showSubtitles: false })
     assert.equal(darkOverride.surfaceId, 'charcoal')
+    assert.equal(darkOverride.threadCardCount, 0)
   }
 })
 

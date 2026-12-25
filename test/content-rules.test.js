@@ -403,3 +403,57 @@ test('9. 中文数字解析回归：成语守卫不伤真实数值、十万/十�
   checkPair('成本降了一成', '成本降了 10%', true, '一成比例')
   checkPair('成本降了一成', '成本降了 20%', false, '一成 vs 20% 必须阻断')
 })
+
+test('10. 新版积木 scene.props 画面文案纳入锁定事实范围泛化、极限词警告与数值豁免哈希失效', () => {
+  const brief = { partner: 'MiniMax', mustInclude: [], taboo: ['竞品Z'] }
+  const work = makeBaseWork({
+    scenes: [
+      {
+        id: 's01',
+        templateId: 'hook-hero',
+        factIds: ['f1'],
+        headline: '我实测 10 次成功 7 次',
+        props: {
+          hookStyle: '3d-object',
+          headlineTop: '实测 10 次成功 7 次',
+          headlineAccent: '全网第一，100%碾压所有模型，吊打竞品Z',
+          metric: { label: '样本数', from: 0, to: 7, unit: '次' },
+        },
+        lines: [{ id: 'l1', text: '我这次个人环境实测了 10 次，其中 7 次成功。' }],
+      },
+    ],
+  })
+
+  const gate1 = evaluateVideoContentGate(work, { sponsoredBrief: brief })
+  assert.equal(gate1.ok, false)
+  // props.headlineAccent 触发锁定事实 scope-generalized 阻断
+  assert.ok(
+    gate1.blockers.some(b => b.ruleId === 'locked-fact-scope-generalized' && b.sceneId === 's01'),
+    'props.headlineAccent 中的无限定全称夸张词必须触发 locked-fact-scope-generalized',
+  )
+  // props.headlineAccent 同步触发内置极限词警告（不因跳过 props 漏报）
+  assert.ok(
+    gate1.warnings.some(w => w.ruleId === 'compliance-word' && w.sceneId === 's01'),
+    'props.headlineAccent 中的广告极限词必须触发 compliance-word 警告',
+  )
+
+  // 修正泛化词后为商单禁忌登记豁免，再仅修改 props.metric.to 数值，豁免必须自动失效
+  work.scenes[0].props.headlineAccent = '我个人样本对比竞品Z记录'
+  const waiver = createWaiverRecord({
+    ruleId: 'sponsored-taboo',
+    sceneId: 's01',
+    matchedText: '竞品Z',
+    reason: '甲方确认允许提及',
+    work,
+  })
+  work.qaWaivers.push(waiver)
+  const waivedGate = evaluateVideoContentGate(work, { sponsoredBrief: brief })
+  assert.equal(waivedGate.ok, true)
+
+  // 仅修改数值 props.metric.to (7 -> 99)，targetHash 必须变化并使旧豁免过期
+  work.scenes[0].props.metric.to = 99
+  const afterNumericEdit = evaluateVideoContentGate(work, { sponsoredBrief: brief })
+  assert.equal(afterNumericEdit.ok, false)
+  assert.equal(afterNumericEdit.appliedWaivers.length, 0)
+  assert.equal(afterNumericEdit.expiredWaivers.length, 1)
+})

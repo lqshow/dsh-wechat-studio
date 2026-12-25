@@ -274,6 +274,13 @@ function extractTextUrls(text) {
   return urls
 }
 
+const TECHNICAL_PROP_KEYS = new Set([
+  'hookStyle', 'surface', 'variant', 'mediaRef', 'assetId', 'assetIds',
+  'kind', 'tone', 'accent', 'color', 'bg1', 'bg2', 'ink', 'stripe',
+  'top', 'left', 'right', 'rim', 'slashLeft', 'showStamp', 'hero',
+])
+const HEX_COLOR_VALUE_RE = /^#[0-9a-f]{3,8}$/i
+
 function extractPropsText(props) {
   if (!props || typeof props !== 'object') return []
   const out = []
@@ -294,6 +301,30 @@ function extractPropsText(props) {
     }
   }
   walk(props)
+  return out
+}
+
+function extractVisiblePropsText(props) {
+  if (!props || typeof props !== 'object') return []
+  const out = []
+  const walk = (value, keyName = '') => {
+    if (keyName && TECHNICAL_PROP_KEYS.has(keyName)) return
+    if (typeof value === 'string') {
+      const trimmed = value.trim()
+      if (trimmed && !HEX_COLOR_VALUE_RE.test(trimmed)) out.push(trimmed)
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item, '')
+      return
+    }
+    if (value && typeof value === 'object') {
+      for (const key of Object.keys(value).sort()) {
+        walk(value[key], key)
+      }
+    }
+  }
+  walk(props, '')
   return out
 }
 
@@ -326,6 +357,7 @@ function sceneFingerprint(scene, factById) {
     headline: String(scene.headline ?? ''),
     narration: typeof scene.narration === 'string' ? scene.narration : null,
     propsText: extractPropsText(scene.props),
+    propsCanonical: scene.props && typeof scene.props === 'object' ? canonicalizeJson(scene.props) : null,
     lines,
     factIds,
     facts: refFacts,
@@ -591,16 +623,24 @@ function getSceneCheckTexts(scene) {
     }
   }
 
+  const visiblePropEntries = extractVisiblePropsText(scene?.props)
+  const propsText = visiblePropEntries.join('\n')
   const narrationText = narrationParts.join('\n')
   const spokenNarrationText = hasDistinctTts ? spokenNarrationParts.join('\n') : null
-  const actualText = [headlineText, narrationText].filter(Boolean).join('\n')
+  const actualText = narrationText
+    ? [headlineText, narrationText].filter(Boolean).join('\n')
+    : [headlineText, propsText].filter(Boolean).join('\n')
+  const visualAndNarrationText = [headlineText, propsText, narrationText].filter(Boolean).join('\n')
   const spokenText = hasDistinctTts ? [headlineText, spokenNarrationText].filter(Boolean).join('\n') : null
 
   return {
     headlineText,
+    visiblePropEntries,
+    propsText,
     narrationText,
     spokenNarrationText,
     actualText,
+    visualAndNarrationText,
     spokenText,
   }
 }
@@ -656,9 +696,11 @@ export function checkLockedFactIntegrity(facts, scenes) {
     if (!scene || !Array.isArray(scene.factIds) || !scene.factIds.length) continue
     const {
       headlineText,
+      visiblePropEntries,
       narrationText,
       spokenNarrationText,
       actualText,
+      visualAndNarrationText,
       spokenText,
     } = getSceneCheckTexts(scene)
     const sceneNums = extractNumericTokens(actualText)
@@ -695,20 +737,23 @@ export function checkLockedFactIntegrity(facts, scenes) {
       const presetQualifiersInFact = SCOPE_QUALIFIERS.filter(q => scopeBasis.includes(q))
       const hasScopeInFact = presetQualifiersInFact.length > 0 || scopeCondition.length > 0
       if (hasScopeInFact) {
-        const channels = [headlineText, narrationText, spokenNarrationText].filter(Boolean)
+        const channels = [headlineText, ...visiblePropEntries, narrationText, spokenNarrationText].filter(Boolean)
         const generalizedChannel = channels.find(ch => isChannelScopeGeneralized(ch, {
           sourceQuote,
           scopeCondition,
           presetQualifiersInFact,
         }))
         if (generalizedChannel) {
+          const fromProps = visiblePropEntries.includes(generalizedChannel)
           issues.push({
             factId: String(fact.id),
             sceneId: String(scene.id ?? ''),
             kind: 'scope-generalized',
             sourceQuote,
             scopeCondition,
-            actualText: generalizedChannel === spokenNarrationText ? spokenText : actualText,
+            actualText: generalizedChannel === spokenNarrationText
+              ? spokenText
+              : (fromProps ? visualAndNarrationText : actualText),
             severity: 'block',
           })
         }
@@ -852,10 +897,16 @@ export function evaluateVideoContentGate(
     }
 
     // 2b. 广告极限词 / 诱导分享词 / 自定义词（永远只报 warn，附带精确 { sceneId, lineId }）
+    const seenSceneLevelCompliance = new Set()
     const pushComplianceWarnings = (text, lineId) => {
       if (!text) return
       const { builtinHits, customHits } = findComplianceHits(text, { builtinWords, customWords, fixedLines })
       for (const word of builtinHits) {
+        if (lineId === null) {
+          const dedupKey = `compliance-word:${word}`
+          if (seenSceneLevelCompliance.has(dedupKey)) continue
+          seenSceneLevelCompliance.add(dedupKey)
+        }
         warnings.push({
           ruleId: 'compliance-word',
           severity: 'warn',
@@ -868,6 +919,11 @@ export function evaluateVideoContentGate(
         })
       }
       for (const word of customHits) {
+        if (lineId === null) {
+          const dedupKey = `custom-banned-word:${word}`
+          if (seenSceneLevelCompliance.has(dedupKey)) continue
+          seenSceneLevelCompliance.add(dedupKey)
+        }
         warnings.push({
           ruleId: 'custom-banned-word',
           severity: 'warn',
@@ -884,6 +940,10 @@ export function evaluateVideoContentGate(
     pushComplianceWarnings(scene?.headline, null)
     if (typeof scene?.narration === 'string' && scene.narration) {
       pushComplianceWarnings(scene.narration, null)
+    }
+    const visiblePropsText = extractVisiblePropsText(scene?.props).join('\n')
+    if (visiblePropsText) {
+      pushComplianceWarnings(visiblePropsText, null)
     }
 
     if (Array.isArray(scene?.lines)) {
