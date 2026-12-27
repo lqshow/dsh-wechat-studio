@@ -42,16 +42,13 @@ function loadClientBundle(reactModule, reactDomModule) {
   return { requested, slots, getOpenedBundle: () => openedBundle }
 }
 
-test('DSH manifest declares valid client row dependencies and 0.2.x + 0.3.x engine range (#32)', () => {
+test('DSH manifest declares valid client row dependencies and >=0.2.1-rc.5 engine range (#32)', () => {
   assert.deepEqual(pkg.dsh.client.inject, [
     '@deepseek-ai/dsh-client-ui-renderer',
     '@deepseek-ai/dsh-client-ui-layout',
     '@deepseek-ai/dsh-client-ui-sidebar',
   ])
-  assert.equal(
-    pkg.engines.dsh,
-    '>=0.2.1-rc.5 <0.2.2-0 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0',
-  )
+  assert.equal(pkg.engines.dsh, '>=0.2.1-rc.5')
 })
 
 test('DSH client bundle externalizes both react and react-dom for React 18 (0.2.x) and React 19 (0.3.x) hosts (#32)', () => {

@@ -51,7 +51,7 @@
 | **1. Chrome / Edge 扩展** | 大多数内容创作者（完整工作台） | Chrome 120+ / Edge / Arc | [**Chrome 应用商店免费安装**](https://chromewebstore.google.com/detail/bpfbalpkkhjembmoonpncflkkbcgcgch) · [离线包 `.zip`](https://github.com/lqshow/dsh-wechat-studio/releases) |
 | **2. Obsidian 插件** | 在笔记库里写长文的作者（实时预览与推草稿） | **仅桌面版** `Obsidian 1.11.4+` | 社区插件市场搜 **`WeChat Studio`**（[详细说明](obsidian/README.zh-CN.md)） |
 | <a id="方式三antigravity-原生-mcp-app"></a>**3. Antigravity MCP App** | Antigravity 用户（**免额外文本 Key**，直用订阅模型） | Node.js 20+ | `agy plugin install https://github.com/lqshow/dsh-wechat-studio` |
-| <a id="方式四deepseek-harness-插件"></a>**4. DeepSeek Harness 插件** | DSH 桌面版 / 网页版用户（复用宿主模型，可为不同任务指定模型） | DSH `>=0.2.1-rc.5 <0.4.0` | `dsh plugin --profile desktop add dsh-wechat-studio` |
+| <a id="方式四deepseek-harness-插件"></a>**4. DeepSeek Harness 插件** | DSH 桌面版 / 网页版用户（复用宿主模型，可为不同任务指定模型） | DSH `>=0.2.1-rc.5` | `dsh plugin --profile desktop add dsh-wechat-studio` |
 | <a id="方式五独立-cli-与外部-agent"></a>**5. 独立 CLI（`wechat-studio`）** | Claude Code / Cursor / Codex / 自动化脚本 | Node.js 20+ | `npm install -g dsh-wechat-studio`（[Agent 接入指令](#外部-agent-与-cli)） |
 
 <details>
