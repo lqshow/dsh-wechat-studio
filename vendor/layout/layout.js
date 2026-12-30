@@ -11,6 +11,7 @@ import { parseVideoCardLines, renderVideoCardHtml } from '../../src/video-card.j
 import { deriveCustomTheme } from '../../src/custom-theme.js'
 import { normalizeEndMark, renderEndMarkHtml } from '../../src/end-mark.js'
 import { IMAGE_WIDTH_MAX, IMAGE_WIDTH_MIN, normalizeImageFrame, parseImageWidth, renderImageFrameHtml } from '../../src/image-frame.js'
+import { isWechatImageUrl } from '../../src/wechat-image-url.js'
 
 const theme = (name, main, soft, tint, line, mark) => ({ name, main, soft, tint, line, mark })
 // 15 套配色：main 主色 / soft 浅底 / tint 色块 / line 线条 / mark 荧光笔
@@ -1714,7 +1715,7 @@ function check(md, htmlBody, banner, stat) {
   stat['图片'] = imgs.length
   const temp = imgs.filter(u => TEMP_IMG.search(u))
   const local = imgs.filter(u => !u.startsWith('http') && !temp.includes(u))
-  const other = imgs.filter(u => u.startsWith('http') && !u.includes('mmbiz.qpic.cn') && !temp.includes(u))
+  const other = imgs.filter(u => u.startsWith('http') && !isWechatImageUrl(u) && !temp.includes(u))
   if (temp.length) issues.push(`${temp.length} 张图是飞书临时链接，粘进公众号会丢，发布前换成公众号图库地址`)
   if (local.length) issues.push(`${local.length} 张图是本地路径或 base64，粘进公众号会丢：${slice(local[0], 0, 60)}…`)
   if (other.length) issues.push(`${other.length} 张图在外部图床，公众号会尝试转存，失败的要手动重传`)
@@ -2039,9 +2040,9 @@ body.studio-embedded .phone{max-width:600px;background:#fff;border:1px solid #e6
 </section>
 <section id="follow-options" hidden><label class="follow">文末关注卡 <input id="follow-card" type="checkbox" role="switch"></label></section>
 <section><h3>头像</h3>
-<label for="gif">公众号图片地址</label><input type="text" id="gif" placeholder="留空自动使用首字徽章，或填 https://mmbiz.qpic.cn/…">
+<label for="gif">公众号图片地址</label><input type="text" id="gif" placeholder="留空自动使用首字徽章，或填公众号素材库图片地址（https://*.qpic.cn/…）">
 <p class="avatar-hint">不填也能直接复制，自动用作者首字徽章兜底。</p>
-<details class="avatar-help"><summary>如何获取公众号图片地址？</summary><ol><li>登录公众号后台，在「内容管理 → 素材库」上传头像图片</li><li>点开图片后右键选择「复制图片地址」</li><li>粘贴到上方输入框（以 <code>https://mmbiz.qpic.cn/</code> 开头）</li></ol></details></section>
+<details class="avatar-help"><summary>如何获取公众号图片地址？</summary><ol><li>登录公众号后台，在「内容管理 → 素材库」上传头像图片</li><li>点开图片后右键选择「复制图片地址」</li><li>粘贴到上方输入框（以 <code>https://mmbiz.qpic.cn/</code>、<code>https://mmecoa.qpic.cn/</code> 等微信图床域名开头）</li></ol></details></section>
 </aside></div>
 <div id="manual"><div><b>浏览器没让我写剪贴板，请手动复制</b><p style="font-size:13px;color:#666">已全选，按 ⌘C / Ctrl+C。</p><textarea readonly></textarea><p style="text-align:right"><button class="ghost" onclick="document.getElementById('manual').style.display='none'">关闭</button></p></div></div>
 <div id="toast" role="status"></div>
@@ -2188,10 +2189,10 @@ function showToast(t){const el=document.getElementById('toast');el.textContent=t
 function flash(b,t){const o=b.dataset.l||b.textContent;b.dataset.l=o;b.textContent=t;setTimeout(()=>b.textContent=o,1800)}
 function contentFor(part,fallback){const u=G.value.trim();const raw=parts('GIF_URL_HERE');if((part?raw[part]:raw.banner+raw.body).indexOf('GIF_URL_HERE')<0)return parts('');
   if(fallback||!u)return parts('');
-  if(!/^https:\/\/mmbiz\.qpic\.cn\//.test(u))return null;
+  if(!/^https:\/\/(?:[a-z0-9-]+\.)*(?:qpic\.cn|qlogo\.cn)\//i.test(u))return null;
   return parts(esc(u))}
 function need(part,fallback,retry){const p=contentFor(part,fallback);
-  if(!p){msg('头像地址要以 https://mmbiz.qpic.cn/ 开头（公众号图库里的图）',false,{label:'改用默认徽章直接复制',onClick:retry});toggleSettings(true);G.focus()}
+  if(!p){msg('头像地址需要是公众号素材库或微信图床的 https 链接（如 *.qpic.cn / *.qlogo.cn）',false,{label:'改用默认徽章直接复制',onClick:retry});toggleSettings(true);G.focus()}
   return p}
 function legacy(h,p){let d=false;const f=e=>{e.clipboardData.setData('text/html',h);e.clipboardData.setData('text/plain',p);e.preventDefault();d=true};
   document.addEventListener('copy',f);let ok=false;try{ok=document.execCommand('copy')}catch(e){}document.removeEventListener('copy',f);return ok&&d}
