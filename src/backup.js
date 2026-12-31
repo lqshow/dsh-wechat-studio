@@ -5,7 +5,7 @@ import { readZipEntries } from './zip-reader.js'
 
 const FORMAT = 'wechat-studio-backup'
 const LEGACY_FORMATS = new Set(['wechat-studio-chrome-backup']) // Chrome-only backups before the format went cross-host
-const HOSTS = new Set(['chrome', 'dsh', 'antigravity'])
+const HOSTS = new Set(['chrome', 'dsh', 'antigravity', 'doubao'])
 const SCHEMA_VERSION = 1
 const MANIFEST = 'backup-manifest.json'
 const PROVIDERS = 'providers.json'
@@ -31,7 +31,7 @@ export const isSidecar = path => /(\.bak|\.tmp|\.lock)$|\.corrupt-/.test(path.sl
 // Per-machine state that must neither travel nor be wiped by a restore: job leases, restore scratch dirs,
 // Antigravity's own model config (.antigravity-llm.json holds an API key) and selection, onboarding marker,
 // host-local video caches/exports, and cloud sync state.
-export const isHostLocal = rel => /^\.(?:jobs|restore-[^/]*|antigravity-[^/]*|sync-[^/]*|newspic-cache|video-cache|video-exports|onboarded(?:\.json)?|DS_Store)(?:\/|$)/.test(rel) || rel.endsWith('/.DS_Store')
+export const isHostLocal = rel => /^\.(?:jobs|restore-[^/]*|antigravity-[^/]*|doubao-[^/]*|sync-[^/]*|newspic-cache|video-cache|video-exports|onboarded(?:\.json)?|DS_Store)(?:\/|$)/.test(rel) || rel.endsWith('/.DS_Store')
 // Whole files that are secrets (DSH ChatGPT subscription OAuth tokens): exported only with secrets.
 export const SECRET_FILES = { 'chatgpt-sub-auth.json': 'ChatGPT 订阅登录' }
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v)
