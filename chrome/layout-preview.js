@@ -143,10 +143,10 @@ function showToast(t){const el=document.getElementById('toast');el.textContent=t
 function flash(b,t){const o=b.dataset.l||b.textContent;b.dataset.l=o;b.textContent=t;setTimeout(()=>b.textContent=o,1800)}
 function contentFor(part,fallback){const u=G.value.trim();const raw=parts('GIF_URL_HERE');if((part?raw[part]:raw.banner+raw.body).indexOf('GIF_URL_HERE')<0)return parts('');
   if(fallback||!u)return parts('');
-  if(!/^https:\/\/mmbiz\.qpic\.cn\//.test(u))return null;
+  if(!/^https:\/\/(?:[a-z0-9-]+\.)*(?:qpic\.cn|qlogo\.cn)\//i.test(u))return null;
   return parts(esc(u))}
 function need(part,fallback,retry){const p=contentFor(part,fallback);
-  if(!p){msg('头像地址要以 https://mmbiz.qpic.cn/ 开头（公众号图库里的图）',false,{label:'改用默认徽章直接复制',onClick:retry});toggleSettings(true);G.focus()}
+  if(!p){msg('头像地址需要是公众号素材库或微信图床的 https 链接（如 *.qpic.cn / *.qlogo.cn）',false,{label:'改用默认徽章直接复制',onClick:retry});toggleSettings(true);G.focus()}
   return p}
 function legacy(h,p){let d=false;const f=e=>{e.clipboardData.setData('text/html',h);e.clipboardData.setData('text/plain',p);e.preventDefault();d=true};
   document.addEventListener('copy',f);let ok=false;try{ok=document.execCommand('copy')}catch(e){}document.removeEventListener('copy',f);return ok&&d}
