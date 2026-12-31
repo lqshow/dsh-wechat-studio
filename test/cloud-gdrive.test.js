@@ -518,7 +518,7 @@ test('createGDriveBackend creates/locates root + 3 fixed folders, deduplicates o
     name: 'WeChat Studio Sync',
     mimeType: 'application/vnd.google-apps.folder',
     parents: ['root'],
-    createdTime: '2026-12-31T00:00:00.000Z',
+    createdTime: new Date(Date.parse(rootFolder.createdTime) + 60_000).toISOString(),
   })
   const blobsFolder = drive.getFolderByName('blobs', rootFolder.id)
   drive.createFileRecord({
@@ -526,7 +526,7 @@ test('createGDriveBackend creates/locates root + 3 fixed folders, deduplicates o
     name: 'blobs',
     mimeType: 'application/vnd.google-apps.folder',
     parents: [rootFolder.id],
-    createdTime: '2026-12-31T00:00:01.000Z',
+    createdTime: new Date(Date.parse(blobsFolder.createdTime) + 60_000).toISOString(),
   })
 
   const backend2 = await createGDriveBackend({

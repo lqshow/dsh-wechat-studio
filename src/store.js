@@ -15,6 +15,9 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const LOCK_STALE_MS = 15_000
 // 等待必须长于过期判定，否则持锁方崩溃后，等待方在过期检查生效前就先超时 409
 const LOCK_TIMEOUT_MS = 20_000
+// Windows NTFS 在前一个持锁方刚 unlink 锁文件（delete-pending）或被杀毒扫描时，open('wx') 可能短暂返回 EPERM/EACCES/EBUSY
+const WIN_LOCK_TRANSIENT_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const WIN_LOCK_MAX_TRANSIENT_RETRIES = 20
 const digest = text => createHash('sha1').update(text).digest('base64')
 const exists = file => access(file).then(() => true, () => false)
 
@@ -28,7 +31,13 @@ async function fileSig(file) {
   }
 }
 
-export async function withFileLock(lockFile, fn, { timeoutMs = LOCK_TIMEOUT_MS, staleMs = LOCK_STALE_MS, fs = null } = {}) {
+export async function withFileLock(lockFile, fn, {
+  timeoutMs = LOCK_TIMEOUT_MS,
+  staleMs = LOCK_STALE_MS,
+  fs = null,
+  retryTransient = typeof process !== 'undefined' && process.platform === 'win32',
+  maxTransientRetries = WIN_LOCK_MAX_TRANSIENT_RETRIES,
+} = {}) {
   const mkdirFn = fs?.mkdir ? fs.mkdir.bind(fs) : mkdir
   const openFn = fs?.open ? fs.open.bind(fs) : open
   const statFn = fs?.stat ? fs.stat.bind(fs) : stat
@@ -36,28 +45,40 @@ export async function withFileLock(lockFile, fn, { timeoutMs = LOCK_TIMEOUT_MS, 
   await mkdirFn(dirname(lockFile), { recursive: true })
   const deadline = Date.now() + timeoutMs
   let handle = null
+  let transientErrors = 0
   while (!handle) {
+    let opened = null
     try {
-      handle = await openFn(lockFile, 'wx', 0o600)
-      try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() }))
-      } catch (writeErr) {
-        await handle.close().catch(() => {})
-        await unlinkFn(lockFile).catch(() => {})
-        handle = null
-        throw writeErr
-      }
+      opened = await openFn(lockFile, 'wx', 0o600)
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err
-      const st = await statFn(lockFile).catch(() => null)
-      if (st && Date.now() - st.mtimeMs > staleMs) {
-        await unlinkFn(lockFile).catch(() => {})
-        continue
+      const isExist = err?.code === 'EEXIST'
+      const isWinTransient = retryTransient && WIN_LOCK_TRANSIENT_CODES.has(err?.code)
+      if (!isExist && !isWinTransient) throw err
+      if (isWinTransient) {
+        transientErrors += 1
+        if (transientErrors >= maxTransientRetries) throw err
+      } else {
+        transientErrors = 0
+        const st = await statFn(lockFile).catch(() => null)
+        if (st && Date.now() - st.mtimeMs > staleMs) {
+          await unlinkFn(lockFile).catch(() => {})
+          continue
+        }
       }
       if (Date.now() >= deadline) {
+        if (isWinTransient) throw err
         throw Object.assign(new Error('等待工作区写入锁超时，请稍后重试。'), { status: 409 })
       }
-      await delay(15 + Math.floor(Math.random() * 25))
+      await delay(isWinTransient ? Math.min(5 * transientErrors, 40) : 15 + Math.floor(Math.random() * 25))
+      continue
+    }
+    try {
+      await opened.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() }))
+      handle = opened
+    } catch (writeErr) {
+      await opened.close().catch(() => {})
+      await unlinkFn(lockFile).catch(() => {})
+      throw writeErr
     }
   }
   try {

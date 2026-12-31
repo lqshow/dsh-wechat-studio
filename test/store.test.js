@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readdirSync, statSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { JsonStore, Store } from '../src/store.js'
+import { JsonStore, Store, withFileLock } from '../src/store.js'
 
 const tmp = prefix => mkdtempSync(join(tmpdir(), prefix))
 const article = (id, extra = {}) => ({ id, title: id, createdAt: '2026-11-19T00:00:00Z', blocks: [], history: [], ...extra })
@@ -230,4 +230,58 @@ test('xhsRuns 独立分片存入 xhs-runs.json，不污染 article.json，删空
   assert.equal(existsSync(join(dir, 'xhs-runs.json')), false)
   const reloaded = await new Store(root).read()
   assert.equal(reloaded.articles[0].xhsRuns, undefined)
+})
+
+test('withFileLock: Windows 下重试瞬态 EPERM/EACCES/EBUSY，持久权限错误按原错误码抛出且 POSIX 立即失败', async () => {
+  const mkFakeFs = openImpl => ({
+    mkdir: async () => {},
+    open: openImpl,
+    stat: async () => null,
+    unlink: async () => {},
+  })
+  const okHandle = { writeFile: async () => {}, close: async () => {} }
+
+  // 1) retryTransient=true：吸收 EPERM / EACCES / EBUSY 瞬态错误（如 Windows NTFS delete-pending）后成功获锁
+  let attempts = 0
+  const codes = ['EPERM', 'EACCES', 'EBUSY']
+  const out = await withFileLock('/tmp/fake/.lock', async () => 'locked-ok', {
+    retryTransient: true,
+    maxTransientRetries: 5,
+    fs: mkFakeFs(async () => {
+      attempts += 1
+      if (attempts <= codes.length) throw Object.assign(new Error('transient'), { code: codes[attempts - 1] })
+      return okHandle
+    }),
+  })
+  assert.equal(out, 'locked-ok')
+  assert.equal(attempts, 4)
+
+  // 2) retryTransient=true 但持续 EPERM（真实权限问题）：达到上限后抛出原始 EPERM 而非 409 超时
+  let permAttempts = 0
+  await assert.rejects(
+    withFileLock('/tmp/fake/.lock', async () => 'nope', {
+      retryTransient: true,
+      maxTransientRetries: 3,
+      fs: mkFakeFs(async () => {
+        permAttempts += 1
+        throw Object.assign(new Error('persistent eperm'), { code: 'EPERM' })
+      }),
+    }),
+    err => err.code === 'EPERM',
+  )
+  assert.equal(permAttempts, 3)
+
+  // 3) retryTransient=false（POSIX 默认）：EPERM 立即失败不重试
+  let posixAttempts = 0
+  await assert.rejects(
+    withFileLock('/tmp/fake/.lock', async () => 'nope', {
+      retryTransient: false,
+      fs: mkFakeFs(async () => {
+        posixAttempts += 1
+        throw Object.assign(new Error('posix eperm'), { code: 'EPERM' })
+      }),
+    }),
+    err => err.code === 'EPERM',
+  )
+  assert.equal(posixAttempts, 1)
 })
