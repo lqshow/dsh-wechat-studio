@@ -4,7 +4,7 @@
 
 **Goal:** Build the independent top-level `视频` three-column editable workbench in `dsh-wechat-studio` with persisted Quick/Pro workflow state, real-amount pre-TTS cost preview bound to `rev`/`estimateHash`, enforced non-destructive `locks` conflict resolution, end-to-end `AudioClip` recording (multi-clip, whole-scene slicing, deleted-segment muting, `.webm` rendering, continuous-recording timing), HTTP content-gate & target-duration calibration parity with CLI, paragraph-level source-article diff hints, cross-host Canvas asset loading, full error payload propagation across Desktop & Chrome transports, and Chrome extension on-demand TTS domain permissions.
 
-**Architecture:** Follow the [shared engine design](../../plans/2026-12-31-shared-video-engine-design.md). DSH owns the editable VideoWork and HTTP/UI workflow. One adapter compiles a read-only snapshot for the browser preview and desktop export. The independent TypeScript engine owns frame selection, shot execution, audio placement and encoding. Keep Phase 1A available for existing work until the corresponding replacement passes regression checks.
+**Architecture:** Follow the [shared engine design](../../plans/2026-12-31-shared-video-engine-design.md). DSH owns the editable VideoWork and HTTP/UI workflow. One adapter compiles a read-only snapshot for the browser preview and desktop export. ClipKit (`@lqshow/clipkit`), the independent TypeScript engine, owns frame selection, shot execution, audio placement and encoding. Keep Phase 1A available for existing work until the corresponding replacement passes regression checks.
 
 **Tech Stack:** Node.js >=20 for the app, >=22.4 for desktop CDP, ESM JavaScript and React in DSH, compiled ESM from the TypeScript SDK. Isolate the Node entry point behind desktop host injection. Browser export follows in a later phase.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Zero new runtime dependencies** in DSH. Proposed integration: pin the SDK as a build dependency and bundle separate browser and desktop ESM outputs. Verify a clean packaged install without dev dependencies. Never depend on a sibling checkout.
+- **Zero new runtime dependencies** in DSH. Proposed integration: pin `@lqshow/clipkit` as a build dependency and bundle separate browser and desktop ESM outputs. Verify a clean packaged install without dev dependencies. Never depend on a sibling checkout.
 - **Cloud-sync isolation remains ON during Phase 1B**: `video_works/` continues to participate in local `.zip` backup only and remains excluded from cloud sync until Phase 1C implements entity-level conflict-copy merge.
 - **No silent unlocking**: no automated action (style switch, script regeneration, source sync, duration calibration, QA auto-fix) nor generic `video/save` may implicitly change any `scene.locks.*` or `facts[].locked` from `true` to `false` or overwrite locked fields. Explicit manual lock toggling goes only through `POST video/locks/set` (or `POST video/locks/resolve` for conflicts).
 - **No static `node:http` / desktop renderer imports inside `src/host.js` or `src/video-routes.js`**: inject `renderVideoDesktop` in real Node hosts (`src/host.js:5547`, `scripts/dev.mjs:289`, `antigravity/mcp-server.mjs:626`) or lazy-`import('./video-desktop-render.js')` only when `hostLabel !== 'chrome'`, keeping `npm run build:chrome` green.

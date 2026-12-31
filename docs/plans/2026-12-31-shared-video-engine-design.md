@@ -1,6 +1,8 @@
-# 共享 TypeScript 视频剪辑引擎设计
+# ClipKit 共享 TypeScript 视频剪辑引擎设计
 
 2026-12-31 · [Issue #48](https://github.com/lqshow/dsh-wechat-studio/issues/48) · [Phase 1B 工作台计划](../superpowers/plans/2026-12-26-video-studio-phase1b.md)
+
+ClipKit 延续原 Python 模块 `clipkit` 的名称。独立仓库拟用 `lqshow/clipkit`，npm 包名为 `@lqshow/clipkit`。迁移期间，文档中的 ClipKit 指 TypeScript 引擎，Python 旧实现以 `ai-video-clip/clipkit` 标识。
 
 ## 共同目标
 
