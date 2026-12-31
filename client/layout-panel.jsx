@@ -338,11 +338,11 @@ function AvatarField({ frameRef, ready, bad, onEdit, onFallback }) {
   return (
     <Section className="is-last">
       <label htmlFor="ws-lp-avatar" className="ws-lp-label">公众号头像</label>
-      <input id="ws-lp-avatar" type="text" className="ws-lp-input" placeholder="https://mmbiz.qpic.cn/…" value={value} onChange={onChange}
+      <input id="ws-lp-avatar" type="text" className="ws-lp-input" placeholder="https://mmbiz.qpic.cn/… 或 https://mmecoa.qpic.cn/…" value={value} onChange={onChange}
         aria-invalid={bad || undefined} aria-describedby={bad ? 'ws-lp-avatar-bad' : undefined} />
       {bad ? (
         <p id="ws-lp-avatar-bad" className="ws-lp-note is-bad" role="alert">
-          头像地址要以 https://mmbiz.qpic.cn/ 开头（公众号图库里的图）{' '}
+          头像地址需要是公众号素材库或微信图床的 https 链接（如 *.qpic.cn / *.qlogo.cn）{' '}
           <button type="button" className="ws-lp-text" onClick={onFallback}>改用默认徽章直接复制</button>
         </p>
       ) : null}
@@ -354,7 +354,7 @@ function AvatarField({ frameRef, ready, bad, onEdit, onFallback }) {
         <ol className="ws-lp-steps">
           <li>登录公众号后台，在「内容管理 → 素材库」上传头像图片</li>
           <li>点开图片后右键选择「复制图片地址」</li>
-          <li>粘贴到上方输入框（以 <code>https://mmbiz.qpic.cn/</code> 开头）</li>
+          <li>粘贴到上方输入框（以 <code>https://mmbiz.qpic.cn/</code>、<code>https://mmecoa.qpic.cn/</code> 等微信图床域名开头）</li>
         </ol>
       ) : null}
     </Section>
