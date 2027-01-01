@@ -816,6 +816,106 @@ test('回归 P2-7：两个独立 Store 并发恢复同一条图库或封面记�
   assert.deepEqual(coverLeaseFiles, [])
 })
 
+test('回归 P3：封面和图库遇到非零长度的截断 PNG（仅剩 8 字节文件头）时拒绝虚假成功并支持重试自愈', async () => {
+  const PNG_HEAD_8 = PNG_BYTES.subarray(0, 8)
+  const NON_47_20_PNG = makePng(120, 80) // 非 47:20，验证经 cropCover 裁切后的字节校验也正常通过
+  let mode = 'timeout'
+  let downloadCalls = 0
+  const fetch = async url => {
+    if (url === DASHSCOPE) return jsonRes({ output: { choices: [{ message: { content: [{ image: BAILIAN_URL }] } }] } })
+    if (String(url).endsWith('/images/generations')) return jsonRes({ data: [{ url: SECRET_URL }] })
+    downloadCalls += 1
+    if (mode === 'timeout') timeout()
+    return new Response(url === BAILIAN_URL ? NON_47_20_PNG : PNG_BYTES)
+  }
+
+  // 1) 封面场景：稿件提交后、二次校验前文件被截断为 8 字节 PNG 头 -> 必须判定失败、回滚恢复入口、保留恢复记录，重试成功
+  const meta = providerMeta('bailian')
+  const coverEnv = await host({
+    fetch,
+    settings: { coverProvider: 'bailian', [meta.keyField]: 'sk-bl', [meta.modelField]: 'wan2.7-image-pro' },
+  })
+  await coverEnv.request('cover/generate', { id: coverEnv.article.id, style: 'classic', resolution: '2K', count: 1, format: 'png', prompt: '截断封面测试' })
+  const run = (await until(async () => (await coverEnv.request('state')).body.current, cur => !cur.coverJob && cur.coverRuns?.at(-1)?.status !== 'running')).coverRuns.at(-1)
+  const slot = run.recoverable[0]
+
+  mode = 'ok'
+  const origPersist = coverEnv.store.persist.bind(coverEnv.store)
+  let truncateOnce = true
+  coverEnv.store.persist = async state => {
+    await origPersist(state)
+    if (truncateOnce) {
+      truncateOnce = false
+      const coverFiles = await readdir(join(coverEnv.store.root, 'covers')).catch(() => [])
+      for (const name of coverFiles) await writeFile(join(coverEnv.store.root, 'covers', name), PNG_HEAD_8)
+    }
+  }
+
+  const truncatedCover = await coverEnv.request('cover/recover', { id: coverEnv.article.id, runId: run.id, recoveryId: slot.id })
+  assert.equal(truncatedCover.status, 500, '8 字节截断封面不得返回 200')
+  const afterTruncCover = (await coverEnv.request('state')).body.current
+  assert.equal(afterTruncCover.coverRuns.at(-1).status, 'failed')
+  assert.deepEqual(afterTruncCover.coverRuns.at(-1).images, [])
+  assert.equal(afterTruncCover.coverRuns.at(-1).recoverable?.length, 1)
+  assert.equal((await recoveryFiles(coverEnv.store.root)).length, 1)
+
+  // 再次恢复（同时验证非 47:20 图片经 cropCover 后字节校验能正常通过）
+  coverEnv.store.persist = origPersist
+  const healedCover = await coverEnv.request('cover/recover', { id: coverEnv.article.id, runId: run.id, recoveryId: slot.id })
+  assert.equal(healedCover.status, 200, healedCover.body?.error)
+  assert.equal((await coverEnv.request('state')).body.current.coverRuns.at(-1).status, 'succeeded')
+  assert.equal((await recoveryFiles(coverEnv.store.root)).length, 0)
+
+  // 2) 图库场景：索引已有 prior 记录，但磁盘图片文件被截断为 8 字节 PNG 头 -> 不得直接按 prior 返回虚假成功，必须重下自愈并完成封面绑定
+  mode = 'timeout'
+  const libEnv = await host({ fetch, settings: { ...COMPAT, coverProvider: 'openai-compat' } })
+  await libEnv.request('library/generate', {
+    prompt: '截断图库文件测试',
+    aspect: 'cover',
+    count: 1,
+    bindTo: { target: 'cover', articleId: libEnv.article.id },
+  })
+  const job = (await until(async () => (await libEnv.request('library')).body, lib => lib.jobs.length && lib.jobs.every(j => j.status !== 'running'))).jobs[0]
+  const recId = job.recoverable[0].id
+  const libStore = libraryStoreFor(libEnv.store)
+  const brokenId = '33333333-3333-4333-8333-333333333333'
+  await libStore.update(state => {
+    state.assets.push({
+      id: brokenId,
+      format: 'png',
+      width: 94,
+      height: 40,
+      bytes: PNG_BYTES.length,
+      origin: 'generate',
+      title: '',
+      prompt: '截断图库文件测试',
+      provider: 'openai-compat',
+      model: COMPAT.compatModel,
+      parentRef: null,
+      chainKey: `asset:${brokenId}`,
+      annotations: null,
+      baseAssetId: null,
+      bindings: [],
+      createdAt: new Date().toISOString(),
+      recoveryId: recId,
+    })
+  })
+  await writeFile(join(libEnv.store.root, 'images', `${brokenId}.png`), PNG_HEAD_8)
+
+  mode = 'ok'
+  downloadCalls = 0
+  const healedLib = await libEnv.request('library/recover', { jobId: job.id, recoveryId: recId })
+  assert.equal(healedLib.status, 200, healedLib.body?.error)
+  assert.equal(healedLib.body.notice, undefined, '自愈后绑定不应失败')
+  assert.equal(downloadCalls, 1, '截断文件必须触发重新下载')
+  const libAssets = (await libStore.read()).assets
+  assert.equal(libAssets.length, 1)
+  assert.notEqual(libAssets[0].id, brokenId)
+  assert.equal((await readFile(join(libEnv.store.root, 'images', `${libAssets[0].id}.png`))).length, libAssets[0].bytes)
+  assert.equal((await libEnv.request('state')).body.current.coverRuns.length, 1, '自愈后必须完成封面绑定')
+  assert.equal((await recoveryFiles(libEnv.store.root)).length, 0)
+})
+
 test('图库：下载失败可重新下载入库；重启后仍能找回，关闭提示会丢弃记录', async () => {
   let mode = 'timeout'
   let generations = 0

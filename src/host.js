@@ -1624,8 +1624,18 @@ async function recoverCoverImage({ store, fetchImpl, ownerId = null, hostLabel =
     const run = coverRuns(mustFind(await store.read(), articleId, selection)).find(item => item.id === runId)
     if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
     const format = run.format ?? 'png'
-    const id = await saveCover(store.root, image, format)
-    const hasCoverFile = () => readCover(store.root, id, format).then(buf => buf.length > 0, () => false)
+    let expected
+    try {
+      const { cropCover } = await import('../dist/image-crop.mjs')
+      expected = cropCover(image, format)
+    } catch {
+      throw new Error('封面裁切或保存失败，请重试。')
+    }
+    const id = await saveCover(store.root, expected, format)
+    const hasCoverFile = () => readCover(store.root, id, format).then(
+      buf => Buffer.isBuffer(buf) && buf.length > 0 && buf.equals(expected),
+      () => false,
+    )
     // 提交稿件状态前先核实图片文件已可读，避免把缺失文件的无效引用写进稿件。
     if (!(await hasCoverFile())) {
       await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})

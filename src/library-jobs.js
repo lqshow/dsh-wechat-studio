@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { generateCoverImage, recoverGeneratedImage } from './cover.js'
 import { acceptsReferenceImage, providerMeta } from './cover-options.js'
 import { addAssetRecord, libraryStoreFor, readLibraryFile, removeLibraryFile, saveLibraryFile } from './image-library.js'
+import { imageDimensions } from './image-meta.js'
 import { isRecoveryLive, isValidRecoveryId, listImageRecoveries, publicRecovery, readImageRecovery, RECOVERY_MISSING, removeImageRecovery, saveImageRecovery } from './image-recovery.js'
 import { loadInlineStyle } from './inline-skill.js'
 import { acquireJobLeaseSync } from './job-lease.js'
@@ -183,11 +184,20 @@ export async function recoverLibraryImage(deps, { jobId, recoveryId }, { bind = 
       if (job.status !== 'running') job.status = (job.errors.length || job.bindErrors.length) ? 'partial' : 'succeeded'
       if (job.status === 'succeeded') job.mask = null
     }
-    const hasReadableFile = async asset => {
+    const hasReadableFile = async (asset, expectedBytes = null) => {
       if (!asset?.id || !asset?.format) return false
       try {
         const bytes = await readLibraryFile(store.root, asset.id, asset.format)
-        return Buffer.isBuffer(bytes) && bytes.length > 0
+        if (!Buffer.isBuffer(bytes) || !bytes.length) return false
+        if (Buffer.isBuffer(expectedBytes)) return bytes.equals(expectedBytes)
+        if (Number.isInteger(asset.bytes) && asset.bytes > 0 && bytes.length !== asset.bytes) return false
+        const dims = imageDimensions(bytes)
+        if (!dims || dims.format !== asset.format) return false
+        if (Number.isInteger(asset.width) && asset.width > 0 && dims.width !== asset.width) return false
+        if (Number.isInteger(asset.height) && asset.height > 0 && dims.height !== asset.height) return false
+        const { decodeImage } = await import('../dist/image-ops.mjs')
+        decodeImage(bytes)
+        return true
       } catch {
         return false
       }
@@ -198,10 +208,10 @@ export async function recoverLibraryImage(deps, { jobId, recoveryId }, { bind = 
       && (item.blockId ?? null) === (bindTo.blockId ?? null)
       && (item.bagId ?? null) === (bindTo.bagId ?? null),
     )
-    const finalize = async asset => {
-      // 只有确认图片文件可读且索引记录存在，才补偿未完成的预选绑定并删除恢复记录。
-      if (!(await hasReadableFile(asset))) {
-        throw Object.assign(new Error('图库图片文件缺失，请稍后重试重新下载。'), { status: 500 })
+    const finalize = async (asset, expectedBytes = null) => {
+      // 只有确认图片文件完整可读且索引记录存在，才补偿未完成的预选绑定并删除恢复记录。
+      if (!(await hasReadableFile(asset, expectedBytes))) {
+        throw Object.assign(new Error('图库图片文件缺失或已损坏，请稍后重试重新下载。'), { status: 500 })
       }
       let bindError = null
       if (context.bindTo && bind && !hasBinding(asset, context.bindTo)) {
@@ -272,7 +282,7 @@ export async function recoverLibraryImage(deps, { jobId, recoveryId }, { bind = 
       throw err
     }
     if (duplicate) await removeLibraryFile(store.root, file.id, file.format).catch(() => {})
-    return await finalize(record)
+    return await finalize(record, duplicate ? null : finished)
   } finally {
     lease?.release()
   }
