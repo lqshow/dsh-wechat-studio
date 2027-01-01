@@ -2,7 +2,7 @@
 // #52 后续：服务商已生成、成稿台没下载回来时，封面与图库都能「重新下载」，不重新生成、不泄露临时地址。
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -419,6 +419,233 @@ test('回归 P2-3：大体积记录（2 MB mask）原子写入，并发扫描不
   }
   const allEntries = await readdir(recoveryDir(root))
   assert.equal(allEntries.some(name => name.endsWith('.tmp')), false, '写入完成后不应残留临时文件')
+})
+
+test('回归 P2-4：恢复第一批封面写盘失败时不重置共享 Store，并发生成的新封面不丢关联', async () => {
+  let run1DownloadFail = true
+  let releaseRun2 = null
+  let run2Started = null
+  const run2Gate = new Promise(resolve => { releaseRun2 = resolve })
+  const run2InFlight = new Promise(resolve => { run2Started = resolve })
+  const RUN2_URL = 'https://dashscope-result.example/cover-run2.png?Signature=sig2'
+  let genCount = 0
+  const fetch = async url => {
+    if (url === DASHSCOPE) {
+      genCount += 1
+      if (genCount === 1) return jsonRes({ output: { choices: [{ message: { content: [{ image: BAILIAN_URL }] } }] } })
+      run2Started()
+      await run2Gate
+      return jsonRes({ output: { choices: [{ message: { content: [{ image: RUN2_URL }] } }] } })
+    }
+    if (url === BAILIAN_URL) {
+      if (run1DownloadFail) timeout()
+      return new Response(PNG_BYTES)
+    }
+    return new Response(PNG_BYTES)
+  }
+  const meta = providerMeta('bailian')
+  const { store, article, request } = await host({
+    fetch,
+    settings: { coverProvider: 'bailian', [meta.keyField]: 'sk-bl', [meta.modelField]: 'wan2.7-image-pro' },
+  })
+
+  // 1. 第一批封面下载超时，留下恢复记录
+  await request('cover/generate', { id: article.id, style: 'classic', resolution: '2K', count: 1, format: 'png', prompt: '第一批封面' })
+  const run1 = (await until(async () => (await request('state')).body.current, cur => !cur.coverJob && cur.coverRuns?.at(-1)?.status !== 'running')).coverRuns.at(-1)
+  const slot1 = run1.recoverable[0]
+
+  // 2. 启动第二批封面，停在等待生图响应的阶段
+  await request('cover/generate', { id: article.id, style: 'classic', resolution: '2K', count: 1, format: 'png', prompt: '第二批封面' })
+  await run2InFlight
+
+  // 3. 并发恢复第一批封面，同时模拟这次 persist 失败（fn 已修改 run1 后落盘抛出）
+  run1DownloadFail = false
+  let resetCalled = 0
+  const origReset = store.reset.bind(store)
+  store.reset = () => { resetCalled += 1; return origReset() }
+  const origPersist = store.persist.bind(store)
+  let failOnce = true
+  store.persist = async state => {
+    if (failOnce) {
+      failOnce = false
+      throw new Error('simulated persist failed')
+    }
+    return origPersist(state)
+  }
+  const failed = await request('cover/recover', { id: article.id, runId: run1.id, recoveryId: slot1.id })
+  assert.equal(failed.status, 500)
+  assert.equal(resetCalled, 0, '恢复失败不得全局调用 store.reset()')
+  assert.equal((await recoveryFiles(store.root)).length, 1, '写盘失败后恢复记录必须保留')
+  assert.deepEqual(await readdir(join(store.root, 'covers')).catch(() => []), [], '失败批次的孤立封面文件必须清理')
+
+  // 4. 放行第二批封面，验证新批次正常完成并把已落盘图片关联进稿件
+  releaseRun2()
+  const afterRun2 = await until(async () => (await request('state')).body.current, cur => !cur.coverJob && cur.coverRuns?.length === 2 && cur.coverRuns[1].status !== 'running')
+  const [stateRun1, stateRun2] = afterRun2.coverRuns
+  assert.equal(stateRun2.status, 'succeeded', '第二批封面不应变成 interrupted')
+  assert.equal(stateRun2.images.length, 1, '第二批封面必须关联到已生成的图片')
+  assert.equal(afterRun2.cover.id, stateRun2.images[0].id)
+  assert.equal(stateRun1.status, 'failed', '第一批失败回滚后状态应保持 failed')
+  assert.equal(stateRun1.recoverable?.length, 1, '第一批应仍保留可恢复槽位')
+  assert.equal((await readdir(join(store.root, 'covers'))).length, 1)
+
+  // 5. 再次恢复第一批封面仍可成功，且不破坏第二批封面
+  const okRun1 = await request('cover/recover', { id: article.id, runId: run1.id, recoveryId: slot1.id })
+  assert.equal(okRun1.status, 200, okRun1.body?.error)
+  const finalState = (await request('state')).body.current
+  assert.equal(finalState.coverRuns[0].status, 'succeeded')
+  assert.equal(finalState.coverRuns[0].images.length, 1)
+  assert.equal(finalState.coverRuns[1].status, 'succeeded')
+  assert.equal(finalState.coverRuns[1].images.length, 1)
+  assert.equal((await readdir(join(store.root, 'covers'))).length, 2)
+  assert.equal((await recoveryFiles(store.root)).length, 0)
+
+  // 6. 额外验证：即使外部在 startCover 运行期间主动调用 store.reset()，startCover 按 articleId+runId 更新依然不会丢图
+  let releaseRun3 = null
+  let run3Started = null
+  const run3Gate = new Promise(resolve => { releaseRun3 = resolve })
+  const run3InFlight = new Promise(resolve => { run3Started = resolve })
+  const prevGenCount = genCount
+  genCount = 0
+  const fetch3 = async url => {
+    if (url === DASHSCOPE) {
+      run3Started()
+      await run3Gate
+      return jsonRes({ output: { choices: [{ message: { content: [{ image: RUN2_URL }] } }] } })
+    }
+    return new Response(PNG_BYTES)
+  }
+  const externalResetHost = await host({ fetch: fetch3, store })
+  await externalResetHost.request('cover/generate', { id: article.id, style: 'classic', resolution: '2K', count: 1, format: 'png', prompt: '第三批封面' })
+  await run3InFlight
+  origReset()
+  releaseRun3()
+  const afterRun3 = await until(async () => (await externalResetHost.request('state')).body.current, cur => !cur.coverJob && cur.coverRuns?.length === 3 && cur.coverRuns[2].status !== 'running')
+  assert.equal(afterRun3.coverRuns[2].status, 'succeeded')
+  assert.equal(afterRun3.coverRuns[2].images.length, 1)
+  assert.ok(prevGenCount >= 2)
+})
+
+test('回归 P2-5：图库索引已落盘但后续抛错时保留图片文件，重试可校验文件并补偿预选绑定；若文件缺失则自愈重下', async () => {
+  let mode = 'timeout'
+  let downloadCalls = 0
+  const fetch = async url => {
+    if (String(url).endsWith('/images/generations')) return jsonRes({ data: [{ url: SECRET_URL }] })
+    downloadCalls += 1
+    if (mode === 'timeout') timeout()
+    return new Response(PNG_BYTES)
+  }
+  const imageFiles = async root => (await readdir(join(root, 'images')).catch(() => [])).filter(name => /\.(?:png|jpeg)$/.test(name))
+
+  // 场景 A：图库生图带预选封面绑定 -> 下载超时 -> 首次恢复在索引写盘之后抛错（模拟 fileSig 等后续异常）
+  const env = await host({ fetch, settings: { ...COMPAT, coverProvider: 'openai-compat' } })
+  const started = await env.request('library/generate', {
+    prompt: '带封面预绑定的图库图',
+    aspect: 'cover',
+    count: 1,
+    bindTo: { target: 'cover', articleId: env.article.id },
+  })
+  assert.equal(started.status, 200, started.body?.error)
+  const failedJob = (await until(async () => (await env.request('library')).body, lib => lib.jobs.length && lib.jobs.every(j => j.status !== 'running'))).jobs[0]
+  const recId = failedJob.recoverable[0].id
+
+  mode = 'ok'
+  downloadCalls = 0
+  const libStore = libraryStoreFor(env.store)
+  const origUpdate = libStore.update.bind(libStore)
+  let throwAfterWrite = true
+  libStore.update = async fn => {
+    const res = await origUpdate(fn)
+    if (throwAfterWrite) {
+      throwAfterWrite = false
+      libStore.reset()
+      throw new Error('post-write fileSig failed')
+    }
+    return res
+  }
+
+  const firstAttempt = await env.request('library/recover', { jobId: failedJob.id, recoveryId: recId })
+  assert.equal(firstAttempt.status, 500)
+  assert.match(firstAttempt.body.error, /post-write fileSig failed/)
+  assert.equal((await imageFiles(env.store.root)).length, 1, '索引已落盘时不得误删图片文件')
+  assert.equal((await recoveryFiles(env.store.root)).length, 1, '未完成完整收尾时必须保留恢复记录')
+  assert.equal((await env.request('state')).body.current.coverRuns.length, 0, '首次异常中断时尚未完成封面绑定')
+
+  // 再次恢复：直接核实磁盘图片文件可读、不再重复下载，并补偿完成原定封面绑定后才删除恢复记录
+  libStore.update = origUpdate
+  const secondAttempt = await env.request('library/recover', { jobId: failedJob.id, recoveryId: recId })
+  assert.equal(secondAttempt.status, 200, secondAttempt.body?.error)
+  assert.equal(downloadCalls, 1, '磁盘文件完整可读，不应重复下载')
+  const fixedJob = secondAttempt.body.jobs.find(item => item.id === failedJob.id)
+  assert.equal(fixedJob.status, 'succeeded')
+  assert.equal((await libStore.read()).assets.length, 1)
+  assert.equal((await imageFiles(env.store.root)).length, 1, '实际图片文件必须存在')
+  assert.equal((await env.request('state')).body.current.coverRuns.length, 1, '原定封面绑定必须补偿完成')
+  assert.equal((await recoveryFiles(env.store.root)).length, 0, '文件、索引与绑定都完成后才删恢复记录')
+
+  // 幂等校验：如果恢复记录在绑定完成后因崩溃残留，再次恢复不得重复绑定或重复入库
+  const savedAsset = (await libStore.read()).assets[0]
+  assert.equal(savedAsset.bindings.length, 1)
+  const recBackup = {
+    id: recId,
+    recovery: { v: 1, provider: 'openai-compat', url: SECRET_URL, sameOrigin: true, format: 'png', subject: '图片', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() },
+    context: { kind: 'library', jobId: failedJob.id, index: 1, mode: 'generate', prompt: '带封面预绑定的图库图', aspect: 'cover', count: 1, model: COMPAT.compatModel, bindTo: { target: 'cover', articleId: env.article.id } },
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    createdAt: new Date().toISOString(),
+  }
+  await writeFile(join(recoveryDir(env.store.root), `${recId}.json`), JSON.stringify(recBackup))
+  const idempotent = await env.request('library/recover', { jobId: failedJob.id, recoveryId: recId })
+  assert.equal(idempotent.status, 200, idempotent.body?.error)
+  assert.equal((await env.request('state')).body.current.coverRuns.length, 1, '已绑定的目标不得重复绑定')
+  assert.equal((await recoveryFiles(env.store.root)).length, 0)
+
+  // 场景 B：索引里已有 recoveryId 记录，但其图片文件丢失 -> 再次恢复不得虚假成功，必须重下自愈并补齐绑定
+  mode = 'timeout'
+  const envB = await host({ fetch, settings: { ...COMPAT, coverProvider: 'openai-compat' } })
+  await envB.request('library/generate', {
+    prompt: '文件丢失自愈测试',
+    aspect: 'cover',
+    count: 1,
+    bindTo: { target: 'cover', articleId: envB.article.id },
+  })
+  const jobB = (await until(async () => (await envB.request('library')).body, lib => lib.jobs.length && lib.jobs.every(j => j.status !== 'running'))).jobs[0]
+  const recIdB = jobB.recoverable[0].id
+  const libStoreB = libraryStoreFor(envB.store)
+  // 人工构造「索引已有 recoveryId，但图片文件缺失」的损坏状态
+  await libStoreB.update(state => {
+    state.assets.push({
+      id: '22222222-2222-4222-8222-222222222222',
+      format: 'png',
+      width: 94,
+      height: 40,
+      bytes: PNG_BYTES.length,
+      origin: 'generate',
+      title: '',
+      prompt: '文件丢失自愈测试',
+      provider: 'openai-compat',
+      model: COMPAT.compatModel,
+      parentRef: null,
+      chainKey: 'asset:22222222-2222-4222-8222-222222222222',
+      annotations: null,
+      baseAssetId: null,
+      bindings: [],
+      createdAt: new Date().toISOString(),
+      recoveryId: recIdB,
+    })
+  })
+  assert.deepEqual(await imageFiles(envB.store.root), [])
+  mode = 'ok'
+  downloadCalls = 0
+  const healed = await envB.request('library/recover', { jobId: jobB.id, recoveryId: recIdB })
+  assert.equal(healed.status, 200, healed.body?.error)
+  assert.equal(downloadCalls, 1, '缺失图片文件时必须重新下载，不能直接返回虚假成功')
+  const healedAssets = (await libStoreB.read()).assets
+  assert.equal(healedAssets.length, 1, '残缺旧记录应被替换为新的健康记录')
+  assert.notEqual(healedAssets[0].id, '22222222-2222-4222-8222-222222222222')
+  assert.equal((await imageFiles(envB.store.root)).length, 1, '自愈后必须存在实际图片文件')
+  assert.equal((await envB.request('state')).body.current.coverRuns.length, 1, '自愈后必须完成原定封面绑定')
+  assert.equal((await recoveryFiles(envB.store.root)).length, 0)
+  await rm(join(envB.store.root, 'images', `${healedAssets[0].id}.${healedAssets[0].format}`), { force: true })
 })
 
 test('图库：下载失败可重新下载入库；重启后仍能找回，关闭提示会丢弃记录', async () => {
