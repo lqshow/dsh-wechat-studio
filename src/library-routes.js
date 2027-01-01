@@ -12,8 +12,6 @@ export function isLibraryPath(path) {
   return path === 'library' || path.startsWith('library/')
 }
 
-const libraryRecoveriesInFlight = new Set()
-
 export async function libraryView(deps) {
   const [state, library, prep, recovered] = await Promise.all([
     deps.store.read(),
@@ -160,16 +158,9 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
     case 'library/recover': {
       const jobId = typeof body.jobId === 'string' ? body.jobId : ''
       const recoveryId = typeof body.recoveryId === 'string' ? body.recoveryId : ''
-      if (libraryRecoveriesInFlight.has(recoveryId)) return helpers.json(res, 409, { error: '这张图正在重新下载，请稍候。' })
-      libraryRecoveriesInFlight.add(recoveryId)
-      let result
-      try {
-        result = await recoverLibraryImage(deps, { jobId, recoveryId }, {
-          bind: (bindTo, record) => bindAsset(deps, { ...bindTo, assetId: record.id }, helpers.guards),
-        })
-      } finally {
-        libraryRecoveriesInFlight.delete(recoveryId)
-      }
+      const result = await recoverLibraryImage(deps, { jobId, recoveryId }, {
+        bind: (bindTo, record) => bindAsset(deps, { ...bindTo, assetId: record.id }, helpers.guards),
+      })
       const view = await libraryView(deps)
       return helpers.json(res, 200, result.bindError ? { ...view, notice: `图片已入库，但绑定失败：${result.bindError}` } : view)
     }

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { generateCoverImage, recoverGeneratedImage } from './cover.js'
 import { acceptsReferenceImage, providerMeta } from './cover-options.js'
 import { addAssetRecord, libraryStoreFor, readLibraryFile, removeLibraryFile, saveLibraryFile } from './image-library.js'
-import { isRecoveryLive, listImageRecoveries, publicRecovery, readImageRecovery, RECOVERY_MISSING, removeImageRecovery, saveImageRecovery } from './image-recovery.js'
+import { isRecoveryLive, isValidRecoveryId, listImageRecoveries, publicRecovery, readImageRecovery, RECOVERY_MISSING, removeImageRecovery, saveImageRecovery } from './image-recovery.js'
 import { loadInlineStyle } from './inline-skill.js'
 import { acquireJobLeaseSync } from './job-lease.js'
 import { readRefImage, toDataUrl } from './library-refs.js'
@@ -148,123 +148,134 @@ async function readLibraryAssetByRecoveryFromDisk(root, recoveryId) {
  * bind(bindTo, record) 由路由层提供，负责按原任务的预选目标绑定。
  */
 export async function recoverLibraryImage(deps, { jobId, recoveryId }, { bind = null } = {}) {
-  const { store, fetchImpl } = deps
-  const job = table(store).get(String(jobId ?? '')) ?? null
-  const dropSlot = async () => {
-    await removeImageRecovery(store.root, recoveryId)
-    if (job) job.recoverable = (job.recoverable ?? []).filter(slot => slot.id !== recoveryId)
-  }
-  let entry
-  try {
-    entry = await readImageRecovery(store.root, recoveryId)
-  } catch (err) {
-    if (err.status === 410) await dropSlot()
-    throw err
-  }
-  const context = entry.context ?? {}
-  if (context.kind !== 'library' || context.jobId !== jobId) throw Object.assign(new Error(RECOVERY_MISSING), { status: 404 })
-  const libraryStore = libraryStoreFor(store)
-  const finishJob = (recordId, bindError = null) => {
-    if (!job) return
-    job.recoverable = (job.recoverable ?? []).filter(slot => slot.id !== recoveryId)
-    if (!job.assetIds.includes(recordId)) job.assetIds.push(recordId)
-    job.errors = context.mode === 'inpaint' || context.mode === 'rewrite'
-      ? []
-      : job.errors.filter(error => !error.startsWith(`第 ${context.index} 张：`))
-    if (bindError) job.bindErrors.push(`第 ${context.index} 张绑定失败：${bindError}`)
-    if (job.status !== 'running') job.status = (job.errors.length || job.bindErrors.length) ? 'partial' : 'succeeded'
-    if (job.status === 'succeeded') job.mask = null
-  }
-  const hasReadableFile = async asset => {
-    if (!asset?.id || !asset?.format) return false
-    try {
-      const bytes = await readLibraryFile(store.root, asset.id, asset.format)
-      return Buffer.isBuffer(bytes) && bytes.length > 0
-    } catch {
-      return false
-    }
-  }
-  const hasBinding = (asset, bindTo) => (asset?.bindings ?? []).some(item =>
-    item.target === bindTo.target
-    && (item.articleId ?? null) === (bindTo.articleId ?? null)
-    && (item.blockId ?? null) === (bindTo.blockId ?? null)
-    && (item.bagId ?? null) === (bindTo.bagId ?? null),
-  )
-  const finalize = async asset => {
-    // 只有确认图片文件可读且索引记录存在，才补偿未完成的预选绑定并删除恢复记录。
-    if (!(await hasReadableFile(asset))) {
-      throw Object.assign(new Error('图库图片文件缺失，请稍后重试重新下载。'), { status: 500 })
-    }
-    let bindError = null
-    if (context.bindTo && bind && !hasBinding(asset, context.bindTo)) {
-      try {
-        await bind(context.bindTo, asset)
-      } catch (err) {
-        bindError = err.message
-      }
-    }
-    await removeImageRecovery(store.root, recoveryId)
-    finishJob(asset.id, bindError)
-    return { record: asset, bindError }
-  }
-  // 幂等：如果上次入库已成功但在绑定或删记录前中断，先确认图片文件可读，再补偿未完成的绑定并收尾；
-  // 若旧记录对应的图片文件已经缺失，不给虚假成功，而是继续重新下载并替换残缺记录。
-  const prior = ((await libraryStore.read()).assets ?? []).find(item => item.recoveryId === recoveryId)
-  if (prior && await hasReadableFile(prior)) {
-    return finalize(prior)
-  }
-  const settings = await readSettings(store.root)
-  const { apiKey, baseUrl } = imageProviderConfig(settings, entry.recovery.provider)
-  let raw
-  try {
-    raw = await recoverGeneratedImage(entry.recovery, { apiKey, baseUrl }, fetchImpl)
-  } catch (err) {
-    if (err.linkGone) await dropSlot()
-    throw Object.assign(new Error(formatLibraryJobError(err, apiKey)), { status: err.linkGone ? 410 : err.authRequired ? 409 : 502 })
-  }
-  const ops = await import('../dist/image-ops.mjs')
-  let finished
-  if (context.mode === 'inpaint') {
-    const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(context.mask ?? ''))
-    const [state, library] = await Promise.all([store.read(), libraryStore.read()])
-    const original = match
-      ? await readRefImage({ root: store.root, articles: state.articles, library, fetchImpl }, context.referenceRef).catch(() => null)
-      : null
-    if (!original) throw Object.assign(new Error('原图或涂抹区域已不存在，无法完成局部重绘。可以到服务商后台保存图片。'), { status: 409 })
-    finished = ops.finishInpaint(original, raw, Buffer.from(match[1], 'base64'))
-  } else if (context.mode === 'rewrite') {
-    finished = ops.encodeImage(ops.fitToSize(ops.decodeImage(raw), context.width, context.height), 'png')
-  } else {
-    finished = ops.toRatio(raw, LIBRARY_ASPECTS[context.aspect]?.ratio ?? LIBRARY_ASPECTS.inline.ratio)
-  }
-  const file = await saveLibraryFile(store.root, finished)
-  // 先入库成功再删记录；异常时先核实磁盘索引是否已持久化，确认未引用本次文件才删孤立文件。
-  let record
-  let duplicate = false
-  try {
-    const outcome = await libraryStore.update(async state => {
-      const existing = (state.assets ?? []).find(item => item.recoveryId === recoveryId)
-      if (existing) {
-        if (await hasReadableFile(existing)) return { record: existing, duplicate: true }
-        state.assets = state.assets.filter(item => item.id !== existing.id)
-      }
-      const created = addAssetRecord(state, {
-        file, origin: context.mode, prompt: context.prompt, provider: entry.recovery.provider, model: context.model,
-        parentRef: context.referenceRef ?? null,
+  if (!isValidRecoveryId(recoveryId)) throw Object.assign(new Error('无效的重新下载记录。'), { status: 400 })
+  const { store, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
+  // 跨进程租约覆盖「下载 → 入库 → 绑定 → 清理」全流程，防止双进程并发重复下载或重复绑定。
+  const lease = store?.root
+    ? acquireJobLeaseSync(store.root, recoveryId, 'image-recovery', {
+        ownerId, host: hostLabel, label: '重新下载图片', kind: 'image-recovery', jobId: recoveryId,
       })
-      created.recoveryId = recoveryId
-      return { record: created, duplicate: false }
-    })
-    record = outcome.record
-    duplicate = outcome.duplicate
-  } catch (err) {
-    const disk = await readLibraryAssetByRecoveryFromDisk(store.root, recoveryId)
-    const referencedOnDisk = disk.status === 'unknown' || disk.asset?.id === file.id
-    if (!referencedOnDisk) await removeLibraryFile(store.root, file.id, file.format).catch(() => {})
-    throw err
+    : null
+  try {
+    const job = table(store).get(String(jobId ?? '')) ?? null
+    const dropSlot = async () => {
+      await removeImageRecovery(store.root, recoveryId)
+      if (job) job.recoverable = (job.recoverable ?? []).filter(slot => slot.id !== recoveryId)
+    }
+    let entry
+    try {
+      entry = await readImageRecovery(store.root, recoveryId)
+    } catch (err) {
+      if (err.status === 410) await dropSlot()
+      throw err
+    }
+    const context = entry.context ?? {}
+    if (context.kind !== 'library' || context.jobId !== jobId) throw Object.assign(new Error(RECOVERY_MISSING), { status: 404 })
+    const libraryStore = libraryStoreFor(store)
+    const finishJob = (recordId, bindError = null) => {
+      if (!job) return
+      job.recoverable = (job.recoverable ?? []).filter(slot => slot.id !== recoveryId)
+      if (!job.assetIds.includes(recordId)) job.assetIds.push(recordId)
+      job.errors = context.mode === 'inpaint' || context.mode === 'rewrite'
+        ? []
+        : job.errors.filter(error => !error.startsWith(`第 ${context.index} 张：`))
+      if (bindError) job.bindErrors.push(`第 ${context.index} 张绑定失败：${bindError}`)
+      if (job.status !== 'running') job.status = (job.errors.length || job.bindErrors.length) ? 'partial' : 'succeeded'
+      if (job.status === 'succeeded') job.mask = null
+    }
+    const hasReadableFile = async asset => {
+      if (!asset?.id || !asset?.format) return false
+      try {
+        const bytes = await readLibraryFile(store.root, asset.id, asset.format)
+        return Buffer.isBuffer(bytes) && bytes.length > 0
+      } catch {
+        return false
+      }
+    }
+    const hasBinding = (asset, bindTo) => (asset?.bindings ?? []).some(item =>
+      item.target === bindTo.target
+      && (item.articleId ?? null) === (bindTo.articleId ?? null)
+      && (item.blockId ?? null) === (bindTo.blockId ?? null)
+      && (item.bagId ?? null) === (bindTo.bagId ?? null),
+    )
+    const finalize = async asset => {
+      // 只有确认图片文件可读且索引记录存在，才补偿未完成的预选绑定并删除恢复记录。
+      if (!(await hasReadableFile(asset))) {
+        throw Object.assign(new Error('图库图片文件缺失，请稍后重试重新下载。'), { status: 500 })
+      }
+      let bindError = null
+      if (context.bindTo && bind && !hasBinding(asset, context.bindTo)) {
+        try {
+          await bind(context.bindTo, asset)
+        } catch (err) {
+          bindError = err.message
+        }
+      }
+      await removeImageRecovery(store.root, recoveryId)
+      finishJob(asset.id, bindError)
+      return { record: asset, bindError }
+    }
+    // 幂等：如果上次入库已成功但在绑定或删记录前中断，先确认图片文件可读，再补偿未完成的绑定并收尾；
+    // 若旧记录对应的图片文件已经缺失，不给虚假成功，而是继续重新下载并替换残缺记录。
+    const prior = ((await libraryStore.read()).assets ?? []).find(item => item.recoveryId === recoveryId)
+    if (prior && await hasReadableFile(prior)) {
+      return await finalize(prior)
+    }
+    const settings = await readSettings(store.root)
+    const { apiKey, baseUrl } = imageProviderConfig(settings, entry.recovery.provider)
+    let raw
+    try {
+      raw = await recoverGeneratedImage(entry.recovery, { apiKey, baseUrl }, fetchImpl)
+    } catch (err) {
+      if (err.linkGone) await dropSlot()
+      throw Object.assign(new Error(formatLibraryJobError(err, apiKey)), { status: err.linkGone ? 410 : err.authRequired ? 409 : 502 })
+    }
+    const ops = await import('../dist/image-ops.mjs')
+    let finished
+    if (context.mode === 'inpaint') {
+      const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(context.mask ?? ''))
+      const [state, library] = await Promise.all([store.read(), libraryStore.read()])
+      const original = match
+        ? await readRefImage({ root: store.root, articles: state.articles, library, fetchImpl }, context.referenceRef).catch(() => null)
+        : null
+      if (!original) throw Object.assign(new Error('原图或涂抹区域已不存在，无法完成局部重绘。可以到服务商后台保存图片。'), { status: 409 })
+      finished = ops.finishInpaint(original, raw, Buffer.from(match[1], 'base64'))
+    } else if (context.mode === 'rewrite') {
+      finished = ops.encodeImage(ops.fitToSize(ops.decodeImage(raw), context.width, context.height), 'png')
+    } else {
+      finished = ops.toRatio(raw, LIBRARY_ASPECTS[context.aspect]?.ratio ?? LIBRARY_ASPECTS.inline.ratio)
+    }
+    const file = await saveLibraryFile(store.root, finished)
+    // 先入库成功再删记录；异常时先核实磁盘索引是否已持久化，确认未引用本次文件才删孤立文件。
+    let record
+    let duplicate = false
+    try {
+      const outcome = await libraryStore.update(async state => {
+        const existing = (state.assets ?? []).find(item => item.recoveryId === recoveryId)
+        if (existing) {
+          if (await hasReadableFile(existing)) return { record: existing, duplicate: true }
+          state.assets = state.assets.filter(item => item.id !== existing.id)
+        }
+        const created = addAssetRecord(state, {
+          file, origin: context.mode, prompt: context.prompt, provider: entry.recovery.provider, model: context.model,
+          parentRef: context.referenceRef ?? null,
+        })
+        created.recoveryId = recoveryId
+        return { record: created, duplicate: false }
+      })
+      record = outcome.record
+      duplicate = outcome.duplicate
+    } catch (err) {
+      const disk = await readLibraryAssetByRecoveryFromDisk(store.root, recoveryId)
+      const referencedOnDisk = disk.status === 'unknown' || disk.asset?.id === file.id
+      if (!referencedOnDisk) await removeLibraryFile(store.root, file.id, file.format).catch(() => {})
+      throw err
+    }
+    if (duplicate) await removeLibraryFile(store.root, file.id, file.format).catch(() => {})
+    return await finalize(record)
+  } finally {
+    lease?.release()
   }
-  if (duplicate) await removeLibraryFile(store.root, file.id, file.format).catch(() => {})
-  return finalize(record)
 }
 
 export function listLibraryJobs(store) {

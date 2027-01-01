@@ -35,7 +35,7 @@ import { coverRuns, duplicateArticle } from './duplicate-article.js'
 import { analyzeInlineDiagrams, DIAGRAM_KINDS, inlineAnchorOccupied, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
 import { loadInlineStyle, readInlineStyleCatalog } from './inline-skill.js'
 import { coverDownloadName, coverPrompt, generateCoverImage, readCover, recoverGeneratedImage, removeCoverFiles, saveCover } from './cover.js'
-import { isRecoveryLive, publicRecovery, readImageRecovery, removeImageRecovery, RECOVERY_MISSING, saveImageRecovery } from './image-recovery.js'
+import { isRecoveryLive, isValidRecoveryId, publicRecovery, readImageRecovery, removeImageRecovery, RECOVERY_MISSING, saveImageRecovery } from './image-recovery.js'
 import { coverPromptDraft, findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, isCustomStyleId } from './cover-styles.js'
 import {
@@ -1550,8 +1550,6 @@ function startCover(deps, article, apiKey, options) {
   return { record, done }
 }
 
-const coverRecoveriesInFlight = new Set()
-
 /** 只读核实磁盘上指定批次的封面持久化状态，绝不触碰或重置共享 Store 缓存。 */
 async function readCoverRunFromDisk(root, articleId, runId) {
   let missingCount = 0
@@ -1581,106 +1579,151 @@ async function readCoverRunFromDisk(root, articleId, runId) {
 }
 
 // 重新下载服务商已生成的封面（#52），成功后补进原批次；地址失效或过期则移除这条记录。
-async function recoverCoverImage({ store, fetchImpl }, { articleId, runId, slot, selection }) {
-  const withRun = fn => store.update(async state => {
-    const article = mustFind(state, articleId, selection)
-    const runs = coverRuns(article)
-    const run = runs.find(item => item.id === runId)
-    if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
-    article.coverRuns = runs
-    await fn(article, run, runs)
-    if (!run.recoverable?.length) delete run.recoverable
-    touch(article)
-  })
-  const dropSlot = async () => {
-    await withRun((_article, run) => { run.recoverable = (run.recoverable ?? []).filter(item => item.id !== slot.id) }).catch(() => {})
-    await removeImageRecovery(store.root, slot.id)
-  }
-  let entry
+async function recoverCoverImage({ store, fetchImpl, ownerId = null, hostLabel = 'dsh' }, { articleId, runId, slot, selection }) {
+  if (!isValidRecoveryId(slot?.id)) throw Object.assign(new Error('无效的重新下载记录。'), { status: 400 })
+  const lease = store?.root
+    ? acquireJobLeaseSync(store.root, slot.id, 'image-recovery', {
+        ownerId, host: hostLabel, label: '重新下载封面', kind: 'image-recovery', jobId: slot.id,
+      })
+    : null
   try {
-    entry = await readImageRecovery(store.root, slot.id)
-  } catch (err) {
-    if (err.status === 410) await dropSlot()
-    throw err
-  }
-  const context = entry.context ?? {}
-  if (context.kind !== 'cover' || context.articleId !== articleId || context.runId !== runId) {
-    throw Object.assign(new Error(RECOVERY_MISSING), { status: 404 })
-  }
-  const settings = await readSettings(store.root)
-  const { apiKey, baseUrl } = imageProviderConfig(settings, entry.recovery.provider)
-  let image
-  try {
-    image = await recoverGeneratedImage(entry.recovery, { apiKey, baseUrl }, fetchImpl)
-  } catch (err) {
-    if (err.linkGone) await dropSlot()
-    throw Object.assign(err, { status: err.linkGone ? 410 : err.authRequired ? 409 : 502 })
-  }
-  const run = coverRuns(mustFind(await store.read(), articleId, selection)).find(item => item.id === runId)
-  if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
-  const format = run.format ?? 'png'
-  const id = await saveCover(store.root, image, format)
-  let rollback = null
-  // 先把图写进稿件，确认图片文件与稿件记录都落盘完整后再删恢复记录；
-  // 异常时只做独立读盘核实和本批次局部回滚，绝不调用 store.reset() 破坏并发任务。
-  try {
-    await withRun((article, run, runs) => {
-      // 幂等：其他窗口已经取回过这张图时不再重复补图。
-      if (!(run.recoverable ?? []).some(item => item.id === slot.id)) {
-        throw Object.assign(new Error('这张图已经取回过了。'), { status: 409, alreadyRecovered: true })
-      }
-      const prev = {
-        article,
-        run,
-        images: [...run.images],
-        recoverable: [...run.recoverable],
-        errors: [...(run.errors ?? [])],
-        status: run.status,
-        cover: article.cover,
-        coverError: article.coverError,
-      }
-      run.images.push({ id })
-      run.recoverable = run.recoverable.filter(item => item.id !== slot.id)
-      run.errors = (run.errors ?? []).filter(error => !error.startsWith(`第 ${slot.index} 张：`))
-      if (run.status !== 'running') run.status = run.errors.length ? 'partial' : 'succeeded'
-      const latest = runs.at(-1) === run
-      if (!article.cover || (latest && run.images.length === 1)) {
-        const { title, prompt, style, styleName, model, createdAt, resolution, count, format, provider } = run
-        article.cover = {
-          id, title, prompt, style,
-          ...(styleName ? { styleName } : {}),
-          model, createdAt, resolution, count, format, provider,
-        }
-      }
-      if (latest) article.coverError = run.errors[0] ?? null
-      const appliedCoverError = article.coverError
-      rollback = () => {
-        prev.run.images = prev.images
-        prev.run.recoverable = prev.recoverable
-        prev.run.errors = prev.errors
-        prev.run.status = prev.status
-        if (prev.article.cover?.id === id) prev.article.cover = prev.cover
-        if (prev.article.coverError === appliedCoverError) prev.article.coverError = prev.coverError
-      }
+    const withRun = fn => store.update(async state => {
+      const article = mustFind(state, articleId, selection)
+      const runs = coverRuns(article)
+      const run = runs.find(item => item.id === runId)
+      if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
+      article.coverRuns = runs
+      await fn(article, run, runs)
+      if (!run.recoverable?.length) delete run.recoverable
+      touch(article)
     })
-  } catch (err) {
-    const disk = await readCoverRunFromDisk(store.root, articleId, runId)
-    const inRun = disk.status === 'ok' && Boolean(disk.run?.images?.some(img => img.id === id))
-    const fileOk = inRun ? await readCover(store.root, id, format).then(buf => buf.length > 0, () => false) : false
-    if (inRun && fileOk) {
+    const dropSlot = async () => {
+      await withRun((_article, run) => { run.recoverable = (run.recoverable ?? []).filter(item => item.id !== slot.id) }).catch(() => {})
       await removeImageRecovery(store.root, slot.id)
-      return
     }
-    if (disk.status !== 'unknown' && !inRun) {
-      rollback?.()
+    let entry
+    try {
+      entry = await readImageRecovery(store.root, slot.id)
+    } catch (err) {
+      if (err.status === 410) await dropSlot()
+      throw err
+    }
+    const context = entry.context ?? {}
+    if (context.kind !== 'cover' || context.articleId !== articleId || context.runId !== runId) {
+      throw Object.assign(new Error(RECOVERY_MISSING), { status: 404 })
+    }
+    const settings = await readSettings(store.root)
+    const { apiKey, baseUrl } = imageProviderConfig(settings, entry.recovery.provider)
+    let image
+    try {
+      image = await recoverGeneratedImage(entry.recovery, { apiKey, baseUrl }, fetchImpl)
+    } catch (err) {
+      if (err.linkGone) await dropSlot()
+      throw Object.assign(err, { status: err.linkGone ? 410 : err.authRequired ? 409 : 502 })
+    }
+    const run = coverRuns(mustFind(await store.read(), articleId, selection)).find(item => item.id === runId)
+    if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
+    const format = run.format ?? 'png'
+    const id = await saveCover(store.root, image, format)
+    const hasCoverFile = () => readCover(store.root, id, format).then(buf => buf.length > 0, () => false)
+    // 提交稿件状态前先核实图片文件已可读，避免把缺失文件的无效引用写进稿件。
+    if (!(await hasCoverFile())) {
+      await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})
+      throw Object.assign(new Error('封面文件未能完整保存，请重试重新下载。'), { status: 500 })
+    }
+    let rollback = null
+    let prevCover = null
+    let removedErrors = []
+    const compensateLostFile = async () => {
+      await withRun((article, run, runs) => {
+        run.images = (run.images ?? []).filter(img => img.id !== id)
+        if (!(run.recoverable ?? []).some(item => item.id === slot.id)) {
+          run.recoverable = [...(run.recoverable ?? []), slot]
+        }
+        for (const msg of removedErrors) {
+          if (!(run.errors ?? []).includes(msg)) (run.errors ??= []).push(msg)
+        }
+        if (run.status !== 'running') {
+          run.status = !run.images.length ? 'failed' : (run.errors?.length ? 'partial' : 'succeeded')
+        }
+        const latest = runs.at(-1) === run
+        if (article.cover?.id === id) article.cover = prevCover ?? null
+        if (latest) article.coverError = run.errors?.[0] ?? null
+      }).catch(() => {})
       await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})
     }
-    if (err.alreadyRecovered) await removeImageRecovery(store.root, slot.id)
-    throw err
+    // 先把图写进稿件，二次核实图片文件与稿件记录都落盘完整后再删恢复记录；
+    // 异常时只做独立读盘核实和本批次局部回滚，绝不调用 store.reset() 破坏并发任务。
+    try {
+      await withRun((article, run, runs) => {
+        // 幂等：其他窗口已经取回过这张图时不再重复补图。
+        if (!(run.recoverable ?? []).some(item => item.id === slot.id)) {
+          throw Object.assign(new Error('这张图已经取回过了。'), { status: 409, alreadyRecovered: true })
+        }
+        const prev = {
+          article,
+          run,
+          images: [...run.images],
+          recoverable: [...run.recoverable],
+          errors: [...(run.errors ?? [])],
+          status: run.status,
+          cover: article.cover,
+          coverError: article.coverError,
+        }
+        prevCover = article.cover ?? null
+        removedErrors = (run.errors ?? []).filter(error => error.startsWith(`第 ${slot.index} 张：`))
+        run.images.push({ id })
+        run.recoverable = run.recoverable.filter(item => item.id !== slot.id)
+        run.errors = (run.errors ?? []).filter(error => !error.startsWith(`第 ${slot.index} 张：`))
+        if (run.status !== 'running') run.status = run.errors.length ? 'partial' : 'succeeded'
+        const latest = runs.at(-1) === run
+        if (!article.cover || (latest && run.images.length === 1)) {
+          const { title, prompt, style, styleName, model, createdAt, resolution, count, format, provider } = run
+          article.cover = {
+            id, title, prompt, style,
+            ...(styleName ? { styleName } : {}),
+            model, createdAt, resolution, count, format, provider,
+          }
+        }
+        if (latest) article.coverError = run.errors[0] ?? null
+        const appliedCoverError = article.coverError
+        rollback = () => {
+          prev.run.images = prev.images
+          prev.run.recoverable = prev.recoverable
+          prev.run.errors = prev.errors
+          prev.run.status = prev.status
+          if (prev.article.cover?.id === id) prev.article.cover = prev.cover
+          if (prev.article.coverError === appliedCoverError) prev.article.coverError = prev.coverError
+        }
+      })
+    } catch (err) {
+      const disk = await readCoverRunFromDisk(store.root, articleId, runId)
+      const inRun = disk.status === 'ok' && Boolean(disk.run?.images?.some(img => img.id === id))
+      const fileOk = inRun ? await hasCoverFile() : false
+      if (inRun && fileOk) {
+        await removeImageRecovery(store.root, slot.id)
+        return
+      }
+      if (inRun && !fileOk) {
+        await compensateLostFile()
+        throw err
+      }
+      if (disk.status !== 'unknown' && !inRun) {
+        rollback?.()
+        await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})
+      }
+      if (err.alreadyRecovered) await removeImageRecovery(store.root, slot.id)
+      throw err
+    }
+    // 二次校验：若稿件落盘后图片文件已丢失，撤销无效图片引用并恢复 recoverable 入口，让用户还能再试。
+    if (!(await hasCoverFile())) {
+      await compensateLostFile()
+      throw Object.assign(new Error('封面文件未能完整保存，请重试重新下载。'), { status: 500 })
+    }
+    await removeImageRecovery(store.root, slot.id)
+  } finally {
+    lease?.release()
   }
-  const fileOk = await readCover(store.root, id, format).then(buf => buf.length > 0, () => false)
-  if (!fileOk) throw Object.assign(new Error('封面文件未能完整保存，请重试重新下载。'), { status: 500 })
-  await removeImageRecovery(store.root, slot.id)
 }
 
 function diagramJobMap(store) {
@@ -3860,13 +3903,7 @@ export async function route(deps, req, res) {
       const run = coverRuns(article).find(item => item.id === body.runId)
       const slot = run?.recoverable?.find(item => item.id === recoveryId)
       if (!slot) return json(res, 404, { error: '没有找到这张图的重新下载记录，可能已经处理过了。' })
-      if (coverRecoveriesInFlight.has(recoveryId)) return json(res, 409, { error: '这张图正在重新下载，请稍候。' })
-      coverRecoveriesInFlight.add(recoveryId)
-      try {
-        await recoverCoverImage(deps, { articleId: article.id, runId: run.id, slot, selection })
-      } finally {
-        coverRecoveriesInFlight.delete(recoveryId)
-      }
+      await recoverCoverImage(deps, { articleId: article.id, runId: run.id, slot, selection })
       return ok()
     }
     case 'cover/square-focus': {

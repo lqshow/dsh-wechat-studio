@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { writeFileAtomicReplace } from './fs-json.js'
 
 const ID_RE = /^[a-f0-9-]{36}$/
+export const isValidRecoveryId = id => ID_RE.test(String(id ?? ''))
 const dirOf = root => join(root, '.jobs', 'image-recovery')
 const fileOf = (root, id) => join(dirOf(root), `${id}.json`)
 const fail = (status, message) => Object.assign(new Error(message), { status })
@@ -31,7 +32,7 @@ export async function saveImageRecovery(root, recovery, context) {
 }
 
 export async function readImageRecovery(root, id) {
-  if (!ID_RE.test(String(id ?? ''))) throw fail(400, '无效的重新下载记录。')
+  if (!isValidRecoveryId(id)) throw fail(400, '无效的重新下载记录。')
   let entry
   try {
     entry = JSON.parse(await readFile(fileOf(root, id), 'utf8'))
@@ -46,7 +47,7 @@ export async function readImageRecovery(root, id) {
 }
 
 export async function removeImageRecovery(root, id) {
-  if (!ID_RE.test(String(id ?? ''))) return
+  if (!isValidRecoveryId(id)) return
   await rm(fileOf(root, id), { force: true }).catch(() => {})
 }
 
