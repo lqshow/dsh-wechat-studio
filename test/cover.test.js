@@ -1509,7 +1509,7 @@ test('生图响应体读取超时或断流（MiniMax / OpenAI / Gemini / 百炼�
   )
 })
 
-test('封面路由批量生成（count=3）：响应体超时、断流与半截 JSON 正常结束均只发起 1 次付费请求', async () => {
+test('封面路由批量生成（count=3）：响应体超时、断流、半截 JSON 与空/空白响应体均只发起 1 次付费请求', async () => {
   const errStream = err => new Response(new ReadableStream({
     start(controller) { controller.error(err) },
   }), { status: 200 })
@@ -1517,6 +1517,8 @@ test('封面路由批量生成（count=3）：响应体超时、断流与半截 
     ['body-timeout', () => errStream(new DOMException('timeout', 'TimeoutError')), /读取返回结果超时（300 秒）.*服务商后台/],
     ['body-drop', () => errStream(new TypeError('terminated')), /读取返回结果时连接中断.*服务商后台/],
     ['truncated-json', () => new Response('{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUg', { status: 200 }), /返回内容不完整.*截断.*服务商后台/],
+    ['empty-body', () => new Response('', { status: 200 }), /返回内容不完整.*截断.*服务商后台/],
+    ['whitespace-body', () => new Response('  \n\t  ', { status: 200 }), /返回内容不完整.*截断.*服务商后台/],
   ]
   for (const [label, responder, expected] of cases) {
     let calls = 0

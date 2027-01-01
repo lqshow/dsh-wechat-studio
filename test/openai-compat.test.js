@@ -552,11 +552,13 @@ test('自定义接口：主请求放宽到 300 秒；收到 200 后读取响应�
     return true
   })
 
-  // 4) HTTP 200 返回半截 JSON（正常 EOF）：提示可能已计费、标 nonRetryable，且不泄露 Base64 或签名链接
+  // 4) HTTP 200 返回半截 JSON、空串或纯空白保活字符（正常 EOF）：提示可能已计费、标 nonRetryable，且不泄露 Base64 或签名链接
   for (const truncated of [
     '{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUg',
     '{"data":[{"url":"https://cdn.example.com/a.png?token=signed-secret',
     '{"data":[{"url":"https://cdn.example.com/a.png?token=signed-secret"}]',
+    '',
+    '  \n\t  ',
   ]) {
     const partial = recorder(() => new Response(truncated, { status: 200, headers: { 'content-type': 'application/json' } }))
     await assert.rejects(generateCompatCover('p', compatOptions(), partial.fetchImpl), err => {

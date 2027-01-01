@@ -85,8 +85,9 @@ function truncatedJsonError({ provider, subject, requestSuffix = '' }) {
  * 此时服务端很可能已经生成并计费，因此超时和断流均标记 nonRetryable 并提示先查服务商后台。
  */
 async function readGenerationBodyText(res, signal, { provider, subject, timeoutSec, requestSuffix = '', code = null }) {
+  let text
   try {
-    return await res.text()
+    text = await res.text()
   } catch (err) {
     const timedOut = err?.name === 'TimeoutError' || Boolean(signal?.aborted)
     const message = timedOut
@@ -98,6 +99,9 @@ async function readGenerationBodyText(res, signal, { provider, subject, timeoutS
       cause: err,
     })
   }
+  // HTTP 200 返回空响应体或仅含空白保活字符时，同样按截断处理并中止批量重试。
+  if (!String(text ?? '').trim()) throw truncatedJsonError({ provider, subject, requestSuffix })
+  return text
 }
 
 async function readGenerationBodyJson(res, signal, opts) {
