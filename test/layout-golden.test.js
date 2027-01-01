@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { test } from 'node:test'
-import { renderFragment, renderPage, STYLES } from '../vendor/layout/layout.js'
+import { hardenWechatSvgText, renderFragment, renderPage, renderSvgCard, STYLES } from '../vendor/layout/layout.js'
 import { build, checkSpec } from '../vendor/layout/banner.js'
 
 // 期望值由原 Python 版 layout.py / banner.py 生成，JS 引擎必须逐字节一致
@@ -189,4 +189,53 @@ test('新增 5 套艺术典藏正文风格（画廊/瑞士/报刊/宋韵/黑金�
   assert.deepEqual(STYLES.muse.themes, ['ink', 'morandi'])
   assert.deepEqual(STYLES.song.themes, ['forest', 'cocoa'])
   assert.deepEqual(STYLES.noir.themes, ['navy'])
+})
+
+test('SVG 文字同步输出原生 font-size 属性与内联 style="font-size:Npx;"（兼容新旧 iOS 微信）', () => {
+  const posterBanner = {
+    slug: 'ios-compat',
+    title: '开头横幅 · 大字海报 · 兼容测试',
+    style: 'poster',
+    poster: {
+      eyebrow: '实测记录',
+      title1: '剪辑交给 AI',
+      title2: '完整流程摊开讲',
+      right: 'flow',
+      ask: '帮我剪这条口播',
+      result: '75 秒成片',
+      result_sub: '开头改了 3 遍',
+      tags: ['数字人', '代码镜头'],
+    },
+  }
+  const { html } = renderFragment('# 标题\n\n```svg-steps 步骤\n1. 先写稿\n2. 再排版\n```', {
+    style: 'std',
+    theme: 'blue',
+    banner: posterBanner,
+    outro: 'false',
+  })
+  // 所有 SVG 根标签都带有防缩放声明
+  const svgOpens = html.match(/<svg\b[^>]*>/g) ?? []
+  assert.ok(svgOpens.length >= 2, '应包含开头横幅和正文动画卡 SVG')
+  for (const open of svgOpens) {
+    assert.match(open, /-webkit-text-size-adjust:100%;text-size-adjust:100%;/)
+  }
+  // 开头横幅与动画卡中所有带 font-size 属性的 <text> 同时保留原属性并补充内联 style="font-size:Npx;"
+  assert.match(html, /<text[^>]*font-size="80"[^>]*style="[^"]*font-size:80px;[^"]*"[^>]*>剪辑交给 AI<\/text>/)
+  assert.match(html, /<text[^>]*font-size="44"[^>]*style="[^"]*font-size:44px;[^"]*"[^>]*>帮我剪这条口播<\/text>/)
+  const textTags = html.match(/<text\b[^>]*font-size="[^"]+"[^>]*>/g) ?? []
+  assert.ok(textTags.length >= 8)
+  for (const tag of textTags) {
+    const m = tag.match(/\bfont-size="(\d+(?:\.\d+)?)"/)
+    assert.ok(m, `unexpected font-size in ${tag}`)
+    assert.match(tag, new RegExp(`style="[^"]*font-size:${m[1]}px;`), `missing inline font-size in ${tag}`)
+  }
+  // 单卡渲染也同步受保护且保持幂等
+  const card = renderSvgCard('svg-steps', '流程', ['1. 第一步', '2. 第二步'], { style: 'std', theme: 'blue', tapCards: true })
+  assert.match(card.html, /-webkit-text-size-adjust:100%;text-size-adjust:100%;/)
+  assert.match(card.html, /<text[^>]*font-size="\d+"[^>]*style="[^"]*font-size:\d+px;/)
+  assert.equal(hardenWechatSvgText(card.html), card.html, 'hardenWechatSvgText 必须幂等')
+
+  // <tspan> 也同步继承内联 font-size，防止通配选择器覆写
+  const withTspan = hardenWechatSvgText('<svg viewBox="0 0 100 40"><text x="0" y="20" font-size="26"><tspan fill="#60A5FA">$ </tspan>npm test</text></svg>')
+  assert.match(withTspan, /<tspan fill="#60A5FA" style="font-size:26px;">/)
 })

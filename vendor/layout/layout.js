@@ -2085,8 +2085,8 @@ let theme=(D.fixed_theme||EMBED)?D.default_theme:(ls('lq_layout_theme')||D.defau
 let style=(D.fixed_style||EMBED)?D.default_style:(ls('lq_layout_style')||D.default_style); if(!D.styles[style])style=D.default_style;
 function esc(u){return u.replace(/&/g,'&amp;').replace(/"/g,'&quot;')}
 function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
-function avatarBadgeHtml(){const m=D.palette[theme].main,ch=escHtml(D.avatar_initial||'文');return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" width="72" height="72" style="display:block;width:72px;height:72px;"><rect width="72" height="72" rx="36" fill="'+m+'"/><text x="36" y="47" font-size="30" font-weight="800" fill="#FFFFFF" text-anchor="middle" font-family="\'PingFang SC\',\'Helvetica Neue\',sans-serif">'+ch+'</text></svg>'}
-function avatarBadgeSvg(x,y,w,h){const m=D.palette[theme].main,ch=escHtml(D.avatar_initial||'文'),nw=+w,nh=+h,cx=Math.round((+x)+nw/2),aligned=nw===84&&nh===80,cy=aligned?Math.round((+y)+44):Math.round((+y)+nh/2),r=aligned?34:Math.round(Math.min(nw,nh)*0.38),fs=Math.round(r*0.92);return '<g><circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="'+m+'"/><text x="'+cx+'" y="'+Math.round(cy+fs*0.35)+'" font-size="'+fs+'" font-weight="800" fill="#FFFFFF" text-anchor="middle" font-family="\'PingFang SC\',\'Helvetica Neue\',sans-serif">'+ch+'</text></g>'}
+function avatarBadgeHtml(){const m=D.palette[theme].main,ch=escHtml(D.avatar_initial||'文');return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" width="72" height="72" style="display:block;width:72px;height:72px;-webkit-text-size-adjust:100%;text-size-adjust:100%;"><rect width="72" height="72" rx="36" fill="'+m+'"/><text x="36" y="47" font-size="30" font-weight="800" fill="#FFFFFF" text-anchor="middle" font-family="\'PingFang SC\',\'Helvetica Neue\',sans-serif" style="font-size:30px;">'+ch+'</text></svg>'}
+function avatarBadgeSvg(x,y,w,h){const m=D.palette[theme].main,ch=escHtml(D.avatar_initial||'文'),nw=+w,nh=+h,cx=Math.round((+x)+nw/2),aligned=nw===84&&nh===80,cy=aligned?Math.round((+y)+44):Math.round((+y)+nh/2),r=aligned?34:Math.round(Math.min(nw,nh)*0.38),fs=Math.round(r*0.92);return '<g><circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="'+m+'"/><text x="'+cx+'" y="'+Math.round(cy+fs*0.35)+'" font-size="'+fs+'" font-weight="800" fill="#FFFFFF" text-anchor="middle" font-family="\'PingFang SC\',\'Helvetica Neue\',sans-serif" style="font-size:'+fs+'px;">'+ch+'</text></g>'}
 function fillAvatar(html,u){if(u)return html.split('GIF_URL_HERE').join(u);return html.replace(/<img\s+src="GIF_URL_HERE"[^>]*\/>/g,()=>avatarBadgeHtml()).replace(/<image\s+x="([^"]+)"\s+y="([^"]+)"\s+width="([^"]+)"\s+height="([^"]+)"[^>]*href="GIF_URL_HERE"\s*\/>/g,(_,x,y,w,h)=>avatarBadgeSvg(x,y,w,h))}
 function paint(h){for(const k in D.tokens)h=h.split(D.tokens[k]).join(D.palette[theme][k]);return h}
 function parts(u){const BN=(style=='neo'&&D.banner_neo)?D.banner_neo:D.banner;const b=BN?(BN[theme]||BN._):'';return {banner:fillAvatar(b,u),body:fillAvatar(paint(D.styles[style]),u)}}
@@ -2224,6 +2224,59 @@ document.getElementById('push-draft').onclick=()=>pushDraft(document.getElementB
 const ORDER = ['图片', '图注', '视频占位', '动画卡', '滑动卡']
 const jsonCopy = v => JSON.parse(JSON.stringify(v))
 
+function mergeInlineStyle(tag, declarations) {
+  const styleMatch = tag.match(/\sstyle="([^"]*)"/)
+  if (styleMatch) {
+    const existing = styleMatch[1]
+    const toAdd = declarations.filter(([prop]) => !new RegExp(`(?:^|;)\\s*${prop}\\s*:`, 'i').test(existing))
+    if (!toAdd.length) return tag
+    const trimmed = existing.trim()
+    const sep = trimmed && !trimmed.endsWith(';') ? ';' : ''
+    const merged = `${trimmed}${sep}${toAdd.map(([prop, val]) => `${prop}:${val}`).join(';')};`
+    return tag.replace(styleMatch[0], ` style="${merged}"`)
+  }
+  const styleVal = declarations.map(([prop, val]) => `${prop}:${val}`).join(';') + ';'
+  return tag.replace(/(\s*\/?>)$/, ` style="${styleVal}"$1`)
+}
+
+function cssFontSizeValue(raw) {
+  const v = String(raw || '').trim()
+  if (!v) return ''
+  return /^\d+(?:\.\d+)?$/.test(v) ? `${v}px` : v
+}
+
+/**
+ * 兼容新版 iOS 微信 / WebKit 移动端样式表覆盖 SVG 表现属性 font-size 的问题：
+ * 保留原 font-size="..."（兼容旧系统手机），同时补充高优先级内联 style="font-size:<N>px;"，
+ * 并同步给 <text> 内的 <tspan> 以及为 <svg> 加上防字号缩放声明。
+ */
+export function hardenWechatSvgText(html) {
+  if (!html || !html.includes('<svg')) return html
+  return html.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/g, svgBlock => {
+    let out = svgBlock.replace(/^<svg\b[^>]*>/, openTag =>
+      mergeInlineStyle(openTag, [
+        ['-webkit-text-size-adjust', '100%'],
+        ['text-size-adjust', '100%'],
+      ])
+    )
+    out = out.replace(/<text\b([^>]*)>([\s\S]*?)<\/text>/g, (full, attrs, inner) => {
+      const openTag = `<text${attrs}>`
+      const fsMatch = attrs.match(/\bfont-size="([^"]+)"/)
+      const parentCssSize = fsMatch ? cssFontSizeValue(fsMatch[1]) : ''
+      const nextOpen = parentCssSize ? mergeInlineStyle(openTag, [['font-size', parentCssSize]]) : openTag
+      const nextInner = inner.includes('<tspan')
+        ? inner.replace(/<tspan\b[^>]*>/g, tspanTag => {
+            const tFs = tspanTag.match(/\bfont-size="([^"]+)"/)
+            const cssSize = tFs ? cssFontSizeValue(tFs[1]) : parentCssSize
+            return cssSize ? mergeInlineStyle(tspanTag, [['font-size', cssSize]]) : tspanTag
+          })
+        : inner
+      return `${nextOpen}${nextInner}</text>`
+    })
+    return out
+  })
+}
+
 /**
  * 渲染整篇排版页，对应原 layout.py 的 `layout.py article.md --out out [...]`。
  * @param {string} source - 文章 Markdown。
@@ -2258,7 +2311,7 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
     rendered[k] = fixEmpty(render(md, { ...TOK, st: k, r: STYLES[k].r }, Object.assign(Object.create(null), meta), k === style ? stat : {}))
     if (k === 'dark') rendered[k] = darkFix(rendered[k])
     else if (k === 'noir') rendered[k] = noirFix(rendered[k])
-    rendered[k] = stripTableSentinels(rendered[k])
+    rendered[k] = hardenWechatSvgText(stripTableSentinels(rendered[k]))
     if (k !== style) WARN.length = n
   }
   const styles = Object.fromEntries(Object.keys(STYLES).map(k => [k, rendered[k]]))
@@ -2281,7 +2334,7 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
         sp.style = st
         if (!Object.hasOwn(sp, key)) throw new PyError('KeyError', `'${key}'`)
         sp[key].theme = k
-        return [k, B.build(sp, themes)]
+        return [k, hardenWechatSvgText(B.build(sp, themes))]
       }))
       banner = perTheme(spec.style)
       if (spec.style === 'poster') bannerNeo = perTheme('neo') // 正文切到质感时，横幅自动换成质感版
@@ -2289,10 +2342,10 @@ export function renderPage(source, { banner: bannerSpec, customColor, style: arg
       banner = Object.fromEntries(Object.keys(themeTable).map(k => {
         const sp = jsonCopy(spec)
         sp.brand = { ...specBrand, accent: themeTable[k].main }
-        return [k, B.build(sp)]
+        return [k, hardenWechatSvgText(B.build(sp))]
       }))
     } else {
-      banner = { _: B.build(spec) }
+      banner = { _: hardenWechatSvgText(B.build(spec)) }
     }
     for (const x of B.checkSpec(spec, Object.values(banner))) warn('横幅：' + x)
   }
@@ -2335,7 +2388,7 @@ export function renderSvgCard(kind, title, lines, { style = 'std', theme = 'oran
   WARN = []
   TAP = tapCards
   const T = { ...themeTable[theme], st: style, r: STYLES[style].r }
-  const html = svgCardHtml(kind, title, lines, T)
+  const html = hardenWechatSvgText(svgCardHtml(kind, title, lines, T))
   return { html, warnings: [...WARN] }
 }
 
@@ -2413,8 +2466,8 @@ export function renderFragment(source, { banner: bannerSpec, customColor, style:
       .replace(/<image\s+x="([^"]+)"\s+y="([^"]+)"\s+width="([^"]+)"\s+height="([^"]+)"[^>]*href="GIF_URL_HERE"\s*\/>/g, (_, x, y, w, h_) => badgeSvg(x, y, w, h_))
   }
   const u = String(avatarUrl || '').trim()
-  const finalBanner = fillAvatar(bannerHtml, u)
-  const finalBody = fillAvatar(body, u)
+  const finalBanner = hardenWechatSvgText(fillAvatar(bannerHtml, u))
+  const finalBody = hardenWechatSvgText(fillAvatar(body, u))
   const html = (finalBanner ? `<section style="margin:0 0 24px">${finalBanner}</section>` : '') + finalBody
   const issues = check(md, body, bannerHtml, stat)
   const blocking = issues.filter(issue => issue.includes('飞书临时链接') || issue.includes('本地路径或 base64'))
