@@ -34,7 +34,8 @@ import { compilePersonalTemplateSnapshot } from './xhs-template-compile.js'
 import { coverRuns, duplicateArticle } from './duplicate-article.js'
 import { analyzeInlineDiagrams, DIAGRAM_KINDS, inlineAnchorOccupied, insertDiagramBlock, sourceHash } from './inline-diagrams.js'
 import { loadInlineStyle, readInlineStyleCatalog } from './inline-skill.js'
-import { coverDownloadName, coverPrompt, generateCoverImage, readCover, removeCoverFiles, saveCover } from './cover.js'
+import { coverDownloadName, coverPrompt, generateCoverImage, readCover, recoverGeneratedImage, removeCoverFiles, saveCover } from './cover.js'
+import { isRecoveryLive, isValidRecoveryId, publicRecovery, readImageRecovery, removeImageRecovery, RECOVERY_MISSING, saveImageRecovery } from './image-recovery.js'
 import { coverPromptDraft, findBlocked, loadCoverBlocklist } from './cover-prompt.js'
 import { CUSTOM_COVER_STYLE_LIMITS, extractTemplateSlots, isCustomStyleId } from './cover-styles.js'
 import {
@@ -1458,7 +1459,8 @@ function activeXhsJob(store, articleId, ownerId = null) {
 function startCover(deps, article, apiKey, options) {
   const { store, ctx, fetchImpl, ownerId = null, hostLabel = 'dsh' } = deps
   const jobs = coverJobMap(store)
-  if (jobs.has(article.id)) return null
+  const articleId = article.id
+  if (jobs.has(articleId)) return null
   const title = article.title
   const markdown = toMarkdown(article)
   const { customStyle = null, runtimeReferenceImage = null, referenceKind = null, baseUrl = '', compat = null, prebuiltPrompt = null, ...persisted } = options
@@ -1468,16 +1470,30 @@ function startCover(deps, article, apiKey, options) {
     id: randomUUID(), title, ...persisted, createdAt: new Date().toISOString(),
     images: [], errors: [], status: 'running',
   }
+  const runId = record.id
   const leaseHandle = store?.root
-    ? acquireJobLeaseSync(store.root, article.id, 'cover', { ownerId, host: hostLabel, label: '封面生成', kind: 'cover', jobId: record.id })
+    ? acquireJobLeaseSync(store.root, articleId, 'cover', { ownerId, host: hostLabel, label: '封面生成', kind: 'cover', jobId: runId })
     : null
-  const job = { id: record.id, stage: cleanPrebuilt ? 'generating' : 'prompt', count, index: 1 }
-  jobs.set(article.id, job)
+  const job = { id: runId, stage: cleanPrebuilt ? 'generating' : 'prompt', count, index: 1 }
+  jobs.set(articleId, job)
+  // 每次落盘都按 articleId + runId 从最新 state 获取对象，避免其他操作刷新或重读 Store 后持有失效引用。
+  const updateRun = fn => store.update(state => {
+    const current = state?.articles?.find(item => item.id === articleId)
+    if (!current) return
+    const runs = coverRuns(current)
+    const target = runs.find(item => item.id === runId)
+    if (!target) return
+    current.coverRuns = runs
+    fn(current, target)
+    Object.assign(record, structuredClone(target))
+  })
   const run = async () => {
-    await store.update(() => {
-      article.coverRuns ??= coverRuns(article)
-      article.coverRuns.push(record)
-      article.coverError = null
+    await store.update(state => {
+      const current = state?.articles?.find(item => item.id === articleId)
+      if (!current) return
+      current.coverRuns ??= coverRuns(current)
+      current.coverRuns.push(structuredClone(record))
+      current.coverError = null
     })
     try {
       const prompt = cleanPrebuilt ?? await coverPrompt(ctx, title, markdown, style, persisted.persona, {
@@ -1485,7 +1501,7 @@ function startCover(deps, article, apiKey, options) {
         referenceKind: referenceKind ?? (persisted.referenceImage ? 'portrait' : null),
         customStyle,
       })
-      await store.update(() => { record.prompt = prompt })
+      await updateRun((_current, target) => { target.prompt = prompt })
       const effectiveReferenceImage = runtimeReferenceImage ?? persisted.referenceImage ?? null
       for (let index = 1; index <= count; index++) {
         Object.assign(job, { stage: 'generating', index })
@@ -1499,28 +1515,225 @@ function startCover(deps, article, apiKey, options) {
           const message = isMinimaxTimeout
             ? (err.code === 'MINIMAX_TIMEOUT' ? err.message : 'MiniMax 封面生成已等待 600 秒并断开，服务端仍可能完成并计费；请避免立即重复提交。')
             : (err.name === 'TimeoutError' ? '封面生成超时，请重试。' : err.message)
-          await store.update(() => { record.errors.push(`第 ${index} 张：${message}`) })
+          // 图已生成只是没取回：在本机记下临时地址，稍后可「重新下载」，不用再付费生成。
+          const slot = err.recovery
+            ? await saveImageRecovery(store.root, err.recovery, { kind: 'cover', articleId, runId, index })
+              .then(entry => publicRecovery(entry, index), () => null)
+            : null
+          await updateRun((_current, target) => {
+            target.errors.push(`第 ${index} 张：${message}`)
+            if (slot) (target.recoverable ??= []).push(slot)
+          })
           if (err.nonRetryable || isMinimaxTimeout) break
           continue
         }
-        await store.update(() => { record.images.push({ id }) })
+        await updateRun((_current, target) => { target.images.push({ id }) })
       }
     } catch (err) {
-      await store.update(() => { record.errors.push(err.message) })
+      await updateRun((_current, target) => { target.errors.push(err.message) })
     }
-    await store.update(() => {
-      record.status = !record.images.length ? 'failed' : record.errors.length ? 'partial' : 'succeeded'
-      if (record.images.length) {
-        article.cover = { ...persisted, id: record.images[0].id, title, prompt: record.prompt, createdAt: record.createdAt }
+    await updateRun((current, target) => {
+      target.status = !target.images.length ? 'failed' : target.errors.length ? 'partial' : 'succeeded'
+      if (target.images.length) {
+        current.cover = { ...persisted, id: target.images[0].id, title, prompt: target.prompt, createdAt: target.createdAt }
       }
-      article.coverError = record.errors[0] ?? null
+      current.coverError = target.errors[0] ?? null
     })
   }
-  const done = run().catch(() => { article.coverError = '保存封面状态失败，请重试。' }).finally(() => {
-    jobs.delete(article.id)
+  const done = run().catch(() => store.update(state => {
+    const current = state?.articles?.find(item => item.id === articleId)
+    if (current) current.coverError = '保存封面状态失败，请重试。'
+  }).catch(() => {})).finally(() => {
+    jobs.delete(articleId)
     leaseHandle?.release()
   })
   return { record, done }
+}
+
+/** 只读核实磁盘上指定批次的封面持久化状态，绝不触碰或重置共享 Store 缓存。 */
+async function readCoverRunFromDisk(root, articleId, runId) {
+  let missingCount = 0
+  for (const name of ['article.json', 'article.json.bak']) {
+    try {
+      const article = JSON.parse(await readFile(join(root, 'articles', articleId, name), 'utf8'))
+      if (article?.id === articleId) {
+        return { status: 'ok', run: coverRuns(article).find(item => item.id === runId) ?? null }
+      }
+      return { status: 'unknown', run: null }
+    } catch (err) {
+      if (err?.code === 'ENOENT') missingCount += 1
+      else return { status: 'unknown', run: null }
+    }
+  }
+  if (missingCount === 2) {
+    try {
+      const legacy = JSON.parse(await readFile(join(root, 'state.json'), 'utf8'))
+      const article = legacy?.articles?.find(item => item.id === articleId)
+      return { status: 'ok', run: article ? (coverRuns(article).find(item => item.id === runId) ?? null) : null }
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { status: 'missing', run: null }
+      return { status: 'unknown', run: null }
+    }
+  }
+  return { status: 'unknown', run: null }
+}
+
+// 重新下载服务商已生成的封面（#52），成功后补进原批次；地址失效或过期则移除这条记录。
+async function recoverCoverImage({ store, fetchImpl, ownerId = null, hostLabel = 'dsh' }, { articleId, runId, slot, selection }) {
+  if (!isValidRecoveryId(slot?.id)) throw Object.assign(new Error('无效的重新下载记录。'), { status: 400 })
+  const lease = store?.root
+    ? acquireJobLeaseSync(store.root, slot.id, 'image-recovery', {
+        ownerId, host: hostLabel, label: '重新下载封面', kind: 'image-recovery', jobId: slot.id,
+      })
+    : null
+  try {
+    const withRun = fn => store.update(async state => {
+      const article = mustFind(state, articleId, selection)
+      const runs = coverRuns(article)
+      const run = runs.find(item => item.id === runId)
+      if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
+      article.coverRuns = runs
+      await fn(article, run, runs)
+      if (!run.recoverable?.length) delete run.recoverable
+      touch(article)
+    })
+    const dropSlot = async () => {
+      await withRun((_article, run) => { run.recoverable = (run.recoverable ?? []).filter(item => item.id !== slot.id) }).catch(() => {})
+      await removeImageRecovery(store.root, slot.id)
+    }
+    let entry
+    try {
+      entry = await readImageRecovery(store.root, slot.id)
+    } catch (err) {
+      if (err.status === 410) await dropSlot()
+      throw err
+    }
+    const context = entry.context ?? {}
+    if (context.kind !== 'cover' || context.articleId !== articleId || context.runId !== runId) {
+      throw Object.assign(new Error(RECOVERY_MISSING), { status: 404 })
+    }
+    const settings = await readSettings(store.root)
+    const { apiKey, baseUrl } = imageProviderConfig(settings, entry.recovery.provider)
+    let image
+    try {
+      image = await recoverGeneratedImage(entry.recovery, { apiKey, baseUrl }, fetchImpl)
+    } catch (err) {
+      if (err.linkGone) await dropSlot()
+      throw Object.assign(err, { status: err.linkGone ? 410 : err.authRequired ? 409 : 502 })
+    }
+    const run = coverRuns(mustFind(await store.read(), articleId, selection)).find(item => item.id === runId)
+    if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
+    const format = run.format ?? 'png'
+    let expected
+    try {
+      const { cropCover } = await import('../dist/image-crop.mjs')
+      expected = cropCover(image, format)
+    } catch {
+      throw new Error('封面裁切或保存失败，请重试。')
+    }
+    const id = await saveCover(store.root, expected, format)
+    const hasCoverFile = () => readCover(store.root, id, format).then(
+      buf => Buffer.isBuffer(buf) && buf.length > 0 && buf.equals(expected),
+      () => false,
+    )
+    // 提交稿件状态前先核实图片文件已可读，避免把缺失文件的无效引用写进稿件。
+    if (!(await hasCoverFile())) {
+      await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})
+      throw Object.assign(new Error('封面文件未能完整保存，请重试重新下载。'), { status: 500 })
+    }
+    let rollback = null
+    let prevCover = null
+    let removedErrors = []
+    const compensateLostFile = async () => {
+      await withRun((article, run, runs) => {
+        run.images = (run.images ?? []).filter(img => img.id !== id)
+        if (!(run.recoverable ?? []).some(item => item.id === slot.id)) {
+          run.recoverable = [...(run.recoverable ?? []), slot]
+        }
+        for (const msg of removedErrors) {
+          if (!(run.errors ?? []).includes(msg)) (run.errors ??= []).push(msg)
+        }
+        if (run.status !== 'running') {
+          run.status = !run.images.length ? 'failed' : (run.errors?.length ? 'partial' : 'succeeded')
+        }
+        const latest = runs.at(-1) === run
+        if (article.cover?.id === id) article.cover = prevCover ?? null
+        if (latest) article.coverError = run.errors?.[0] ?? null
+      }).catch(() => {})
+      await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})
+    }
+    // 先把图写进稿件，二次核实图片文件与稿件记录都落盘完整后再删恢复记录；
+    // 异常时只做独立读盘核实和本批次局部回滚，绝不调用 store.reset() 破坏并发任务。
+    try {
+      await withRun((article, run, runs) => {
+        // 幂等：其他窗口已经取回过这张图时不再重复补图。
+        if (!(run.recoverable ?? []).some(item => item.id === slot.id)) {
+          throw Object.assign(new Error('这张图已经取回过了。'), { status: 409, alreadyRecovered: true })
+        }
+        const prev = {
+          article,
+          run,
+          images: [...run.images],
+          recoverable: [...run.recoverable],
+          errors: [...(run.errors ?? [])],
+          status: run.status,
+          cover: article.cover,
+          coverError: article.coverError,
+        }
+        prevCover = article.cover ?? null
+        removedErrors = (run.errors ?? []).filter(error => error.startsWith(`第 ${slot.index} 张：`))
+        run.images.push({ id })
+        run.recoverable = run.recoverable.filter(item => item.id !== slot.id)
+        run.errors = (run.errors ?? []).filter(error => !error.startsWith(`第 ${slot.index} 张：`))
+        if (run.status !== 'running') run.status = run.errors.length ? 'partial' : 'succeeded'
+        const latest = runs.at(-1) === run
+        if (!article.cover || (latest && run.images.length === 1)) {
+          const { title, prompt, style, styleName, model, createdAt, resolution, count, format, provider } = run
+          article.cover = {
+            id, title, prompt, style,
+            ...(styleName ? { styleName } : {}),
+            model, createdAt, resolution, count, format, provider,
+          }
+        }
+        if (latest) article.coverError = run.errors[0] ?? null
+        const appliedCoverError = article.coverError
+        rollback = () => {
+          prev.run.images = prev.images
+          prev.run.recoverable = prev.recoverable
+          prev.run.errors = prev.errors
+          prev.run.status = prev.status
+          if (prev.article.cover?.id === id) prev.article.cover = prev.cover
+          if (prev.article.coverError === appliedCoverError) prev.article.coverError = prev.coverError
+        }
+      })
+    } catch (err) {
+      const disk = await readCoverRunFromDisk(store.root, articleId, runId)
+      const inRun = disk.status === 'ok' && Boolean(disk.run?.images?.some(img => img.id === id))
+      const fileOk = inRun ? await hasCoverFile() : false
+      if (inRun && fileOk) {
+        await removeImageRecovery(store.root, slot.id)
+        return
+      }
+      if (inRun && !fileOk) {
+        await compensateLostFile()
+        throw err
+      }
+      if (disk.status !== 'unknown' && !inRun) {
+        rollback?.()
+        await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})
+      }
+      if (err.alreadyRecovered) await removeImageRecovery(store.root, slot.id)
+      throw err
+    }
+    // 二次校验：若稿件落盘后图片文件已丢失，撤销无效图片引用并恢复 recoverable 入口，让用户还能再试。
+    if (!(await hasCoverFile())) {
+      await compensateLostFile()
+      throw Object.assign(new Error('封面文件未能完整保存，请重试重新下载。'), { status: 500 })
+    }
+    await removeImageRecovery(store.root, slot.id)
+  } finally {
+    lease?.release()
+  }
 }
 
 function diagramJobMap(store) {
@@ -1826,8 +2039,12 @@ function view(article, pipeline, store, inlineStyles = [], inlineStyleWarnings =
     sectionSubtitles: summarizeH2Subtitles(article.blocks),
     chat: article.chat.slice(-40), canUndo: article.history.length > 0, zhuque: article.zhuque, notice: article.notice ?? null,
     job: pipeline.job(article.id),
-    coverRuns: coverRuns(article).map(run => run.status === 'running' && activeCover?.id !== run.id
-      ? { ...run, status: 'interrupted' } : run),
+    coverRuns: coverRuns(article).map(run => {
+      const view = run.status === 'running' && activeCover?.id !== run.id ? { ...run, status: 'interrupted' } : run
+      if (!run.recoverable) return view
+      const recoverable = run.recoverable.filter(slot => isRecoveryLive(slot))
+      return recoverable.length ? { ...view, recoverable } : (({ recoverable: _drop, ...rest }) => rest)(view)
+    }),
     cover: article.cover ?? null, coverSquareFocus: coverSquareFocusOf(article), coverJob: activeCover, coverError: article.coverError ?? null,
     draftJob: activeDraft,
     newspicJob: activeNewspic,
@@ -3688,6 +3905,15 @@ export async function route(deps, req, res) {
         }
         touch(article)
       })
+      return ok()
+    }
+    case 'cover/recover': {
+      const recoveryId = typeof body.recoveryId === 'string' ? body.recoveryId : ''
+      const article = mustFind(await store.read(), body.id, selection)
+      const run = coverRuns(article).find(item => item.id === body.runId)
+      const slot = run?.recoverable?.find(item => item.id === recoveryId)
+      if (!slot) return json(res, 404, { error: '没有找到这张图的重新下载记录，可能已经处理过了。' })
+      await recoverCoverImage(deps, { articleId: article.id, runId: run.id, slot, selection })
       return ok()
     }
     case 'cover/square-focus': {

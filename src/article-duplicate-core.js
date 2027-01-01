@@ -133,7 +133,7 @@ export function remapDuplicatedArticle(
     revisionCount: 0,
     zhuque: { round: 0, lastAt: null },
     lastView: 'paper',
-    coverRuns: runs.map(run => ({
+    coverRuns: runs.map(({ recoverable: _recoverable, ...run }) => ({
       ...structuredClone(run),
       ...(run.id ? { id: newUuid() } : {}),
       images: (run.images ?? []).map(image => ({ ...structuredClone(image), id: covers.get(image.id) })),

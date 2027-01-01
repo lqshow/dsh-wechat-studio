@@ -11,6 +11,7 @@ import { buildLibrarySections, cardKind, groupByChain, KIND_LABELS, LIBRARY_FILT
 import { openArticleInPaper } from './prep-shared.jsx'
 import { apiUrl } from './runtime.js'
 import { wechatReferrerPolicy } from './image-referrer.js'
+import { formatRecoveryDeadline } from './recovery-deadline.js'
 import { confirmAction, copyText, libraryPost, loadInlineStyles, loadLibrary, loadSettings, requestLibraryJobMask, setState, toast, uploadLibraryImage, useStudio } from './state.js'
 import { acceptsReferenceImage } from '../src/cover-options.js'
 
@@ -143,6 +144,7 @@ export function LibraryView() {
   const studioArticles = useStudio(s => s.data?.articles ?? EMPTY_LIST)
   const currentArticleId = useStudio(s => s.data?.current?.id ?? null)
   const error = useStudio(s => s.libraryError)
+  const libraryPending = useStudio(s => s.libraryPending)
   const inlineStyles = useStudio(s => s.inlineStyles?.styles ?? EMPTY_LIST)
   const settings = useStudio(s => s.settings)
   const img2imgBlocked = settings ? !acceptsReferenceImage(settings.coverProvider, settings) : false
@@ -451,9 +453,31 @@ export function LibraryView() {
                 <div key={job.id} className="ws-lib-failed-row">
                   <span>{bindOnly ? `生图已入库，但绑定失败：${job.bindErrors[0]}` : `${failPrefix}：${job.errors?.[0] || job.bindErrors?.[0] || '请重试'}`}</span>
                   <div className="ws-lib-failed-ops">
+                    {(job.recoverable ?? []).map(slot => (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        className="ws-lib-ulink"
+                        disabled={libraryPending === 'library/recover'}
+                        title={`图片已在服务商生成，重新下载不会再次扣费。链接大约在 ${formatRecoveryDeadline([slot])} 前有效。`}
+                        onClick={async () => {
+                          const next = await libraryPost('library/recover', { jobId: job.id, recoveryId: slot.id })
+                          if (next) toast(next.notice || '图片已取回并存入图库', Boolean(next.notice))
+                        }}
+                      >
+                        {libraryPending === 'library/recover'
+                          ? '正在重新下载…'
+                          : job.recoverable.length > 1 ? `重新下载第 ${slot.index} 张（不扣费）` : '重新下载（不扣费）'}
+                      </button>
+                    ))}
                     {!bindOnly ? (
-                      <button type="button" className="ws-lib-ulink" onClick={() => retryJob(job)}>
-                        重试
+                      <button
+                        type="button"
+                        className="ws-lib-ulink"
+                        title={job.recoverable?.length ? '会重新调用生图接口并再次扣费，同时放弃重新下载' : undefined}
+                        onClick={() => retryJob(job)}
+                      >
+                        {job.recoverable?.length ? '重新生成（会扣费）' : '重试'}
                       </button>
                     ) : null}
                     <button

@@ -292,7 +292,7 @@ export function hasAnyActiveJobLeaseSync(storeRoot) {
 export function busyLeaseMessage(lease, fallbackLabel = '后台任务') {
   const label = lease?.label || fallbackLabel
   const hostName = lease?.host === 'antigravity' ? 'Antigravity' : lease?.host === 'dsh' ? 'DSH' : '另一个窗口'
-  const subject = lease?.scope === 'newspic-work' ? '这份贴图作品' : '这篇稿件'
+  const subject = lease?.scope === 'newspic-work' ? '这份贴图作品' : lease?.scope === 'image-recovery' ? '这张图片' : '这篇稿件'
   return `${subject}正在 ${hostName} 执行「${label}」，请等待完成后再试。`
 }
 
