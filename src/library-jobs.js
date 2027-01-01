@@ -2,9 +2,10 @@
 // 图库后台任务：文生图、图生图（Phase 4 追加局部重绘与整图改写）。任务在进程内跑，结果写进素材库。
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { generateCoverImage } from './cover.js'
+import { generateCoverImage, recoverGeneratedImage } from './cover.js'
 import { acceptsReferenceImage, providerMeta } from './cover-options.js'
 import { addAssetRecord, libraryStoreFor, saveLibraryFile } from './image-library.js'
+import { isRecoveryLive, listImageRecoveries, publicRecovery, readImageRecovery, RECOVERY_MISSING, removeImageRecovery, saveImageRecovery } from './image-recovery.js'
 import { loadInlineStyle } from './inline-skill.js'
 import { acquireJobLeaseSync } from './job-lease.js'
 import { readRefImage, toDataUrl } from './library-refs.js'
@@ -72,19 +73,143 @@ function table(store) {
   return jobTables.get(store)
 }
 
+const liveSlots = job => (job.recoverable ?? []).filter(slot => isRecoveryLive(slot))
+
+// 结束超过 10 分钟的任务会被清掉；还有可重新下载的图时留到地址过期为止。
+function pruneJobs(jobs, now = Date.now()) {
+  for (const [id, job] of jobs) {
+    if (job.finishedAt && now - job.finishedAt > KEEP_FINISHED_MS && !liveSlots(job).length) jobs.delete(id)
+  }
+}
+
+/** 生图已完成但没取回时，把临时地址记在本机，任务里只留 id 与过期时间。 */
+async function rememberRecovery(store, job, err, index, context) {
+  if (!err?.recovery) return
+  try {
+    const entry = await saveImageRecovery(store.root, err.recovery, { kind: 'library', jobId: job.id, index, ...context })
+    ;(job.recoverable ??= []).push(publicRecovery(entry, index))
+  } catch {}
+}
+
+/** 进程重启后内存里的任务没了，用本机的重新下载记录补出对应的失败任务，避免已付费的图无处可取。 */
+export async function listRecoveredLibraryJobs(store) {
+  const jobs = table(store)
+  const entries = await listImageRecoveries(store.root, entry => entry.context?.kind === 'library' && !jobs.has(entry.context.jobId))
+  const grouped = new Map()
+  for (const entry of entries) {
+    const { jobId, index, mode, prompt, aspect, count, styleId, referenceRef, bindTo } = entry.context
+    if (!grouped.has(jobId)) {
+      grouped.set(jobId, {
+        id: jobId, kind: mode, status: 'failed', prompt, aspect, count: count ?? 1,
+        styleId: styleId ?? null, referenceRef: referenceRef ?? null, bindTo: bindTo ?? null,
+        done: count ?? 1, assetIds: [], bindErrors: [], hasMask: false, recoverable: [],
+        errors: ['图片已在服务商生成，但没有下载回来。'],
+        createdAt: entry.createdAt,
+      })
+    }
+    grouped.get(jobId).recoverable.push(publicRecovery(entry, index))
+  }
+  return [...grouped.values()]
+}
+
+/** 关掉失败任务（或改为重新生成）时，一并丢弃它的重新下载记录。 */
+export async function discardLibraryJob(store, jobId) {
+  const id = typeof jobId === 'string' ? jobId.trim() : ''
+  if (!id) return false
+  const job = table(store).get(id)
+  if (job?.status === 'running') return false
+  dismissLibraryJob(store, id)
+  const entries = await listImageRecoveries(store.root, entry => entry.context?.kind === 'library' && entry.context.jobId === id)
+  await Promise.all(entries.map(entry => removeImageRecovery(store.root, entry.id)))
+  return true
+}
+
+/**
+ * 重新下载图库任务里已生成、没取回的图，按原任务方式裁切 / 合成后入库，不重新调用生图接口。
+ * bind(bindTo, record) 由路由层提供，负责按原任务的预选目标绑定。
+ */
+export async function recoverLibraryImage(deps, { jobId, recoveryId }, { bind = null } = {}) {
+  const { store, fetchImpl } = deps
+  const job = table(store).get(String(jobId ?? '')) ?? null
+  const dropSlot = async () => {
+    await removeImageRecovery(store.root, recoveryId)
+    if (job) job.recoverable = (job.recoverable ?? []).filter(slot => slot.id !== recoveryId)
+  }
+  let entry
+  try {
+    entry = await readImageRecovery(store.root, recoveryId)
+  } catch (err) {
+    if (err.status === 410) await dropSlot()
+    throw err
+  }
+  const context = entry.context ?? {}
+  if (context.kind !== 'library' || context.jobId !== jobId) throw Object.assign(new Error(RECOVERY_MISSING), { status: 404 })
+  const settings = await readSettings(store.root)
+  const { apiKey, baseUrl } = imageProviderConfig(settings, entry.recovery.provider)
+  let raw
+  try {
+    raw = await recoverGeneratedImage(entry.recovery, { apiKey, baseUrl }, fetchImpl)
+  } catch (err) {
+    if (err.linkGone) await dropSlot()
+    throw Object.assign(new Error(formatLibraryJobError(err, apiKey)), { status: err.linkGone ? 410 : 502 })
+  }
+  const ops = await import('../dist/image-ops.mjs')
+  const libraryStore = libraryStoreFor(store)
+  let finished
+  if (context.mode === 'inpaint') {
+    const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(context.mask ?? ''))
+    const [state, library] = await Promise.all([store.read(), libraryStore.read()])
+    const original = match
+      ? await readRefImage({ root: store.root, articles: state.articles, library, fetchImpl }, context.referenceRef).catch(() => null)
+      : null
+    if (!original) throw Object.assign(new Error('原图或涂抹区域已不存在，无法完成局部重绘。可以到服务商后台保存图片。'), { status: 409 })
+    finished = ops.finishInpaint(original, raw, Buffer.from(match[1], 'base64'))
+  } else if (context.mode === 'rewrite') {
+    finished = ops.encodeImage(ops.fitToSize(ops.decodeImage(raw), context.width, context.height), 'png')
+  } else {
+    finished = ops.toRatio(raw, LIBRARY_ASPECTS[context.aspect]?.ratio ?? LIBRARY_ASPECTS.inline.ratio)
+  }
+  const file = await saveLibraryFile(store.root, finished)
+  const record = await libraryStore.update(state => addAssetRecord(state, {
+    file, origin: context.mode, prompt: context.prompt, provider: entry.recovery.provider, model: context.model,
+    parentRef: context.referenceRef ?? null,
+  }))
+  await removeImageRecovery(store.root, recoveryId)
+  let bindError = null
+  if (context.bindTo && bind) {
+    try {
+      await bind(context.bindTo, record)
+    } catch (err) {
+      bindError = err.message
+    }
+  }
+  if (job) {
+    job.recoverable = (job.recoverable ?? []).filter(slot => slot.id !== recoveryId)
+    job.assetIds.push(record.id)
+    job.errors = context.mode === 'inpaint' || context.mode === 'rewrite'
+      ? []
+      : job.errors.filter(error => !error.startsWith(`第 ${context.index} 张：`))
+    if (bindError) job.bindErrors.push(`第 ${context.index} 张绑定失败：${bindError}`)
+    if (job.status !== 'running') job.status = (job.errors.length || job.bindErrors.length) ? 'partial' : 'succeeded'
+    if (job.status === 'succeeded') job.mask = null
+  }
+  return { record, bindError }
+}
+
 export function listLibraryJobs(store) {
   const jobs = table(store)
-  const now = Date.now()
-  for (const [id, job] of jobs) if (job.finishedAt && now - job.finishedAt > KEEP_FINISHED_MS) jobs.delete(id)
+  pruneJobs(jobs)
   return [...jobs.values()]
-    .map(({ finishedAt, mask, ...job }) => ({ ...job, hasMask: Boolean(mask) }))
+    .map(({ finishedAt, mask, recoverable, ...job }) => {
+      const slots = liveSlots({ recoverable })
+      return { ...job, hasMask: Boolean(mask), ...(slots.length ? { recoverable: slots } : {}) }
+    })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export function getLibraryJobMask(store, jobId) {
   const jobs = table(store)
-  const now = Date.now()
-  for (const [id, job] of jobs) if (job.finishedAt && now - job.finishedAt > KEEP_FINISHED_MS) jobs.delete(id)
+  pruneJobs(jobs)
   const job = jobs.get(String(jobId ?? ''))
   if (!job?.mask) throw Object.assign(new Error('未找到对应的涂抹区域，可能已过期。'), { status: 404 })
   return job.mask
@@ -165,7 +290,7 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
   }
   const lease = acquireJobLeaseSync(store.root, 'library', `gen-${job.id.slice(0, 8)}`, { ownerId, host: hostLabel, label: '图库生图', kind: 'library', jobId: job.id })
   table(store).set(job.id, job)
-  if (input.retryJobId) dismissLibraryJob(store, input.retryJobId)
+  if (input.retryJobId) await discardLibraryJob(store, input.retryJobId)
   const prompt = buildLibraryPrompt({ ...input, hasReference: Boolean(referenceImage) })
   const options = { ...libraryImageOptions(provider.provider, input.aspect), apiKey: provider.apiKey, model: provider.model, baseUrl: provider.baseUrl, ...(provider.compat ? { compat: provider.compat } : {}), format: 'png', referenceImage, storeRoot: store.root, subject: '图片' }
   const run = async () => {
@@ -184,6 +309,10 @@ export async function startLibraryGeneration(deps, input, { bindAfter = null } =
         const reason = formatLibraryJobError(err, provider.apiKey)
         console.error(`[library-jobs] ${job.kind} failed (job=${job.id}, provider=${provider.provider}, model=${provider.model || '-'}, baseUrl=${provider.baseUrl || 'default'}, index=${index}): ${reason}`)
         job.errors.push(`第 ${index} 张：${reason}`)
+        await rememberRecovery(store, job, err, index, {
+          mode: job.kind, prompt: input.prompt, aspect: input.aspect, count: input.count, styleId: input.styleId ?? null,
+          model: provider.model, referenceRef: input.referenceRef ?? null, bindTo: input.bindTo ?? null,
+        })
         if (err.nonRetryable) {
           job.done = index
           break
@@ -259,7 +388,7 @@ export async function startLibraryEdit(deps, body) {
     ownerId, host: hostLabel, label: body.mode === 'inpaint' ? '局部重绘' : '整图改写', kind: 'library', jobId: job.id,
   })
   table(store).set(job.id, job)
-  if (body.retryJobId) dismissLibraryJob(store, body.retryJobId)
+  if (body.retryJobId) await discardLibraryJob(store, body.retryJobId)
   const prompt = body.mode === 'inpaint' ? INPAINT_PROMPT(instruction) : REWRITE_PROMPT(instruction)
   const options = {
     ...libraryImageOptions(provider.provider, job.aspect),
@@ -282,6 +411,10 @@ export async function startLibraryEdit(deps, body) {
       const reason = formatLibraryJobError(err, provider.apiKey)
       console.error(`[library-jobs] ${job.kind} failed (job=${job.id}, provider=${provider.provider}, model=${provider.model || '-'}, baseUrl=${provider.baseUrl || 'default'}): ${reason}`)
       job.errors.push(reason)
+      await rememberRecovery(store, job, err, 1, {
+        mode: body.mode, prompt: instruction, aspect: job.aspect, count: 1, model: provider.model,
+        referenceRef: body.ref ?? null, mask: job.mask, width, height,
+      })
     } finally {
       job.done = 1
     }

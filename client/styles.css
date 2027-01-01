@@ -29646,3 +29646,20 @@ body[data-ds-dark-theme] .ws-ink-seg:is([data-status="done"], [data-status="next
 .ws-root[data-ui-skin="ink"] .ws-sched-day.is-today .ws-sched-day-ed-num { color: var(--accent); font-weight: 400; }
 body[data-ds-dark-theme] .ws-root[data-ui-skin="ink"] .ws-sched-day.is-today { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); box-shadow: inset 2px 0 0 var(--accent), -6px 0 18px -10px var(--accent); }
 body[data-ds-dark-theme] .ws-root[data-ui-skin="ink"] .ws-sched-day.is-today .ws-sched-day-ed-num { text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 55%, transparent); }
+
+/* 生图已完成但没下载回来：重新下载（#52） */
+.ws-ch-recover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--bad) 30%, transparent);
+  color: var(--ink2);
+}
+.ws-ch-recover-note { margin: 0; }
+.ws-ch-recover-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

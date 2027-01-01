@@ -407,41 +407,80 @@ function openaiErrorMessage({ status, body, model, requestId, apiKey, subject = 
 // 生图与取图独立计时，下载时限覆盖响应头和完整图片流。
 const IMAGE_DOWNLOAD_TIMEOUT_MS = 180_000
 
-async function downloadGeneratedImage(url, fetchImpl, { provider, subject, headers, suffix = '', failed, tooLarge }) {
+// 服务商临时图片地址的大致有效期：OpenAI 约 1 小时，百炼 24 小时；自定义接口没有统一约定，先按 24 小时估，
+// 实际是否过期以重新下载时服务商返回的 4xx 为准。
+const RECOVERY_TTL_MS = { openai: 60 * 60_000, bailian: 24 * 60 * 60_000, 'openai-compat': 24 * 60 * 60_000 }
+const RECOVERY_LABELS = { openai: 'OpenAI ', bailian: '百炼', 'openai-compat': '自定义生图接口' }
+const LINK_GONE_STATUSES = new Set([401, 403, 404, 410])
+
+function recoveryOf(provider, fields) {
+  const now = Date.now()
+  return { v: 1, provider, ...fields, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + RECOVERY_TTL_MS[provider]).toISOString() }
+}
+
+/**
+ * 下载服务商返回的图片地址。图已生成、只是没取回（超时、网络中断、服务端 5xx）时，
+ * 报错带 nonRetryable 停止后续付费请求，并把 recovery 交给调用方保存，便于稍后「重新下载」而不重新生成。
+ * recovery 含临时地址，只能写进本机不同步的目录，不能出现在报错文案里。
+ */
+async function downloadGeneratedImage(url, fetchImpl, { provider, subject, headers, suffix = '', failed, tooLarge, recovery = null }) {
   const signal = AbortSignal.timeout(IMAGE_DOWNLOAD_TIMEOUT_MS)
+  const timedOut = err => err?.name === 'TimeoutError' || signal.aborted
+  const lost = reason => Object.assign(
+    new Error(`${provider}已返回图片地址，但${subject}${reason}。请先到服务商后台查看并保存图片，避免重新生成导致重复计费。${suffix}`),
+    { nonRetryable: true, ...(recovery ? { recovery } : {}) },
+  )
+  const timeoutReason = `下载超时（${IMAGE_DOWNLOAD_TIMEOUT_MS / 1000} 秒）`
+  let res
   try {
-    const res = await fetchImpl(url, { redirect: 'error', signal, headers })
-    if (!res.ok || !res.body) {
-      await res.body?.cancel().catch(() => {})
-      throw failed(res.status)
-    }
-    if (Number(res.headers?.get?.('content-length')) > MAX_IMAGE) {
-      await res.body.cancel().catch(() => {})
-      throw tooLarge()
-    }
-    const chunks = []
-    let size = 0
+    res = await fetchImpl(url, { redirect: 'error', signal, headers })
+  } catch (err) {
+    throw lost(timedOut(err) ? timeoutReason : '下载失败（网络中断）')
+  }
+  if (!res.ok || !res.body) {
+    await res.body?.cancel().catch(() => {})
+    if (res.status >= 500 || res.status === 408 || res.status === 429) throw lost(`下载失败（HTTP ${res.status}）`)
+    throw Object.assign(failed(res.status), LINK_GONE_STATUSES.has(res.status) ? { linkGone: res.status } : {})
+  }
+  if (Number(res.headers?.get?.('content-length')) > MAX_IMAGE) {
+    await res.body.cancel().catch(() => {})
+    throw tooLarge()
+  }
+  const chunks = []
+  let size = 0
+  let oversize = false
+  try {
     for await (const chunk of res.body) {
       size += chunk.byteLength
-      if (size > MAX_IMAGE) throw tooLarge()
+      if (size > MAX_IMAGE) {
+        oversize = true
+        break
+      }
       chunks.push(chunk)
     }
-    return Buffer.concat(chunks, size)
   } catch (err) {
-    if (err?.name !== 'TimeoutError' && !signal.aborted) throw err
-    throw Object.assign(new Error(
-      `${provider}已返回图片地址，但${subject}下载超时（${IMAGE_DOWNLOAD_TIMEOUT_MS / 1000} 秒）。请先到服务商后台查看并保存图片，避免重新生成导致重复计费。${suffix}`,
-    ), { nonRetryable: true })
+    throw lost(timedOut(err) ? timeoutReason : '下载中断')
+  }
+  if (oversize) throw tooLarge()
+  return Buffer.concat(chunks, size)
+}
+
+async function finishOpenAIImage(raw, format, subject, requestSuffix) {
+  try {
+    const { normalizeImageFormat } = await import('../dist/image-crop.mjs')
+    return normalizeImageFormat(raw, format)
+  } catch {
+    throw new Error(`OpenAI 返回了无法解析的${subject}格式。${requestSuffix}`)
   }
 }
 
-async function downloadOpenAIImageUrl(url, subject, requestSuffix, fetchImpl) {
+async function downloadOpenAIImageUrl(url, subject, requestSuffix, fetchImpl, recovery = null) {
   const imageUrl = URL.canParse(url) ? new URL(url) : null
   if (imageUrl?.protocol !== 'https:' || imageUrl.username || imageUrl.password) {
     throw new Error(`OpenAI 返回了无效的 HTTPS ${subject}地址。${requestSuffix}`)
   }
   return downloadGeneratedImage(url, fetchImpl, {
-    provider: 'OpenAI ', subject, suffix: requestSuffix,
+    provider: 'OpenAI ', subject, suffix: requestSuffix, recovery,
     failed: () => new Error(`OpenAI ${subject}下载失败，请重试。${requestSuffix}`),
     tooLarge: () => new Error(`OpenAI ${subject}超过 24 MB，试试降低分辨率。${requestSuffix}`),
   })
@@ -520,16 +559,12 @@ export async function generateOpenAICover(
       throw new Error(`OpenAI ${subject}超过 24 MB，试试降低分辨率。${requestSuffix}`)
     }
   } else if (typeof first?.url === 'string' && first.url.trim()) {
-    raw = await downloadOpenAIImageUrl(first.url.trim(), subject, requestSuffix, fetchImpl)
+    const url = first.url.trim()
+    raw = await downloadOpenAIImageUrl(url, subject, requestSuffix, fetchImpl, recoveryOf('openai', { url, format, subject, requestId: requestId || null }))
   } else {
     throw new Error(`OpenAI 未返回可保存的${subject}。${requestSuffix}`)
   }
-  try {
-    const { normalizeImageFormat } = await import('../dist/image-crop.mjs')
-    return normalizeImageFormat(raw, format)
-  } catch {
-    throw new Error(`OpenAI 返回了无法解析的${subject}格式。${requestSuffix}`)
-  }
+  return finishOpenAIImage(raw, format, subject, requestSuffix)
 }
 
 const CHATGPT_SUB_TIMEOUT_MS = 180_000
@@ -745,7 +780,7 @@ function compatHttpError(status, text, apiKey, subject) {
   return compatError(`${COMPAT_LABEL}${subject}生成失败（HTTP ${status}）${reason ? `：${reason}` : '，请重试。'}`, status >= 400 && status < 500)
 }
 
-async function downloadCompatImage(href, base, apiKey, subject, fetchImpl) {
+async function downloadCompatImage(href, base, apiKey, subject, fetchImpl, format = 'png') {
   const baseUrl = new URL(`${base}/`)
   const imageUrl = URL.canParse(href, baseUrl) ? new URL(href, baseUrl) : null
   const sameOrigin = imageUrl?.origin === baseUrl.origin
@@ -754,6 +789,7 @@ async function downloadCompatImage(href, base, apiKey, subject, fetchImpl) {
   }
   return downloadGeneratedImage(imageUrl.href, fetchImpl, {
     provider: COMPAT_LABEL, subject,
+    recovery: recoveryOf('openai-compat', { url: imageUrl.href, sameOrigin, format, subject }),
     headers: sameOrigin ? { authorization: `Bearer ${apiKey}` } : {},
     failed: status => compatError(`${COMPAT_LABEL}${subject}下载失败（HTTP ${status}），请重试。`),
     tooLarge: () => compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`),
@@ -887,7 +923,11 @@ export async function generateCompatCover(
   }
   const raw = item.b64
     ? decodeCompatBase64(item.b64, subject)
-    : await downloadCompatImage(item.url, base, apiKey, subject, fetchImpl)
+    : await downloadCompatImage(item.url, base, apiKey, subject, fetchImpl, format)
+  return finishCompatImage(raw, format, subject, apiKey)
+}
+
+async function finishCompatImage(raw, format, subject, apiKey) {
   if (raw.length > MAX_IMAGE) throw compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`)
   if (detectReferenceMimeType(raw) === 'image/webp') {
     throw compatError(`${COMPAT_LABEL}返回了 WebP 图片，目前只支持 PNG 或 JPEG。如果该服务支持，可以在额外参数里加 {"output_format": "png"}。`, true)
@@ -940,11 +980,59 @@ export async function generateBailianCover(prompt, { apiKey, model, resolution, 
   if (imageUrl?.protocol !== 'https:' || imageUrl.username || imageUrl.password) throw new Error(`百炼返回了无效的 HTTPS ${subject}地址。`)
   const image = await downloadGeneratedImage(url, fetchImpl, {
     provider: '百炼', subject,
+    recovery: recoveryOf('bailian', { url, subject }),
     failed: () => new Error(`百炼${subject}下载失败，请重试。`),
     tooLarge: () => new Error(`百炼${subject}超过 24 MB，试试降低分辨率。`),
   })
+  return finishBailianImage(image, subject)
+}
+
+function finishBailianImage(image, subject) {
   if (image.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw new Error(`百炼未返回有效的 PNG ${subject}。`)
   return image
+}
+
+/**
+ * 按保存的 recovery 重新下载服务商已生成的图片，不会重新调用生图接口。
+ * 自定义接口只有在图片地址与当前接口同源时才带 API Key，Key 每次从设置现取，不随 recovery 保存。
+ * 地址失效（401/403/404/410）时报错带 linkGone，调用方据此丢弃这条记录。
+ */
+export async function recoverGeneratedImage(recovery, { apiKey = '', baseUrl = '' } = {}, fetchImpl = fetch) {
+  const provider = recovery?.provider
+  const label = RECOVERY_LABELS[provider]
+  const url = typeof recovery?.url === 'string' ? recovery.url : ''
+  if (!label || !url) throw Object.assign(new Error('这条重新下载记录已损坏，只能到服务商后台保存图片或重新生成。'), { linkGone: true })
+  const subject = typeof recovery.subject === 'string' && recovery.subject ? recovery.subject : '图片'
+  const format = recovery.format === 'jpeg' ? 'jpeg' : 'png'
+  const target = URL.canParse(url) ? new URL(url) : null
+  let headers = {}
+  let sameOrigin = false
+  if (provider === 'openai-compat' && recovery.sameOrigin && target) {
+    try {
+      sameOrigin = new URL(`${normalizeCompatBaseUrl(baseUrl)}/`).origin === target.origin
+    } catch {}
+  }
+  if (!target || target.username || target.password || (!sameOrigin && target.protocol !== 'https:')) {
+    throw Object.assign(new Error(`${label.trim()}返回的${subject}地址无效，只能到服务商后台保存图片或重新生成。`), { linkGone: true })
+  }
+  if (sameOrigin) headers = { authorization: `Bearer ${apiKey}` }
+  const requestSuffix = recovery.requestId ? ` 请求 ID：${recovery.requestId}` : ''
+  let raw
+  try {
+    raw = await downloadGeneratedImage(url, fetchImpl, {
+      provider: label, subject, headers, suffix: requestSuffix, recovery,
+      failed: status => new Error(`${label.trim()}${subject}下载失败（HTTP ${status}）。${requestSuffix}`),
+      tooLarge: () => Object.assign(new Error(`${label.trim()}${subject}超过 24 MB，无法保存。`), { linkGone: true }),
+    })
+  } catch (err) {
+    if (typeof err.linkGone === 'number') {
+      throw Object.assign(new Error(`图片地址已失效（HTTP ${err.linkGone}），只能到服务商后台保存图片，或重新生成（会再次计费）。${requestSuffix}`), { linkGone: true })
+    }
+    throw err
+  }
+  if (provider === 'openai') return finishOpenAIImage(raw, format, subject, requestSuffix)
+  if (provider === 'bailian') return finishBailianImage(raw, subject)
+  return finishCompatImage(raw, format, subject, apiKey)
 }
 
 export async function saveCover(root, image, format) {

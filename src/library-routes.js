@@ -5,23 +5,26 @@ import { buildLibraryView, refKey } from './library-aggregate.js'
 import { addAssetRecord, assertAssetId, findAsset, LIBRARY_LIMITS, LIBRARY_MIME, libraryStoreFor, readLibraryFile, removeAssetRecord, removeLibraryFile, saveLibraryFile, setAssetAnnotations } from './image-library.js'
 import { applyAsset } from './library-apply.js'
 import { bindAsset, preflightBindTarget } from './library-bind.js'
-import { dismissLibraryJob, getLibraryJobMask, listLibraryJobs as jobsOf, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
+import { discardLibraryJob, getLibraryJobMask, listLibraryJobs as jobsOf, listRecoveredLibraryJobs, recoverLibraryImage, startLibraryEdit, startLibraryGeneration, validateGenerateInput } from './library-jobs.js'
 import { readRefImageOrRaw } from './library-refs.js'
 
 export function isLibraryPath(path) {
   return path === 'library' || path.startsWith('library/')
 }
 
+const libraryRecoveriesInFlight = new Set()
+
 export async function libraryView(deps) {
-  const [state, library, prep] = await Promise.all([
+  const [state, library, prep, recovered] = await Promise.all([
     deps.store.read(),
     libraryStoreFor(deps.store).read(),
     deps.prepStore ? deps.prepStore.read() : Promise.resolve({ bags: [] }),
+    listRecoveredLibraryJobs(deps.store).catch(() => []),
   ])
   const view = buildLibraryView({
     articles: state.articles,
     assets: library.assets,
-    jobs: listLibraryJobs(deps.store),
+    jobs: [...listLibraryJobs(deps.store), ...recovered],
     problems: deps.store.failedArticleIds?.size ?? 0,
   })
   view.bags = (prep.bags ?? [])
@@ -151,8 +154,24 @@ async function handleLibrary(deps, req, res, path, url, helpers) {
       return helpers.json(res, 200, { ...(await libraryView(deps)), jobId: job.id })
     }
     case 'library/dismiss-job': {
-      dismissLibraryJob(store, body.jobId)
+      await discardLibraryJob(store, body.jobId)
       return helpers.json(res, 200, await libraryView(deps))
+    }
+    case 'library/recover': {
+      const jobId = typeof body.jobId === 'string' ? body.jobId : ''
+      const recoveryId = typeof body.recoveryId === 'string' ? body.recoveryId : ''
+      if (libraryRecoveriesInFlight.has(recoveryId)) return helpers.json(res, 409, { error: '这张图正在重新下载，请稍候。' })
+      libraryRecoveriesInFlight.add(recoveryId)
+      let result
+      try {
+        result = await recoverLibraryImage(deps, { jobId, recoveryId }, {
+          bind: (bindTo, record) => bindAsset(deps, { ...bindTo, assetId: record.id }, helpers.guards),
+        })
+      } finally {
+        libraryRecoveriesInFlight.delete(recoveryId)
+      }
+      const view = await libraryView(deps)
+      return helpers.json(res, 200, result.bindError ? { ...view, notice: `图片已入库，但绑定失败：${result.bindError}` } : view)
     }
     case 'library/bind': {
       await bindAsset(deps, body, helpers.guards)

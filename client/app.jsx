@@ -15,6 +15,7 @@ import { applyPromptRetouchEdit, extractPromptRetouchFields, groupCoverTextSlots
 import React from 'react'
 import { cardMarkdown, emphasisFormats, formatSelection, insertCleanedPaste, insertFormats } from './editor-format.js'
 import { ColophonSlipModal } from './colophon-slip.jsx'
+import { formatRecoveryDeadline } from './recovery-deadline.js'
 import { act, checkCloudBannerOnStartup, confirmAction, copyDetectionText, copyMarkdown, copyText, countCurrentParagraphDrafts, deleteArticle, deleteCustomCoverStyle, dismissCloudBanner, dispatchAntigravityCollab, getState, loadCoverStyles, loadInsights, loadLayout, loadRevisions, loadSettings, loadVersion, mutateGrowth, openColophonSlip, openCustomCoverStyleWizard, openStyleWizard, previewMarkdownReimport, refresh, reimportMarkdown, rememberArticleView, rememberLayoutPreview, replaceArticleText, requestCoverPromptDraft, retryAssetCleanup, runCloudBannerAction, setQuickCaptureOpen, setState, startCollabWatch, stopCollabWatch, toast, uploadImage, uploadReport, useAllTimeReads, useStudio } from './state.js'
 import { describeCloudBanner } from './cloud-sync-model.js'
 import { DshModelDialog } from './model-dialog.jsx'
@@ -4303,6 +4304,29 @@ function CoverHistoryDialog({ article }) {
               {run.errors?.length ? (
                 <div className="ws-ch-errors" role="alert">
                   {run.errors.map((error, i) => <p key={i}>{error}</p>)}
+                  {run.recoverable?.length ? (
+                    <div className="ws-ch-recover">
+                      <p className="ws-ch-recover-note">
+                        图片已在服务商生成，可以直接重新下载，不会重新生成，也不会再次扣费；点「重新生成」会再次扣费。
+                        下载链接大约在 {formatRecoveryDeadline(run.recoverable)} 前有效。
+                      </p>
+                      <div className="ws-ch-recover-ops">
+                        {run.recoverable.map(slot => (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            className="ws-ch-tool"
+                            disabled={pending === 'cover/recover'}
+                            onClick={async () => {
+                              if (await act('cover/recover', { id: article.id, runId: run.id, recoveryId: slot.id })) toast(`第 ${slot.index} 张封面已取回`)
+                            }}
+                          >
+                            {pending === 'cover/recover' ? '正在重新下载…' : `重新下载第 ${slot.index} 张（不扣费）`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
