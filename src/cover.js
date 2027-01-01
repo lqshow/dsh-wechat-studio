@@ -48,9 +48,93 @@ function decodeBase64Image(encoded, format, providerLabel, subject, requestSuffi
   return image
 }
 
+/** 判断 HTTP 200 响应文本是否为被中途截断的不完整 JSON（如大体积 Base64 或含签名链接的半截响应）。 */
+function looksLikeTruncatedJson(text) {
+  const trimmed = String(text ?? '').trim()
+  if (!/^(?:\{\s*(?:"|$)|\[\s*(?:\{|\[|"|-?\d|true|false|null|$))/.test(trimmed)) return false
+  let inString = false
+  let escaped = false
+  let depth = 0
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed.charCodeAt(i)
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === 92) escaped = true
+      else if (ch === 34) inString = false
+    } else if (ch === 34) {
+      inString = true
+    } else if (ch === 123 || ch === 91) {
+      depth += 1
+    } else if (ch === 125 || ch === 93) {
+      depth -= 1
+      if (depth < 0) return false
+    }
+  }
+  return inString || depth > 0
+}
+
+function truncatedJsonError({ provider, subject, requestSuffix = '' }) {
+  return Object.assign(
+    new Error(`${provider}${subject}返回内容不完整（响应可能被中途截断），服务端可能已完成并计费；请先到服务商后台查看并保存图片，避免重复提交。${requestSuffix}`),
+    { nonRetryable: true },
+  )
+}
+
+/**
+ * 读取 HTTP 200 生图响应文本，绝不把读取阶段的超时或断流吞成空串/null（误报「不是 JSON / 无效响应」）。
+ * 此时服务端很可能已经生成并计费，因此超时和断流均标记 nonRetryable 并提示先查服务商后台。
+ */
+async function readGenerationBodyText(res, signal, { provider, subject, timeoutSec, requestSuffix = '', code = null }) {
+  let text
+  try {
+    text = await res.text()
+  } catch (err) {
+    const timedOut = err?.name === 'TimeoutError' || Boolean(signal?.aborted)
+    const message = timedOut
+      ? `${provider}${subject}读取返回结果超时（${timeoutSec} 秒），服务端可能已完成并计费；请先到服务商后台查看并保存图片，避免重复提交。${requestSuffix}`
+      : `${provider}${subject}读取返回结果时连接中断，服务端可能已完成并计费；请先到服务商后台查看并保存图片，避免重复提交。${requestSuffix}`
+    throw Object.assign(new Error(message), {
+      ...(code && timedOut ? { code } : {}),
+      nonRetryable: true,
+      cause: err,
+    })
+  }
+  // HTTP 200 返回空响应体或仅含空白保活字符时，同样按截断处理并中止批量重试。
+  if (!String(text ?? '').trim()) throw truncatedJsonError({ provider, subject, requestSuffix })
+  return text
+}
+
+async function readGenerationBodyJson(res, signal, opts) {
+  // 兼容测试里只提供 .json() 而未实现 .text() 的轻量 mock Response。
+  if (typeof res.text !== 'function') {
+    try {
+      return await res.json()
+    } catch (err) {
+      if (err instanceof SyntaxError) return null
+      const timedOut = err?.name === 'TimeoutError' || Boolean(signal?.aborted)
+      const message = timedOut
+        ? `${opts.provider}${opts.subject}读取返回结果超时（${opts.timeoutSec} 秒），服务端可能已完成并计费；请先到服务商后台查看并保存图片，避免重复提交。${opts.requestSuffix ?? ''}`
+        : `${opts.provider}${opts.subject}读取返回结果时连接中断，服务端可能已完成并计费；请先到服务商后台查看并保存图片，避免重复提交。${opts.requestSuffix ?? ''}`
+      throw Object.assign(new Error(message), {
+        ...(opts.code && timedOut ? { code: opts.code } : {}),
+        nonRetryable: true,
+        cause: err,
+      })
+    }
+  }
+  const text = await readGenerationBodyText(res, signal, opts)
+  try {
+    return JSON.parse(text)
+  } catch {
+    if (looksLikeTruncatedJson(text)) throw truncatedJsonError(opts)
+    return null
+  }
+}
+
 export async function generateArkCover(prompt, { apiKey, model, resolution, format, referenceImage = null, subject = '封面' }, fetchImpl = fetch) {
+  const signal = AbortSignal.timeout(180_000)
   const res = await fetchImpl('https://ark.cn-beijing.volces.com/api/v3/images/generations', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(180_000),
+    method: 'POST', redirect: 'error', signal,
     headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
       model, prompt, ...(referenceImage ? { image: referenceImage } : {}), size: resolution,
@@ -73,8 +157,12 @@ export async function generateArkCover(prompt, { apiKey, model, resolution, form
     const details = [code && `错误码：${code}`, message && `原因：${message}`, requestId && `请求 ID：${requestId}`].filter(Boolean).join('；')
     throw new Error(`火山方舟生成失败（HTTP ${res.status}）${details ? `：${details}` : '，请重试。'}`)
   }
-  const { data } = await res.json()
-  return decodeBase64Image(data?.[0]?.b64_json, format, '火山方舟', subject)
+  const headerReqId = [res.headers?.get?.('x-request-id'), res.headers?.get?.('x-tt-logid')].map(v => providerDetail(v, 120, apiKey)).find(Boolean) ?? ''
+  const parsed = await readGenerationBodyJson(res, signal, {
+    provider: '火山方舟', subject, timeoutSec: 180,
+    requestSuffix: headerReqId ? ` 请求 ID：${headerReqId}` : '',
+  })
+  return decodeBase64Image(parsed?.data?.[0]?.b64_json, format, '火山方舟', subject)
 }
 
 function minimaxRequestId(body, res, apiKey) {
@@ -138,16 +226,17 @@ export async function generateMinimaxCover(prompt, { apiKey, model, resolution, 
     aigc_watermark: false,
     ...(hasRef ? { images: [{ image_url: referenceImage }] } : { disable_prompt_enhanced: true }),
   }
+  const signal = AbortSignal.timeout(MINIMAX_TIMEOUT_MS)
   let res
   try {
     // MiniMax H3 服务端最长等待 600 秒且非幂等；绝不自动重试，超时后提示避免立即重复提交。
     res = await fetchImpl(endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(MINIMAX_TIMEOUT_MS),
+      method: 'POST', redirect: 'error', signal,
       headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     })
   } catch (err) {
-    if (err?.name === 'TimeoutError') {
+    if (err?.name === 'TimeoutError' || signal.aborted) {
       throw Object.assign(
         new Error(`MiniMax ${subject}生成已等待 600 秒并断开，服务端仍可能完成并计费；请避免立即重复提交。`),
         { code: 'MINIMAX_TIMEOUT', nonRetryable: true, cause: err },
@@ -160,7 +249,12 @@ export async function generateMinimaxCover(prompt, { apiKey, model, resolution, 
     const requestId = minimaxRequestId(body, res, apiKey)
     throw new Error(minimaxErrorMessage({ status: res.status, body, requestId, apiKey, subject }))
   }
-  const body = await res.json().catch(() => null)
+  const headerReqId = minimaxRequestId(null, res, apiKey)
+  const body = await readGenerationBodyJson(res, signal, {
+    provider: 'MiniMax ', subject, timeoutSec: MINIMAX_TIMEOUT_MS / 1000,
+    requestSuffix: headerReqId ? ` 请求 ID：${headerReqId}` : '',
+    code: 'MINIMAX_TIMEOUT',
+  })
   const requestId = minimaxRequestId(body, res, apiKey)
   const requestSuffix = requestId ? ` 请求 ID：${requestId}` : ''
   if (!body || typeof body !== 'object') {
@@ -215,7 +309,18 @@ async function loadReferenceImage(referenceImage, fetchImpl) {
   if (!refUrl || refUrl.protocol !== 'https:' || refUrl.username || refUrl.password) {
     throw new Error('参考图需要是有效的 https 图片地址。')
   }
-  const refRes = await fetchImpl(referenceImage, { redirect: 'error', signal: AbortSignal.timeout(60_000) })
+  const signal = AbortSignal.timeout(60_000)
+  let refRes
+  try {
+    refRes = await fetchImpl(referenceImage, { redirect: 'error', signal })
+  } catch (err) {
+    const timedOut = err?.name === 'TimeoutError' || signal.aborted
+    throw Object.assign(new Error(
+      timedOut
+        ? '参考图下载超时（60 秒），请检查地址是否可访问，或改为本地上传。'
+        : '参考图下载失败（网络中断），请检查地址是否可访问，或改为本地上传。',
+    ), { cause: err })
+  }
   if (!refRes.ok || !refRes.body) {
     await refRes.body?.cancel().catch(() => {})
     throw new Error('参考图下载失败，请检查地址是否可访问。')
@@ -226,11 +331,25 @@ async function loadReferenceImage(referenceImage, fetchImpl) {
   }
   const chunks = []
   let size = 0
-  for await (const chunk of refRes.body) {
-    size += chunk.byteLength
-    if (size > MAX_IMAGE) throw new Error('参考图超过 24 MB，请换一张较小的图片。')
-    chunks.push(chunk)
+  let oversize = false
+  try {
+    for await (const chunk of refRes.body) {
+      size += chunk.byteLength
+      if (size > MAX_IMAGE) {
+        oversize = true
+        break
+      }
+      chunks.push(chunk)
+    }
+  } catch (err) {
+    const timedOut = err?.name === 'TimeoutError' || signal.aborted
+    throw Object.assign(new Error(
+      timedOut
+        ? '参考图下载超时（60 秒），请检查地址是否可访问，或改为本地上传。'
+        : '参考图下载中断，请检查地址是否可访问，或改为本地上传。',
+    ), { cause: err })
   }
+  if (oversize) throw new Error('参考图超过 24 MB，请换一张较小的图片。')
   const image = Buffer.concat(chunks, size)
   const mimeType = detectReferenceMimeType(image, refRes.headers?.get?.('content-type') ?? '')
   if (!mimeType) throw new Error('参考图仅支持 PNG、JPEG 或 WebP 格式。')
@@ -256,10 +375,11 @@ export async function generateGeminiCover(
   parts.push({ text: prompt })
 
   const imageSize = resolution === '1K' ? '1K' : '2K'
+  const signal = AbortSignal.timeout(GEMINI_TIMEOUT_MS)
   const res = await fetchImpl(endpoint, {
     method: 'POST',
     redirect: 'error',
-    signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+    signal,
     headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
@@ -289,7 +409,9 @@ export async function generateGeminiCover(
     throw new Error(`Google Gemini ${subject}生成失败（HTTP ${res.status}）${details ? `：${details}` : '，请重试。'}`)
   }
 
-  const body = await res.json().catch(() => null)
+  const body = await readGenerationBodyJson(res, signal, {
+    provider: 'Google Gemini ', subject, timeoutSec: GEMINI_TIMEOUT_MS / 1000,
+  })
   if (!body || typeof body !== 'object') {
     throw new Error(`Google Gemini 返回了无效响应，无法保存${subject}。`)
   }
@@ -498,6 +620,7 @@ export async function generateOpenAICover(
     : (explicitSize ?? OPENAI_SIZES[resolution] ?? OPENAI_SIZES['2K'])
 
   let init
+  let signal
   if (hasRef) {
     const ref = await loadReferenceImage(referenceImage, fetchImpl)
     const ext = ref.mimeType === 'image/jpeg' ? 'jpg' : ref.mimeType === 'image/webp' ? 'webp' : 'png'
@@ -509,18 +632,20 @@ export async function generateOpenAICover(
     form.set('output_format', format)
     form.set('background', 'opaque')
     form.append('image', new Blob([ref.buffer], { type: ref.mimeType }), `reference.${ext}`)
+    signal = AbortSignal.timeout(OPENAI_TIMEOUT_MS)
     init = {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS),
+      signal,
       headers: { authorization: `Bearer ${apiKey}` },
       body: form,
     }
   } else {
+    signal = AbortSignal.timeout(OPENAI_TIMEOUT_MS)
     init = {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS),
+      signal,
       headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         model,
@@ -539,7 +664,11 @@ export async function generateOpenAICover(
     const requestId = openaiRequestId(body, res, apiKey)
     throw new Error(openaiErrorMessage({ status: res.status, body, model, requestId, apiKey, subject }))
   }
-  const body = await res.json().catch(() => null)
+  const headerReqId = openaiRequestId(null, res, apiKey)
+  const body = await readGenerationBodyJson(res, signal, {
+    provider: 'OpenAI ', subject, timeoutSec: OPENAI_TIMEOUT_MS / 1000,
+    requestSuffix: headerReqId ? ` 请求 ID：${headerReqId}` : '',
+  })
   const requestId = openaiRequestId(body, res, apiKey)
   const requestSuffix = requestId ? ` 请求 ID：${requestId}` : ''
   if (!body || typeof body !== 'object') {
@@ -654,16 +783,18 @@ export async function generateChatGPTSubCover(
   const serializedBody = JSON.stringify(payload)
 
   const postOnce = async currentAuth => {
+    const signal = AbortSignal.timeout(CHATGPT_SUB_TIMEOUT_MS)
     try {
-      return await fetchImpl(endpoint, {
+      const res = await fetchImpl(endpoint, {
         method: 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(CHATGPT_SUB_TIMEOUT_MS),
+        signal,
         headers: codexIdentityHeaders(currentAuth),
         body: serializedBody,
       })
+      return { res, signal }
     } catch (err) {
-      if (err?.name === 'TimeoutError') {
+      if (err?.name === 'TimeoutError' || signal.aborted) {
         throw Object.assign(
           new Error(`ChatGPT 订阅${subject}生成超时，请稍后重试。`),
           { nonRetryable: true, cause: err },
@@ -673,7 +804,7 @@ export async function generateChatGPTSubCover(
     }
   }
 
-  let res = await postOnce(auth)
+  let { res, signal } = await postOnce(auth)
   if (!res.ok && res.status === 401 && !session && storeRoot && auth.refreshToken) {
     await res.body?.cancel?.().catch(() => {})
     auth = await ensureFreshChatGPTSubAuth(storeRoot, {
@@ -681,13 +812,15 @@ export async function generateChatGPTSubCover(
       failedAccessToken: auth.accessToken,
       fetchImpl,
     })
-    res = await postOnce(auth)
+    ;({ res, signal } = await postOnce(auth))
   }
   if (!res.ok) {
     const body = await res.json().catch(() => null)
     throw chatgptSubError(res.status, body, auth, subject)
   }
-  const body = await res.json().catch(() => null)
+  const body = await readGenerationBodyJson(res, signal, {
+    provider: 'ChatGPT 订阅', subject, timeoutSec: CHATGPT_SUB_TIMEOUT_MS / 1000,
+  })
   if (!body || typeof body !== 'object') {
     throw new Error(`ChatGPT 订阅返回了无效响应，无法保存${subject}。`)
   }
@@ -712,7 +845,8 @@ export async function generateChatGPTSubCover(
   }
 }
 
-const COMPAT_TIMEOUT_MS = 180_000
+// 慢模型或中转站大体积 Base64 响应体常超过 3 分钟，给足 5 分钟等待并读完整个响应体。
+const COMPAT_TIMEOUT_MS = 300_000
 const COMPAT_LABEL = '自定义生图接口'
 const COMPAT_RATIO_SIZES = { '1:1': '1024x1024', '3:4': '1024x1536' }
 
@@ -891,20 +1025,32 @@ export async function generateCompatCover(
     }
   }
   const endpoint = `${base}/images/${referenceImage ? 'edits' : 'generations'}`
+  const signal = AbortSignal.timeout(COMPAT_TIMEOUT_MS)
   let res
   try {
-    res = await fetchImpl(endpoint, { ...init, redirect: 'error', signal: AbortSignal.timeout(COMPAT_TIMEOUT_MS) })
+    res = await fetchImpl(endpoint, { ...init, redirect: 'error', signal })
   } catch (err) {
-    if (err?.name === 'TimeoutError') throw Object.assign(compatError(`${COMPAT_LABEL}${subject}生成超时（180 秒），请稍后重试。`, true), { cause: err })
+    if (err?.name === 'TimeoutError' || signal.aborted) {
+      throw Object.assign(
+        compatError(`${COMPAT_LABEL}${subject}生成超时（${COMPAT_TIMEOUT_MS / 1000} 秒），服务端仍可能已完成并计费；请先到服务商后台查看，避免重复提交。`, true),
+        { cause: err },
+      )
+    }
     throw Object.assign(compatError(`无法连接${COMPAT_LABEL}，请检查接口地址和网络。${providerDetail(err?.message, 200, apiKey)}`), { cause: err })
   }
-  const text = await res.text().catch(() => '')
-  if (!res.ok) throw compatHttpError(res.status, text, apiKey, subject)
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw compatHttpError(res.status, text, apiKey, subject)
+  }
+  const text = await readGenerationBodyText(res, signal, {
+    provider: COMPAT_LABEL, subject, timeoutSec: COMPAT_TIMEOUT_MS / 1000,
+  })
   let body
   try {
     body = JSON.parse(text)
   } catch {
     if (looksLikeHtml(text)) throw compatError(`${COMPAT_LABEL}返回了网页而不是 JSON，接口地址可能填错了，通常应以 /v1 结尾。`, true)
+    if (looksLikeTruncatedJson(text)) throw truncatedJsonError({ provider: COMPAT_LABEL, subject })
     const detail = providerDetail(text, 200, apiKey)
     throw compatError(`${COMPAT_LABEL}返回的不是 JSON，无法保存${subject}${detail ? `（返回：${detail}）` : '。'}`)
   }
@@ -955,8 +1101,9 @@ export async function generateBailianCover(prompt, { apiKey, model, resolution, 
   const parameters = { size: explicitSize ?? BAILIAN_SIZES[resolution], n: 1, watermark: false }
   if (model.startsWith('qwen-image')) parameters.prompt_extend = false
   const content = [...(referenceImage ? [{ image: referenceImage }] : []), { text: prompt }]
+  const signal = AbortSignal.timeout(180_000)
   const res = await fetchImpl('https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(180_000),
+    method: 'POST', redirect: 'error', signal,
     headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
       model,
@@ -971,7 +1118,9 @@ export async function generateBailianCover(prompt, { apiKey, model, resolution, 
     if (code === 'DataInspectionFailed') throw new Error('提示词未通过百炼内容审核，请调整后重试。')
     throw new Error(`百炼生成失败（HTTP ${res.status}），请重试。`)
   }
-  const data = await res.json()
+  const data = await readGenerationBodyJson(res, signal, {
+    provider: '百炼', subject, timeoutSec: 180,
+  })
   // 百炼回的是 24 小时有效的 PNG 链接，要再下载成字节才能落盘裁切。
   const url = data?.output?.choices?.[0]?.message?.content?.find(part => typeof part?.image === 'string')?.image
   if (typeof url !== 'string') throw new Error(`百炼未返回可保存的${subject}。`)

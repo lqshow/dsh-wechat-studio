@@ -1441,3 +1441,103 @@ test('OpenAI 下载超时保留请求 ID，便于找回结果', async () => {
     /OpenAI 已返回图片地址.*下载超时.*req_52/,
   )
 })
+
+test('生图响应体读取超时或断流（MiniMax / OpenAI / Gemini / 百炼）不误报无效响应且标记 nonRetryable', async () => {
+  const errStream = (err, headers = {}) => new Response(new ReadableStream({
+    start(controller) { controller.error(err) },
+  }), { status: 200, headers })
+
+  await assert.rejects(
+    generateMinimaxCover('p', { apiKey: 'sk-mm', model: 'MiniMax-H3-Image-Highspeed', resolution: '2K', format: 'png' }, async () => errStream(new DOMException('timeout', 'TimeoutError'), { trace_id: 'mm-body-timeout' })),
+    err => {
+      assert.equal(err.code, 'MINIMAX_TIMEOUT')
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /MiniMax 封面读取返回结果超时（600 秒）.*服务商后台.*mm-body-timeout/)
+      assert.doesNotMatch(err.message, /无效响应/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    generateOpenAICover('p', { apiKey: 'sk-oa', model: 'gpt-image-2.6-sunburst', resolution: '1.5K', format: 'png' }, async () => errStream(new DOMException('timeout', 'TimeoutError'), { 'x-request-id': 'req_body_to' })),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /OpenAI 封面读取返回结果超时（180 秒）.*服务商后台.*req_body_to/)
+      assert.doesNotMatch(err.message, /无效响应/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    generateGeminiCover('p', { apiKey: 'gm-key', model: 'gemini-nano-banana-2.1', resolution: '2K', format: 'png' }, async () => errStream(new TypeError('terminated'))),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /Google Gemini 封面读取返回结果时连接中断.*服务商后台/)
+      assert.doesNotMatch(err.message, /无效响应/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    generateBailianCover('p', { apiKey: 'sk-bl', model: 'wan2.7-image-pro', resolution: '2K' }, async () => errStream(new DOMException('timeout', 'TimeoutError'))),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /百炼封面读取返回结果超时（180 秒）.*服务商后台/)
+      return true
+    },
+  )
+
+  // readGenerationBodyJson 共用半截 JSON 保护（OpenAI / MiniMax / 百炼），保留请求 ID 且不泄露半截内容
+  const truncatedB64 = '{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUg'
+  await assert.rejects(
+    generateOpenAICover('p', { apiKey: 'sk-oa', model: 'gpt-image-2.6-sunburst', resolution: '1.5K', format: 'png' }, async () => new Response(truncatedB64, { status: 200, headers: { 'x-request-id': 'req_trunc' } })),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /OpenAI 封面返回内容不完整.*截断.*服务商后台.*req_trunc/)
+      assert.doesNotMatch(err.message, /iVBORw0KGgo|无效响应/)
+      return true
+    },
+  )
+  await assert.rejects(
+    generateMinimaxCover('p', { apiKey: 'sk-mm', model: 'MiniMax-H3-Image-Highspeed', resolution: '2K', format: 'png' }, async () => new Response(truncatedB64, { status: 200, headers: { trace_id: 'mm-trunc' } })),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /MiniMax 封面返回内容不完整.*截断.*服务商后台.*mm-trunc/)
+      assert.doesNotMatch(err.message, /iVBORw0KGgo|无效响应/)
+      return true
+    },
+  )
+})
+
+test('封面路由批量生成（count=3）：响应体超时、断流、半截 JSON 与空/空白响应体均只发起 1 次付费请求', async () => {
+  const errStream = err => new Response(new ReadableStream({
+    start(controller) { controller.error(err) },
+  }), { status: 200 })
+  const cases = [
+    ['body-timeout', () => errStream(new DOMException('timeout', 'TimeoutError')), /读取返回结果超时（300 秒）.*服务商后台/],
+    ['body-drop', () => errStream(new TypeError('terminated')), /读取返回结果时连接中断.*服务商后台/],
+    ['truncated-json', () => new Response('{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUg', { status: 200 }), /返回内容不完整.*截断.*服务商后台/],
+    ['empty-body', () => new Response('', { status: 200 }), /返回内容不完整.*截断.*服务商后台/],
+    ['whitespace-body', () => new Response('  \n\t  ', { status: 200 }), /返回内容不完整.*截断.*服务商后台/],
+  ]
+  for (const [label, responder, expected] of cases) {
+    let calls = 0
+    const fetchImpl = async () => {
+      calls += 1
+      return responder()
+    }
+    const { store, article, request } = await coverHost({ provider: 'openai-compat', key: 'sk-compat', model: 'openai/gpt-image-2', fetchImpl, llm: await coverLLM() })
+    await updateSettings(store.root, {
+      coverProvider: 'openai-compat',
+      compatBaseUrl: 'https://relay.example.com/v1',
+      compatKey: 'sk-compat',
+      compatModel: 'openai/gpt-image-2',
+    })
+    await request('cover/generate', { id: article.id, style: 'classic', resolution: '2K', count: 3, format: 'png' })
+    const run = (await waitCover(request)).coverRuns.at(-1)
+    assert.equal(calls, 1, `${label}: 批量生成遇到疑似已计费中断时不得继续请求第 2、3 张`)
+    assert.equal(run.errors.length, 1, label)
+    assert.match(run.errors[0], expected, label)
+    assert.doesNotMatch(run.errors[0], /iVBORw0KGgo|不是 JSON/, label)
+  }
+})
