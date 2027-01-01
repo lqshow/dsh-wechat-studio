@@ -517,3 +517,71 @@ test('自定义接口：下载独享 180 秒，等待响应和读取图片超时
     assert.equal(timeout.mock.calls.find(c => c.result === calls[1].init.signal).arguments[0], 180_000)
   }
 })
+
+test('自定义接口：主请求放宽到 300 秒；收到 200 后读取响应体超时或断流不误报「不是 JSON」且标 nonRetryable', async t => {
+  const timeout = t.mock.method(AbortSignal, 'timeout')
+
+  // 1) 等待响应头超时（300 秒）
+  const headerTimeout = recorder(() => { throw new DOMException('timeout', 'TimeoutError') })
+  await assert.rejects(generateCompatCover('p', compatOptions(), headerTimeout.fetchImpl), err => {
+    assert.match(err.message, /生成超时（300 秒）.*服务商后台/)
+    assert.equal(err.nonRetryable, true)
+    return true
+  })
+  assert.equal(timeout.mock.calls.find(c => c.result === headerTimeout.calls[0].init.signal).arguments[0], 300_000)
+
+  // 2) 已收到 HTTP 200 响应头，但读取响应体时触发超时：绝不能吞成空串误报「不是 JSON」
+  const bodyTimeout = recorder(() => new Response(new ReadableStream({
+    start(controller) { controller.error(new DOMException('timeout', 'TimeoutError')) },
+  }), { status: 200 }))
+  await assert.rejects(generateCompatCover('p', compatOptions(), bodyTimeout.fetchImpl), err => {
+    assert.match(err.message, /读取返回结果超时（300 秒）.*服务商后台/)
+    assert.doesNotMatch(err.message, /不是 JSON/)
+    assert.equal(err.nonRetryable, true)
+    return true
+  })
+
+  // 3) 读取响应体时连接中断：同样明确提示先查服务商后台且标 nonRetryable
+  const bodyDrop = recorder(() => new Response(new ReadableStream({
+    start(controller) { controller.error(new TypeError('terminated')) },
+  }), { status: 200 }))
+  await assert.rejects(generateCompatCover('p', compatOptions(), bodyDrop.fetchImpl), err => {
+    assert.match(err.message, /读取返回结果时连接中断.*服务商后台/)
+    assert.doesNotMatch(err.message, /不是 JSON/)
+    assert.equal(err.nonRetryable, true)
+    return true
+  })
+
+  // 4) 真正返回了非 JSON 文本时，依然按非 JSON 报错
+  const plain = recorder(() => new Response('plain-error-body', { status: 200 }))
+  await assert.rejects(generateCompatCover('p', compatOptions(), plain.fetchImpl), /返回的不是 JSON.*plain-error-body/)
+})
+
+test('外链参考图下载断网或超时明确提示检查地址或改本地上传，不再暴露裸 fetch failed', async () => {
+  const refUrl = 'https://cdn.example.com/portrait.png'
+  const opts = compatOptions({ referenceImage: refUrl, compat: { ...compatOptions().compat, edits: true } })
+
+  for (const [mode, expected] of [
+    ['net', /参考图下载失败（网络中断）.*改为本地上传/],
+    ['timeout', /参考图下载超时（60 秒）.*改为本地上传/],
+    ['body-timeout', /参考图下载超时（60 秒）.*改为本地上传/],
+    ['body-drop', /参考图下载中断.*改为本地上传/],
+  ]) {
+    const { calls, fetchImpl } = recorder(url => {
+      assert.equal(url, refUrl, '参考图未下载成功前不应调用生图接口')
+      if (mode === 'net') throw new TypeError('fetch failed')
+      if (mode === 'timeout') throw new DOMException('timeout', 'TimeoutError')
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.error(mode === 'body-timeout' ? new DOMException('timeout', 'TimeoutError') : new TypeError('terminated'))
+        },
+      }), { status: 200 })
+    })
+    await assert.rejects(generateCompatCover('p', opts, fetchImpl), err => {
+      assert.match(err.message, expected)
+      assert.doesNotMatch(err.message, /^fetch failed$/i)
+      return true
+    })
+    assert.equal(calls.length, 1)
+  }
+})

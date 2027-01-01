@@ -1441,3 +1441,49 @@ test('OpenAI 下载超时保留请求 ID，便于找回结果', async () => {
     /OpenAI 已返回图片地址.*下载超时.*req_52/,
   )
 })
+
+test('生图响应体读取超时或断流（MiniMax / OpenAI / Gemini / 百炼）不误报无效响应且标记 nonRetryable', async () => {
+  const errStream = (err, headers = {}) => new Response(new ReadableStream({
+    start(controller) { controller.error(err) },
+  }), { status: 200, headers })
+
+  await assert.rejects(
+    generateMinimaxCover('p', { apiKey: 'sk-mm', model: 'MiniMax-H3-Image-Highspeed', resolution: '2K', format: 'png' }, async () => errStream(new DOMException('timeout', 'TimeoutError'), { trace_id: 'mm-body-timeout' })),
+    err => {
+      assert.equal(err.code, 'MINIMAX_TIMEOUT')
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /MiniMax 封面读取返回结果超时（600 秒）.*服务商后台.*mm-body-timeout/)
+      assert.doesNotMatch(err.message, /无效响应/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    generateOpenAICover('p', { apiKey: 'sk-oa', model: 'gpt-image-2.6-sunburst', resolution: '1.5K', format: 'png' }, async () => errStream(new DOMException('timeout', 'TimeoutError'), { 'x-request-id': 'req_body_to' })),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /OpenAI 封面读取返回结果超时（180 秒）.*服务商后台.*req_body_to/)
+      assert.doesNotMatch(err.message, /无效响应/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    generateGeminiCover('p', { apiKey: 'gm-key', model: 'gemini-nano-banana-2.1', resolution: '2K', format: 'png' }, async () => errStream(new TypeError('terminated'))),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /Google Gemini 封面读取返回结果时连接中断.*服务商后台/)
+      assert.doesNotMatch(err.message, /无效响应/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    generateBailianCover('p', { apiKey: 'sk-bl', model: 'wan2.7-image-pro', resolution: '2K' }, async () => errStream(new DOMException('timeout', 'TimeoutError'))),
+    err => {
+      assert.equal(err.nonRetryable, true)
+      assert.match(err.message, /百炼封面读取返回结果超时（180 秒）.*服务商后台/)
+      return true
+    },
+  )
+})
