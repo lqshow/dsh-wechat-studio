@@ -1416,3 +1416,28 @@ test('事后快捷改字（extractPromptRetouchFields / applyPromptRetouchEdit�
   const updatedDotted = applyPromptRetouchEdit(dottedCustomPrompt, 'tag:0', '90秒一次跑通')
   assert.equal(updatedDotted.split('"90秒一次跑通"').length - 1, 2)
 })
+
+test('封面路由：百炼下载超时保留取图提示并停止后续付费请求', async () => {
+  const calls = []
+  const fetchImpl = async url => {
+    calls.push(url)
+    if (url === DASHSCOPE) return generationReply()
+    throw new DOMException('timeout', 'TimeoutError')
+  }
+  const { article, request } = await coverHost({ provider: 'bailian', key: 'sk-bl', model: 'wan2.7-image-pro', fetchImpl, llm: await coverLLM() })
+  await request('cover/generate', { id: article.id, style: 'classic', resolution: '2K', count: 3, format: 'png' })
+  const run = (await waitCover(request)).coverRuns.at(-1)
+  assert.match(run.errors[0], /百炼已返回图片地址.*下载超时.*服务商后台/)
+  assert.deepEqual(calls, [DASHSCOPE, IMAGE_URL])
+})
+
+test('OpenAI 下载超时保留请求 ID，便于找回结果', async () => {
+  const fetchImpl = async url => {
+    if (url === IMAGE_URL) throw new DOMException('timeout', 'TimeoutError')
+    return Response.json({ data: [{ url: IMAGE_URL }] }, { headers: { 'x-request-id': 'req_52' } })
+  }
+  await assert.rejects(
+    generateOpenAICover('p', { apiKey: 'sk-test', model: 'gpt-image-2.6-sunburst', resolution: '1.5K', format: 'png' }, fetchImpl),
+    /OpenAI 已返回图片地址.*下载超时.*req_52/,
+  )
+})
