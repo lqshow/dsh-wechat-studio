@@ -3,8 +3,9 @@
 // 记录里有服务商的临时图片地址（常带访问参数），所以只存在本机 <storeRoot>/.jobs/image-recovery/：
 // .jobs 不进备份、也不参与云同步。对稿件和界面只暴露 id、第几张和预计过期时间。
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeFileAtomicReplace } from './fs-json.js'
 
 const ID_RE = /^[a-f0-9-]{36}$/
 const dirOf = root => join(root, '.jobs', 'image-recovery')
@@ -24,7 +25,8 @@ export async function saveImageRecovery(root, recovery, context) {
   const id = randomUUID()
   const entry = { id, recovery, context, expiresAt: recovery.expiresAt, createdAt: new Date().toISOString() }
   await mkdir(dirOf(root), { recursive: true, mode: 0o700 })
-  await writeFile(fileOf(root, id), JSON.stringify(entry), { mode: 0o600 })
+  // 临时文件写完落盘后再 rename 替换，避免并发扫描把写入中的大记录（如局部重绘 mask）当成坏文件误删。
+  await writeFileAtomicReplace(fileOf(root, id), JSON.stringify(entry), { mode: 0o600 })
   return entry
 }
 
@@ -61,9 +63,15 @@ export async function listImageRecoveries(root, predicate = () => true) {
   for (const name of names) {
     const id = name.endsWith('.json') ? name.slice(0, -5) : ''
     if (!ID_RE.test(id)) continue
+    let text
+    try {
+      text = await readFile(fileOf(root, id), 'utf8')
+    } catch {
+      continue
+    }
     let entry = null
     try {
-      entry = JSON.parse(await readFile(fileOf(root, id), 'utf8'))
+      entry = JSON.parse(text)
     } catch {}
     if (!entry || entry.id !== id || !isRecoveryLive(entry, now)) {
       await removeImageRecovery(root, id)

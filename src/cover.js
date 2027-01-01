@@ -411,7 +411,6 @@ const IMAGE_DOWNLOAD_TIMEOUT_MS = 180_000
 // 实际是否过期以重新下载时服务商返回的 4xx 为准。
 const RECOVERY_TTL_MS = { openai: 60 * 60_000, bailian: 24 * 60 * 60_000, 'openai-compat': 24 * 60 * 60_000 }
 const RECOVERY_LABELS = { openai: 'OpenAI ', bailian: '百炼', 'openai-compat': '自定义生图接口' }
-const LINK_GONE_STATUSES = new Set([401, 403, 404, 410])
 
 function recoveryOf(provider, fields) {
   const now = Date.now()
@@ -440,7 +439,7 @@ async function downloadGeneratedImage(url, fetchImpl, { provider, subject, heade
   if (!res.ok || !res.body) {
     await res.body?.cancel().catch(() => {})
     if (res.status >= 500 || res.status === 408 || res.status === 429) throw lost(`下载失败（HTTP ${res.status}）`)
-    throw Object.assign(failed(res.status), LINK_GONE_STATUSES.has(res.status) ? { linkGone: res.status } : {})
+    throw Object.assign(failed(res.status), { httpStatus: res.status })
   }
   if (Number(res.headers?.get?.('content-length')) > MAX_IMAGE) {
     await res.body.cancel().catch(() => {})
@@ -995,7 +994,8 @@ function finishBailianImage(image, subject) {
 /**
  * 按保存的 recovery 重新下载服务商已生成的图片，不会重新调用生图接口。
  * 自定义接口只有在图片地址与当前接口同源时才带 API Key，Key 每次从设置现取，不随 recovery 保存。
- * 地址失效（401/403/404/410）时报错带 linkGone，调用方据此丢弃这条记录。
+ * 只有确定取不回来时（404/410、地址本身无效、超过大小上限）报错才带 linkGone，调用方据此丢弃记录；
+ * 401/403 可能只是鉴权配置变了（比如自定义接口换了服务商），报错带 authRequired，记录保留到过期。
  */
 export async function recoverGeneratedImage(recovery, { apiKey = '', baseUrl = '' } = {}, fetchImpl = fetch) {
   const provider = recovery?.provider
@@ -1012,7 +1012,16 @@ export async function recoverGeneratedImage(recovery, { apiKey = '', baseUrl = '
       sameOrigin = new URL(`${normalizeCompatBaseUrl(baseUrl)}/`).origin === target.origin
     } catch {}
   }
-  if (!target || target.username || target.password || (!sameOrigin && target.protocol !== 'https:')) {
+  // 生成时图片在接口同源、需要 Key 才能下载，但现在接口地址换了：不把新 Key 发给旧地址，也不丢弃记录。
+  const switched = provider === 'openai-compat' && Boolean(recovery.sameOrigin) && !sameOrigin
+  const switchedError = () => Object.assign(new Error(
+    `这张${subject}要用生成时那个自定义接口的 API Key 才能下载，但当前接口地址已经换了。请把「设置 → 生图模型」里的接口切回原来的服务商后再点重新下载；这条记录会保留到链接过期。`,
+  ), { authRequired: true })
+  if (!target || target.username || target.password) {
+    throw Object.assign(new Error(`${label.trim()}返回的${subject}地址无效，只能到服务商后台保存图片或重新生成。`), { linkGone: true })
+  }
+  if (!sameOrigin && target.protocol !== 'https:') {
+    if (switched) throw switchedError()
     throw Object.assign(new Error(`${label.trim()}返回的${subject}地址无效，只能到服务商后台保存图片或重新生成。`), { linkGone: true })
   }
   if (sameOrigin) headers = { authorization: `Bearer ${apiKey}` }
@@ -1025,8 +1034,16 @@ export async function recoverGeneratedImage(recovery, { apiKey = '', baseUrl = '
       tooLarge: () => Object.assign(new Error(`${label.trim()}${subject}超过 24 MB，无法保存。`), { linkGone: true }),
     })
   } catch (err) {
-    if (typeof err.linkGone === 'number') {
-      throw Object.assign(new Error(`图片地址已失效（HTTP ${err.linkGone}），只能到服务商后台保存图片，或重新生成（会再次计费）。${requestSuffix}`), { linkGone: true })
+    const status = err.httpStatus
+    if (status === 401 || status === 403) {
+      if (switched) throw switchedError()
+      const hint = provider === 'openai-compat'
+        ? `服务商拒绝了下载（HTTP ${status}）。请先检查自定义生图接口的 API Key 和接口配置后再试；如果链接已经过期，只能到服务商后台保存图片，或重新生成（会再次计费）。这条记录会保留到链接过期。${requestSuffix}`
+        : `服务商拒绝了下载（HTTP ${status}），可能是鉴权配置变化或临时链接已过期。请先检查接口与鉴权配置后再试，或到服务商后台保存图片 / 重新生成（会再次计费）；这条记录会保留到链接过期。${requestSuffix}`
+      throw Object.assign(new Error(hint), { authRequired: true })
+    }
+    if (status === 404 || status === 410) {
+      throw Object.assign(new Error(`图片地址已失效（HTTP ${status}），只能到服务商后台保存图片，或重新生成（会再次计费）。${requestSuffix}`), { linkGone: true })
     }
     throw err
   }

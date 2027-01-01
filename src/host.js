@@ -1547,8 +1547,8 @@ async function recoverCoverImage({ store, fetchImpl }, { articleId, runId, slot,
     touch(article)
   })
   const dropSlot = async () => {
+    await withRun((_article, run) => { run.recoverable = (run.recoverable ?? []).filter(item => item.id !== slot.id) }).catch(() => {})
     await removeImageRecovery(store.root, slot.id)
-    await withRun((_article, run) => { run.recoverable = (run.recoverable ?? []).filter(item => item.id !== slot.id) })
   }
   let entry
   try {
@@ -1568,27 +1568,47 @@ async function recoverCoverImage({ store, fetchImpl }, { articleId, runId, slot,
     image = await recoverGeneratedImage(entry.recovery, { apiKey, baseUrl }, fetchImpl)
   } catch (err) {
     if (err.linkGone) await dropSlot()
-    throw Object.assign(err, { status: err.linkGone ? 410 : 502 })
+    throw Object.assign(err, { status: err.linkGone ? 410 : err.authRequired ? 409 : 502 })
   }
   const run = coverRuns(mustFind(await store.read(), articleId, selection)).find(item => item.id === runId)
-  const id = await saveCover(store.root, image, run?.format ?? 'png')
-  await removeImageRecovery(store.root, slot.id)
-  await withRun((article, run, runs) => {
-    run.images.push({ id })
-    run.recoverable = (run.recoverable ?? []).filter(item => item.id !== slot.id)
-    run.errors = (run.errors ?? []).filter(error => !error.startsWith(`第 ${slot.index} 张：`))
-    if (run.status !== 'running') run.status = run.errors.length ? 'partial' : 'succeeded'
-    const latest = runs.at(-1) === run
-    if (!article.cover || (latest && run.images.length === 1)) {
-      const { title, prompt, style, styleName, model, createdAt, resolution, count, format, provider } = run
-      article.cover = {
-        id, title, prompt, style,
-        ...(styleName ? { styleName } : {}),
-        model, createdAt, resolution, count, format, provider,
+  if (!run) throw Object.assign(new Error('这批封面记录已不存在。'), { status: 404 })
+  const format = run.format ?? 'png'
+  const id = await saveCover(store.root, image, format)
+  // 先把图写进稿件，成功后再删记录：稿件写入失败时清掉孤立封面文件并保留记录，方便再试。
+  try {
+    await withRun((article, run, runs) => {
+      // 幂等：其他窗口已经取回过这张图时不再重复补图。
+      if (!(run.recoverable ?? []).some(item => item.id === slot.id)) {
+        throw Object.assign(new Error('这张图已经取回过了。'), { status: 409, alreadyRecovered: true })
       }
-    }
-    if (latest) article.coverError = run.errors[0] ?? null
-  })
+      run.images.push({ id })
+      run.recoverable = run.recoverable.filter(item => item.id !== slot.id)
+      run.errors = (run.errors ?? []).filter(error => !error.startsWith(`第 ${slot.index} 张：`))
+      if (run.status !== 'running') run.status = run.errors.length ? 'partial' : 'succeeded'
+      const latest = runs.at(-1) === run
+      if (!article.cover || (latest && run.images.length === 1)) {
+        const { title, prompt, style, styleName, model, createdAt, resolution, count, format, provider } = run
+        article.cover = {
+          id, title, prompt, style,
+          ...(styleName ? { styleName } : {}),
+          model, createdAt, resolution, count, format, provider,
+        }
+      }
+      if (latest) article.coverError = run.errors[0] ?? null
+    })
+  } catch (err) {
+    if (typeof store.reset === 'function') store.reset()
+    // 只有稿件确实未关联这张封面时才删文件，避免 article.json 已落盘而 index.json 失败时误删。
+    const saved = await store.read().then(
+      state => coverRuns(mustFind(state, articleId, selection)).some(item => item.id === runId && item.images.some(img => img.id === id)),
+      () => false,
+    )
+    if (!saved) await removeCoverFiles(store.root, [{ id, format }]).catch(() => {})
+    if (saved || err.alreadyRecovered) await removeImageRecovery(store.root, slot.id)
+    if (saved) return
+    throw err
+  }
+  await removeImageRecovery(store.root, slot.id)
 }
 
 function diagramJobMap(store) {
