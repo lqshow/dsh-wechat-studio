@@ -576,8 +576,8 @@ test('custom brand with long slogan renders WeChat-safe wrapped SVG without defs
   assert.deepEqual(frag.issues, [], `renderFragment should have no issues: ${frag.issues.join('; ')}`)
   assert.ok(frag.html.includes(userBrand.author))
   assert.ok(frag.html.includes('每周更新效率方法与实战清单'))
-  assert.ok(frag.html.includes('fill="#2952B6">青梧示例专注'), 'scene custom slogan should follow blue theme main color #2952B6')
-  assert.ok(!frag.html.includes('fill="#C9643E">青梧示例专注'), 'scene custom slogan should not stay hardcoded orange under blue theme')
+  assert.match(frag.html, /<text[^>]*fill="#2952B6"[^>]*>青梧示例专注/, 'scene custom slogan should follow blue theme main color #2952B6')
+  assert.doesNotMatch(frag.html, /<text[^>]*fill="#C9643E"[^>]*>青梧示例专注/, 'scene custom slogan should not stay hardcoded orange under blue theme')
 
   const fragCustom = renderFragment('# 文档协作实操\n\n正文第一段。', {
     style: 'std',
@@ -587,7 +587,7 @@ test('custom brand with long slogan renders WeChat-safe wrapped SVG without defs
     brandAuthor: userBrand.author,
     brandSlogan: userBrand.slogan,
   })
-  assert.ok(fragCustom.html.includes('fill="#1E6F5C">青梧示例专注'), 'scene custom slogan should follow custom theme color')
+  assert.match(fragCustom.html, /<text[^>]*fill="#1E6F5C"[^>]*>青梧示例专注/, 'scene custom slogan should follow custom theme color')
 
   const page = renderPage('# 文档协作实操\n\n正文第一段。', {
     style: 'std',
@@ -596,8 +596,8 @@ test('custom brand with long slogan renders WeChat-safe wrapped SVG without defs
     brandAuthor: userBrand.author,
     brandSlogan: userBrand.slogan,
   })
-  assert.ok(page.html.includes('fill=\\"#0C7D6C\\">青梧示例专注') || page.html.includes('fill="#0C7D6C">青梧示例专注'), 'renderPage should include themed scene banner for teal')
-  assert.ok(page.html.includes('fill=\\"#2952B6\\">青梧示例专注') || page.html.includes('fill="#2952B6">青梧示例专注'), 'renderPage should include themed scene banner for live theme switching')
+  assert.match(page.html, /fill=\\?"#0C7D6C\\?"[^>]*>青梧示例专注/, 'renderPage should include themed scene banner for teal')
+  assert.match(page.html, /fill=\\?"#2952B6\\?"[^>]*>青梧示例专注/, 'renderPage should include themed scene banner for live theme switching')
 
   // Inline banner.brand without brandAuthor/brandSlogan options should also follow article theme main color
   const inlineBrandScene = { ...structuredClone(sceneBase), brand: { author: '星野示例笔记', slogan: '专注工程化与效率复盘' } }
@@ -607,16 +607,16 @@ test('custom brand with long slogan renders WeChat-safe wrapped SVG without defs
     banner: inlineBrandScene,
   })
   assert.deepEqual(inlineFrag.issues, [])
-  assert.ok(inlineFrag.html.includes('fill="#2952B6">专注工程化与效率复盘'), 'renderFragment with inline banner.brand should follow blue theme #2952B6')
-  assert.ok(!inlineFrag.html.includes('fill="#C9643E">专注工程化与效率复盘'), 'renderFragment with inline banner.brand should not fall back to orange')
+  assert.match(inlineFrag.html, /<text[^>]*fill="#2952B6"[^>]*>专注工程化与效率复盘/, 'renderFragment with inline banner.brand should follow blue theme #2952B6')
+  assert.doesNotMatch(inlineFrag.html, /<text[^>]*fill="#C9643E"[^>]*>专注工程化与效率复盘/, 'renderFragment with inline banner.brand should not fall back to orange')
 
   const inlinePage = renderPage('# 文档协作实操\n\n正文第一段。', {
     style: 'std',
     theme: 'blue',
     banner: inlineBrandScene,
   })
-  assert.ok(inlinePage.html.includes('fill=\\"#2952B6\\">专注工程化与效率复盘') || inlinePage.html.includes('fill="#2952B6">专注工程化与效率复盘'), 'renderPage with inline banner.brand should generate blue themed banner')
-  assert.ok(inlinePage.html.includes('fill=\\"#0C7D6C\\">专注工程化与效率复盘') || inlinePage.html.includes('fill="#0C7D6C">专注工程化与效率复盘'), 'renderPage with inline banner.brand should generate per-theme banners')
+  assert.match(inlinePage.html, /fill=\\?"#2952B6\\?"[^>]*>专注工程化与效率复盘/, 'renderPage with inline banner.brand should generate blue themed banner')
+  assert.match(inlinePage.html, /fill=\\?"#0C7D6C\\?"[^>]*>专注工程化与效率复盘/, 'renderPage with inline banner.brand should generate per-theme banners')
 
   // Edge cases: author-only and slogan-only custom brands in scene style
   for (const partialBrand of [{ author: '青梧示例笔记' }, { slogan: userBrand.slogan }]) {
