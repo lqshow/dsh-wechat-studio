@@ -48,6 +48,38 @@ function decodeBase64Image(encoded, format, providerLabel, subject, requestSuffi
   return image
 }
 
+/** 判断 HTTP 200 响应文本是否为被中途截断的不完整 JSON（如大体积 Base64 或含签名链接的半截响应）。 */
+function looksLikeTruncatedJson(text) {
+  const trimmed = String(text ?? '').trim()
+  if (!/^(?:\{\s*(?:"|$)|\[\s*(?:\{|\[|"|-?\d|true|false|null|$))/.test(trimmed)) return false
+  let inString = false
+  let escaped = false
+  let depth = 0
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed.charCodeAt(i)
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === 92) escaped = true
+      else if (ch === 34) inString = false
+    } else if (ch === 34) {
+      inString = true
+    } else if (ch === 123 || ch === 91) {
+      depth += 1
+    } else if (ch === 125 || ch === 93) {
+      depth -= 1
+      if (depth < 0) return false
+    }
+  }
+  return inString || depth > 0
+}
+
+function truncatedJsonError({ provider, subject, requestSuffix = '' }) {
+  return Object.assign(
+    new Error(`${provider}${subject}返回内容不完整（响应可能被中途截断），服务端可能已完成并计费；请先到服务商后台查看并保存图片，避免重复提交。${requestSuffix}`),
+    { nonRetryable: true },
+  )
+}
+
 /**
  * 读取 HTTP 200 生图响应文本，绝不把读取阶段的超时或断流吞成空串/null（误报「不是 JSON / 无效响应」）。
  * 此时服务端很可能已经生成并计费，因此超时和断流均标记 nonRetryable 并提示先查服务商后台。
@@ -90,6 +122,7 @@ async function readGenerationBodyJson(res, signal, opts) {
   try {
     return JSON.parse(text)
   } catch {
+    if (looksLikeTruncatedJson(text)) throw truncatedJsonError(opts)
     return null
   }
 }
@@ -1013,6 +1046,7 @@ export async function generateCompatCover(
     body = JSON.parse(text)
   } catch {
     if (looksLikeHtml(text)) throw compatError(`${COMPAT_LABEL}返回了网页而不是 JSON，接口地址可能填错了，通常应以 /v1 结尾。`, true)
+    if (looksLikeTruncatedJson(text)) throw truncatedJsonError({ provider: COMPAT_LABEL, subject })
     const detail = providerDetail(text, 200, apiKey)
     throw compatError(`${COMPAT_LABEL}返回的不是 JSON，无法保存${subject}${detail ? `（返回：${detail}）` : '。'}`)
   }

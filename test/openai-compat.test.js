@@ -552,7 +552,22 @@ test('自定义接口：主请求放宽到 300 秒；收到 200 后读取响应�
     return true
   })
 
-  // 4) 真正返回了非 JSON 文本时，依然按非 JSON 报错
+  // 4) HTTP 200 返回半截 JSON（正常 EOF）：提示可能已计费、标 nonRetryable，且不泄露 Base64 或签名链接
+  for (const truncated of [
+    '{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUg',
+    '{"data":[{"url":"https://cdn.example.com/a.png?token=signed-secret',
+    '{"data":[{"url":"https://cdn.example.com/a.png?token=signed-secret"}]',
+  ]) {
+    const partial = recorder(() => new Response(truncated, { status: 200, headers: { 'content-type': 'application/json' } }))
+    await assert.rejects(generateCompatCover('p', compatOptions(), partial.fetchImpl), err => {
+      assert.match(err.message, /返回内容不完整.*截断.*服务商后台/)
+      assert.doesNotMatch(err.message, /不是 JSON|iVBORw0KGgo|signed-secret/)
+      assert.equal(err.nonRetryable, true)
+      return true
+    })
+  }
+
+  // 5) 真正返回了非 JSON 文本或 HTML 时，依然按原诊断报错
   const plain = recorder(() => new Response('plain-error-body', { status: 200 }))
   await assert.rejects(generateCompatCover('p', compatOptions(), plain.fetchImpl), /返回的不是 JSON.*plain-error-body/)
 })
