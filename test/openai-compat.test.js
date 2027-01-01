@@ -496,3 +496,24 @@ test('startLibraryEdit: enforces compat edits flag and forwards compat options t
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, `${COMPAT.compatBaseUrl}/images/edits`)
 })
+
+test('自定义接口：下载独享 180 秒，等待响应和读取图片超时都不提示重新生成', async t => {
+  const timeout = t.mock.method(AbortSignal, 'timeout')
+  for (const duringRead of [false, true]) {
+    const { calls, fetchImpl } = recorder(url => {
+      if (url.endsWith('/images/generations')) return jsonRes({ data: [{ url: '/file?token=private' }] })
+      const err = new DOMException('token=private', 'TimeoutError')
+      if (!duringRead) throw err
+      return new Response(new ReadableStream({ start(controller) { controller.error(err) } }))
+    })
+    await assert.rejects(generateCompatCover('p', compatOptions(), fetchImpl), err => {
+      assert.match(err.message, /已返回图片地址.*下载超时.*180 秒.*重复计费/)
+      assert.doesNotMatch(err.message, /private|生成超时/)
+      assert.equal(err.nonRetryable, true)
+      return true
+    })
+    assert.equal(calls.length, 2)
+    assert.notEqual(calls[0].init.signal, calls[1].init.signal)
+    assert.equal(timeout.mock.calls.find(c => c.result === calls[1].init.signal).arguments[0], 180_000)
+  }
+})

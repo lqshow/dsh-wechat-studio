@@ -125,6 +125,8 @@ agy plugin uninstall wechat-studio
 | **直推公众号草稿箱 / 小绿书贴图、使用公众号官方图床** | 微信公众号 `AppID` 与 `AppSecret`（需公众号具备对应接口权限并配置本机出口 IP 白名单） |
 | **多设备增量同步与云端快照备份** | Google Drive 或 Cloudflare R2 私有桶（[配置指南](docs/cloud-sync-guide.md)，可选为 API 密钥开启端到端加密） |
 
+如果自定义生图接口经常在下载图片时超时，请先到服务商后台查看生成记录，避免重复计费。若模型支持直接返回 Base64，可在「额外参数」中加入 `{"response_format":"b64_json"}`，省去从临时地址下载图片的步骤。
+
 <br>
 
 ---

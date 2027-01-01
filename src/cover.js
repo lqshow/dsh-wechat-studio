@@ -404,29 +404,47 @@ function openaiErrorMessage({ status, body, model, requestId, apiKey, subject = 
   return `OpenAI ${subject}生成失败（HTTP ${status}）${details ? `：${details}` : '，请重试。'}`
 }
 
+// 生图与取图独立计时，下载时限覆盖响应头和完整图片流。
+const IMAGE_DOWNLOAD_TIMEOUT_MS = 180_000
+
+async function downloadGeneratedImage(url, fetchImpl, { provider, subject, headers, suffix = '', failed, tooLarge }) {
+  const signal = AbortSignal.timeout(IMAGE_DOWNLOAD_TIMEOUT_MS)
+  try {
+    const res = await fetchImpl(url, { redirect: 'error', signal, headers })
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {})
+      throw failed(res.status)
+    }
+    if (Number(res.headers?.get?.('content-length')) > MAX_IMAGE) {
+      await res.body.cancel().catch(() => {})
+      throw tooLarge()
+    }
+    const chunks = []
+    let size = 0
+    for await (const chunk of res.body) {
+      size += chunk.byteLength
+      if (size > MAX_IMAGE) throw tooLarge()
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks, size)
+  } catch (err) {
+    if (err?.name !== 'TimeoutError' && !signal.aborted) throw err
+    throw Object.assign(new Error(
+      `${provider}已返回图片地址，但${subject}下载超时（${IMAGE_DOWNLOAD_TIMEOUT_MS / 1000} 秒）。请先到服务商后台查看并保存图片，避免重新生成导致重复计费。${suffix}`,
+    ), { nonRetryable: true })
+  }
+}
+
 async function downloadOpenAIImageUrl(url, subject, requestSuffix, fetchImpl) {
   const imageUrl = URL.canParse(url) ? new URL(url) : null
   if (imageUrl?.protocol !== 'https:' || imageUrl.username || imageUrl.password) {
     throw new Error(`OpenAI 返回了无效的 HTTPS ${subject}地址。${requestSuffix}`)
   }
-  const imageRes = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) })
-  if (!imageRes.ok || !imageRes.body) {
-    await imageRes.body?.cancel().catch(() => {})
-    throw new Error(`OpenAI ${subject}下载失败，请重试。${requestSuffix}`)
-  }
-  const tooLarge = () => new Error(`OpenAI ${subject}超过 24 MB，试试降低分辨率。${requestSuffix}`)
-  if (Number(imageRes.headers?.get?.('content-length')) > MAX_IMAGE) {
-    await imageRes.body.cancel().catch(() => {})
-    throw tooLarge()
-  }
-  const chunks = []
-  let size = 0
-  for await (const chunk of imageRes.body) {
-    size += chunk.byteLength
-    if (size > MAX_IMAGE) throw tooLarge()
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks, size)
+  return downloadGeneratedImage(url, fetchImpl, {
+    provider: 'OpenAI ', subject, suffix: requestSuffix,
+    failed: () => new Error(`OpenAI ${subject}下载失败，请重试。${requestSuffix}`),
+    tooLarge: () => new Error(`OpenAI ${subject}超过 24 MB，试试降低分辨率。${requestSuffix}`),
+  })
 }
 
 export async function generateOpenAICover(
@@ -734,28 +752,12 @@ async function downloadCompatImage(href, base, apiKey, subject, fetchImpl) {
   if (!imageUrl || imageUrl.username || imageUrl.password || (!sameOrigin && imageUrl.protocol !== 'https:')) {
     throw compatError(`${COMPAT_LABEL}返回的${subject}地址不是有效的 https 地址。`)
   }
-  const imageRes = await fetchImpl(imageUrl.href, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(60_000),
+  return downloadGeneratedImage(imageUrl.href, fetchImpl, {
+    provider: COMPAT_LABEL, subject,
     headers: sameOrigin ? { authorization: `Bearer ${apiKey}` } : {},
+    failed: status => compatError(`${COMPAT_LABEL}${subject}下载失败（HTTP ${status}），请重试。`),
+    tooLarge: () => compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`),
   })
-  if (!imageRes.ok || !imageRes.body) {
-    await imageRes.body?.cancel().catch(() => {})
-    throw compatError(`${COMPAT_LABEL}${subject}下载失败（HTTP ${imageRes.status}），请重试。`)
-  }
-  const tooLarge = () => compatError(`${COMPAT_LABEL}${subject}超过 24 MB，试试调小尺寸。`)
-  if (Number(imageRes.headers?.get?.('content-length')) > MAX_IMAGE) {
-    await imageRes.body.cancel().catch(() => {})
-    throw tooLarge()
-  }
-  const chunks = []
-  let size = 0
-  for await (const chunk of imageRes.body) {
-    size += chunk.byteLength
-    if (size > MAX_IMAGE) throw tooLarge()
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks, size)
 }
 
 function decodeCompatBase64(encoded, subject) {
@@ -936,25 +938,11 @@ export async function generateBailianCover(prompt, { apiKey, model, resolution, 
   if (typeof url !== 'string') throw new Error(`百炼未返回可保存的${subject}。`)
   const imageUrl = URL.canParse(url) ? new URL(url) : null
   if (imageUrl?.protocol !== 'https:' || imageUrl.username || imageUrl.password) throw new Error(`百炼返回了无效的 HTTPS ${subject}地址。`)
-  const imageRes = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) })
-  if (!imageRes.ok || !imageRes.body) {
-    await imageRes.body?.cancel().catch(() => {})
-    throw new Error(`百炼${subject}下载失败，请重试。`)
-  }
-  const tooLarge = () => new Error(`百炼${subject}超过 24 MB，试试降低分辨率。`)
-  if (Number(imageRes.headers.get('content-length')) > MAX_IMAGE) {
-    await imageRes.body.cancel().catch(() => {})
-    throw tooLarge()
-  }
-  const chunks = []
-  let size = 0
-  // 提前退出迭代会取消下载；即使服务端没提供 Content-Length 也能限制大小。
-  for await (const chunk of imageRes.body) {
-    size += chunk.byteLength
-    if (size > MAX_IMAGE) throw tooLarge()
-    chunks.push(chunk)
-  }
-  const image = Buffer.concat(chunks, size)
+  const image = await downloadGeneratedImage(url, fetchImpl, {
+    provider: '百炼', subject,
+    failed: () => new Error(`百炼${subject}下载失败，请重试。`),
+    tooLarge: () => new Error(`百炼${subject}超过 24 MB，试试降低分辨率。`),
+  })
   if (image.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw new Error(`百炼未返回有效的 PNG ${subject}。`)
   return image
 }
