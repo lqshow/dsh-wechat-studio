@@ -15,7 +15,7 @@ setDefaultVfs(createVfs({
   backend: createMemoryIdbBackend(),
   bundledFiles: { '/bundled/package.json': readFileSync(new URL('../package.json', import.meta.url), 'utf8') },
 }))
-const { createProviderStore } = await import('../chrome/providers.js')
+const { CHROME_PROVIDER_PRESETS, createProviderStore } = await import('../chrome/providers.js')
 const { createChromeCtx } = await import('../chrome/llm-adapter.js')
 const { createChromeFetch } = await import('../chrome/fetch-adapter.js')
 const { createChromeEngine, seedOnboardingArticleOnce } = await import('../chrome/engine.js')
@@ -72,6 +72,27 @@ test('providerStore: multi-provider CRUD, key masking, origin-change key scrub, 
   assert.deepEqual(modelInfo(ctx, 'cover'), { provider: 'gemini', model: 'gemini-2.5-pro' })
   setModelOverride(null)
   setModelSlotOverrides({})
+})
+
+test('providerStore: the AI API preset calls its own address and never receives another provider key', async () => {
+  const preset = CHROME_PROVIDER_PRESETS.find(p => p.preset === 'aiapi-network')
+  const store = createProviderStore(makeMemoryStorage())
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    seen.push({ url, authorization: init.headers.authorization, model: JSON.parse(init.body).model })
+    return new Response('{}', { status: 200 })
+  }
+  await store.upsert({ ...preset, id: 'aiapi', apiKey: 'test-aiapi-key' })
+  await store.testConnection('aiapi', fetchImpl)
+  assert.deepEqual(seen, [{
+    url: 'https://api.aiapi.network/v1/chat/completions',
+    authorization: 'Bearer test-aiapi-key',
+    model: 'glm-5.3-flash',
+  }])
+
+  await store.upsert({ id: 'deepseek', preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'test-deepseek-key' })
+  await assert.rejects(() => store.testConnection({ ...preset, id: 'deepseek' }, fetchImpl), /请先填写 API Key/)
+  assert.equal(seen.length, 1)
 })
 
 test('createChromeFetch: surfaces structured HOST_PERMISSION_REQUIRED on ungranted async origin', async () => {
