@@ -1,6 +1,7 @@
 // 信息流卡片预览的纯函数数据模型。
 // 摘要与封面回退直接复用 src/wechat-meta.js，确保预览与真实草稿推送同源。
 import { coverSquareFocusOf, deriveDigest, deriveDraftTitle, latestCover, MAX_MP_TITLE, MAX_TITLE } from '../src/wechat-meta.js'
+import { normalizeWechatImageUrl } from '../src/wechat-image-url.js'
 import { apiUrl } from './runtime.js'
 
 export const MAX_FEED_TITLE_CHARS = MAX_TITLE
@@ -23,7 +24,7 @@ function safeAvatarUrl(value) {
     return null
   }
   if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) return null
-  return trimmed
+  return normalizeWechatImageUrl(trimmed) ?? trimmed
 }
 
 /**

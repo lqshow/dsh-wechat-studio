@@ -1,5 +1,6 @@
 // 排版预览右侧「付梓送印单」：真实四道工序印记、暗房素材底片格、压图实况与失败就地指引。
 import React from 'react'
+import { normalizeWechatImageUrl } from '../src/wechat-image-url.js'
 import {
   formatElapsed,
   formatImageTileTooltip,
@@ -66,7 +67,8 @@ function ProofTile({ image }) {
     || image.status === 'retrying'
   const meta = IMAGE_STATUS_META[image.status] ?? IMAGE_STATUS_META.pending
   const tooltip = formatImageTileTooltip(image)
-  const src = image.url ? image.url.replace(/&amp;/g, '&') : ''
+  const rawSrc = image.url ? image.url.replace(/&amp;/g, '&') : ''
+  const src = rawSrc ? (normalizeWechatImageUrl(rawSrc) ?? rawSrc) : ''
 
   return (
     <span

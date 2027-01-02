@@ -199,3 +199,61 @@ test('前端：对话模式下同一请求连点只发送一次', async t => {
   await act('block/fix', { blockId: 'b1' })
   assert.equal(sent, 2)
 })
+
+test('MCP App CSP resourceDomains 放行微信图床/头像域名并合并自定义 R2、参考图与头像来源', async t => {
+  const { updateSettings } = await import('../src/settings.js')
+  const dataDir = await tempDir(t, 'ws-csp-data-')
+  const runtime = await createMcpRuntime({
+    dataDir,
+    env: { PLUGIN_DATA: await tempDir(t, 'ws-csp-plugin-') },
+    agyRunnerOptions: { detectImpl: () => ({ available: false, bin: null }) },
+  })
+  t.after(() => runtime.close())
+
+  // 默认配置下即放行本地桥接、Cloudinary 与微信图床/头像通配域
+  const initialList = await runtime.handleRequest({ method: 'resources/list' })
+  const initialDomains = initialList.resources[0]._meta.ui.csp.resourceDomains
+  for (const expected of [
+    runtime.bridge.origin,
+    'https://res.cloudinary.com',
+    'https://qpic.cn',
+    'https://*.qpic.cn',
+    'https://qlogo.cn',
+    'https://*.qlogo.cn',
+  ]) {
+    assert.ok(initialDomains.includes(expected), `resourceDomains 缺少 ${expected}`)
+  }
+
+  // 配置 R2、自定义参考图及公众号缓存头像（含已覆盖的微信子域与自定义域名）后，resources/read 动态补全且不重复
+  await updateSettings(dataDir, {
+    r2: { publicBaseUrl: 'https://r2.example.com/assets/' },
+    portraitUrl: 'https://portrait.example.org/me.png',
+    mp: { headImg: 'http://wx.qlogo.cn/mmopen/demo/0' },
+  })
+  const readCustom = await runtime.handleRequest({
+    method: 'resources/read',
+    params: { uri: 'ui://wechat-studio/studio.html' },
+  })
+  const customDomains = readCustom.contents[0]._meta.ui.csp.resourceDomains
+  assert.ok(customDomains.includes('https://r2.example.com'))
+  assert.ok(customDomains.includes('https://portrait.example.org'))
+  // 微信子域已由 https://*.qlogo.cn 覆盖，不应重复塞入具体子域
+  assert.equal(customDomains.includes('https://wx.qlogo.cn'), false)
+  assert.equal(customDomains.includes('http://wx.qlogo.cn'), false)
+  assert.equal(new Set(customDomains).size, customDomains.length)
+
+  // 当 portraitUrl 为微信图床且 mp.headImg 为外部自定义 HTTPS 域名时，去重且放行自定义头像源
+  await updateSettings(dataDir, {
+    r2: { publicBaseUrl: 'https://res.cloudinary.com/demo' },
+    portraitUrl: 'https://mmbiz.qpic.cn/mmbiz_png/demo/0',
+    mp: { headImg: 'https://avatar.example.net/logo.png' },
+  })
+  const readWechatPortrait = await runtime.handleRequest({
+    method: 'resources/read',
+    params: { uri: 'ui://wechat-studio/studio.html' },
+  })
+  const nextDomains = readWechatPortrait.contents[0]._meta.ui.csp.resourceDomains
+  assert.ok(nextDomains.includes('https://avatar.example.net'))
+  assert.equal(nextDomains.includes('https://mmbiz.qpic.cn'), false)
+  assert.equal(new Set(nextDomains).size, nextDomains.length)
+})
