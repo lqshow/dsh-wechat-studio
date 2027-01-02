@@ -48,6 +48,14 @@ test('stageObsidianRelease 产出精简自包含仓库，可独立构建出逐�
     assert.doesNotMatch(manifest.description, /^This is a plugin/i)
     assert.deepEqual(versions, { '0.4.13': '1.11.4', '0.4.15': manifest.minAppVersion })
 
+    // 精简仓库 package.json 必须锁定精确安装版本（不能残留 ^/~ 范围），防止独立 npm install 时上游发新小版本导致字节漂移
+    const stagedPkg = JSON.parse(readFileSync(join(stagedDir, 'package.json'), 'utf8'))
+    for (const [name, spec] of Object.entries(stagedPkg.devDependencies ?? {})) {
+      assert.doesNotMatch(spec, /^[\^~><=*]/, `devDependency ${name} must be pinned to an exact version, got ${spec}`)
+      const installed = JSON.parse(readFileSync(join(ROOT, 'node_modules', ...name.split('/'), 'package.json'), 'utf8')).version
+      assert.equal(spec, installed, `devDependency ${name} should match installed version`)
+    }
+
     // 同步工作流必须使用 rsync -ac（按内容校验），防止同秒且等长版本变更被跳过
     const workflow = readFileSync(join(ROOT, '.github/workflows/release-obsidian.yml'), 'utf8')
     assert.match(workflow, /rsync\s+-ac\b/)
