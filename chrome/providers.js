@@ -12,6 +12,7 @@ export const CHROME_PROVIDER_PRESETS = [
   { preset: 'moonshot', name: 'Kimi（Moonshot）', baseUrl: 'https://api.moonshot.cn/v1', models: [model('moonshot-v1-32k')] },
   { preset: 'zhipu', name: '智谱（GLM）', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: [model('glm-4-plus'), model('glm-4v-plus', true)] },
   { preset: 'dashscope', name: '通义千问（DashScope）', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: [model('qwen-plus'), model('qwen-vl-plus', true)] },
+  { preset: 'aiapi-network', name: 'AI API (aiapi.network)', baseUrl: 'https://api.aiapi.network/v1', models: [model('glm-5.3-flash'), model('gpt-6.1-terra')] },
   { preset: 'custom', name: '自定义 OpenAI 兼容服务商', baseUrl: '', models: [] },
 ]
 
