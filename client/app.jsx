@@ -25,6 +25,7 @@ import { AgyModelDialog } from './agy-model-dialog.jsx'
 import { ChromeModelDialog } from './chrome-model-dialog.jsx'
 import { parseJobPermissionError, parsePermissionError } from './chrome-model-dialog-model.js'
 import { apiUrl, getHostBridge, getHostKind } from './runtime.js'
+import { normalizeWechatImageUrl } from '../src/wechat-image-url.js'
 import { COVER_SQUARE_PRESETS, coverSquareFocusLabel, coverSquareFocusOf, coverSquareObjectPosition, deriveDigest, MAX_DIGEST, normalizeCoverSquareFocus } from '../src/wechat-meta.js'
 import { diffInline } from './text-diff.js'
 import { CustomCoverStyleWizard, CustomCoverTestBanner } from './custom-cover-style.jsx'
@@ -137,9 +138,10 @@ function PaperImage({ src, caption, long, width = null, onResize = null, resizeD
     dragCleanupRef.current = null
   }, [])
 
+  const displaySrc = normalizeWechatImageUrl(src) ?? src
   let usable = false
   try {
-    const url = new URL(src)
+    const url = new URL(displaySrc)
     usable = ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
   } catch {
     // A local path or unfilled template has no browser-accessible source.
@@ -272,7 +274,7 @@ function PaperImage({ src, caption, long, width = null, onResize = null, resizeD
       }}
     >
       <img
-        src={src}
+        src={displaySrc}
         alt={description || (long ? '正文长图' : '正文图片')}
         loading="lazy"
         decoding="async"
@@ -346,16 +348,17 @@ function PaperGallerySlide({ item, index, total }) {
   const [failed, setFailed] = React.useState(false)
   const caption = item.caption.trim()
   const description = /^(image|img|图片)$/i.test(caption) ? '' : caption
+  const displaySrc = normalizeWechatImageUrl(item.src) ?? item.src
   let usable = false
   try {
-    const url = new URL(item.src)
+    const url = new URL(displaySrc)
     usable = ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
   } catch {
     // Unpreviewable URL falls back to placeholder card.
   }
   return <div className={`ws-paper-gallery-item${total === 1 ? ' is-single' : ''}`}>
     {usable && !failed ? (
-      <img src={item.src} alt={description || `图集第 ${index + 1} 张`} loading="lazy" decoding="async"
+      <img src={displaySrc} alt={description || `图集第 ${index + 1} 张`} loading="lazy" decoding="async"
         referrerPolicy="no-referrer" onError={() => setFailed(true)} />
     ) : (
       <div className="ws-media ws-paper-gallery-fallback">
@@ -644,7 +647,7 @@ function CardInsert({ card, onInsert, onClose, onUpload }) {
     } catch {}
   }
   const invalidRemoteUrl = Boolean(!file && trimmedUrl && !validRemoteUrl)
-  const previewSrc = file ? preview : validRemoteUrl
+  const previewSrc = file ? preview : (normalizeWechatImageUrl(validRemoteUrl) ?? validRemoteUrl)
 
   React.useEffect(() => {
     setImgMeta(null)
@@ -1534,7 +1537,7 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
                             onClick={() => focusSlide(idx)}
                           >
                             <div className="ws-gal-slide-frame">
-                              <img src={item.previewUrl || item.src} alt={`第 ${idx + 1} 张预览`} referrerPolicy="no-referrer" />
+                              <img src={item.previewUrl || normalizeWechatImageUrl(item.src) || item.src} alt={`第 ${idx + 1} 张预览`} referrerPolicy="no-referrer" />
                               <span className="ws-gal-slide-no">{String(idx + 1).padStart(2, '0')} / {String(items.length).padStart(2, '0')}</span>
                             </div>
                             {item.caption ? (
@@ -1748,7 +1751,7 @@ function GalleryInsert({ card, onInsert, onClose, onUpload }) {
                       }}
                     >
                       <div className="ws-gal-thumb">
-                        <img src={item.previewUrl || item.src} alt={`第 ${index + 1} 张预览`} referrerPolicy="no-referrer" />
+                        <img src={item.previewUrl || normalizeWechatImageUrl(item.src) || item.src} alt={`第 ${index + 1} 张预览`} referrerPolicy="no-referrer" />
                         <span className="ws-gal-thumb-idx">{String(index + 1).padStart(2, '0')}</span>
                       </div>
                       <div className="ws-gal-item-body">

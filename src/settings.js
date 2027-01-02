@@ -9,6 +9,7 @@ import { MODEL_SLOT_IDS, normalizeModelSlots } from './model-slots.js'
 import { cleanFixedLines, cleanPreflightWords, DEFAULT_BRAND, DEFAULT_FIXED_LINES } from './settings-shared.js'
 import { withFileLock } from './store.js'
 import { UI_PALETTES, UI_SKINS, normalizeUiPalette, normalizeUiSkin } from './ui-skin-shared.js'
+import { normalizeWechatImageUrl } from './wechat-image-url.js'
 // 设置：存在 <DSH_HOME>/wechat-studio/settings.json（权限 600）。
 // 朱雀 API Key 只留在本机，接口从不把明文返回给页面，只说「有没有」和末四位。
 import { mkdir, readFile } from 'node:fs/promises'
@@ -161,7 +162,7 @@ function safeAvatarUrl(value) {
   if (!trimmed || !URL.canParse(trimmed)) return ''
   const parsed = new URL(trimmed)
   if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) return ''
-  return trimmed
+  return normalizeWechatImageUrl(trimmed) ?? trimmed
 }
 
 const DEFAULTS = { fixedLines: DEFAULT_FIXED_LINES, preflightWords: [], style: null, theme: null, zhuqueKey: '', zhuqueEndpoint: DEFAULT_ENDPOINT, model: { provider: '', model: '' }, modelSlots: {} }

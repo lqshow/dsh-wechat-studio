@@ -93,6 +93,33 @@ test('verifyCredentials 换到 token 就算通过，账号信息失败不拦', a
   assert.deepEqual(result, { nickname: '', headImg: '' })
 })
 
+test('verifyCredentials 与 settings 将微信图床 http 头像地址升级为 https', async () => {
+  const fetchImpl = async url => {
+    const target = String(url)
+    if (target.includes('/cgi-bin/token')) return Response.json({ access_token: 'tok' })
+    if (target.includes('getaccountinfo')) {
+      return Response.json({ nick_name: '测试号', head_img: 'http://wx.qlogo.cn/mmopen/abc/0' })
+    }
+    return Response.json({})
+  }
+  const verified = await verifyCredentials('wxid', 'secret', fetchImpl)
+  assert.deepEqual(verified, { nickname: '测试号', headImg: 'https://wx.qlogo.cn/mmopen/abc/0' })
+
+  const dir = await mkdtemp(join(tmpdir(), 'ws-headimg-https-'))
+  try {
+    await writeFile(join(dir, 'settings.json'), JSON.stringify({
+      mp: { name: '旧配置号', headImg: 'http://mmbiz.qpic.cn/mmbiz_png/old/0' },
+    }))
+    const loaded = await readSettings(dir)
+    assert.equal(loaded.mp.headImg, 'https://mmbiz.qpic.cn/mmbiz_png/old/0')
+
+    const updated = await updateSettings(dir, { mp: { headImg: 'http://thirdwx.qlogo.cn/mmopen/new/0' } })
+    assert.equal(updated.mp.headImg, 'https://thirdwx.qlogo.cn/mmopen/new/0')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('verifyCredentials 的错误走友好文案', async () => {
   const fetchImpl = async () => Response.json({ errcode: 40164, errmsg: 'invalid ip 203.0.113.7, not in whitelist' })
   await assert.rejects(verifyCredentials('wxid', 'secret', fetchImpl), /203\.0\.113\.7/)

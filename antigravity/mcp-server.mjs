@@ -25,6 +25,7 @@ import { createHandler } from '../src/host.js'
 import { PREP_EMPTY } from '../src/prep.js'
 import { readSettings } from '../src/settings.js'
 import { dshHome, JsonStore, Store } from '../src/store.js'
+import { isWechatImageUrl } from '../src/wechat-image-url.js'
 import {
   clearAntigravityLlmConfig,
   createAntigravityHostContext,
@@ -48,6 +49,25 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const STUDIO_URI = 'ui://wechat-studio/studio.html'
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const VALID_MODULES = new Set(['paper', 'newspic', 'prep', 'images', 'schedule', 'insights', 'skills'])
+const WECHAT_CSP_DOMAINS = Object.freeze([
+  'https://qpic.cn',
+  'https://*.qpic.cn',
+  'https://qlogo.cn',
+  'https://*.qlogo.cn',
+])
+
+function extractCspOrigin(raw, { httpsOnly = false } = {}) {
+  const value = String(raw ?? '').trim()
+  if (!value || !URL.canParse(value)) return null
+  const parsed = new URL(value)
+  if (httpsOnly ? parsed.protocol !== 'https:' : (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
+    return null
+  }
+  if (parsed.username || parsed.password) return null
+  // 微信图床与头像的 https 域名已由 WECHAT_CSP_DOMAINS 静态放行，无需再追加单个子域
+  if (parsed.protocol === 'https:' && isWechatImageUrl(parsed.href)) return null
+  return parsed.origin
+}
 
 const TOOL_DEFINITIONS = [
   {
@@ -639,15 +659,26 @@ export async function createMcpRuntime({ dataDir, cliDataDir, downloadsDir, fetc
   const bridge = await startBridgeServer(getHandler, { downloadsDir: resolvedDownloadsDir })
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 
-  // R2 公开域名由用户配置，要放进 CSP 才能在面板里显示图片
+  // 放行本地桥接、Cloudinary、微信图床/头像，以及用户配置的 R2、参考图与头像来源，才能在沙箱面板内正常预览图片
   const studioResourceMeta = async () => {
-    const r2Base = await readSettings(store.root).then(settings => settings.r2?.publicBaseUrl, () => '')
-    const r2Origin = r2Base && URL.canParse(r2Base) ? new URL(r2Base).origin : null
+    const settings = await readSettings(store.root).catch(() => null)
+    const extraOrigins = [
+      extractCspOrigin(settings?.r2?.publicBaseUrl),
+      extractCspOrigin(settings?.portraitUrl, { httpsOnly: true }),
+      extractCspOrigin(settings?.mp?.headImg, { httpsOnly: true }),
+    ].filter(Boolean)
     return {
       ui: {
         prefersBorder: false,
         csp: {
-          resourceDomains: [bridge.origin, 'https://res.cloudinary.com', ...(r2Origin ? [r2Origin] : [])],
+          resourceDomains: [
+            ...new Set([
+              bridge.origin,
+              'https://res.cloudinary.com',
+              ...WECHAT_CSP_DOMAINS,
+              ...extraOrigins,
+            ]),
+          ],
           connectDomains: [bridge.origin],
           frameDomains: [bridge.origin],
         },

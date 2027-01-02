@@ -120,6 +120,12 @@ test('头像仅接受合法 http(s) 且不读取 portraitUrl', () => {
     mp: { name: '号', headImg: authUrl.href },
   })
   assert.equal(withAuth.avatarUrl, null)
+
+  const httpWechat = buildFeedCardModel({
+    article: { id: 'a9b', title: '标题', blocks: [] },
+    mp: { name: '号', headImg: 'http://wx.qlogo.cn/mmopen/demo/0' },
+  })
+  assert.equal(httpWechat.avatarUrl, 'https://wx.qlogo.cn/mmopen/demo/0')
 })
 
 test('无 article.cover 时回退到 coverRuns 最新非空批次最后一张，与 latestCover 一致', () => {

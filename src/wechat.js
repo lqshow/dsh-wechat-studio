@@ -7,7 +7,7 @@ import { isIP } from 'node:net'
 import { computeWechatCrop1x1, coverSquareFocusOf, deriveDigest, deriveDraftTitle, latestCover, MAX_TITLE, sliceUtf16Safe, sliceWechatAuthor } from './wechat-meta.js'
 import { imageDimensions, webpDimensions } from './image-meta.js'
 import { detectImageFormat } from './cloudinary.js'
-import { isWechatImageUrl } from './wechat-image-url.js'
+import { isWechatImageUrl, normalizeWechatImageUrl } from './wechat-image-url.js'
 
 export { latestCover }
 export { isWechatImageUrl }
@@ -157,7 +157,8 @@ export async function verifyCredentials(appId, appSecret, fetchImpl = fetch) {
   try {
     const data = await callWechat(`/cgi-bin/account/getaccountinfo?access_token=${encodeURIComponent(token)}`, {}, fetchImpl)
     nickname = String(data.nick_name ?? '')
-    headImg = String(data.head_img ?? '')
+    const rawHeadImg = String(data.head_img ?? '')
+    headImg = normalizeWechatImageUrl(rawHeadImg) ?? rawHeadImg
   } catch {
     // 读账号信息失败不影响验证结果：token 已经换到了
   }
