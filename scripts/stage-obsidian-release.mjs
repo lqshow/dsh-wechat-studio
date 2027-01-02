@@ -62,6 +62,17 @@ function packageNameFromNodeModulesPath(relPath) {
   return parts[0].startsWith('@') && parts[1] ? `${parts[0]}/${parts[1]}` : parts[0]
 }
 
+function resolveInstalledVersion(rootDir, pkgName, rootLock, fallback = null) {
+  try {
+    const pkgPath = join(rootDir, 'node_modules', ...pkgName.split('/'), 'package.json')
+    const ver = JSON.parse(readFileSync(pkgPath, 'utf8'))?.version
+    if (typeof ver === 'string' && ver.trim()) return ver.trim()
+  } catch {}
+  const locked = rootLock?.packages?.[`node_modules/${pkgName}`]?.version
+  if (typeof locked === 'string' && locked.trim()) return locked.trim()
+  return fallback
+}
+
 function createImageOpsPlugin(rootDir) {
   const target = join(rootDir, 'dist/image-ops.mjs')
   const webpTarget = join(rootDir, 'dist/webp-ops.mjs')
@@ -135,6 +146,7 @@ export async function stageObsidianRelease({
 
   const sourceFiles = new Set(['obsidian/styles.css', 'obsidian/manifest.json'])
   const depPackages = new Set(['esbuild', 'obsidian'])
+  const transitivePackages = new Set()
 
   for (const inputPath of Object.keys(built.metafile.inputs)) {
     const absInput = resolve(absRoot, inputPath)
@@ -142,7 +154,9 @@ export async function stageObsidianRelease({
     if (rel.startsWith('..')) continue
     if (rel.startsWith('node_modules/')) {
       const pkgName = packageNameFromNodeModulesPath(rel)
-      if (pkgName && rootPkg.devDependencies?.[pkgName]) depPackages.add(pkgName)
+      if (!pkgName) continue
+      if (rootPkg.devDependencies?.[pkgName]) depPackages.add(pkgName)
+      else transitivePackages.add(pkgName)
       continue
     }
     sourceFiles.add(rel)
@@ -177,11 +191,23 @@ export async function stageObsidianRelease({
   }
   writeFileSync(join(absOut, '.gitignore'), 'node_modules/\nmain.js\ndata.json\n.DS_Store\n')
 
+  let rootLock = null
+  try {
+    rootLock = JSON.parse(readFileSync(join(absRoot, 'package-lock.json'), 'utf8'))
+  } catch {}
+
+  // 锁定为当前实际安装的精确版本号（去掉 ^/~ 范围），防止独立仓库 npm install 拉到上游新版本导致可复现构建字节漂移。
   const devDependencies = Object.fromEntries(
     [...depPackages]
       .sort()
       .filter(name => rootPkg.devDependencies?.[name])
-      .map(name => [name, rootPkg.devDependencies[name]]),
+      .map(name => [name, resolveInstalledVersion(absRoot, name, rootLock, rootPkg.devDependencies[name])]),
+  )
+  const overrides = Object.fromEntries(
+    [...transitivePackages]
+      .sort()
+      .map(name => [name, resolveInstalledVersion(absRoot, name, rootLock)])
+      .filter(([, ver]) => Boolean(ver)),
   )
   const standalonePkg = {
     name: 'wechat-studio-obsidian',
@@ -198,6 +224,7 @@ export async function stageObsidianRelease({
       build: 'node scripts/build.mjs',
     },
     devDependencies,
+    ...(Object.keys(overrides).length ? { overrides } : {}),
   }
   writeFileSync(join(absOut, 'package.json'), JSON.stringify(standalonePkg, null, 2) + '\n')
 

@@ -116,8 +116,15 @@ jobs:
           cd staged-repo
           npm install --no-audit --no-fund
           npm run build
-          cmp -s main.js ../release-assets/main.js
-          cmp -s styles.css ../release-assets/styles.css
+          if ! cmp -s main.js ../release-assets/main.js; then
+            echo "::error::Reproduced staged main.js ($(wc -c < main.js) bytes) differs from release-assets/main.js ($(wc -c < ../release-assets/main.js) bytes)."
+            diff -u ../release-assets/main.js main.js | head -n 60 || true
+            exit 1
+          fi
+          if ! cmp -s styles.css ../release-assets/styles.css; then
+            echo "::error::Reproduced staged styles.css differs from release-assets/styles.css."
+            exit 1
+          fi
           rm -rf node_modules package-lock.json main.js
 
       - name: Sync source snapshot to target repository
